@@ -25,7 +25,7 @@ Over SSH the server knows eight commands (`deploy/image/ops/command`) and nothin
    ```bash
    scripts/deploy create
    ```
-   Without a token it also works by hand in the console: create the server, volume, firewall (`deploy/firewall.json`) and DNS records, start the rescue system, write the image from `deploy/image/build` to `/dev/sda`, clear `/dev/sdb` with `wipefs -a` and restart. The first server was made this way; `create` and `release` have not run against Hetzner yet.
+   Without a token it also works by hand in the console: create the server, volume, firewall (`deploy/firewall.json`) and DNS records, start the rescue system, write the image from `deploy/image/build` to the system disk, clear the volume with `wipefs -a` and restart. The names `sda` and `sdb` change between starts, so tell the two apart by their size. The first server was made this way; `create` and `release` have not run against Hetzner yet.
 5. With Auth0: enter the secret of the access that deletes sign-ins.
    ```bash
    scripts/deploy secret
