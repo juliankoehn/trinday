@@ -1,5 +1,6 @@
 //! Who uses the app. The web view asks for sign-in and sign-out and never sees a token.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use keyring::Entry;
@@ -34,7 +35,7 @@ impl Vault for Keyring {
 pub enum Auth {
     /// The fixed token of a server without a sign-in service.
     Development(Secret),
-    Session(Box<Session<Keyring>>),
+    Session(Arc<Session<Keyring>>),
 }
 
 impl Auth {
@@ -49,7 +50,7 @@ impl Auth {
             ports: vec![51089, 51090, 51091],
             timeout: Duration::from_secs(900),
         };
-        Ok(Self::Session(Box::new(Session::new(provider, Keyring))))
+        Ok(Self::Session(Arc::new(Session::new(provider, Keyring))))
     }
     pub async fn token(&self) -> Result<Secret, TokenError> {
         match self {
@@ -80,7 +81,7 @@ pub async fn sign_in(app: AppHandle, auth: State<'_, Auth>, pages: Pages) -> Res
         SignInError::Denied(_) => "denied",
         SignInError::Timeout => "timeout",
         SignInError::Network => "unavailable",
-        SignInError::StateMismatch | SignInError::PortsBusy(_) | SignInError::Token(_) => "failed",
+        SignInError::InvalidGrant | SignInError::PortsBusy(_) | SignInError::Token(_) => "failed",
     })?;
     crate::reveal(&app);
     Ok(account)

@@ -429,3 +429,35 @@ test("a closed store listens only after the next refresh", async () => {
   api.announce(B)
   await vi.waitFor(() => expect(store.get().events.has(A)).toBe(true))
 })
+
+test("without the server, another person never sees what is on the device", async () => {
+  api.user = "a"
+  api.events.set(A, event(A, { version: 1 }))
+  await store.signedIn()
+  await vi.waitFor(() => expect(disk.saved?.account).toBe("a"))
+  const other = new FakeApi()
+  Object.assign(other, { user: "b", workspace: "other", fail: "unavailable" })
+  const next = new Store(other, disk, 5)
+  const seen: number[] = []
+  next.subscribe(() => seen.push(next.get().events.size))
+  await next.refresh()
+  expect([next.get().status, Math.max(...seen)]).toEqual(["offline", 0])
+  await vi.waitFor(() => expect(disk.saved).toBeUndefined())
+  next.close()
+})
+
+test("a sign-in as someone else counts even while the store is up to date", async () => {
+  await store.refresh()
+  Object.assign(api, { user: "b", workspace: "other" })
+  api.events.set(B, event(B, { version: 1 }))
+  await store.signedIn()
+  expect([store.get().status, store.get().owner, store.get().events.has(B)]).toEqual(["ready", 1, true])
+})
+
+test("dropped data is gone from the device even while the server is away", async () => {
+  api.fail = "unavailable"
+  store.run({ events: { upsert: [event(A)] } })
+  await vi.waitFor(() => expect(disk.saved?.queue).toHaveLength(1))
+  store.discard()
+  await vi.waitFor(() => expect(disk.saved).toBeUndefined())
+})

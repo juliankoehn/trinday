@@ -1,10 +1,10 @@
 import type { Data, Step } from "./store"
 
-export type Saved = Data & { workspace: string; queue: Step[] }
+export type Saved = Data & { workspace: string; account?: string; queue: Step[] }
 export type Disk = {
   load(): Promise<Saved | undefined>
   save(saved: Saved): Promise<void>
-  /** Removes everything. */
+  /** Removes everything, at the latest before the next load. */
   clear(): Promise<void>
 }
 
@@ -36,12 +36,16 @@ function claim() {
   })
 }
 
+/** Set while everything has to go, so a crash in between does not bring it back. */
+const WIPE = "wipe"
+
 export function browserDisk(): Disk {
   let database: Promise<IDBDatabase | undefined> | undefined
   const ready = () => (database ??= claim().then((mine) => (mine ? open() : undefined)))
   let written: Partial<Saved> = {}
   return {
     async load() {
+      if (localStorage.getItem(WIPE)) return void (await this.clear())
       const store = (await ready())?.transaction("state").objectStore("state")
       if (!store) return
       const [server, queue] = await Promise.all([done(store.get("server")), done(store.get("queue"))])
@@ -50,20 +54,23 @@ export function browserDisk(): Disk {
     async save(saved) {
       const db = await ready()
       if (!db) throw new Error("another window owns the disk")
-      const { workspace, calendars, events, queue } = saved
+      const { workspace, account, calendars, events, queue } = saved
       const transaction = db.transaction("state", "readwrite", { durability: "strict" })
       const store = transaction.objectStore("state")
-      if (written.calendars !== calendars || written.events !== events) store.put({ workspace, calendars, events }, "server")
+      if (written.calendars !== calendars || written.events !== events || written.account !== account) store.put({ workspace, account, calendars, events }, "server")
       store.put(queue, "queue")
       await finished(transaction)
       written = saved
+      localStorage.removeItem(WIPE)
     },
     async clear() {
+      localStorage.setItem(WIPE, "1")
+      written = {}
       const transaction = (await ready())?.transaction("state", "readwrite", { durability: "strict" })
       if (!transaction) return
       transaction.objectStore("state").clear()
       await finished(transaction)
-      written = {}
+      localStorage.removeItem(WIPE)
     },
   }
 }

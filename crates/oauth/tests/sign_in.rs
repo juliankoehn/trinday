@@ -76,11 +76,19 @@ async fn denied_consent_is_reported() {
 }
 
 #[tokio::test]
-async fn foreign_state_is_rejected() {
+async fn a_foreign_answer_is_turned_away_and_the_wait_goes_on() {
     let (cfg, calls) = provider(vec![]).await;
-    let result = sign_in(&cfg, |url| come_back(url, "code=abc&state=other")).await;
-    assert!(matches!(result, Err(SignInError::StateMismatch)));
-    assert!(calls.lock().unwrap().is_empty());
+    let result = sign_in(&cfg, |url| {
+        let url = url.to_owned();
+        come_back(&url, "code=stolen&state=other");
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            come_back(&url, "code=abc&state={state}");
+        });
+    })
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(calls.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

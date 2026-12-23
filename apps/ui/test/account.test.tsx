@@ -20,12 +20,12 @@ beforeEach(() => {
   api = new FakeApi()
   disk = new FakeDisk()
   accounts = {
-    current: vi.fn<Accounts["current"]>(async () => (api.fail === "unauthenticated" ? null : { email: "a@example.com", kept: true })),
+    current: vi.fn<Accounts["current"]>(async () => (api.fail === "unauthenticated" ? null : { id: "a", email: "a@example.com", kept: true })),
     signIn: vi.fn<Accounts["signIn"]>(
       () =>
         new Promise((resolve, reject) => {
           browser = {
-            finish: (account = { email: "a@example.com", kept: true }) => {
+            finish: (account = { id: "a", email: "a@example.com", kept: true }) => {
               api.fail = undefined
               resolve(account)
             },
@@ -167,4 +167,48 @@ test("there is no account section without a shell", async () => {
   await user.keyboard("{Control>},{/Control}")
   await button("Events")
   expect(screen.queryByRole("button", { name: "Account" })).toBeNull()
+})
+
+test("a copied event can be pasted by the same person, but not by someone else", async () => {
+  const session = async (workspace: string) => {
+    api.fail = "unauthenticated"
+    window.dispatchEvent(new Event("focus"))
+    await user.click(await button("Sign in"))
+    api.workspace = workspace
+    browser.finish()
+    await waitFor(() => expect(screen.queryByText(/^Signed out/)).toBeNull())
+  }
+  api.events.set(A, event(A, { title: "Known", when, version: 1 }))
+  show()
+  ;(await screen.findByText("Known")).closest<HTMLElement>("[data-key]")!.focus()
+  await user.keyboard("{Control>}c{/Control}")
+  await session("ws")
+  await user.keyboard("{Control>}v{/Control}")
+  await waitFor(() => expect(api.events.size).toBe(2))
+  await session("other")
+  await user.keyboard("{Control>}v{/Control}")
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(api.requests).toHaveLength(1)
+})
+
+test("nobody is reminded of events of another account", async () => {
+  const soon = new Date(Date.now() + 3_600_000).toISOString().slice(0, 16)
+  const later = new Date(Date.now() + 7_200_000).toISOString().slice(0, 16)
+  api.user = "a"
+  api.events.set(A, event(A, { title: "Known", when: { kind: "timed", start: soon, end: later, tz: "UTC" }, reminders: [10], version: 1 }))
+  show()
+  await waitFor(() => expect(vi.mocked(shell.plan).mock.lastCall![0]).toHaveLength(1))
+  api.fail = "unauthenticated"
+  await user.keyboard("n")
+  await user.type(await screen.findByRole("textbox", { name: "Title" }), "Private{Enter}")
+  await user.click(await button("Sign in"))
+  Object.assign(api, { user: "b", workspace: "other" })
+  browser.finish()
+  await button("Discard and continue")
+  await waitFor(() => expect(shell.plan).toHaveBeenLastCalledWith([]))
+  api.fail = "unavailable"
+  window.dispatchEvent(new Event("focus"))
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(screen.getByRole("button", { name: "Discard and continue" })).toBeTruthy()
+  expect(screen.queryByText("Known")).toBeNull()
 })

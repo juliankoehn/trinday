@@ -1,5 +1,6 @@
 //! Checks access tokens of an OpenID Connect provider against the keys it publishes.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app::{Error, Identity, Subject};
@@ -17,11 +18,17 @@ const FRESH: Duration = Duration::from_secs(3600);
 
 pub struct OidcIdentity {
     issuer: String,
-    client: Client,
     validation: Validation,
-    keys: RwLock<Vec<(String, DecodingKey)>>,
-    /// The last attempt and the last success. Held while asking, so only one request runs.
-    asked: Mutex<(Option<Instant>, Option<Instant>)>,
+    keys: Arc<Keys>,
+}
+
+struct Keys {
+    issuer: String,
+    client: Client,
+    /// With the time they came from the provider.
+    known: RwLock<(Option<Instant>, Vec<(String, DecodingKey)>)>,
+    /// The last attempt. Held while asking, so only one request runs.
+    asked: Mutex<Option<Instant>>,
 }
 
 #[derive(Deserialize)]
@@ -46,33 +53,53 @@ impl OidcIdentity {
         validation.set_audience(&[audience]);
         validation.validate_nbf = true;
         let client = Client::builder().timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build();
-        Ok(Self { issuer, client: client.map_err(|_| "no connection possible")?, validation, keys: RwLock::default(), asked: Mutex::default() })
+        let client = client.map_err(|_| "no connection possible")?;
+        let keys = Keys { issuer: issuer.clone(), client, known: RwLock::default(), asked: Mutex::default() };
+        Ok(Self { issuer, validation, keys: Arc::new(keys) })
+    }
+}
+
+impl Keys {
+    async fn find(&self, id: &str) -> (Option<DecodingKey>, bool) {
+        let known = self.known.read().await;
+        let key = known.1.iter().find(|(known, _)| known == id).map(|(_, key)| key.clone());
+        (key, known.0.is_some_and(|at| at.elapsed() <= FRESH))
     }
 
-    async fn key(&self, id: &str) -> Result<DecodingKey, Error> {
-        let known = || async { self.keys.read().await.iter().find(|(known, _)| known == id).map(|(_, key)| key.clone()) };
-        let mut asked = self.asked.lock().await;
-        let old = asked.1.is_none_or(|at| at.elapsed() > FRESH);
-        let found = known().await;
-        if found.is_some() && !old {
-            return found.ok_or(Error::Unauthenticated);
-        }
-        if asked.0.is_none_or(|at| at.elapsed() > PAUSE) {
-            asked.0 = Some(Instant::now());
-            match self.fetch().await {
-                Some(keys) => {
-                    *self.keys.write().await = keys;
-                    asked.1 = Some(Instant::now());
-                }
-                None => tracing::warn!("the keys of the sign-in service could not be loaded"),
+    /// A known key never waits for the provider, and while it is down the keys from before still count.
+    async fn key(self: &Arc<Self>, id: &str) -> Result<DecodingKey, Error> {
+        if let (Some(key), fresh) = self.find(id).await {
+            if !fresh {
+                let keys = self.clone();
+                tokio::spawn(async move {
+                    if let Ok(mut asked) = keys.asked.try_lock() {
+                        keys.ask(&mut asked).await;
+                    }
+                });
             }
+            return Ok(key);
         }
-        // While the provider is down, the keys from before still count.
-        match known().await {
-            Some(key) => Ok(key),
-            None if asked.1.is_none_or(|at| at.elapsed() > FRESH) => Err(Error::Identity),
-            None => Err(Error::Unauthenticated),
+        let mut asked = self.asked.lock().await;
+        if let (Some(key), _) = self.find(id).await {
+            return Ok(key);
         }
+        let current = self.ask(&mut asked).await;
+        // Without a current answer nobody knows whether the key is new or made up.
+        self.find(id).await.0.ok_or(if current { Error::Unauthenticated } else { Error::Identity })
+    }
+
+    /// Whether the provider answered just now.
+    async fn ask(&self, asked: &mut Option<Instant>) -> bool {
+        if asked.is_some_and(|at| at.elapsed() <= PAUSE) {
+            return false;
+        }
+        *asked = Some(Instant::now());
+        let Some(keys) = self.fetch().await else {
+            tracing::warn!("the keys of the sign-in service could not be loaded");
+            return false;
+        };
+        *self.known.write().await = (Some(Instant::now()), keys);
+        true
     }
 
     async fn fetch(&self) -> Option<Vec<(String, DecodingKey)>> {
@@ -96,7 +123,7 @@ impl Identity for OidcIdentity {
         if header.alg != Algorithm::RS256 {
             return Err(Error::Unauthenticated);
         }
-        let key = self.key(&header.kid.ok_or(Error::Unauthenticated)?).await?;
+        let key = self.keys.key(&header.kid.ok_or(Error::Unauthenticated)?).await?;
         let subject = decode::<Claims>(token, &key, &self.validation).map_err(|_| Error::Unauthenticated)?.claims.sub;
         if subject.is_empty() { Err(Error::Unauthenticated) } else { Ok(Subject { issuer: self.issuer.clone(), subject }) }
     }

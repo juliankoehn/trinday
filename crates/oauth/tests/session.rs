@@ -15,6 +15,7 @@ use url::Url;
 struct Memory(Arc<Mutex<Option<String>>>, Arc<Mutex<bool>>);
 impl Vault for Memory {
     fn load(&self) -> Result<Option<Secret>, VaultError> {
+        if *self.1.lock().unwrap() { return Err(VaultError) }
         Ok(self.0.lock().unwrap().clone().map(Secret::new))
     }
     fn save(&self, value: &Secret) -> Result<(), VaultError> {
@@ -51,7 +52,7 @@ async fn token(State(fake): State<Fake>, Form(form): Form<HashMap<String, String
         calls.len()
     };
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let id = format!("x.{}.x", URL_SAFE_NO_PAD.encode(json!({ "email": "a@example.com" }).to_string()));
+    let id = format!("x.{}.x", URL_SAFE_NO_PAD.encode(json!({ "sub": "auth0|1", "email": "a@example.com" }).to_string()));
     let fresh = json!({ "access_token": format!("access-{n}"), "refresh_token": format!("refresh-{n}"), "id_token": id, "expires_in": 3600 });
     let (status, body) = fake.answers.lock().unwrap().pop_front().unwrap_or((200, fresh));
     (StatusCode::from_u16(status).unwrap(), Json(body))
@@ -80,10 +81,10 @@ fn come_back(url: &str) {
     let url = format!("{}?code=abc&state={}", query["redirect_uri"], query["state"]);
     tokio::spawn(async move { reqwest::get(url).await.unwrap() });
 }
-async fn signed_in() -> (Session<Memory>, Memory, Fake) {
+async fn signed_in() -> (Arc<Session<Memory>>, Memory, Fake) {
     let (provider, fake) = provider().await;
     let vault = Memory::default();
-    let session = Session::new(provider, vault.clone());
+    let session = Arc::new(Session::new(provider, vault.clone()));
     session.sign_in(pages(), come_back).await.unwrap_or_else(|e| panic!("{e}"));
     (session, vault, fake)
 }
@@ -97,7 +98,7 @@ async fn a_sign_in_survives_a_restart() {
     assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut);
     assert!(session.account().await.is_none());
     let account = session.sign_in(pages(), come_back).await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((account.email.as_deref(), account.kept), (Some("a@example.com"), true));
+    assert_eq!((account.id.as_deref(), account.email.as_deref(), account.kept), (Some("auth0|1"), Some("a@example.com"), true));
     assert_eq!(session.token().await.unwrap().expose(), "access-1");
     assert!(!vault.0.lock().unwrap().as_ref().unwrap().contains("access-1"), "the access token stays in memory");
 
@@ -121,11 +122,11 @@ async fn many_calls_at_once_renew_only_once() {
 async fn trouble_at_the_provider_does_not_sign_out() {
     let (session, _, fake) = signed_in().await;
     let old = session.token().await.unwrap();
-    for status in [500, 429] {
-        fake.answer(status, json!({}));
+    for (status, body) in [(500, json!({})), (429, json!({})), (401, json!({ "error": "invalid_client" })), (403, json!("blocked by a proxy"))] {
+        fake.answer(status, body);
         assert_eq!(session.token_after(&old).await.unwrap_err(), TokenError::Unavailable);
     }
-    assert_eq!(session.token_after(&old).await.unwrap().expose(), "access-4");
+    assert_eq!(session.token_after(&old).await.unwrap().expose(), "access-6");
 }
 
 #[tokio::test]
@@ -147,6 +148,7 @@ async fn signing_out_forgets_and_revokes() {
     session.sign_out().await.unwrap();
     assert!(vault.0.lock().unwrap().is_none());
     assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut);
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let (kind, form) = fake.calls.lock().unwrap().last().unwrap().clone();
     assert_eq!((kind.as_str(), form["token"].as_str(), form["client_id"].as_str()), ("revoke", "refresh-1", "client"));
 }
@@ -156,11 +158,49 @@ async fn without_a_vault_the_sign_in_lasts_until_the_end() {
     let (provider, _) = provider().await;
     let vault = Memory::default();
     *vault.1.lock().unwrap() = true;
-    let session = Session::new(provider, vault.clone());
+    let session = Arc::new(Session::new(provider, vault.clone()));
+    assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut, "which offers to sign in");
     assert!(!session.sign_in(pages(), come_back).await.unwrap_or_else(|e| panic!("{e}")).kept);
     assert!(session.token().await.is_ok());
+    session.sign_out().await.unwrap();
+    assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut);
+}
+
+#[tokio::test]
+async fn a_kept_sign_in_that_cannot_be_removed_stays() {
+    let (session, vault, _) = signed_in().await;
+    *vault.1.lock().unwrap() = true;
     assert!(session.sign_out().await.is_err());
-    assert!(session.token().await.is_ok(), "still signed in");
+    assert!(session.token().await.is_ok());
+}
+
+#[tokio::test]
+async fn signing_in_first_tries_the_vault_again() {
+    let (_, vault, _) = signed_in().await;
+    let (provider, _) = provider().await;
+    *vault.1.lock().unwrap() = true;
+    let session = Session::new(provider, vault.clone());
+    assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut);
+    *vault.1.lock().unwrap() = false;
+    assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut, "asking may open a window each time");
+    let account = session.sign_in(pages(), |_| panic!("no browser needed")).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(account.id.as_deref(), Some("auth0|1"));
+    assert!(session.token().await.is_ok());
+}
+
+#[tokio::test]
+async fn a_sign_in_that_ends_after_signing_out_does_not_count() {
+    let (session, vault, fake) = signed_in().await;
+    let old = session.token().await.unwrap();
+    // A slow renewal keeps the state busy while both others wait for it.
+    let (_, late, out) = tokio::join!(session.token_after(&old), session.sign_in(pages(), come_back), async {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        session.sign_out().await
+    });
+    assert!(out.is_ok() && matches!(late, Err(SignInError::Cancelled)));
+    assert!(vault.0.lock().unwrap().is_none());
+    assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut);
+    drop(fake);
 }
 
 #[tokio::test]

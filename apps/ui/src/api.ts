@@ -22,6 +22,8 @@ export class ApiError extends Error {
 }
 
 export type Api = {
+  /** Who is signed in, known without the server. Nothing where that cannot be told. */
+  account?(): Promise<string | null>
   session(): Promise<{ workspaceId: string }>
   snapshot(workspace: string): Promise<Snapshot>
   change(workspace: string, request: ChangeRequest): Promise<Snapshot>
@@ -93,7 +95,9 @@ function watch(workspace: string, onChange: (id?: string) => void) {
       await listen(`/api/workspaces/${workspace}/live`, signal, (id) => {
         failures = 0
         if (!signal.aborted) onChange(id || undefined)
-      }).catch(() => {})
+      }).catch((reason) => {
+        if (reason === "signed out" && !signal.aborted) onChange()
+      })
       await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** failures, 30_000)))
     }
   })()
@@ -101,6 +105,7 @@ function watch(workspace: string, onChange: (id?: string) => void) {
 }
 
 export const api: Api = {
+  account: tauri && (async () => (await tauri!.core.invoke<{ id: string | null } | null>("account"))?.id ?? null),
   session: () => call("GET", "/api/session"),
   snapshot: (workspace) => call("GET", `/api/workspaces/${workspace}/snapshot`),
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),

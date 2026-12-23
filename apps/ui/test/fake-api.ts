@@ -32,10 +32,15 @@ export class FakeApi implements Api {
   loseAnswer = false
   refuse = false
   workspace = "ws"
+  /** Who the device knows to be signed in, when it can tell. */
+  user?: string | null
   loads = 0
   #seen = new Set<string>()
   #watching = new Set<(id?: string) => void>()
 
+  async account() {
+    return this.user ?? null
+  }
   watch(_: string, onChange: (id?: string) => void) {
     this.#watching.add(onChange)
     return () => void this.#watching.delete(onChange)

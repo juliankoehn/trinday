@@ -78,7 +78,7 @@ async fn watch(app: AppHandle, server: State<'_, Server>, auth: State<'_, Auth>,
     let request = server.client.get(format!("{}{path}", server.url)).timeout(Duration::from_secs(3600));
     let mut response = authorized(&auth, request).await?.ok_or("signed out")?;
     if response.status().as_u16() != 200 {
-        return Err("refused".into());
+        return Err(if response.status().as_u16() == 401 { "signed out" } else { "refused" }.into());
     }
     let _ = app.emit("live", "");
     let mut text = Vec::new();

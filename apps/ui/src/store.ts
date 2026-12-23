@@ -34,6 +34,8 @@ export type State = Data & {
   canUndo: boolean
   /** Some action would not survive closing the window. */
   atRisk: boolean
+  /** Changes when the data belongs to someone else from now on. */
+  owner: number
 }
 
 const UNDO_STEPS = 50
@@ -172,6 +174,13 @@ export class Store {
   #retryMs: number
   #failures = 0
   #workspace?: string
+  #account?: string
+  /** What is here belongs to someone else than who is signed in, and must not be shown. */
+  #foreign = false
+  #owner = 0
+  #wipe = false
+  /** Counts sign-ins, so an answer for the one before is not used. */
+  #session = 0
   /** The session of this run was checked; before that nothing may be sent. */
   #signedIn = false
   #loaded = false
@@ -193,7 +202,7 @@ export class Store {
   #saving?: Promise<void>
   #dirty = false
   #listeners = new Set<() => void>()
-  #state: State = { ...EMPTY, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false }
+  #state: State = { ...EMPTY, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
 
   constructor(api: Api, disk?: Disk, retryMs = 3000) {
     this.#api = api
@@ -237,6 +246,18 @@ export class Store {
     return this.#work(true)
   }
 
+  /** After a sign-in: it may be someone else now. */
+  signedIn() {
+    this.#session++
+    this.#endSession()
+    return this.refresh()
+  }
+  #endSession() {
+    this.#signedIn = false
+    this.#unwatch?.()
+    this.#unwatch = undefined
+  }
+
   /** Until the next `refresh`. */
   close() {
     this.#closed = true
@@ -261,9 +282,19 @@ export class Store {
   }
   #reset() {
     this.#workspace = undefined
+    this.#account = undefined
+    this.#foreign = false
+    this.#owner++
     this.#server = EMPTY
     this.#queue = []
     this.#undo = []
+    this.#wipe = true
+    this.#save()
+  }
+  #leave() {
+    this.#foreign = this.#queue.length > 0
+    if (this.#foreign) throw new OtherAccount()
+    this.#reset()
   }
 
   /** Settles an issue: `mine` keeps or retries the user's action, `theirs` drops it. */
@@ -326,17 +357,18 @@ export class Store {
 
   #publish(status: State["status"]) {
     if (this.#forgotten) return
-    const draft = draftOf(this.#server)
-    for (const step of this.#queue) apply(draft, step)
+    const draft = draftOf(this.#foreign ? EMPTY : this.#server)
+    if (!this.#foreign) for (const step of this.#queue) apply(draft, step)
     const issues = this.#queue.filter((step) => step.issue)
     this.#state = {
       ...draft,
-      status,
+      status: this.#foreign ? "otherAccount" : status,
       waiting: this.#queue.length - issues.length,
       waitingEvents: new Set(this.#queue.flatMap((step) => [...step.events.keys()])),
       issues,
       canUndo: this.#undo.length > 0,
       atRisk: !this.#kept && this.#queue.length > 0,
+      owner: this.#owner,
     }
     for (const listener of this.#listeners) listener()
   }
@@ -350,8 +382,10 @@ export class Store {
   async #write() {
     while (this.#dirty) {
       this.#dirty = false
-      if (!this.#workspace) return
-      const saved = { workspace: this.#workspace, ...this.#server, queue: [...this.#queue] }
+      if (this.#wipe) await this.#disk?.clear().catch(() => {})
+      this.#wipe = false
+      if (!this.#workspace) continue
+      const saved = { workspace: this.#workspace, account: this.#account, ...this.#server, queue: [...this.#queue] }
       const kept = this.#disk ? await this.#disk.save(saved).then(() => true, () => false) : false
       if (kept === this.#kept) continue
       this.#kept = kept
@@ -366,13 +400,13 @@ export class Store {
     clearTimeout(this.#timer)
     try {
       if (!this.#loaded) await this.#restore()
-      if (!this.#signedIn) await this.#signIn()
-      if (!this.#closed) {
-        this.#unwatch ??= this.#api.watch(this.#workspace!, (id) => {
-          if (!id || !this.#sent.has(id)) void this.refresh()
-        })
-      }
       while (true) {
+        if (!this.#signedIn) await this.#signIn()
+        if (!this.#closed) {
+          this.#unwatch ??= this.#api.watch(this.#workspace!, (id) => {
+            if (!id || !this.#sent.has(id)) void this.refresh()
+          })
+        }
         const next = this.#nextStep()
         if (this.#reload) await this.#load()
         else if (next) await this.#send(next)
@@ -384,9 +418,7 @@ export class Store {
       if (error instanceof OtherAccount) return this.#publish("otherAccount")
       if (error instanceof ApiError && error.kind === "unauthenticated") {
         // Someone else may sign in next.
-        this.#signedIn = false
-        this.#unwatch?.()
-        this.#unwatch = undefined
+        this.#endSession()
         return this.#publish("signedOut")
       }
       // Others may have changed something meanwhile, whoever starts the next attempt.
@@ -403,18 +435,26 @@ export class Store {
     this.#loaded = true
     if (!saved) return
     this.#workspace = saved.workspace
+    this.#account = saved.account
     this.#server = { calendars: saved.calendars, events: saved.events }
     this.#queue = [...saved.queue, ...this.#queue]
-    this.#publish("loading")
   }
 
   async #signIn() {
-    const { workspaceId } = await this.#api.session()
-    if (this.#workspace && this.#workspace !== workspaceId) {
-      if (this.#queue.length) throw new OtherAccount()
-      this.#reset()
+    const session = this.#session
+    // Asked first, because it also works offline, and nothing may be shown to the wrong person.
+    const account = (await this.#api.account?.().catch(() => null)) ?? undefined
+    if (account && this.#account) {
+      if (account !== this.#account) this.#leave()
+      else this.#foreign = false
     }
+    if (this.#state.status === "loading") this.#publish("loading")
+    const { workspaceId } = await this.#api.session()
+    if (session !== this.#session) return
+    if (this.#workspace && this.#workspace !== workspaceId) this.#leave()
+    this.#foreign = false
     this.#workspace = workspaceId
+    this.#account = account ?? this.#account
     this.#signedIn = true
     this.#reload = true
   }

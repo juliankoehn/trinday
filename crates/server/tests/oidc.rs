@@ -114,7 +114,9 @@ async fn unknown_keys_do_not_flood_the_provider() {
     let provider = Provider::start().await;
     let identity = provider.identity();
     for n in 0..5 {
-        refused(&identity, &provider.sign(json!({ "alg": "RS256", "kid": format!("k{n}") }), &provider.claims()), "unknown key").await;
+        let answer = identity.verify(&provider.sign(json!({ "alg": "RS256", "kid": format!("k{n}") }), &provider.claims())).await;
+        // Only right after asking it is certain that the provider does not have the key.
+        assert!(if n == 0 { matches!(answer, Err(Error::Unauthenticated)) } else { matches!(answer, Err(Error::Identity)) });
     }
     assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
 }

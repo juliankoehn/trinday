@@ -66,7 +66,8 @@ pub struct Tokens {
 #[derive(Debug)]
 pub enum SignInError {
     Denied(String),
-    StateMismatch,
+    /// The code or the refresh token does not work any more.
+    InvalidGrant,
     Timeout,
     PortsBusy(Vec<u16>),
     Cancelled,
@@ -78,7 +79,7 @@ impl fmt::Display for SignInError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Denied(reason) => write!(f, "sign-in was refused: {reason}"),
-            Self::StateMismatch => f.write_str("the answer does not belong to this sign-in"),
+            Self::InvalidGrant => f.write_str("the provider does not accept this sign-in any more"),
             Self::Timeout => f.write_str("no answer from the browser in time"),
             Self::PortsBusy(ports) => write!(f, "all sign-in ports are in use: {ports:?}"),
             Self::Cancelled => f.write_str("the user cancelled"),
@@ -110,10 +111,7 @@ pub async fn sign_in(cfg: &ProviderConfig, open: impl FnOnce(&str)) -> Result<To
         .extend_pairs(&cfg.extra);
     open(url.as_str());
 
-    let answer = timeout(cfg.timeout, wait_for_answer(listener, &cfg.pages)).await.map_err(|_| SignInError::Timeout)?;
-    if answer.state.as_deref() != Some(&state) {
-        return Err(SignInError::StateMismatch);
-    }
+    let answer = timeout(cfg.timeout, wait_for_answer(listener, &cfg.pages, &state)).await.map_err(|_| SignInError::Timeout)?;
     let code = answer.code.ok_or_else(|| SignInError::Denied(answer.error.unwrap_or_else(|| "no code".into())))?;
     let form = [("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &redirect), ("code_verifier", &verifier)];
     request_tokens(cfg, &form).await
@@ -132,7 +130,13 @@ async fn request_tokens(cfg: &ProviderConfig, form: &[(&str, &str)]) -> Result<T
     let response = client().post(&cfg.token_url).form(&form).send().await.map_err(|_| SignInError::Network)?;
     let status = response.status();
     if !status.is_success() {
-        return Err(SignInError::Token(status.as_u16()));
+        #[derive(Deserialize)]
+        struct Refusal {
+            error: String,
+        }
+        // Everything else is trouble on the way or at the provider, whatever the status says.
+        let refused = response.json::<Refusal>().await.is_ok_and(|refusal| refusal.error == "invalid_grant");
+        return Err(if refused { SignInError::InvalidGrant } else { SignInError::Token(status.as_u16()) });
     }
     response.json().await.map_err(|_| SignInError::Token(status.as_u16()))
 }
@@ -166,16 +170,17 @@ struct Answer {
     error: Option<String>,
 }
 
-async fn wait_for_answer(listener: TcpListener, pages: &Pages) -> Answer {
+/// Answers of an earlier attempt or from a stranger are turned away, and the wait goes on.
+async fn wait_for_answer(listener: TcpListener, pages: &Pages, state: &str) -> Answer {
     let (tx, mut rx) = mpsc::channel(1);
     loop {
         tokio::select! {
             Some(answer) = rx.recv() => return answer,
             // Browsers open spare connections, so each one gets its own task.
             Ok((stream, _)) = listener.accept() => {
-                let (tx, pages) = (tx.clone(), pages.clone());
+                let (tx, pages, state) = (tx.clone(), pages.clone(), state.to_owned());
                 tokio::spawn(async move {
-                    if let Ok(Some(answer)) = timeout(Duration::from_secs(10), serve(stream, pages)).await {
+                    if let Ok(Some(answer)) = timeout(Duration::from_secs(10), serve(stream, pages, state)).await {
                         let _ = tx.send(answer).await;
                     }
                 });
@@ -184,7 +189,7 @@ async fn wait_for_answer(listener: TcpListener, pages: &Pages) -> Answer {
     }
 }
 
-async fn serve(mut stream: TcpStream, pages: Pages) -> Option<Answer> {
+async fn serve(mut stream: TcpStream, pages: Pages, state: String) -> Option<Answer> {
     let mut request = Vec::new();
     let mut chunk = [0; 2048];
     while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -209,6 +214,10 @@ async fn serve(mut stream: TcpStream, pages: Pages) -> Option<Answer> {
             "error" => answer.error = Some(value.into_owned()),
             _ => {}
         }
+    }
+    if answer.state.as_ref() != Some(&state) {
+        reply(&mut stream, "400 Bad Request", &pages.title, &pages.cancelled).await;
+        return None;
     }
     let message = if answer.code.is_some() { &pages.done } else { &pages.cancelled };
     reply(&mut stream, "200 OK", &pages.title, message).await;

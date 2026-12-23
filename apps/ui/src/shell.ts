@@ -5,7 +5,7 @@ import { dayOf } from "./dates"
 import { keyOf } from "./grid/item"
 
 /** `kept` is false when the sign-in ends with the app. */
-export type Account = { email: string | null; kept: boolean }
+export type Account = { id: string | null; email: string | null; kept: boolean }
 export type SignInFailure = "cancelled" | "denied" | "timeout" | "unavailable" | "failed"
 export type Accounts = {
   current(): Promise<Account | null>

@@ -34,7 +34,7 @@ import { joinMeeting, type Shell } from "./shell"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
 import { AccountSettings, OtherAccount, SignIn, SignInButton, useSignIn } from "./parts/Account"
 import { cityOf, inView, inZone, zoneOf } from "./zones"
-import { type Change, sameEvent, Store } from "./store"
+import { type Change, sameEvent, type State, Store } from "./store"
 
 const NEW = "new"
 type EditorState = { key: string; event?: CalendarEvent; original: string | null; initial: Edit; edit: Edit; error?: string }
@@ -111,12 +111,10 @@ type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell }
 /** Signing out starts anew, so nothing of the account stays on screen. */
 export function App(props: AppProps) {
   const [run, setRun] = useState(0)
-  return <Calendars key={run} {...props} onSignedOut={() => setRun(run + 1)} />
+  return <Session key={run} {...props} onSignedOut={() => setRun(run + 1)} />
 }
 
-function Calendars({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSignedOut: () => void }) {
-  const [settings, setSettings] = useSettings()
-  const [toaster] = useState(() => createToaster())
+function Session({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSignedOut: () => void }) {
   const [store] = useState(() => new Store(api, disk, retryMs))
   const state = useSyncExternalStore(store.subscribe, store.get)
   useEffect(() => {
@@ -128,6 +126,13 @@ function Calendars({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSi
       store.close()
     }
   }, [store])
+  // An open editor or a copied event of someone else must not end up in this account.
+  return <Calendars key={state.owner} store={store} state={state} shell={shell} onSignedOut={onSignedOut} />
+}
+
+function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: State; shell?: Shell; onSignedOut: () => void }) {
+  const [settings, setSettings] = useSettings()
+  const [toaster] = useState(() => createToaster())
 
   const now = useNow()
   const today = dayOf(now)
@@ -162,20 +167,23 @@ function Calendars({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSi
 
   const loaded = state.status !== "loading" || state.calendars.size > 0
   /** Pages shown instead of the calendar. */
-  const gate = state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined
+  const [leaving, setLeaving] = useState(false)
+  const gate = leaving ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined
   const away = state.status === "offline" || state.status === "signedOut"
   const signIn = useSignIn(shell?.account, (account) => {
     if (!account.kept) toaster(t.signInNotKept)
-    void store.refresh()
+    void store.signedIn()
   })
   const signOut = async () => {
+    setLeaving(true)
     try {
       await shell!.account!.signOut()
     } catch {
+      setLeaving(false)
       return void toaster(t.signOutFailed)
     }
     shell!.plan([])
-    // The account is gone either way, so there is nothing to go back to.
+    // If this fails, the disk does it before its next load.
     await store.forget().catch(() => {})
     onSignedOut()
   }
@@ -656,6 +664,7 @@ function Calendars({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSi
     act({ calendars: { delete: [calendar.id] } }, t.calendarDeleted(count))
   }
 
+  if (gate === "leaving") return <main className="h-full bg-side" />
   if (gate === "other") return <OtherAccount count={state.waiting + state.issues.length} signIn={signIn} onDiscard={() => store.discard()} />
   if (gate) return <SignIn signIn={signIn} />
 
