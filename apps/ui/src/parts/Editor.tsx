@@ -13,6 +13,7 @@ import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
+import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
 import { joinMeeting } from "../shell"
 import { cityOf } from "../zones"
@@ -161,7 +162,12 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
           }}
         />
       </label>
-      <div className={row}>
+      {edit.task ? (
+        <div className={row}>
+          <span className={label}>{t.due}</span>
+          <DueField due={edit.task.due} today={dayOf(when.start)} onChange={(due) => set({ task: { ...edit.task!, due } })} />
+        </div>
+      ) : <div className={row}>
         <span className={label}>{t.repeat}</span>
         <Choice
           label={t.repeat}
@@ -169,7 +175,7 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
           items={[{ value: "never", label: t.noRepeat }, ...rules.map((rule) => ({ value: rule, label: describeRule(rule, anchor) })), { value: "custom", label: t.custom }]}
           onChange={(next) => (next === "custom" ? setRepeating(true) : setRule(next === "never" ? null : next))}
         />
-      </div>
+      </div>}
       <Reminders reminders={edit.reminders} allDay={when.kind === "allDay"} onChange={(reminders) => set({ reminders })} />
       <div className={row}>
         <span className={label}>{t.calendar}</span>

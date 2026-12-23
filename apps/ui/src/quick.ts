@@ -147,7 +147,7 @@ export function parseQuick(text: string, now: string): Quick {
     .replace(/\s+/g, " ")
     .replace(/\s+([,.])/g, "$1")
     .trim()
-    .replace(/^(?:am|um|on|at|von|from|,)\s+|[\s,]+(?:am|um|on|at|von|from|ab|für|for|bis|to)$|[\s,]+$/giu, "")
+    .replace(/^(?:am|um|on|at|von|from|,)\s+|[\s,]+(?:am|um|on|at|von|from|ab|für|for|bis|to|by)$|[\s,]+$/giu, "")
     .trim()
   return found
 }

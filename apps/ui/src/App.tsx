@@ -13,7 +13,7 @@ import { Agenda } from "./grid/Agenda"
 import { DAY, type Items, keyOf, toItem, toWhen } from "./grid/item"
 import { describeTime } from "./grid/label"
 import { MonthGrid } from "./grid/MonthGrid"
-import { cellAt, keyAt, pointer } from "./grid/press"
+import { cellAt, keyAt, pointer, type Slot } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
 import { Editor, endsBeforeStart } from "./parts/Editor"
@@ -25,12 +25,14 @@ import { type Action, Palette } from "./parts/Palette"
 import { Preferences, type Section } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { inSet, Sidebar } from "./parts/Sidebar"
+import { Tasks } from "./parts/Tasks"
 import { type Quick, whenOfQuick } from "./quick"
 import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
 import { fold } from "./search"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
+import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
 import { cityOf, inView, inZone } from "./zones"
 import { type Change, sameEvent, Store } from "./store"
 
@@ -131,6 +133,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   /** Counts how often the editor opened, so each time finds its place anew. */
   const [opened, setOpened] = useState(0)
 
+  const [tasks, setTasks] = useStored<"open" | "closed">("tasks", "closed")
   const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
   const visible = useMemo(() => [...state.events.values()].filter((event) => state.calendars.get(event.calendarId)?.visible), [state.events, state.calendars])
   const saved = useMemo(() => expand(visible, from, addDays(from, days)), [visible, from, days])
@@ -186,7 +189,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
         },
       }),
     )
-  const actEvents = (make: () => EventChanges, text: string) => {
+  const actEvents = (make: () => EventChanges, text?: string) => {
     try {
       act({ events: make() }, text)
       return "done"
@@ -198,6 +201,8 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   /** `event` is the version the edit was made on. */
   async function change(key: string, event: CalendarEvent, original: string | null, edit: Edit) {
     if (!sameEvent(event, store.get().events.get(event.id))) return "outdated"
+    // A planned task takes as long as its place on the calendar.
+    if (edit.task?.planned && edit.when.kind === "timed") edit = { ...edit, task: { ...edit.task, minutes: lengthOf(edit.when.start, edit.when.end) } }
     let scope: Scope | undefined = "all"
     if (event.rule) {
       setPending({ key, edit })
@@ -235,7 +240,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const [clipboard, setClipboard] = useState<Edit>()
   const copyOf = (key?: string): Edit | undefined => {
     const found = known(key)
-    return found && { ...editOf(found.o, found.event), rule: null, ownZone: false }
+    return found && { ...editOf(found.o, found.event), rule: null, task: found.event.task && { ...found.event.task, done: false } }
   }
   function copy(key: string) {
     setClipboard(copyOf(key))
@@ -253,6 +258,27 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     const o = { ...toItem(occurrenceOf(clipboard), "", target), day: 0 }
     const startMin = at?.minute === undefined || o.days ? o.startMin : Math.floor(at.minute / 30) * 30
     add({ ...clipboard, when: toWhen({ ...o, startMin, endMin: startMin + o.endMin - o.startMin }, target, viewTz()) })
+  }
+
+  /** Changes a task from the list, where it may have no place on the calendar. */
+  const saveTask = (next: TaskEvent, text?: string) => {
+    const event = store.get().events.get(next.id)
+    if (!event) return void toaster(t.gone1)
+    const { id: _, exceptions: __, version: ___, ...edit } = next
+    actEvents(() => changeEvent(event, null, "all", { ...edit, ownZone: true }), text)
+  }
+  const setDone = (task: TaskEvent, done: boolean) => saveTask({ ...task, task: { ...task.task, done } }, done ? t.taskIsDone : undefined)
+  const unplan = (task: TaskEvent) => saveTask({ ...task, task: { ...task.task, planned: false } }, t.unplanned)
+  function plan(task: TaskEvent, { day, minute }: Slot) {
+    const { minutes } = task.task
+    const when = toWhen(minute === undefined ? { day, days: 1, startMin: 0, endMin: 0 } : { day, startMin: minute, endMin: minute + minutes }, from, viewTz())
+    const reminders = task.reminders.length ? task.reminders : defaultReminders(state.calendars.get(task.calendarId), settings, when.kind === "allDay")
+    saveTask({ ...task, when, reminders, task: { ...task.task, planned: true } }, t.planned)
+  }
+  function addTask(line: string) {
+    const { calendar, ...found } = taskFrom(line, readNow())
+    const edit = blank(found.when, (calendar && calendars.find((one) => fold(one.name).startsWith(fold(calendar)))) || undefined)
+    if (edit) add({ ...edit, ...found, reminders: found.task.planned ? edit.reminders : [] }, t.taskCreated)
   }
 
   const move = async (key: string, when: When, copying = false) => {
@@ -378,6 +404,12 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     run()
   }
 
+  const toggleTasks = () => {
+    const show = area !== "calendar" || tasks === "closed"
+    go("calendar")
+    setTasks(show ? "open" : "closed")
+  }
+
   // Typing a date passes through others, so the calendar waits for the typing to end.
   const editedDay = editor && dayOf(inView(editor.edit.when).start)
   useEffect(() => {
@@ -441,7 +473,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
     if (area === "calendar" && /^[0-9]$/.test(event.key)) return showSet(Number(event.key))
     const actions: Record<string, () => void> = {
-      n: inCalendar(createNow), j: joinRunning, g: () => go("calendar"),
+      n: inCalendar(createNow), j: joinRunning, u: toggleTasks, g: () => go("calendar"),
       "?": () => {
         setSection("keys")
         go("settings")
@@ -512,8 +544,10 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   /** What the right click hit: an event or a place in the grid. */
   const [hit, setHit] = useState<{ key?: string; cell?: ReturnType<typeof cellAt> }>({})
   const target = known(hit.key)
+  const task = target && isTask(target.event) ? target.event : undefined
   const entries: MenuEntry[] = target
     ? [
+        ...(task ? [{ id: "done", label: task.task.done ? t.reopen : t.finish, icon: "tasks" as const, run: () => setDone(task, !task.task.done) }, { id: "unplan", label: t.unplan, icon: "undo" as const, run: () => unplan(task) }, "line" as const] : []),
         { id: "edit", label: t.edit, icon: "edit", run: () => open(hit.key!) },
         ...(target.o.meeting ? [{ id: "join", label: t.join, icon: "video" as const, run: () => joinMeeting(target.o.meeting!.url) }] : []),
         { id: "copy", label: t.copy, icon: "copy", keys: `${control} C`, run: () => copy(hit.key!) },
@@ -536,6 +570,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     { id: "days", label: `${t.view}: ${t.days(3)}`, icon: "calendar", keys: `${control} 3`, run: inCalendar(() => showDays(3)) },
     { id: "weekends", label: settings.weekends ? t.hideWeekends : t.showWeekends, icon: "calendar", run: inCalendar(() => setSettings({ weekends: !settings.weekends })) },
     ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: () => void store.undo() }] : []),
+    { id: "tasks", label: t.toggleTasks, icon: "tasks", keys: "U", run: toggleTasks },
     { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => setSidebar(sidebar === "open" ? "closed" : "open")) },
     { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => go("settings") },
     ...(shell ? [{ id: "quit", label: t.quit, icon: "quit" as const, keys: `${control} Q`, run: quit }] : []),
@@ -557,7 +592,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
 
   return (
     <div className="flex h-full">
-      <Rail area={area} onArea={go} onSearch={() => setDialog("palette")} />
+      <Rail area={area} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")} />
       {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} section={section} onSection={setSection} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
@@ -610,6 +645,13 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
             const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
             setHit({ key, cell: key ? undefined : cellAt(event.clientX, event.clientY) })
           }}
+          onClickCapture={(event) => {
+            const el = event.target as Element
+            const found = el.closest("[data-tick]") && known(el.closest<HTMLElement>("[data-key]")?.dataset.key)
+            if (!found || !isTask(found.event)) return
+            event.stopPropagation()
+            setDone(found.event, !found.event.task.done)
+          }}
           className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}
         >
           {view === "agenda" ? (
@@ -633,6 +675,9 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           )}
         </EventMenu>
       </main>}
+      {area === "calendar" && tasks === "open" && (
+        <Tasks events={visible} calendars={state.calendars} now={now} onAdd={addTask} onSave={(task) => saveTask(task, t.taskChanged)} onDone={setDone} onDelete={(task) => actEvents(() => removeEvent(task, null, "all"), t.taskDeleted)} onPlan={plan} onClose={() => setTasks("closed")} />
+      )}
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
         <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-96 p-4">
@@ -675,7 +720,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
         </HoverCardContent>
       </HoverCard>
 
-      <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} onAdd={addQuick} />
+      <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} onAdd={addQuick} onAddTask={addTask} />
 
       <Issues
         open={deciding}

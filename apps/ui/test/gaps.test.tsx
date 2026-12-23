@@ -140,7 +140,7 @@ describe("one line in the palette", () => {
     await start()
     await type("settings")
     const options = await screen.findAllByRole("option")
-    expect(options.map((option) => option.textContent)).toEqual([expect.stringMatching(/^Settings/), expect.stringMatching(/^settings/)])
+    expect(options.map((option) => option.textContent)).toEqual([expect.stringMatching(/^Settings/), expect.stringMatching(/^settings/), "Add as a task"])
   })
 })
 
@@ -211,5 +211,61 @@ describe("calendars", () => {
     await user.click(screen.getByRole("button", { name: "Set 3" }))
     await user.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect([...api.calendars.values()][0]).toMatchObject({ reminders: [15], sets: [3] }))
+  })
+})
+
+describe("tasks", () => {
+  const task = (over: object = {}) => ({ done: false, planned: false, due: null, minutes: 30, ...over })
+  const list = async () => {
+    await user.keyboard("u")
+    return within(await screen.findByRole("complementary", { name: "Tasks" }))
+  }
+
+  test("a line becomes a task with a day and a length, and is not on the calendar", async () => {
+    await start()
+    const panel = await list()
+    await user.type(panel.getByRole("textbox", { name: "Add a task" }), "Report by tomorrow 2h{Enter}")
+    await waitFor(() => expect(all()).toMatchObject([{ title: "Report", reminders: [], task: { done: false, planned: false, due: addDays(today, 1), minutes: 120 } }]))
+    expect(within(panel.getByRole("region", { name: "Upcoming" })).getByText("Report")).toBeTruthy()
+    expect(document.querySelector("[data-key]")).toBeNull()
+  })
+
+  test("dragging it into the hours plans it there", async () => {
+    api.events.set(A, event(A, { title: "Report", task: task({ minutes: 90 }), when: { kind: "allDay", start: today, end: addDays(today, 1) }, version: 1 }))
+    localStorage.setItem("view", "day")
+    await start()
+    const panel = await list()
+    const hours = document.querySelector<HTMLElement>("[data-hours]")!
+    hours.getBoundingClientRect = () => new DOMRect(0, 0, 700, 1440)
+    hours.closest("[data-scroll]")!.getBoundingClientRect = () => new DOMRect(0, 0, 700, 1440)
+    const row = panel.getByRole("button", { name: /^Report/ })
+    const at = (x: number, y: number) => ({ button: 0, buttons: 1, isPrimary: true, pointerId: 1, pointerType: "mouse", clientX: x, clientY: y })
+    fireEvent.pointerDown(row, at(900, 100))
+    fireEvent.pointerMove(document, at(300, 610))
+    fireEvent.pointerUp(document, at(300, 610))
+    await waitFor(() => expect(api.events.get(A)).toMatchObject({ reminders: [10], task: { planned: true, minutes: 90 }, when: { start: `${today}T10:00`, end: `${today}T11:30` } }))
+    expect((await card("Report, .*")).getAttribute("aria-label")).toMatch(/Task/)
+  })
+
+  test("it is ticked off in the list and in the grid, and taken off the calendar", async () => {
+    api.events.set(A, event(A, { title: "Report", task: task({ planned: true, minutes: 60 }), when: at(today, "09:00", "10:00"), version: 1 }))
+    await start()
+    const panel = await list()
+    await user.click(panel.getByRole("checkbox", { name: "Report done" }))
+    await waitFor(() => expect(api.events.get(A)?.task?.done).toBe(true))
+    await user.click(document.querySelector("[data-tick]")!)
+    await waitFor(() => expect(api.events.get(A)?.task?.done).toBe(false))
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull()
+    await pick(document.querySelector("[data-key]")!, "Take off the calendar")
+    await waitFor(() => expect(api.events.get(A)?.task?.planned).toBe(false))
+    expect(document.querySelector("[data-key]")).toBeNull()
+  })
+
+  test("another length on the calendar is the new length of the task", async () => {
+    api.events.set(A, event(A, { title: "Report", task: task({ planned: true, minutes: 60 }), when: at(today, "09:00", "10:00"), version: 1 }))
+    await start()
+    act(() => document.querySelector<HTMLElement>("[data-key]")!.focus())
+    await user.keyboard("{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}")
+    await waitFor(() => expect(api.events.get(A)?.task?.minutes).toBe(75))
   })
 })

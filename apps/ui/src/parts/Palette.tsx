@@ -22,6 +22,7 @@ type Props = {
   onClose: () => void
   onShow: (o: Occurrence) => void
   onAdd: (quick: Quick) => void
+  onAddTask: (line: string) => void
 }
 
 export function Palette({ open, onClose, ...props }: Props) {
@@ -39,7 +40,7 @@ export function Palette({ open, onClose, ...props }: Props) {
 const item = "flex h-9 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 data-highlighted:bg-hover"
 const heading = "px-2.5 pt-2 pb-1 text-xs text-mute"
 
-function Content({ actions, events, calendars, now, onClose, onShow, onAdd }: Omit<Props, "open">) {
+function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAddTask }: Omit<Props, "open">) {
   const [query, setQuery] = useState("")
   const wanted = useDeferredValue(query)
   const found = useMemo(() => search(events, wanted, now), [events, wanted, now])
@@ -51,7 +52,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd }: Om
   // With a date or time the line is meant as an event; otherwise it is more likely a search.
   const add = query.trim() && (
     <CommandGroup key="add">
-      <CommandGroupLabel className={heading}>{t.newEventTitle}</CommandGroupLabel>
+      <CommandGroupLabel className={heading}>{t.addHeading}</CommandGroupLabel>
       <CommandItem value="add-event" className={item}>
         <Icon name="plus" />
         <span className="min-w-0 flex-1 truncate font-medium">{quick.title || t.untitled}</span>
@@ -60,6 +61,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd }: Om
           {[describeTime({ start: when.start, end: when.end, allDay: when.kind === "allDay" }), quick.rule && describeRule(quick.rule, when.start.slice(0, 10))].filter(Boolean).join(" · ")}
         </span>
       </CommandItem>
+      <CommandItem value="add-task" className={item}><Icon name="tasks" /><span className="flex-1">{t.addAsTask}</span></CommandItem>
     </CommandGroup>
   )
   function run(value: string) {
@@ -68,6 +70,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd }: Om
     onClose()
     // Whatever opens next needs the focus this dialog gives back first.
     if (value === "add-event") return void setTimeout(() => onAdd(quick))
+    if (value === "add-task") return void setTimeout(() => onAddTask(query))
     setTimeout(() => (action ? action.run() : event && onShow(event)))
   }
   return (

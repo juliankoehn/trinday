@@ -43,6 +43,7 @@ export function EventCard({ event, repeats, elsewhere, calendar, onEdit, onDelet
         {location && location !== meeting?.url && <Row icon="pin">{location}</Row>}
         {notes && notes !== meeting?.url && <Row icon="notes"><p className="max-h-32 overflow-y-auto whitespace-pre-wrap">{notes}</p></Row>}
         {reminders.length > 0 && <Row icon="bell">{reminders.map((minutes) => <p key={minutes}>{describeMinutes(minutes, event.allDay)}</p>)}</Row>}
+        {event.done !== null && <Row icon="tasks">{event.done ? t.taskDone : t.task}</Row>}
         {(event.free || event.private) && <Row icon={event.private ? "lock" : "clock"}>{[event.private && t.private, event.free && t.free].filter(Boolean).join(" · ")}</Row>}
         {calendar && <Row icon="calendar">{calendar.name}</Row>}
       </div>
