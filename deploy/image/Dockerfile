@@ -1,0 +1,40 @@
+# The containers of the server image. deploy/image/build puts them into LinuxKit.
+
+# Every container is read-only, so each place where something is mounted has to exist in it.
+FROM ubuntu:26.04 AS libs
+RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates busybox-static
+COPY server /out/server
+# Only what the program needs. No package manager and no other tools reach the image.
+RUN mkdir -p /out/bin /out/etc/ssl/certs /out/lib64 /out/tmp /out/secrets /out/run/trinday /out/run/postgresql /out/dev /out/proc /out/sys \
+ && cp /etc/ssl/certs/ca-certificates.crt /out/etc/ssl/certs/ && cp "$(command -v busybox)" /out/bin/busybox && ln -s busybox /out/bin/sh \
+ && for l in $(ldd /out/server | grep -oE '/[^ ]+'); do install -D "$l" "/out$l"; done \
+ && printf 'trinday:x:7001:7001::/:/bin/false\n' > /out/etc/passwd && printf 'hosts: files dns\n' > /out/etc/nsswitch.conf
+
+FROM scratch AS server
+COPY --from=libs /out /
+COPY empty /etc/resolv.conf
+COPY supervise /bin/supervise
+ENTRYPOINT ["/bin/busybox", "sh", "/bin/supervise", "/server"]
+
+FROM postgres:18-alpine AS db
+# Peer authentication looks the user of the other side up here.
+RUN addgroup -g 7001 trinday && adduser -D -H -u 7001 -G trinday -s /sbin/nologin trinday
+COPY supervise /bin/supervise
+COPY pg_hba.conf /etc/postgresql/pg_hba.conf
+RUN printf 'create role trinday login;\ncreate database trinday owner trinday;\n' > /docker-entrypoint-initdb.d/trinday.sql
+ENTRYPOINT ["/bin/sh", "/bin/supervise", "docker-entrypoint.sh", "postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "io_method=worker"]
+
+FROM caddy:2-alpine AS web
+COPY supervise /bin/supervise
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY empty /etc/resolv.conf
+RUN setcap -r /usr/bin/caddy || true
+ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+
+FROM postgres:18-alpine AS ops
+RUN apk add --no-cache openssh-server age openssl && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
+COPY ops/ /ops/
+COPY supervise /bin/supervise
+COPY config/ /config/
+RUN chmod 755 /ops/* && chmod 600 /config/authorized_keys
+ENTRYPOINT ["/bin/sh"]

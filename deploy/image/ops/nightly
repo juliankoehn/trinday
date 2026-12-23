@@ -1,0 +1,7 @@
+#!/bin/sh
+# One backup a day, after 03:15 UTC. If the server was off then, as soon as it runs again.
+while :; do
+  sleep 300
+  [ "$(date -u +%H%M)" -ge 0315 ] || continue
+  [ -n "$(find /data/backups -name "trinday-$(date -u +%Y%m%d)T*.age")" ] || /ops/backup || echo "the nightly backup failed"
+done

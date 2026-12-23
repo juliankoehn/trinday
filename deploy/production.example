@@ -1,8 +1,10 @@
-# Copy to deploy/production.local. Nothing in here is secret.
-# How SSH reaches the server.
-TRINDAY_HOST=root@203.0.113.1
-# Has to point to the server before the setup, so that Caddy gets a certificate.
+# Copy to deploy/production.local. Nothing in here is secret. All of it goes into the image when it is built.
+# The API. Its zone has to be in the same Hetzner project.
 TRINDAY_DOMAIN=api.example.com
+TRINDAY_LOCATION=nbg1
+TRINDAY_TYPE=cx23
+# The private key that may operate the server; the public one lies beside it.
+TRINDAY_SSH_KEY=~/.ssh/id_ed25519
 # Exactly as the sign-in service writes it, with the slash at the end.
 CALENDAR_ISSUER=https://login.example.com/
 CALENDAR_AUDIENCE=https://api.example.com

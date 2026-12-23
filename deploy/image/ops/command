@@ -1,0 +1,39 @@
+#!/bin/sh
+# The only things that can be done to a running server from outside.
+set -eu
+umask 077
+backups=/data/backups
+set -f
+# shellcheck disable=SC2086 # split on purpose, and nothing is expanded
+set -- ${SSH_ORIGINAL_COMMAND:-}
+case ${1:-} in
+  status)
+    cat /config/version
+    date -u +%FT%TZ
+    df -h /data | tail -1
+    find $backups -name "*.age" | sort | tail -1
+    ;;
+  logs) set +f; tail -n 200 /var/log/*.log ;;
+  backup) /ops/backup ;;
+  backups) ls $backups ;;
+  get)
+    case ${2:-} in *[!0-9a-zA-Z.-]* | '' | .*) echo "not a backup" >&2; exit 1 ;; esac
+    cat "$backups/$2"
+    ;;
+  master-key) grep '^CALENDAR_MASTER_KEY=.' /data/secrets/server.env > /tmp/key; age -R /config/backup.pub < /tmp/key; rm /tmp/key ;;
+  # Takes one line NAME=value on standard input. The new master key only for moving to another server.
+  secret)
+    IFS= read -r line
+    case $line in CALENDAR_AUTH0_CLIENT_SECRET=?* | CALENDAR_MASTER_KEY=?*) ;; *) echo "not a secret of this server" >&2; exit 1 ;; esac
+    case ${line#*=} in *[!A-Za-z0-9_-]*) echo "unexpected characters" >&2; exit 1 ;; esac
+    file=/data/secrets/server.env
+    { grep -v "^${line%%=*}=" $file || true; printf '%s\n' "$line"; } > $file.new
+    chown 7001:7001 $file.new
+    sync
+    mv $file.new $file
+    sync
+    touch /run/trinday/server/restart
+    ;;
+  restore) /ops/restore ;;
+  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore" >&2; exit 2 ;;
+esac

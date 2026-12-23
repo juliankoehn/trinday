@@ -1,0 +1,154 @@
+# The whole operating system of the server. Everything here is fixed when the image is built; only /var/data lasts.
+# The tags are pinned. Newer ones: examples/platform-hetzner.yml of github.com/linuxkit/linuxkit.
+kernel:
+  image: linuxkit/kernel:6.18.60
+  cmdline: "console=tty0 console=ttyS0 panic=10 oops=panic slab_nomerge init_on_alloc=1 init_on_free=1 page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none"
+init:
+  - linuxkit/init:f5f0c42b30c1b022fa4aa18cb4b980a8db43380d
+  - linuxkit/runc:07fa3fb4f171d0875f6c4f2c19885f21d9480458
+  - linuxkit/containerd:53d65b95f88c491660acc7be0989f715cfb1adbe
+  - linuxkit/ca-certificates:7c48a44e9eddcc175d1d082b3ea7572f34f29637
+  - linuxkit/memlogd:4c2755160e29a7d0efad2a58f2f3eaec5bd22c49
+onboot:
+  - name: sysctl
+    image: linuxkit/sysctl:e24d301343e31e2c477a1b07e504192dcdf5b700
+    binds:
+      - /etc/sysctl.d:/etc/sysctl.d:ro
+    capabilities.add: [CAP_SYS_PTRACE]
+  - name: rngd1
+    image: linuxkit/rngd:49e0dafc1a40a4dcc82f4c992eb99b0dec7ebd4b
+    command: ["/sbin/rngd", "-1"]
+  - name: dhcpcd-once
+    image: linuxkit/dhcpcd:90b68ee3ed01e747b2bfc88cde1941c3420d271c
+    command: ["/sbin/dhcpcd", "--nobackground", "-f", "/dhcpcd.conf", "-1"]
+  # The volume is the second disk. It is formatted only while it has no partition table.
+  - name: format
+    image: linuxkit/format:f63474a52d61d03e7a67c5e899c491b3b2b8e5d2
+    command: ["/usr/bin/format", "-label", "TRINDAY", "/dev/sdb"]
+  - name: mount
+    image: linuxkit/mount:518c5fc8a838bfe34d24f91fac2cb7855e7a9545
+    command: ["/usr/bin/mountie", "-label", "TRINDAY", "/var/data"]
+  - name: prepare
+    image: trinday/ops:build
+    command: ["/bin/sh", "/ops/prepare"]
+    net: none
+    readonly: true
+    tmpfs: ["/tmp"]
+    binds:
+      - /var/data:/data
+      - /run/trinday:/run/trinday
+    capabilities: [CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FOWNER]
+    runtime:
+      mkdir: ["/run/trinday"]
+services:
+  - name: rngd
+    image: linuxkit/rngd:49e0dafc1a40a4dcc82f4c992eb99b0dec7ebd4b
+  - name: dhcpcd
+    image: linuxkit/dhcpcd:90b68ee3ed01e747b2bfc88cde1941c3420d271c
+  - name: ntpd
+    image: linuxkit/openntpd:40491f09f06bb3a7e048a3078a963009266c729a
+  - name: acpid
+    image: linuxkit/acpid:0365c328b2a986bd4d33ced58372ef1e674238e7
+  - name: logwrite
+    image: linuxkit/logwrite:fa71ed9e92813f6d11edfd4e2da662340b777614
+  - name: db
+    image: trinday/db:build
+    uid: 70
+    gid: 70
+    net: none
+    readonly: true
+    noNewPrivileges: true
+    tmpfs: ["/tmp:mode=1777"]
+    env:
+      - PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      - PGDATA=/var/lib/postgresql/18/docker
+      - POSTGRES_HOST_AUTH_METHOD=trust
+      - POSTGRES_INITDB_ARGS=--auth=peer
+      - LANG=en_US.utf8
+      - STOP=INT
+    binds:
+      - /var/data/db:/var/lib/postgresql
+      - /run/trinday/db:/run/postgresql
+  - name: server
+    image: trinday/server:build
+    uid: 7001
+    gid: 7001
+    readonly: true
+    noNewPrivileges: true
+    tmpfs: ["/tmp:mode=1777"]
+    env:
+      - PATH=/bin
+      - NO_COLOR=1
+      - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+      - DATABASE_URL=postgres://trinday@localhost/trinday?host=/run/postgresql
+      - SETTINGS=/secrets/server.env
+      - RESTART=/run/trinday/restart
+      - CALENDAR_ISSUER=${CALENDAR_ISSUER}
+      - CALENDAR_AUDIENCE=${CALENDAR_AUDIENCE}
+      - CALENDAR_AUTH0_CLIENT_ID=${CALENDAR_AUTH0_CLIENT_ID}
+      - CALENDAR_AUTH0_TENANT=${CALENDAR_AUTH0_TENANT}
+    binds:
+      - /etc/resolv.conf:/etc/resolv.conf:ro
+      - /var/data/secrets:/secrets:ro
+      - /run/trinday/db:/run/postgresql
+      - /run/trinday/server:/run/trinday
+  - name: web
+    image: trinday/web:build
+    uid: 7002
+    gid: 7002
+    readonly: true
+    noNewPrivileges: true
+    tmpfs: ["/tmp:mode=1777"]
+    env:
+      - PATH=/usr/sbin:/usr/bin:/sbin:/bin
+      - DOMAIN=${TRINDAY_DOMAIN}
+      - XDG_DATA_HOME=/data
+      - XDG_CONFIG_HOME=/tmp
+    binds:
+      - /etc/resolv.conf:/etc/resolv.conf:ro
+      - /var/data/web:/data
+  - name: ops
+    image: trinday/ops:build
+    command: ["/bin/sh", "/bin/supervise", "/ops/sshd"]
+    readonly: true
+    tmpfs: ["/tmp:mode=1777", "/run/sshd:mode=755"]
+    binds: &ops
+      - /var/data:/data
+      - /var/log:/var/log:ro
+      - /run/trinday:/run/trinday
+      - /run/trinday/db:/run/postgresql
+    capabilities: [CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FOWNER, CAP_KILL, CAP_NET_BIND_SERVICE, CAP_SETGID, CAP_SETUID, CAP_SYS_CHROOT]
+  - name: nightly
+    image: trinday/ops:build
+    command: ["/bin/sh", "/bin/supervise", "/ops/nightly"]
+    net: none
+    readonly: true
+    noNewPrivileges: true
+    tmpfs: ["/tmp:mode=1777"]
+    binds: *ops
+    capabilities: [CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FOWNER, CAP_SETGID, CAP_SETUID]
+files:
+  - path: etc/sysctl.d/90-trinday.conf
+    mode: "0644"
+    contents: |
+      # The web server may use 80 and 443 without any privilege.
+      net.ipv4.ip_unprivileged_port_start = 80
+      kernel.sysrq = 0
+      kernel.yama.ptrace_scope = 3
+      kernel.unprivileged_bpf_disabled = 1
+      kernel.io_uring_disabled = 2
+      kernel.perf_event_paranoid = 3
+      net.core.bpf_jit_harden = 2
+      net.ipv4.conf.all.accept_redirects = 0
+      net.ipv4.conf.all.accept_source_route = 0
+      net.ipv4.conf.all.log_martians = 0
+      net.ipv4.tcp_rfc1337 = 1
+      net.ipv6.conf.all.accept_source_route = 0
+      user.max_user_namespaces = 0
+      vm.mmap_min_addr = 65536
+      vm.overcommit_memory = 0
+      fs.protected_fifos = 2
+      fs.protected_regular = 2
+      fs.suid_dumpable = 0
+  - path: etc/linuxkit.yml
+    metadata: yaml

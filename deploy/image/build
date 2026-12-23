@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds the server image from target/release/server and the settings. Usage: build <settings> <version> <output directory>
+# TRINDAY_KEY_FILE: public SSH keys that may operate the server. TRINDAY_BACKUP_PUB: public age key for the backups.
+set -euo pipefail
+settings=$(realpath "$1") version=$2 out=$(realpath "$3")
+cd "$(dirname "${BASH_SOURCE[0]}")"
+root=$(cd ../.. && pwd)
+CALENDAR_AUTH0_CLIENT_ID='' CALENDAR_AUTH0_TENANT=''
+# shellcheck disable=SC1090
+. "$settings"
+[[ ${TRINDAY_DOMAIN:?} =~ ^[a-z0-9.-]+$ ]] || { echo "not a domain: $TRINDAY_DOMAIN" >&2; exit 1; }
+[[ ${TRINDAY_BACKUP_PUB:?} =~ ^age1[a-z0-9]+$ ]] || { echo "not an age public key" >&2; exit 1; }
+context=$(mktemp -d)
+trap 'rm -rf "$context"' EXIT
+cp -r Dockerfile Caddyfile pg_hba.conf supervise ops "$context/"
+cp "$root/target/release/server" "$context/server"
+mkdir "$context/config"
+touch "$context/empty"
+cp "${TRINDAY_KEY_FILE:?}" "$context/config/authorized_keys"
+echo "$TRINDAY_BACKUP_PUB" > "$context/config/backup.pub"
+echo "$version" > "$context/config/version"
+for target in server db web ops; do
+  docker build -q --target "$target" -t "trinday/$target:build" "$context" >/dev/null
+done
+export TRINDAY_DOMAIN CALENDAR_ISSUER="${CALENDAR_ISSUER:?}" CALENDAR_AUDIENCE="${CALENDAR_AUDIENCE:?}" CALENDAR_AUTH0_CLIENT_ID
+export CALENDAR_AUTH0_TENANT="${CALENDAR_AUTH0_TENANT:-$CALENDAR_ISSUER}"
+# shellcheck disable=SC2016 # envsubst wants the names themselves
+envsubst '$TRINDAY_DOMAIN $CALENDAR_ISSUER $CALENDAR_AUDIENCE $CALENDAR_AUTH0_CLIENT_ID $CALENDAR_AUTH0_TENANT' < trinday.yml > "$context/trinday.yml"
+"$root/.tools/bin/linuxkit" build --docker --format raw-bios --name trinday --dir "$out" "$context/trinday.yml"
+ls -la "$out"/trinday*

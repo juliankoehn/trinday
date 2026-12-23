@@ -2,31 +2,57 @@
 # Everything about the server, from this computer. See deploy/README.md.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+root=$PWD
 settings=${TRINDAY_SETTINGS:-deploy/production.local}
 key=${TRINDAY_BACKUP_KEY:-$HOME/.config/trinday/backup.key}
 copies=${TRINDAY_BACKUPS:-$HOME/.local/share/trinday-backups}
+known=${TRINDAY_KNOWN_HOSTS:-$HOME/.config/trinday/known_hosts}
+name=trinday
 
-usage() { sed -n '2,$p' >&2 <<'EOF'
-
+usage() { cat >&2 <<'EOF'
 usage: scripts/deploy <command>
-  key       create the key that opens the backups, once, on this computer
-  setup     prepare the server, also after changes to deploy/server
-  secret    enter the secret of the Auth0 access that deletes sign-ins
-  release   build the server and start it there
-  fetch     copy new backups and the encrypted master key to this computer
-  restore   put a backup in place of the data on the server
-  status    show version, health and the newest backup
+  key              create the key that opens the backups, once, on this computer
+  create           rent the server and its volume, and point the domain to it
+  release          build a new image and put it on the server
+  secret           enter the secret of the Auth0 access that deletes sign-ins
+  fetch            copy new backups and the encrypted master key to this computer
+  restore <file>   put a backup in place of the data on the server
+  status           show version, disk, health and the newest backup
+  logs             show the last lines of every service
 EOF
 exit 2; }
-need() { command -v "$1" >/dev/null || { echo "missing: $1 (sudo apt install $1)" >&2; exit 1; }; }
 load() {
   [ -f "$settings" ] || { echo "$settings is missing, copy deploy/production.example" >&2; exit 1; }
+  [ -f "$key" ] || { echo "run scripts/deploy key first" >&2; exit 1; }
   # shellcheck disable=SC1090
   . "$settings"
-  : "${TRINDAY_HOST:?}" "${TRINDAY_DOMAIN:?}" "${CALENDAR_ISSUER:?}" "${CALENDAR_AUDIENCE:?}"
+  : "${TRINDAY_DOMAIN:?}" "${CALENDAR_ISSUER:?}" "${CALENDAR_AUDIENCE:?}" "${TRINDAY_SSH_KEY:?}"
+  TRINDAY_SSH_KEY=${TRINDAY_SSH_KEY/#\~/$HOME}
 }
-# Replaced by the rehearsal, which has no SSH.
-remote() { if [ -n "${TRINDAY_REMOTE:-}" ]; then $TRINDAY_REMOTE "$@"; else ssh -o BatchMode=yes "$TRINDAY_HOST" "$@"; fi; }
+cloud() { "$root/.tools/bin/hcloud" --context "$name" "$@"; }
+address() { echo "${TRINDAY_ADDRESS:-$(cloud server ip $name)}"; }
+remote() {
+  ssh -i "$TRINDAY_SSH_KEY" -p "${TRINDAY_SSH_PORT:-22}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+    -o UserKnownHostsFile="$known" -o HostKeyAlias=$name -o ConnectTimeout=10 "root@$(address)" "$@"
+}
+healthy() { [ "$(curl -fsS --max-time 5 "https://$TRINDAY_DOMAIN/health" 2>/dev/null)" = '{"ok":true}' ]; }
+wait_healthy() { for _ in $(seq "$1"); do ! healthy || return 0; sleep 2; done; return 1; }
+# Builds the image and stores it at Hetzner. Prints its id.
+upload() {
+  [ -z "$(git status --porcelain)" ] || { echo "commit first, so that the version says what runs" >&2; exit 1; }
+  version=$(date -u +%Y%m%d%H%M)-$(git rev-parse --short HEAD)
+  out=$(mktemp -d)
+  {
+    scripts/limit cargo build --release -p server
+    TRINDAY_KEY_FILE=$TRINDAY_SSH_KEY.pub TRINDAY_BACKUP_PUB=$(age-keygen -y "$key") deploy/image/build "$settings" "$version" "$out"
+    zstd -q -T4 --rm "$out/trinday-bios.img"
+    # Only this program sees the token, and not in its arguments.
+    HCLOUD_TOKEN=$(cloud config get token --allow-sensitive) .tools/bin/hcloud-upload-image upload --image-path "$out/trinday-bios.img.zst" \
+      --compression zstd --architecture x86 --location "$TRINDAY_LOCATION" --description "trinday $version" --labels "app=$name,version=$version"
+  } >&2
+  rm -rf "$out"
+  cloud image list --type snapshot --selector "version=$version" -o noheader -o columns=id
+}
 
 # trinday-20261223T031500Z.dump.age -> 2026-12-23T03:15:00Z
 taken() { local n=${1##*trinday-}; echo "${n:0:4}-${n:4:2}-${n:6:2}T${n:9:2}:${n:11:2}:${n:13:2}Z"; }
@@ -38,42 +64,54 @@ fresh() {
 
 case ${1:-} in
   key)
-    need age-keygen
     [ ! -e "$key" ] || { echo "$key exists already" >&2; exit 1; }
     (umask 077; mkdir -p "$(dirname "$key")"; age-keygen -o "$key" 2>/dev/null)
     echo "created $key"
     echo "Keep a second copy outside this computer, for example in your password manager. Without it no backup can be opened."
     ;;
-  setup)
-    need age-keygen; load
-    [ -f "$key" ] || { echo "run scripts/deploy key first" >&2; exit 1; }
-    recipient=$(age-keygen -y "$key" < /dev/null)
-    remote "rm -rf /root/trinday-setup && mkdir -m 700 /root/trinday-setup"
-    tar -C deploy/server -c . | remote "tar -C /root/trinday-setup -x --no-same-owner"
-    for name in CALENDAR_ISSUER CALENDAR_AUDIENCE CALENDAR_AUTH0_CLIENT_ID CALENDAR_AUTH0_TENANT; do
-      [ -z "${!name:-}" ] || echo "$name=${!name}"
-    done | remote "/root/trinday-setup/setup $TRINDAY_DOMAIN $recipient"
+  create)
+    load
+    ! cloud server describe $name >/dev/null 2>&1 || { echo "the server exists, use release" >&2; exit 1; }
+    image=$(upload)
+    cloud volume describe $name-data >/dev/null 2>&1 || cloud volume create --name $name-data --size 10 --location "$TRINDAY_LOCATION" --enable-protection delete
+    cloud firewall describe $name >/dev/null 2>&1 || cloud firewall create --name $name --rules-file deploy/firewall.json
+    cloud server create --name $name --type "$TRINDAY_TYPE" --image "$image" --location "$TRINDAY_LOCATION" --volume $name-data --firewall $name --label app=$name
+    zone=${TRINDAY_DOMAIN#*.}
+    cloud zone set-records --record "$(cloud server ip $name)" "$zone" "${TRINDAY_DOMAIN%%.*}" A
+    wait_healthy 90 || { echo "no answer from https://$TRINDAY_DOMAIN yet; see scripts/deploy status" >&2; exit 1; }
+    echo "https://$TRINDAY_DOMAIN runs"
+    ;;
+  release)
+    load
+    previous=$(cloud server describe $name -o json | jq -r .image.id)
+    image=$(upload)
+    remote backup
+    "$0" fetch
+    cloud server rebuild $name --image "$image"
+    if wait_healthy 60; then
+      echo "the new version runs"
+      # The last three stay, for going back by hand.
+      cloud image list --type snapshot --selector app=$name --sort created:desc -o noheader -o columns=id | tail -n +4 | while read -r old; do
+        [ "$old" = "$previous" ] || cloud image delete "$old" < /dev/null
+      done
+      exit 0
+    fi
+    echo "the new version does not answer, going back" >&2
+    cloud server rebuild $name --image "$previous"
+    wait_healthy 60 && echo "the previous version runs again" >&2 || echo "the previous version does not answer either" >&2
+    exit 1
     ;;
   secret)
     load
     read -rsp "Client secret: " secret; echo
-    [ -n "$secret" ] || { echo "nothing entered" >&2; exit 1; }
-    printf 'CALENDAR_AUTH0_CLIENT_SECRET=%s\n' "$secret" |
-      remote "umask 077; f=/etc/trinday/server.env; { grep -v ^CALENDAR_AUTH0_CLIENT_SECRET= \$f; cat; } > \$f.new && mv \$f.new \$f && systemctl try-restart trinday"
+    printf 'CALENDAR_AUTH0_CLIENT_SECRET=%s\n' "$secret" | remote secret
     echo "stored on the server"
     ;;
-  release)
-    load
-    [ -z "$(git status --porcelain)" ] || { echo "commit first, so that the version says what runs" >&2; exit 1; }
-    version=$(date -u +%Y%m%d%H%M)-$(git rev-parse --short HEAD)
-    scripts/limit cargo build --release -p server
-    remote "/opt/trinday/bin/update $version" < target/release/server
-    ;;
+  logs) load; remote logs ;;
   fetch)
-    need age; load
-    [ -f "$key" ] || { echo "$key is missing" >&2; exit 1; }
+    load
     (umask 077; mkdir -p "$copies")
-    line=$(remote "grep ^CALENDAR_MASTER_KEY=. /etc/trinday/server.env | age -R /etc/trinday/backup.pub" | age -d -i "$key")
+    line=$(remote master-key | age -d -i "$key")
     [ -n "$line" ] || { echo "the server has no master key" >&2; exit 1; }
     # Never replaced: a new server makes a new key, and the one before still belongs to the older backups.
     saved=$copies/master-key-$(sha256sum <<< "$line" | cut -c1-12).age
@@ -81,30 +119,30 @@ case ${1:-} in
       age -r "$(age-keygen -y "$key")" <<< "$line" > "$saved.partial"
       mv "$saved.partial" "$saved"
     fi
-    remote "ls /var/backups/trinday" | { grep -E '^trinday-[0-9TZ]+\.dump\.age$' || true; } | while read -r name; do
-      [ -e "$copies/$name" ] || { remote "cat /var/backups/trinday/$name" < /dev/null > "$copies/$name.partial"; touch -d "$(taken "$name")" "$copies/$name.partial"; mv "$copies/$name.partial" "$copies/$name"; echo "$name"; }
+    remote backups | { grep -E '^trinday-[0-9TZ]+\.dump\.age$' || true; } | while read -r file; do
+      [ -e "$copies/$file" ] || { remote "get $file" < /dev/null > "$copies/$file.partial"; touch -d "$(taken "$file")" "$copies/$file.partial"; mv "$copies/$file.partial" "$copies/$file"; echo "$file"; }
     done
     find "$copies" -name 'trinday-*.dump.age' -mtime +28 -delete
     echo "backups are in $copies"
     fresh "$(find "$copies" -name 'trinday-*.dump.age' -printf '%f\n' | sort | tail -1)"
     ;;
   restore)
-    need age; load
+    load
     file=${2:?usage: scripts/deploy restore <file>}
     # Older ones could bring back accounts whose deletion the server has forgotten.
     [ "$(age_of "$(basename "$file")")" -lt 720 ] || { echo "$file is older than 30 days" >&2; exit 1; }
     age -d -i "$key" "$file" > /dev/null || { echo "this key does not open $file" >&2; exit 1; }
     if [ "${3:-}" != --yes ]; then
-      read -rp "Replace the data on $TRINDAY_HOST with $(basename "$file")? Type yes: " answer
+      read -rp "Replace the data of $TRINDAY_DOMAIN with $(basename "$file")? Type yes: " answer
       [ "$answer" = yes ] || exit 1
     fi
-    age -d -i "$key" "$file" | remote /opt/trinday/bin/restore
+    age -d -i "$key" "$file" | remote restore
     ;;
   status)
     load
-    remote "readlink /opt/trinday/current; systemctl is-active trinday caddy postgresql; df -h / | tail -1" || true
-    fresh "$(remote "ls /var/backups/trinday" | sort | tail -1)"
-    curl -fsS --max-time 10 "https://$TRINDAY_DOMAIN/health"; echo
+    remote status || true
+    fresh "$(remote backups | sort | tail -1)"
+    healthy && echo "https://$TRINDAY_DOMAIN answers" || echo "https://$TRINDAY_DOMAIN does not answer" >&2
     ;;
   *) usage ;;
 esac

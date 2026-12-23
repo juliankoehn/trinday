@@ -1,0 +1,30 @@
+#!/bin/sh
+# Runs once at every start, before the services. Makes what a new volume lacks and changes nothing that is there.
+# Every "sync" is for a power cut: without it a new file can be there but empty after the next start.
+set -eu
+umask 077
+# Without the volume everything would go to memory and be lost with the next start.
+grep -q '^/dev/sd[^ ]* /data ext4' /proc/mounts || { echo "the volume is missing" > /dev/console 2>&1; exit 1; }
+cd /data
+mkdir -p db web secrets ssh backups
+chown 70:70 db
+chown 7002:7002 web
+chmod 711 secrets
+[ -s secrets/server.env ] || {
+  # Encrypts the credentials of calendar accounts. Losing it means that everyone has to connect them again.
+  printf 'CALENDAR_MASTER_KEY=%s\n' "$(openssl rand -hex 32)" > secrets/server.env.new
+  sync
+  mv secrets/server.env.new secrets/server.env
+}
+chown 7001:7001 secrets/server.env
+[ -s ssh/host ] || {
+  rm -f ssh/new ssh/new.pub
+  ssh-keygen -q -t ed25519 -N '' -C trinday -f ssh/new
+  sync
+  mv ssh/new ssh/host
+}
+sync
+mkdir -p /run/trinday/db /run/trinday/server
+chown 70:70 /run/trinday/db
+chmod 755 /run/trinday/db
+chown 7001:7001 /run/trinday/server

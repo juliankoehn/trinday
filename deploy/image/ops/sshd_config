@@ -1,0 +1,19 @@
+Port 22
+HostKey /data/ssh/host
+PidFile none
+AuthorizedKeysFile /config/authorized_keys
+StrictModes no
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+AllowUsers root
+MaxAuthTries 3
+LoginGraceTime 20
+# There is no shell. Whatever the other side asks for, only this runs.
+ForceCommand /ops/command
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+DisableForwarding yes
+LogLevel INFO

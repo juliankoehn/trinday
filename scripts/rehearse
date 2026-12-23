@@ -1,93 +1,116 @@
 #!/usr/bin/env bash
-# Plays through setup, update, going back, backup and restore on a throwaway Ubuntu server in Docker.
-# Needs target/release/server (scripts/limit cargo build --release -p server).
+# Starts the server image in a virtual machine and plays through backup, restore, a new image and a power cut.
+# Needs target/release/server (scripts/limit cargo build --release -p server), KVM, qemu and docker.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -x target/release/server ] || { echo "build the server first" >&2; exit 1; }
-name=trinday-rehearsal
 tmp=$(mktemp -d)
-cleanup() { docker rm -f $name >/dev/null 2>&1 || true; rm -rf "$tmp"; }
-trap cleanup EXIT
-docker rm -f $name >/dev/null 2>&1 || true
-docker build -q -t $name deploy/rehearsal >/dev/null
-
-# systemd needs its own cgroups and mounts. Not --privileged, which would hand it the devices of this computer.
-docker run -d --name $name --memory 1g --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
-  --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-  --security-opt writable-cgroups=true $name >/dev/null
-
-# age may be missing on this computer, so the one from the image does its work here too.
-mkdir "$tmp/bin"
-for tool in age age-keygen; do
-  printf '#!/bin/sh\nexec docker run --rm -i --network none -u %s:%s -v %s:%s --entrypoint %s %s "$@"\n' "$(id -u)" "$(id -g)" "$tmp" "$tmp" $tool $name > "$tmp/bin/$tool"
-done
-chmod +x "$tmp"/bin/*
-export PATH=$tmp/bin:$PATH TRINDAY_REMOTE="docker exec -i $name bash -c" TRINDAY_SETTINGS=$tmp/settings TRINDAY_BACKUP_KEY=$tmp/backup.key TRINDAY_BACKUPS=$tmp/copies
-cat > "$tmp/settings" <<'EOF'
-TRINDAY_HOST=nobody
+stop() { [ ! -e "$tmp/pid" ] || { kill "$(cat "$tmp/pid")" 2>/dev/null || true; while [ -e "$tmp/pid" ]; do sleep 0.2; done; }; }
+trap 'stop; rm -rf "$tmp"' EXIT
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/ssh"
+cat > "$tmp/settings" <<EOF
 TRINDAY_DOMAIN=localhost
+TRINDAY_SSH_KEY=$tmp/ssh
 CALENDAR_ISSUER=https://login.example.com/
 CALENDAR_AUDIENCE=https://api.example.com
+CALENDAR_AUTH0_CLIENT_ID=rehearsal
 EOF
+export TRINDAY_SETTINGS=$tmp/settings TRINDAY_BACKUP_KEY=$tmp/backup.key TRINDAY_BACKUPS=$tmp/copies TRINDAY_KNOWN_HOSTS=$tmp/known
+export TRINDAY_ADDRESS=127.0.0.1 TRINDAY_SSH_PORT=4822
 
-inside() { docker exec -i $name bash -c "$1"; }
-sql() { docker exec -i $name runuser -u postgres -- psql -v ON_ERROR_STOP=1 -XqAt -d trinday -c "$1"; }
+cut() {
+  local old; old=$(cat "$tmp/pid")
+  kill -9 "$old"
+  while kill -0 "$old" 2> /dev/null; do sleep 0.2; done
+  rm "$tmp/pid"
+}
 step() { echo "== $*"; }
-is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; exit 1; }; echo "ok $1"; }
-update() { inside "/opt/trinday/bin/update $1"; }
-key() { inside "grep ^CALENDAR_MASTER_KEY= /etc/trinday/server.env"; }
+is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; cat "$tmp/qemu" >&2; { op logs 2>&1 || true; } | { grep -v 'route="/health"' | grep -E ' (server|onboot|ops|db)' || true; } | tail -25 >&2; tail -c 1500 "$tmp/serial" >&2; exit 1; }; echo "ok $1"; }
+op() { ssh -i "$tmp/ssh" -p 4822 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$tmp/known" -o HostKeyAlias=trinday -o LogLevel=ERROR root@127.0.0.1 "$@"; }
+health() { curl -sk --max-time 2 https://localhost:4843/health || true; }
+# A new system disk every time, as after a rebuild at Hetzner. The second disk is the volume.
+start() {
+  rm -f "$tmp/system"
+  qemu-img create -q -f qcow2 -b "$tmp/trinday-bios.img" -F raw "$tmp/system" 40G
+  systemd-run --user --scope -q -p MemoryMax=5G -- qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -display none -serial "file:$tmp/serial" \
+    -device virtio-scsi-pci -drive "if=none,id=a,file=$tmp/system" -device scsi-hd,drive=a -drive "if=none,id=b,file=$tmp/volume" -device scsi-hd,drive=b \
+    -netdev user,id=n,hostfwd=tcp:127.0.0.1:4822-:22,hostfwd=tcp:127.0.0.1:4843-:443 -device virtio-net-pci,netdev=n -pidfile "$tmp/pid" < /dev/null > "$tmp/qemu" 2>&1 &
+  again
+}
+again() { for _ in $(seq 40); do [ "$(health)" != '{"ok":true}' ] || return 0; sleep 1; done; }
 
-for _ in $(seq 30); do inside 'systemctl is-system-running 2>/dev/null | grep -qE "running|degraded"' && break; sleep 1; done
+step "first start"
+scripts/deploy key > /dev/null
+TRINDAY_KEY_FILE=$tmp/ssh.pub TRINDAY_BACKUP_PUB=$(age-keygen -y "$tmp/backup.key") deploy/image/build "$tmp/settings" rehearsal "$tmp" > "$tmp/build" 2>&1 || { tail -20 "$tmp/build"; exit 1; }
+qemu-img create -q -f qcow2 "$tmp/volume" 10G
+start
+is "health through Caddy" "$(health)" '{"ok":true}'
+master=$(op master-key | age -d -i "$tmp/backup.key")
+cut
+start
+is "runs again after a power cut right away" "$(health)" '{"ok":true}'
+is "with the same master key and the same host key" "$(op master-key | age -d -i "$tmp/backup.key")" "$master"
+is "nobody gets in without a sign-in" "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:4843/api/session)" 401
+is "there is no shell" "$(op 'sh -c id' 2>/dev/null || echo refused)" refused
+is "nor another file" "$(op 'get ../secrets/server.env' 2>&1 || true)" "not a backup"
+is "nor a password" "$(ssh -p 4822 -o PubkeyAuthentication=no -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 status 2>&1 | grep -oE 'Permission denied \([a-z,-]+\)')" "Permission denied (publickey)"
 
-step setup
-scripts/deploy key
-scripts/deploy setup > "$tmp/setup.log" 2>&1 || { tail -30 "$tmp/setup.log"; exit 1; }
-before=$(key)
-scripts/deploy setup > "$tmp/setup.log" 2>&1 || { tail -30 "$tmp/setup.log"; exit 1; }
-is "a second setup keeps the master key" "$(key)" "$before"
-is "settings are readable by root only" "$(inside 'stat -c %a%U /etc/trinday/server.env')" 600root
-
-step "first version"
-update one < target/release/server
-is "health through Caddy" "$(inside 'curl -fsSk --retry 5 --retry-all-errors https://localhost/health')" '{"ok":true}'
-# shellcheck disable=SC2016 # expands inside
-is "runs without rights" "$(inside 'ps -o user= -p $(systemctl show -p MainPID --value trinday)')" trinday
-is "nobody gets in without a sign-in" "$(inside 'curl -sk -o /dev/null -w %{http_code} https://localhost/api/session')" 401
-is "only Caddy is reachable" "$(inside "ss -Hltn | awk '{print \$4}' | grep -vE '^(127\.|\[::1\])' | grep -oE '[0-9]+$' | sort -u | tr '\n' ' '")" "443 80 "
-
-step "a broken version"
-sql "insert into app_user (id, issuer, subject, created_at) values ('00000000-0000-4000-8000-000000000001', 'i', 'leaves', now() - interval '1 day'), ('00000000-0000-4000-8000-000000000002', 'i', 'stays', now() - interval '1 day')"
-sql "insert into workspace (id) values ('00000000-0000-4000-8000-000000000011'), ('00000000-0000-4000-8000-000000000012')"
-sql "insert into membership (user_id, workspace_id) select ('00000000-0000-4000-8000-00000000000' || n)::uuid, ('00000000-0000-4000-8000-00000000001' || n)::uuid from generate_series(1, 2) n"
-if printf '#!/bin/sh\nexit 1\n' | update broken > "$tmp/broken.log" 2>&1; then echo "FAILED: the broken version was accepted" >&2; exit 1; fi
-is "went back to the first version" "$(inside 'readlink /opt/trinday/current')" /opt/trinday/releases/one
-is "and it answers" "$(inside 'curl -fsS http://127.0.0.1:4870/health')" '{"ok":true}'
-
-if ! grep -q "went back to one" "$tmp/broken.log"; then cat "$tmp/broken.log"; echo "FAILED: going back was not noticed" >&2; exit 1; fi
-# A server that keeps crashing must still accept the version that fixes it.
-inside "ln -sfn /opt/trinday/releases/none /opt/trinday/current; systemctl restart trinday; sleep 13" || true
-
-step "second version, which makes a backup first"
-update two < target/release/server
-is "runs" "$(inside 'readlink /opt/trinday/current')" /opt/trinday/releases/two
-
-step "backup and restore"
+step "backup"
+file=$(op backup)
 scripts/deploy fetch
-copy=$(find "$TRINDAY_BACKUPS" -name 'trinday-*.dump.age' | sort | tail -1)
-if grep -aq PGDMP "$copy"; then echo "FAILED: the copy is not encrypted" >&2; exit 1; fi
-is "the master key can be opened here" "$(age -d -i "$TRINDAY_BACKUP_KEY" "$TRINDAY_BACKUPS"/master-key-*.age)" "$before"
-# After the backup one deletes their account, one signs up, and one loses everything.
-sql "delete from workspace; delete from app_user; insert into erasure (issuer, subject, pending) values ('i', 'leaves', false); insert into app_user (id, issuer, subject) values ('00000000-0000-4000-8000-000000000003', 'i', 'late')"
-scripts/deploy restore "$copy" --yes
-is "the deleted account stays deleted, the other one is back" "$(sql 'select string_agg(subject, $$,$$ order by subject) from app_user')" stays
-is "with its workspace only" "$(sql 'select string_agg(right(id::text, 2), $$,$$) from workspace')" 12
-is "the deletion is still known" "$(sql 'select subject from erasure')" leaves
-is "health" "$(inside 'curl -fsS http://127.0.0.1:4870/health')" '{"ok":true}'
-if echo rubbish | inside /opt/trinday/bin/restore > "$tmp/rubbish.log" 2>&1; then echo "FAILED: rubbish was restored" >&2; exit 1; fi
-is "a broken backup changes nothing" "$(sql 'select subject from app_user')" stays
+master=$(age -d -i "$tmp/backup.key" "$tmp"/copies/master-key-*.age)
+is "the master key can be opened here" "$([[ $master =~ ^CALENDAR_MASTER_KEY=[0-9a-f]{64}$ ]] && echo yes)" yes
+if grep -aq PGDMP "$tmp/copies/$file"; then echo "FAILED: the copy is not encrypted" >&2; exit 1; fi
 
-step "after a restart of the server"
-docker restart -t 20 $name >/dev/null
-is "starts by itself" "$(inside 'curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:4870/health 2>/dev/null')" '{"ok":true}'
-is "nightly backup is planned" "$(inside 'systemctl is-active trinday-backup.timer')" active
+step "restore"
+# A dump made elsewhere: one person who leaves later, one who stays. The database inside takes no other commands.
+age -d -i "$tmp/backup.key" "$tmp/copies/$file" > "$tmp/dump"
+pg=trinday-rehearsal-db
+docker rm -f $pg > /dev/null 2>&1 || true
+docker run -d --rm --name $pg --memory 512m --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine > /dev/null
+trap 'stop; docker rm -f $pg > /dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+db() { docker exec -i $pg psql -U postgres -v ON_ERROR_STOP=1 -XqAt "$@"; }
+for _ in $(seq 30); do db -h 127.0.0.1 -c 'select 1' > /dev/null 2>&1 && break; sleep 1; done
+db -c 'create role trinday' -c 'create database trinday owner trinday'
+docker exec -i $pg pg_restore -U postgres --exit-on-error -d trinday < "$tmp/dump"
+person() { echo "insert into app_user (id, issuer, subject, created_at) values ('00000000-0000-4000-8000-00000000000$1', 'i', '$2', now() - interval '1 day'); insert into workspace (id) values ('00000000-0000-4000-8000-00000000001$1'); insert into membership (user_id, workspace_id) values ('00000000-0000-4000-8000-00000000000$1', '00000000-0000-4000-8000-00000000001$1');"; }
+seal() { docker exec $pg pg_dump -U postgres -Fc trinday | age -r "$(age-keygen -y "$tmp/backup.key")" > "$1"; }
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+db -d trinday -c "insert into erasure (issuer, subject, pending) values ('i', 'leaves', false)"
+seal "$tmp/later-trinday-$stamp.dump.age"
+db -d trinday -c "delete from erasure" -c "$(person 1 leaves)" -c "$(person 2 stays)"
+seal "$tmp/earlier-trinday-$stamp.dump.age"
+people() {
+  op backup > "$tmp/name"
+  op "get $(cat "$tmp/name")" | age -d -i "$tmp/backup.key" > "$tmp/now"
+  db -c 'drop database if exists look' -c 'create database look owner trinday' 2>/dev/null
+  docker exec -i $pg pg_restore -U postgres --exit-on-error -d look < "$tmp/now"
+  db -d look -c "select coalesce(string_agg(subject, ',' order by subject), 'nobody') from app_user"
+}
+# First the state in which one person has deleted their account, then a backup from before that.
+scripts/deploy restore "$tmp/later-trinday-$stamp.dump.age" --yes
+sleep 1
+scripts/deploy restore "$tmp/earlier-trinday-$stamp.dump.age" --yes
+is "the deleted account stays deleted, the other one is back" "$(people)" stays
+is "with its workspace only" "$(db -d look -c 'select count(*) from workspace')" 1
+if echo rubbish | op restore > /dev/null 2>&1; then echo "FAILED: rubbish was restored" >&2; exit 1; fi
+is "a broken backup changes nothing" "$(people)" stays
+again
+is "the server found its new database" "$(health)" '{"ok":true}'
+
+step "secrets"
+echo 'CALENDAR_AUTH0_CLIENT_SECRET=abc_DEF-123' | op secret
+is "only known ones are taken" "$(echo 'PATH=/x' | op secret 2>&1 || true)" "not a secret of this server"
+sleep 3
+again
+is "the server took it and runs" "$(health)" '{"ok":true}'
+
+step "power cut and a new image"
+cut
+start
+is "runs again" "$(health)" '{"ok":true}'
+is "with the same data" "$(people)" stays
+scripts/deploy fetch > /dev/null
+is "and the same master key" "$(find "$tmp/copies" -name 'master-key-*' | wc -l)" 1
+is "nothing complained" "$(op logs | grep -cE 'level=error|panicked|ERROR' || true)" 0
 echo "all good"

@@ -1,0 +1,27 @@
+#!/bin/sh
+# LinuxKit starts a service only once, so this keeps it running. RESTART names a file that asks for a restart.
+load() {
+  [ -n "$SETTINGS" ] || return 0
+  set -a
+  # shellcheck disable=SC1090
+  . "$SETTINGS"
+  set +a
+}
+load
+child=
+trap 'kill -"${STOP:-TERM}" "$child" 2>/dev/null; wait "$child"; exit 0' TERM INT
+while :; do
+  "$@" &
+  child=$!
+  while kill -0 "$child" 2>/dev/null; do
+    if [ -n "$RESTART" ] && [ -e "$RESTART" ]; then
+      rm -f "$RESTART"
+      load
+      kill -"${STOP:-TERM}" "$child"
+    fi
+    sleep 1
+  done
+  wait "$child"
+  echo "ended with $?, starting again"
+  sleep 2
+done
