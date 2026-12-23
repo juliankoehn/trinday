@@ -2,25 +2,64 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/r
 import { type FormEvent, useState } from "react"
 import type { Calendar } from "../api"
 import { t } from "../i18n"
-import { Swatch } from "./Choice"
+import { ALL_DAY, describeMinutes, tidy, TIMED } from "../reminders"
+import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { Icon } from "./icons"
 import { MonthPicker } from "./MonthPicker"
 
-type FormProps = { calendar?: Calendar; canDelete?: boolean; onSave: (name: string, color: string) => void; onDelete?: () => void }
+const SETS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+export const inSet = (calendar: Calendar, set: number) => set === 0 || (calendar.sets ?? []).includes(set)
+
+type Options = Pick<Calendar, "name" | "color" | "reminders" | "allDayReminders" | "sets">
+type FormProps = { calendar?: Calendar; canDelete?: boolean; onSave: (options: Options) => void; onDelete?: () => void }
+
+const reminderOf = (reminders?: number[] | null) => (reminders ? String(reminders[0] ?? "none") : "usual")
+const toReminders = (value: string) => (value === "usual" ? null : value === "none" ? [] : [Number(value)])
+
+function ReminderChoice({ label, value, allDay, onChange }: { label: string; value?: number[] | null; allDay: boolean; onChange: (value: number[] | null) => void }) {
+  return (
+    <div className="grid grid-cols-[72px_1fr] items-center gap-2">
+      <span className="text-mute">{allDay ? t.allDay : t.withTime}</span>
+      <Choice
+        label={label}
+        value={reminderOf(value)}
+        items={[{ value: "usual", label: t.asInSettings }, { value: "none", label: t.noReminder }, ...tidy([...(allDay ? ALL_DAY : TIMED), ...(value?.slice(0, 1) ?? [])]).map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, allDay) }))]}
+        onChange={(next) => onChange(toReminders(next))}
+      />
+    </div>
+  )
+}
 
 function CalendarForm({ calendar, canDelete, onSave, onDelete }: FormProps) {
   const [name, setName] = useState(calendar?.name ?? "")
   const [color, setColor] = useState(calendar?.color ?? "green")
+  const [reminders, setReminders] = useState(calendar?.reminders ?? null)
+  const [allDayReminders, setAllDayReminders] = useState(calendar?.allDayReminders ?? null)
+  const [sets, setSets] = useState(calendar?.sets ?? [])
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (name.trim()) onSave(name.trim(), color)
+    if (name.trim()) onSave({ name: name.trim(), color, reminders, allDayReminders, sets })
   }
   return (
-    <form onSubmit={submit} className="flex w-56 flex-col gap-3">
+    <form onSubmit={submit} className="flex w-70 flex-col gap-3" data-editor="">
       <PopoverTitle className="font-semibold">{calendar ? t.renameCalendar : t.newCalendar}</PopoverTitle>
       <input aria-label={t.name} placeholder={t.name} value={name} maxLength={100} onChange={(event) => setName(event.target.value)} className="field" />
       <ColorPicker value={color} onChange={(next) => next && setColor(next)} />
+      <div role="group" aria-label={t.calendarReminders} className="flex flex-col gap-1.5">
+        <span className="font-medium">{t.calendarReminders}</span>
+        <ReminderChoice label={`${t.reminder}, ${t.withTime}`} allDay={false} value={reminders} onChange={setReminders} />
+        <ReminderChoice label={`${t.reminder}, ${t.allDay}`} allDay value={allDayReminders} onChange={setAllDayReminders} />
+      </div>
+      <div role="group" aria-label={t.sets}>
+        <span className="font-medium">{t.sets}</span>
+        <p className="mb-1.5 text-mute">{t.setsText}</p>
+        <div className="flex justify-between">
+          {SETS.map((set) => (
+            <button key={set} type="button" aria-label={t.set(set)} aria-pressed={sets.includes(set)} onClick={() => setSets(sets.includes(set) ? sets.filter((other) => other !== set) : [...sets, set].sort())} className="size-7 rounded-[7px] bg-side font-medium hover:bg-hover aria-pressed:bg-ink aria-pressed:text-paper">{set}</button>
+          ))}
+        </div>
+      </div>
       <div className="flex justify-end">
         {canDelete && (
           <button type="button" onClick={onDelete} className="button mr-auto -ml-2 px-2 text-danger"><Icon name="trash" /> {t.delete}</button>
@@ -37,13 +76,15 @@ type Props = {
   calendars: Calendar[]
   empty: boolean
   onDay: (day: string) => void
+  onSet: (set: number) => void
   onSave: (calendar: Calendar) => void
   onDelete: (calendar: Calendar) => void
 }
 
-export function Sidebar({ day, days, calendars, empty, onDay, onSave, onDelete }: Props) {
+export function Sidebar({ day, days, calendars, empty, onDay, onSet, onSave, onDelete }: Props) {
   const [open, setOpen] = useState<string>()
   const popup = (id: string) => ({ open: open === id, onOpenChange: (next: boolean) => setOpen(next ? id : undefined) })
+  const used = SETS.filter((set) => calendars.some((calendar) => calendar.sets?.includes(set)))
   const save = (calendar: Calendar) => {
     setOpen(undefined)
     onSave(calendar)
@@ -59,10 +100,21 @@ export function Sidebar({ day, days, calendars, empty, onDay, onSave, onDelete }
           <Popover {...popup("new")}>
             <PopoverTrigger aria-label={t.addCalendar} className="icon-button"><Icon name="plus" /></PopoverTrigger>
             <PopoverContent side="right" align="start" className="popup p-3.5">
-              <CalendarForm onSave={(name, color) => save({ id: crypto.randomUUID(), name, color, visible: true, version: 0 })} />
+              <CalendarForm onSave={(options) => save({ id: crypto.randomUUID(), visible: true, version: 0, ...options })} />
             </PopoverContent>
           </Popover>
         </div>
+        {used.length > 0 && (
+          <div role="group" aria-label={t.sets} className="mb-1.5 flex gap-1 px-1.5">
+            {[0, ...used].map((set) => (
+              <button
+                key={set} type="button" aria-pressed={calendars.every((calendar) => calendar.visible === inSet(calendar, set))} aria-label={set ? t.set(set) : t.allCalendars}
+                title={`${calendars.filter((calendar) => inSet(calendar, set)).map((calendar) => calendar.name).join(", ")} (${set})`} onClick={() => onSet(set)}
+                className="h-6 min-w-6 rounded-md px-1.5 text-xs font-medium text-mute hover:bg-hover aria-pressed:bg-hover aria-pressed:text-ink"
+              >{set || t.all}</button>
+            ))}
+          </div>
+        )}
         <ul>
           {calendars.map((calendar) => (
             <li key={calendar.id} className="group flex items-center rounded-[7px] hover:bg-hover">
@@ -83,7 +135,7 @@ export function Sidebar({ day, days, calendars, empty, onDay, onSave, onDelete }
                   <CalendarForm
                     calendar={calendar}
                     canDelete={calendars.length > 1}
-                    onSave={(name, color) => save({ ...calendar, name, color })}
+                    onSave={(options) => save({ ...calendar, ...options })}
                     onDelete={() => {
                       setOpen(undefined)
                       onDelete(calendar)

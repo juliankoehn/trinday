@@ -1,11 +1,13 @@
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import type { ReactNode } from "react"
 import { t } from "../i18n"
-import { describeMinutes, TIMED } from "../reminders"
+import { ALL_DAY, describeMinutes, TIMED } from "../reminders"
 import type { Settings } from "../settings"
 import { Choice } from "./Choice"
 import { Icon, type IconName } from "./icons"
+import { cityOf, offsetOf } from "../zones"
 import { Toggle } from "./Toggle"
+import { ZonePicker } from "./ZonePicker"
 
 export type Section = "general" | "events" | "keys"
 type Props = { settings: Settings; hasShell: boolean; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
@@ -51,6 +53,17 @@ export function Preferences({ settings, hasShell, section, onSection, onChange }
                 </SegmentedControl>
               </Row>
               {toggle("weekends", t.weekends, t.weekendsText)}
+              <Row title={t.zones} text={t.zonesText}>
+                <div className="flex w-56 flex-col gap-1.5">
+                  {settings.zones.map((zone) => (
+                    <span key={zone} className="flex h-7.5 items-center rounded-[7px] bg-side pl-2">
+                      <span className="flex-1 truncate">{cityOf(zone)} <span className="text-mute">{offsetOf(zone)}</span></span>
+                      <button type="button" aria-label={t.removeZone(cityOf(zone))} onClick={() => onChange({ zones: settings.zones.filter((other) => other !== zone) })} className="icon-button"><Icon name="close" /></button>
+                    </span>
+                  ))}
+                  {settings.zones.length < 3 && <ZonePicker label={t.addZone} placeholder={t.addZone} value={null} without={settings.zones} onChange={(zone) => onChange({ zones: [...settings.zones, zone] })} />}
+                </div>
+              </Row>
               {hasShell && toggle("notify", t.notifications, t.notificationsText)}
               {hasShell && toggle("background", t.background, t.backgroundText)}
             </>
@@ -64,6 +77,16 @@ export function Preferences({ settings, hasShell, section, onSection, onChange }
                     value={String(settings.remind ?? "none")}
                     items={[{ value: "none", label: t.noReminder }, ...TIMED.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, false) }))]}
                     onChange={(next) => onChange({ remind: next === "none" ? null : Number(next) })}
+                  />
+                </span>
+              </Row>
+              <Row title={t.allDayReminder} text={t.allDayReminderText}>
+                <span className="w-48">
+                  <Choice
+                    label={t.allDayReminder}
+                    value={String(settings.remindAllDay ?? "none")}
+                    items={[{ value: "none", label: t.noReminder }, ...ALL_DAY.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, true) }))]}
+                    onChange={(next) => onChange({ remindAllDay: next === "none" ? null : Number(next) })}
                   />
                 </span>
               </Row>

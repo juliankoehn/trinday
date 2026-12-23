@@ -7,7 +7,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::meeting::{Meeting, meeting};
-use crate::event::{Details, Error, Event, Text, When, format_minutes};
+use crate::event::{Details, Error, Event, Text, When, format_minutes, parse_minutes};
 
 const ICAL: &str = "%Y%m%dT%H%M%S";
 
@@ -229,6 +229,12 @@ pub fn reminders(event: &Event, from: DateTime<Utc>, to: DateTime<Utc>, view_tz:
     })?;
     found.sort_by_key(|reminder| reminder.at);
     Ok(found)
+}
+
+/// The same moment on the clock of another zone.
+pub fn convert(time: &str, from: &str, to: &str) -> Result<String, Error> {
+    let zone = |name: &str| name.parse::<Tz>().map_err(|_| Error::UnknownZone);
+    Ok(format_minutes(&to_local(to_utc(parse_minutes(time)?, zone(from)?), zone(to)?)))
 }
 
 fn show(

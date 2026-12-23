@@ -7,6 +7,7 @@ import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
 import { locale, t } from "../i18n"
 import { adapt, ALL_DAY, describeMinutes, MAX_REMINDERS, tidy, TIMED } from "../reminders"
 import { describeRule, follow, presets } from "../rule"
+import { ZonePicker } from "./ZonePicker"
 import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
@@ -14,6 +15,7 @@ import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { Toggle } from "./Toggle"
 import { joinMeeting } from "../shell"
+import { cityOf } from "../zones"
 
 type Props = {
   edit: Edit
@@ -21,6 +23,7 @@ type Props = {
   original: string | null
   isNew: boolean
   calendars: Calendar[]
+  defaults: (calendarId: string, allDay: boolean) => number[]
   error?: string
   onChange: (edit: Edit) => void
   onSave: () => void
@@ -79,7 +82,7 @@ function Reminders({ reminders, allDay, onChange }: { reminders: number[]; allDa
   )
 }
 
-export function Editor({ edit, original, isNew, calendars, error, onChange, onSave, onCancel, onDelete }: Props) {
+export function Editor({ edit, original, isNew, calendars, defaults, error, onChange, onSave, onCancel, onDelete }: Props) {
   const { when } = edit
   const [repeating, setRepeating] = useState(false)
   // Switching to all day and back brings the time back.
@@ -89,6 +92,12 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
   const rules = [...new Set([...presets(anchor), ...(edit.rule ? [edit.rule] : [])])]
   // Typing a date passes through other days, so the rule always follows from the day it was chosen on.
   const [chosen, setChosen] = useState({ rule: edit.rule, day: anchor })
+  const [zoned, setZoned] = useState(when.kind === "timed" && when.tz !== viewTz())
+  // The dates of a series belong to its zone.
+  const canZone = when.kind === "timed" && (isNew || !original)
+  const allDay = when.kind === "allDay"
+  /** Reminders nobody touched follow the calendar and the kind of event. */
+  const untouched = isNew && JSON.stringify(edit.reminders) === JSON.stringify(defaults(edit.calendarId, allDay))
   const early = endsBeforeStart(edit)
   const meeting = meetingOf(edit.location, edit.notes)
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
@@ -125,6 +134,7 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
         <span className="flex gap-1.5">
           <DateField label={t.startDate} value={dayOf(start)} onChange={(day) => setStart(day, start.slice(11))} />
           {when.kind === "timed" && <TimeInput aria-label={t.startTime} locale={locale} className="segments" value={start.slice(11)} onValueChange={(time) => time && setStart(dayOf(start), time)} />}
+          {canZone && !zoned && <button type="button" aria-label={t.zone} title={t.zone} onClick={() => setZoned(true)} className="icon-button text-mute"><Icon name="zone" /></button>}
         </span>
       </div>
       <div role="group" aria-label={t.to} className={row}>
@@ -134,15 +144,20 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
           {when.kind === "timed" && <TimeInput aria-label={t.endTime} locale={locale} className="segments" value={when.end.slice(11)} onValueChange={(time) => time && setEnd(dayOf(when.end), time)} />}
         </span>
       </div>
+      {when.kind === "timed" && zoned && (
+        <div className={row}>
+          <span className={label}>{t.zone}</span>
+          {canZone ? <ZonePicker label={t.zone} value={when.tz} onChange={(tz) => set({ when: { ...when, tz } })} /> : <span className="px-2">{cityOf(when.tz)}</span>}
+        </div>
+      )}
       <label className={`${row} cursor-pointer`}>
         <span className={label}>{t.allDay}</span>
         <Toggle
-          checked={when.kind === "allDay"}
+          checked={allDay}
           onChange={() => {
-            const allDay = when.kind === "timed"
-            if (allDay) setTimed({ when, reminders: edit.reminders })
+            if (!allDay) setTimed({ when, reminders: edit.reminders })
             const next = toggleAllDay(when, timed?.when)
-            set({ when: next, reminders: next === timed?.when ? timed.reminders : adapt(edit.reminders, allDay) })
+            set({ when: next, reminders: next === timed?.when ? timed.reminders : untouched ? defaults(edit.calendarId, !allDay) : adapt(edit.reminders, !allDay) })
           }}
         />
       </label>
@@ -162,7 +177,7 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
           label={t.calendar}
           value={edit.calendarId}
           items={calendars.map((calendar) => ({ value: calendar.id, label: calendar.name, mark: <Swatch color={calendar.color} /> }))}
-          onChange={(calendarId) => set({ calendarId })}
+          onChange={(calendarId) => set({ calendarId, reminders: untouched ? defaults(calendarId, allDay) : edit.reminders })}
         />
       </div>
       <div className={`${row} min-h-7.5`}>

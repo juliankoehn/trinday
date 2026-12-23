@@ -7,7 +7,7 @@ import { describeMinutes } from "../reminders"
 import { joinMeeting } from "../shell"
 import { Icon, type IconName } from "./icons"
 
-type Props = { event: Occurrence; repeats?: string; calendar?: Calendar; onEdit: () => void; onDelete: () => void }
+type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; onEdit: () => void; onDelete: () => void }
 
 const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   <div className="grid grid-cols-[1rem_1fr] gap-x-4">
@@ -16,7 +16,7 @@ const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   </div>
 )
 
-export function EventCard({ event, repeats, calendar, onEdit, onDelete }: Props) {
+export function EventCard({ event, repeats, elsewhere, calendar, onEdit, onDelete }: Props) {
   const { meeting, location, notes, reminders } = event
   return (
     <>
@@ -30,6 +30,7 @@ export function EventCard({ event, repeats, calendar, onEdit, onDelete }: Props)
           <div className="min-w-0">
             <h2 className="line-clamp-3 text-xl leading-snug font-medium wrap-anywhere">{event.title || t.untitled}</h2>
             <p className="mt-0.5">{describeTime(event)}</p>
+            {elsewhere && <p className="text-mute">{elsewhere}</p>}
             {repeats && <p className="text-mute">{repeats}</p>}
           </div>
         </div>

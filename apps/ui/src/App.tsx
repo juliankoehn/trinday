@@ -11,6 +11,7 @@ import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChan
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
 import { Agenda } from "./grid/Agenda"
 import { DAY, type Items, keyOf, toItem, toWhen } from "./grid/item"
+import { describeTime } from "./grid/label"
 import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
@@ -23,13 +24,14 @@ import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
 import { Preferences, type Section } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
-import { Sidebar } from "./parts/Sidebar"
+import { inSet, Sidebar } from "./parts/Sidebar"
 import { type Quick, whenOfQuick } from "./quick"
-import { adapt } from "./reminders"
+import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
 import { fold } from "./search"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
+import { cityOf, inView, inZone } from "./zones"
 import { type Change, sameEvent, Store } from "./store"
 
 const NEW = "new"
@@ -58,10 +60,11 @@ function anchorTo(key: string) {
 }
 
 const whenOf = (o: Occurrence): When => (o.allDay ? { kind: "allDay", start: o.start, end: o.end } : { kind: "timed", start: o.start, end: o.end, tz: viewTz() })
-const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, calendarId: o.calendarId, rule: event.rule, task: event.task, when: whenOf(o) })
+/** Times are on the clock of the event, which may be in another zone. */
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, calendarId: o.calendarId, rule: event.rule, task: event.task, when: event.when.kind === "timed" ? inZone(whenOf(o), event.when.tz) : whenOf(o) })
 
 const occurrenceOf = ({ when, rule: _, task, ownZone: __, ...edit }: Edit): Occurrence => ({
-  ...edit, eventId: NEW, original: null, start: when.start, end: when.end, allDay: when.kind === "allDay", done: task ? task.done : null, meeting: meetingOf(edit.location, edit.notes),
+  ...edit, eventId: NEW, original: null, start: inView(when).start, end: inView(when).end, allDay: when.kind === "allDay", done: task ? task.done : null, meeting: meetingOf(edit.location, edit.notes),
 })
 
 /** Puts the user's edits on top of an event that changed elsewhere, or offers them as a new event when it is gone. */
@@ -247,8 +250,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   function paste(at = cellAt(pointer.x, pointer.y)) {
     if (!clipboard) return
     const target = at ? addDays(from, at.day) : day
-    const { when } = clipboard
-    const o = { ...toItem({ ...occurrenceOf(clipboard), start: when.start, end: when.end }, "", target), day: 0 }
+    const o = { ...toItem(occurrenceOf(clipboard), "", target), day: 0 }
     const startMin = at?.minute === undefined || o.days ? o.startMin : Math.floor(at.minute / 30) * 30
     add({ ...clipboard, when: toWhen({ ...o, startMin, endMin: startMin + o.endMin - o.startMin }, target, viewTz()) })
   }
@@ -270,7 +272,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     if (endsBeforeStart(edit)) return false
     setEditor((now) => (now?.key === key ? undefined : now))
     if (event && JSON.stringify(edit) === JSON.stringify(initial)) return true
-    const result = event ? await change(key, event, original, edit) : actEvents(() => createEvent(edit), t.created)
+    const result = event ? await change(key, event, original, { ...edit, ownZone: true }) : actEvents(() => createEvent(edit), t.created)
     if (result === "cancelled") setEditor(current)
     if (result === "invalid") setEditor({ ...current, error: t.notSaved })
     if (result === "outdated") setEditor(rebase(current, store.get().events.get(event!.id)))
@@ -303,8 +305,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
-    const reminders = when.kind === "timed" && settings.remind !== null ? [settings.remind] : []
-    return { title: "", location: "", notes: "", reminders, color: null, free: false, private: false, rule: null, calendarId: home.id, when }
+    return { title: "", location: "", notes: "", reminders: defaultReminders(home, settings, when.kind === "allDay"), color: null, free: false, private: false, rule: null, calendarId: home.id, when }
   }
   function addQuick(quick: Quick) {
     const when = whenOfQuick(quick, readNow(), viewTz())
@@ -378,7 +379,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   }
 
   // Typing a date passes through others, so the calendar waits for the typing to end.
-  const editedDay = editor && dayOf(editor.edit.when.start)
+  const editedDay = editor && dayOf(inView(editor.edit.when).start)
   useEffect(() => {
     if (!editedDay || editedDay < "1900" || (editedDay >= from && editedDay < addDays(from, days))) return
     const timer = setTimeout(() => setDay(editedDay), 500)
@@ -438,6 +439,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (event.shiftKey && area === "calendar" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return shift(event.key === "ArrowLeft" ? -1 : 1)
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
+    if (area === "calendar" && /^[0-9]$/.test(event.key)) return showSet(Number(event.key))
     const actions: Record<string, () => void> = {
       n: inCalendar(createNow), j: joinRunning, g: () => go("calendar"),
       "?": () => {
@@ -488,6 +490,12 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const card = shownPreview.current
   const cardKey = card ? idOf(card) : ""
   const cardAnchor = useMemo(() => anchorTo(cardKey), [cardKey, preview === undefined])
+  const elsewhere = (o: Occurrence) => {
+    const when = state.events.get(o.eventId)?.when
+    if (o.allDay || when?.kind !== "timed" || when.tz === viewTz()) return
+    const there = inZone(whenOf(o), when.tz)
+    return t.elsewhere(describeTime({ ...there, allDay: false }), cityOf(when.tz))
+  }
   const close = useCallback((next: boolean, reason: string, cancel: () => void) => {
     if (next || !editor) return
     // Looking something up in another window or changing the date must not end the edit.
@@ -537,6 +545,11 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     const known = state.calendars.get(calendar.id)
     act({ calendars: { upsert: [calendar] } }, !known ? t.calendarCreated : known.visible === calendar.visible ? t.calendarChanged : undefined)
   }
+  function showSet(set: number) {
+    if (!calendars.some((calendar) => inSet(calendar, set))) return void toaster(t.emptySet(set))
+    const changed = calendars.filter((calendar) => calendar.visible !== inSet(calendar, set))
+    if (changed.length) act({ calendars: { upsert: changed.map((calendar) => ({ ...calendar, visible: !calendar.visible })) } })
+  }
   const deleteCalendar = (calendar: Calendar) => {
     const count = [...state.events.values()].filter((event) => event.calendarId === calendar.id).length
     act({ calendars: { delete: [calendar.id] } }, t.calendarDeleted(count))
@@ -553,6 +566,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           calendars={calendars}
           empty={state.status === "ready" && state.events.size === 0}
           onDay={setDay}
+          onSet={showSet}
           onSave={saveCalendar}
           onDelete={deleteCalendar}
         />
@@ -611,7 +625,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
             />
           ) : (
             <TimeGrid
-              hour={settings.hour} onZoom={(steps) => setSettings({ hour: zoom(settings.hour, steps) })}
+              hour={settings.hour} zones={settings.zones} onZoom={(steps) => setSettings({ hour: zoom(settings.hour, steps) })}
               from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
               onMove={(item, copying) => void move(item.id, toWhen(item, from, viewTz()), copying)}
               onCreate={(range) => create(toWhen(range, from, viewTz()))}
@@ -629,6 +643,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
               original={shownEditor.current.original}
               isNew={shownEditor.current.key === NEW}
               calendars={calendars}
+              defaults={(id, allDay) => defaultReminders(state.calendars.get(id), settings, allDay)}
               error={shownEditor.current.error}
               onChange={(edit) => editor && setEditor({ ...editor, edit, error: undefined })}
               onSave={() => editor && void save(editor)}
@@ -647,6 +662,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           {card && (
             <EventCard
               event={card}
+              elsewhere={elsewhere(card)}
               repeats={card.original ? describeRule(state.events.get(card.eventId)?.rule ?? "", dayOf(card.original)) : undefined}
               calendar={state.calendars.get(card.calendarId)}
               onEdit={() => open(cardKey)}

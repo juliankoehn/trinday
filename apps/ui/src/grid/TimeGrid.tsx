@@ -1,6 +1,8 @@
 import { createParts } from "@ui-sdk/react/primitive"
 import { type CSSProperties, memo, type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { addDays, dayOf, minutesOf } from "../dates"
+import { convertTime, viewTz } from "../core"
+import { addDays, dayOf, minutesOf, timeAt } from "../dates"
+import { cityOf, offsetOf } from "../zones"
 import { format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
 import { labelOf, time } from "./label"
@@ -57,6 +59,8 @@ type Props = {
   open?: string
   /** Height of an hour in pixels. */
   hour: number
+  /** Other time zones to show beside the own one. */
+  zones: string[]
   onZoom: (steps: number) => void
   onMove: (item: Item, copy: boolean) => void
   onOpen: (id: string) => void
@@ -64,7 +68,7 @@ type Props = {
   onDay: (day: string) => void
 }
 
-export function TimeGrid({ from, columns, items, now, open, hour, onZoom, onMove, onOpen, onCreate, onDay }: Props) {
+export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom, onMove, onOpen, onCreate, onDay }: Props) {
   const { pieces, bars, rows } = useMemo(() => layoutDays(Object.values(items), columns, (LEAST / hour) * 60), [items, columns, hour])
   const [expanded, setExpanded] = useState(false)
   const collapsed = rows > 3 && !expanded
@@ -105,6 +109,14 @@ export function TimeGrid({ from, columns, items, now, open, hour, onZoom, onMove
   const nowMin = minutesOf(now)
   const todayColumn = days.indexOf(today)
 
+  // Offsets change during the year, so they hold for one day: today, or the first on screen.
+  const reference = todayColumn >= 0 ? today : from
+  const axis = useMemo(
+    () => zones.map((zone) => ({ zone, times: Array.from({ length: 23 }, (_, i) => convertTime(timeAt(reference, (i + 1) * 60), viewTz(), zone)) })),
+    [zones, reference],
+  )
+  const gutter = 52 * (zones.length + 1)
+
   const click = (event: MouseEvent) => {
     const id = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
     if (id) onOpen(id)
@@ -128,7 +140,12 @@ export function TimeGrid({ from, columns, items, now, open, hour, onZoom, onMove
       onClick={click}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <div className="border-b border-line pr-3 pl-13">
+      <div className="relative border-b border-line pr-3" style={{ paddingLeft: gutter }}>
+        {zones.length > 0 && (
+          <div className="absolute bottom-1 left-0 flex text-[11.5px] text-mute">
+            {[...zones, viewTz()].map((zone) => <span key={zone} title={`${zone} (${offsetOf(zone)})`} className="w-13 truncate pr-2 pl-1 text-right">{cityOf(zone)}</span>)}
+          </div>
+        )}
         <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
           {days.map((day) => (
             <button key={day} type="button" onClick={() => onDay(day)} aria-current={day === today ? "date" : undefined} aria-label={format(day, { weekday: "long", day: "numeric", month: "long" })} className="flex h-10 items-center gap-1.5 rounded-[7px] px-2.5 text-mute hover:bg-side">
@@ -156,11 +173,18 @@ export function TimeGrid({ from, columns, items, now, open, hour, onZoom, onMove
               {t.more(count)}
             </button>
           ))}
-          {rows > 3 && expanded && <button type="button" onClick={() => setExpanded(false)} className="absolute right-full bottom-1 mr-1.5 rounded px-1 text-[11.5px] text-mute hover:bg-hover">{t.less}</button>}
+          {rows > 3 && expanded && <button type="button" onClick={() => setExpanded(false)} className={`absolute right-full mr-1.5 rounded px-1 ${zones.length ? "top-1" : "bottom-1"} text-[11.5px] text-mute hover:bg-hover`}>{t.less}</button>}
         </div>
       </div>
       <div ref={scroller} data-scroll="" className="min-h-0 flex-1 overflow-y-scroll" tabIndex={0} role="region" aria-label={t.grid}>
         <div className="flex" style={{ height: hour * 24, "--hour": `${hour}px` } as CSSProperties}>
+          {axis.map(({ zone, times }) => (
+            <div key={zone} data-zone={zone} className="relative w-13 shrink-0 text-[11.5px] text-mute">
+              {times.map((at, i) => (
+                <span key={i} title={dayOf(at) === reference ? undefined : format(dayOf(at), { weekday: "long" })} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{time(minutesOf(at))}</span>
+              ))}
+            </div>
+          ))}
           <div className="relative w-13 shrink-0 text-[11.5px] text-mute">
             {Array.from({ length: 23 }, (_, i) => Math.abs((i + 1) * 60 - nowMin) > (16 / hour) * 60 || todayColumn < 0 ? (
               <span key={i} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{time((i + 1) * 60)}</span>

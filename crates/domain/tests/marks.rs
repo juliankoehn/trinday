@@ -97,3 +97,10 @@ fn events_saved_before_the_marks_existed_still_read() {
     let event: Event = serde_json::from_str(old).unwrap();
     assert_eq!((event.details.color, event.details.free, event.details.private, event.task), (None, false, false, None));
 }
+
+#[test]
+fn a_moment_reads_differently_in_another_zone() {
+    let kolkata = |time| domain::convert(time, "Europe/Berlin", "Asia/Kolkata").unwrap();
+    assert_eq!((kolkata("2026-12-23T20:00"), kolkata("2026-07-01T20:00")), ("2026-12-24T00:30".into(), "2026-07-01T23:30".into()));
+    assert_eq!(domain::convert("2026-12-23T20:00", "Europe/Berlin", "Mars/Base"), Err(Error::UnknownZone));
+}

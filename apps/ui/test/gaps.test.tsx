@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from "vitest"
 import { App } from "../src/App"
 import { addDays, dayOf, now } from "../src/dates"
 import { cellAt, isCopy } from "../src/grid/press"
-import { A, event, FakeApi } from "./fake-api"
+import { A, B, event, FakeApi } from "./fake-api"
 
 const today = dayOf(now())
 const tz = "Europe/Berlin"
@@ -141,5 +141,75 @@ describe("one line in the palette", () => {
     await type("settings")
     const options = await screen.findAllByRole("option")
     expect(options.map((option) => option.textContent)).toEqual([expect.stringMatching(/^Settings/), expect.stringMatching(/^settings/)])
+  })
+})
+
+describe("time zones", () => {
+  test("an event of another zone is edited on its own clock and shown on mine", async () => {
+    api.events.set(A, event(A, { title: "Tokyo sync", when: { kind: "timed", start: `${today}T18:00`, end: `${today}T19:00`, tz: "Asia/Tokyo" }, version: 1 }))
+    await start()
+    const el = await card("Tokyo sync")
+    expect(el.getAttribute("aria-label")).not.toMatch(/6:00.PM/)
+    await user.click(el)
+    expect((await screen.findByRole("button", { name: "Time zone" })).textContent).toMatch(/^Tokyo/)
+    const title = screen.getByRole("textbox", { name: "Title" })
+    await user.type(title, "!{Enter}")
+    await waitFor(() => expect(api.events.get(A)).toMatchObject({ title: "Tokyo sync!", when: { start: `${today}T18:00`, end: `${today}T19:00`, tz: "Asia/Tokyo" } }))
+  })
+
+  test("picking another zone keeps the clock time", async () => {
+    api.events.set(A, event(A, { title: "Call", when: at(today, "09:00", "10:00"), version: 1 }))
+    await start()
+    await user.click(await card("Call"))
+    await user.click(await screen.findByRole("button", { name: "Time zone" }))
+    await user.click(screen.getByRole("button", { name: "Time zone" }))
+    await user.type(await screen.findByRole("combobox", { name: "Search for a city or time zone" }), "new york")
+    await user.click(await screen.findByRole("option", { name: /^New York/ }))
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(api.events.get(A)?.when).toEqual({ kind: "timed", start: `${today}T09:00`, end: `${today}T10:00`, tz: "America/New_York" }))
+  })
+
+  test("the settings put another zone beside the hours", async () => {
+    localStorage.setItem("settings", JSON.stringify({ zones: ["Asia/Kolkata"] }))
+    await start()
+    const axis = document.querySelector("[data-zone]")!
+    expect(axis.querySelectorAll("span")).toHaveLength(23)
+    expect(axis.textContent).toMatch(/:30/)
+  })
+})
+
+describe("calendars", () => {
+  test("a number shows the calendars of its set, 0 shows all", async () => {
+    api.calendars.set(B, { id: B, name: "Work", color: "red", visible: true, version: 1, sets: [2] })
+    await start()
+    const visible = () => [...api.calendars.values()].map((c) => c.visible)
+    await user.keyboard("2")
+    await waitFor(() => expect(visible()).toEqual([false, true]))
+    await user.keyboard("0")
+    await waitFor(() => expect(visible()).toEqual([true, true]))
+    await user.keyboard("7")
+    expect((await screen.findAllByText(/^Set 7 has no calendar/)).length).toBeGreaterThan(0)
+    expect(visible()).toEqual([true, true])
+  })
+
+  test("a calendar brings its own reminder, also when it is chosen later", async () => {
+    api.calendars.set(B, { id: B, name: "Work", color: "red", visible: true, version: 1, reminders: [60], allDayReminders: [-540] })
+    await start()
+    await user.keyboard("n")
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Plan")
+    await choose("Calendar", "Work")
+    const labels = () => within(screen.getByRole("group", { name: "Reminder" })).getAllByRole("combobox").map((box) => box.textContent)
+    expect(labels()).toEqual(["1 hour before"])
+    await user.click(screen.getByRole("switch", { name: "All day" }))
+    expect(labels()).toEqual([expect.stringMatching(/^On the day/)])
+  })
+
+  test("the form saves reminder and sets", async () => {
+    await start()
+    await user.click(screen.getByRole("button", { name: "Edit Persönlich" }))
+    await choose("Reminder, With a time", "15 min before")
+    await user.click(screen.getByRole("button", { name: "Set 3" }))
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect([...api.calendars.values()][0]).toMatchObject({ reminders: [15], sets: [3] }))
   })
 })

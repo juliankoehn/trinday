@@ -12,4 +12,4 @@ pub use edit::{Changes, Edit, Scope, change, create, remove};
 pub use event::{Details, Error, Event, Exception, Task, Text, When, valid_color, valid_reminders, validate};
 pub use meeting::{Meeting, Service, meeting};
 pub use merge::{Merged, merge};
-pub use recur::{Occurrence, Reminder, expand, reminders};
+pub use recur::{Occurrence, convert, Reminder, expand, reminders};

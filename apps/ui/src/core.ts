@@ -58,6 +58,9 @@ export function expand(events: CalendarEvent[], from: string, to: string) {
 export const remindersOf = (events: CalendarEvent[], from: number, to: number): Reminder[] => JSON.parse(wasm.reminders(JSON.stringify(events), from, to, viewTz()))
 export const meetingOf = (location: string, notes: string): Meeting | null => JSON.parse(wasm.meeting(location, notes))
 
+/** The same moment on the clock of another zone. */
+export const convertTime = (time: string, from: string, to: string): string => wasm.convert(time, from, to)
+
 export const createEvent = (edit: Edit): EventChanges => JSON.parse(wasm.create(JSON.stringify(edit), crypto.randomUUID()))
 
 export const changeEvent = (event: CalendarEvent, original: string | null, scope: Scope, edit: Edit): EventChanges =>

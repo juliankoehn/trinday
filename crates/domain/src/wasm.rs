@@ -76,3 +76,9 @@ pub fn merge(base: &str, mine: &str, theirs: &str) -> Result<String, JsError> {
     let (base, mine, theirs): (Option<Event>, Option<Event>, Option<Event>) = (read(base)?, read(mine)?, read(theirs)?);
     write(&crate::merge(base.as_ref(), mine.as_ref(), theirs.as_ref()))
 }
+
+/// The same moment on the clock of another zone.
+#[wasm_bindgen]
+pub fn convert(time: &str, from: &str, to: &str) -> Result<String, JsError> {
+    crate::convert(time, from, to).map_err(|error| JsError::new(&error.to_string()))
+}

@@ -8,11 +8,15 @@ export type Settings = {
   background: boolean
   /** Minutes before a new event with a time; `null` for none. */
   remind: number | null
+  /** The same for a whole day. */
+  remindAllDay: number | null
+  /** Shown beside the own time. */
+  zones: string[]
   weekends: boolean
   /** Height of an hour in pixels. */
   hour: number
 }
-const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, weekends: true, hour: 54 }
+const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54 }
 
 function load(): Settings {
   try {
