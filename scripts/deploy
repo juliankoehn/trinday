@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Everything about the server, from this computer. See deploy/README.md.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+settings=${TRINDAY_SETTINGS:-deploy/production.local}
+key=${TRINDAY_BACKUP_KEY:-$HOME/.config/trinday/backup.key}
+copies=${TRINDAY_BACKUPS:-$HOME/.local/share/trinday-backups}
+
+usage() { sed -n '2,$p' >&2 <<'EOF'
+
+usage: scripts/deploy <command>
+  key       create the key that opens the backups, once, on this computer
+  setup     prepare the server, also after changes to deploy/server
+  secret    enter the secret of the Auth0 access that deletes sign-ins
+  release   build the server and start it there
+  fetch     copy new backups and the encrypted master key to this computer
+  restore   put a backup in place of the data on the server
+  status    show version, health and the newest backup
+EOF
+exit 2; }
+need() { command -v "$1" >/dev/null || { echo "missing: $1 (sudo apt install $1)" >&2; exit 1; }; }
+load() {
+  [ -f "$settings" ] || { echo "$settings is missing, copy deploy/production.example" >&2; exit 1; }
+  # shellcheck disable=SC1090
+  . "$settings"
+  : "${TRINDAY_HOST:?}" "${TRINDAY_DOMAIN:?}" "${CALENDAR_ISSUER:?}" "${CALENDAR_AUDIENCE:?}"
+}
+# Replaced by the rehearsal, which has no SSH.
+remote() { if [ -n "${TRINDAY_REMOTE:-}" ]; then $TRINDAY_REMOTE "$@"; else ssh -o BatchMode=yes "$TRINDAY_HOST" "$@"; fi; }
+
+case ${1:-} in
+  key)
+    need age-keygen
+    [ ! -e "$key" ] || { echo "$key exists already" >&2; exit 1; }
+    (umask 077; mkdir -p "$(dirname "$key")"; age-keygen -o "$key" 2>/dev/null)
+    echo "created $key"
+    echo "Keep a second copy outside this computer, for example in your password manager. Without it no backup can be opened."
+    ;;
+  setup)
+    need age-keygen; load
+    [ -f "$key" ] || { echo "run scripts/deploy key first" >&2; exit 1; }
+    recipient=$(age-keygen -y "$key" < /dev/null)
+    remote "rm -rf /root/trinday-setup && mkdir -m 700 /root/trinday-setup"
+    tar -C deploy/server -c . | remote "tar -C /root/trinday-setup -x --no-same-owner"
+    for name in CALENDAR_ISSUER CALENDAR_AUDIENCE CALENDAR_AUTH0_CLIENT_ID CALENDAR_AUTH0_TENANT; do
+      [ -z "${!name:-}" ] || echo "$name=${!name}"
+    done | remote "/root/trinday-setup/setup $TRINDAY_DOMAIN $recipient"
+    ;;
+  secret)
+    load
+    read -rsp "Client secret: " secret; echo
+    [ -n "$secret" ] || { echo "nothing entered" >&2; exit 1; }
+    printf 'CALENDAR_AUTH0_CLIENT_SECRET=%s\n' "$secret" |
+      remote "umask 077; f=/etc/trinday/server.env; { grep -v ^CALENDAR_AUTH0_CLIENT_SECRET= \$f; cat; } > \$f.new && mv \$f.new \$f && systemctl try-restart trinday"
+    echo "stored on the server"
+    ;;
+  release)
+    load
+    [ -z "$(git status --porcelain)" ] || { echo "commit first, so that the version says what runs" >&2; exit 1; }
+    version=$(date -u +%Y%m%d%H%M)-$(git rev-parse --short HEAD)
+    scripts/limit cargo build --release -p server
+    remote "/opt/trinday/bin/update $version" < target/release/server
+    ;;
+  fetch)
+    load
+    (umask 077; mkdir -p "$copies")
+    remote "ls /var/backups/trinday" | grep -E '^trinday-[0-9TZ]+\.dump\.age$' | while read -r name; do
+      [ -e "$copies/$name" ] || { remote "cat /var/backups/trinday/$name" < /dev/null > "$copies/$name.partial"; touch -d "${name:8:4}-${name:12:2}-${name:14:2}" "$copies/$name.partial"; mv "$copies/$name.partial" "$copies/$name"; echo "$name"; }
+    done
+    remote "grep ^CALENDAR_MASTER_KEY= /etc/trinday/server.env | age -R /etc/trinday/backup.pub" > "$copies/master-key.age.partial"
+    mv "$copies/master-key.age.partial" "$copies/master-key.age"
+    find "$copies" -name 'trinday-*.dump.age' -mtime +29 -delete
+    echo "backups are in $copies"
+    ;;
+  restore)
+    need age; load
+    file=${2:?usage: scripts/deploy restore <file>}
+    age -d -i "$key" "$file" > /dev/null || { echo "this key does not open $file" >&2; exit 1; }
+    if [ "${3:-}" != --yes ]; then
+      read -rp "Replace the data on $TRINDAY_HOST with $(basename "$file")? Type yes: " answer
+      [ "$answer" = yes ] || exit 1
+    fi
+    age -d -i "$key" "$file" | remote /opt/trinday/bin/restore
+    ;;
+  status)
+    load
+    remote "readlink /opt/trinday/current; systemctl is-active trinday caddy postgresql; ls -t /var/backups/trinday | head -1; df -h / | tail -1" || true
+    curl -fsS --max-time 10 "https://$TRINDAY_DOMAIN/health"; echo
+    ;;
+  *) usage ;;
+esac

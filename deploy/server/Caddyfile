@@ -1,0 +1,11 @@
+{{domain}} {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 16MB
+	}
+	# A restart takes a moment. Requests that did not reach the server yet wait for it.
+	reverse_proxy 127.0.0.1:4870 {
+		lb_try_duration 10s
+		lb_try_interval 250ms
+	}
+}

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Build the installable desktop app for the server in deploy/production.local. Result: target/release/bundle/deb
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+settings=${TRINDAY_SETTINGS:-deploy/production.local}
+[ -f "$settings" ] || { echo "$settings is missing, copy deploy/production.example" >&2; exit 1; }
+# shellcheck disable=SC1090
+. "$settings"
+export TRINDAY_SERVER="${TRINDAY_SERVER:-https://${TRINDAY_DOMAIN:?}}"
+export TRINDAY_ISSUER="${CALENDAR_ISSUER:?}" TRINDAY_CLIENT_ID="${CALENDAR_CLIENT_ID:?}" TRINDAY_AUDIENCE="${CALENDAR_AUDIENCE:?}"
+scripts/build-core release
+pnpm exec vite build --config apps/ui/vite.config.ts --logLevel warn
+cd apps/desktop
+../../scripts/limit pnpm exec tauri build --bundles deb --config "$PWD/tauri.package.json"
+ls -1 ../../target/release/bundle/deb/*.deb

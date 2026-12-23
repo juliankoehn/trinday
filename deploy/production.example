@@ -1,0 +1,14 @@
+# Copy to deploy/production.local. Nothing in here is secret.
+# How SSH reaches the server.
+TRINDAY_HOST=root@203.0.113.1
+# Has to point to the server before the setup, so that Caddy gets a certificate.
+TRINDAY_DOMAIN=api.example.com
+# Exactly as the sign-in service writes it, with the slash at the end.
+CALENDAR_ISSUER=https://login.example.com/
+CALENDAR_AUDIENCE=https://api.example.com
+# The native application, for the desktop app.
+CALENDAR_CLIENT_ID=
+# Only with Auth0: an access that may delete users and nothing else. Its secret goes in with "scripts/deploy secret".
+CALENDAR_AUTH0_CLIENT_ID=
+# Only with an own domain at Auth0: its original address.
+CALENDAR_AUTH0_TENANT=

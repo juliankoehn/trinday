@@ -1,6 +1,7 @@
 mod account;
 mod export;
 mod schedule;
+mod settings;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -217,7 +218,7 @@ fn notify(app: &AppHandle, reminder: Reminder) {
 
 fn main() {
     let auth = Auth::from_env().unwrap_or_else(|why| panic!("{why}"));
-    let url = std::env::var("CALENDAR_SERVER").unwrap_or_else(|_| "http://127.0.0.1:4870".into());
+    let url = settings::setting("CALENDAR_SERVER").unwrap_or_else(|_| "http://127.0.0.1:4870".into());
     assert!(oauth::is_safe(&url), "CALENDAR_SERVER needs https");
     let server = Server {
         client: Client::builder()

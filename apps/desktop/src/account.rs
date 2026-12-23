@@ -8,11 +8,13 @@ use keyring::Entry;
 use oauth::{Account, Pages, Provider, Secret, Session, SignInError, TokenError, Vault, VaultError};
 use tauri::{AppHandle, State};
 
+use crate::settings::{KEYRING, setting};
+
 /// The system keyring.
 pub struct Keyring;
 
 fn entry() -> Result<Entry, VaultError> {
-    Entry::new("calendar", "session").map_err(|_| VaultError)
+    Entry::new(KEYRING, "session").map_err(|_| VaultError)
 }
 impl Vault for Keyring {
     fn load(&self) -> Result<Option<Secret>, VaultError> {
@@ -41,12 +43,11 @@ pub enum Auth {
 
 impl Auth {
     pub fn from_env() -> Result<Self, String> {
-        let read = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set, start with scripts/dev"));
-        let Ok(issuer) = read("CALENDAR_ISSUER") else { return Ok(Self::Development(Secret::new(read("CALENDAR_DEV_TOKEN")?))) };
+        let Ok(issuer) = setting("CALENDAR_ISSUER") else { return Ok(Self::Development(Secret::new(setting("CALENDAR_DEV_TOKEN")?))) };
         let provider = Provider {
             issuer,
-            client_id: read("CALENDAR_CLIENT_ID")?,
-            audience: read("CALENDAR_AUDIENCE")?,
+            client_id: setting("CALENDAR_CLIENT_ID")?,
+            audience: setting("CALENDAR_AUDIENCE")?,
             // Registered with the provider, which does not accept just any port.
             ports: vec![51089, 51090, 51091],
             timeout: Duration::from_secs(900),

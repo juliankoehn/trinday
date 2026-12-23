@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Writes an encrypted copy of the database. Only the key on the owner's computer can open it.
+set -euo pipefail
+umask 077
+dir=/var/backups/trinday
+file=$dir/trinday-$(date -u +%Y%m%dT%H%M%SZ).dump.age
+trap 'rm -f "$file.partial"' EXIT
+# As postgres, because row-level security also binds the role of the server.
+runuser -u postgres -- pg_dump -Fc trinday | age -R /etc/trinday/backup.pub > "$file.partial"
+mv "$file.partial" "$file"
+# The privacy policy promises that deleted data is gone from backups after 30 days.
+find $dir -name 'trinday-*.dump.age' -mtime +29 -delete
+echo "$file"

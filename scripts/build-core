@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Compile the calendar core to WebAssembly for the user interface.
+# Compile the calendar core to WebAssembly for the user interface. "release" makes it small and fast.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-scripts/limit cargo build -q -p domain --lib --target wasm32-unknown-unknown
-.tools/bin/wasm-bindgen --target web --out-dir apps/ui/src/core-pkg target/wasm32-unknown-unknown/debug/domain.wasm
+profile=${1:-debug} flags=()
+[ "$profile" = debug ] || flags=(--release)
+scripts/limit cargo build -q -p domain --lib --target wasm32-unknown-unknown "${flags[@]}"
+.tools/bin/wasm-bindgen --target web --out-dir apps/ui/src/core-pkg "target/wasm32-unknown-unknown/$profile/domain.wasm"

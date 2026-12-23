@@ -1,0 +1,7 @@
+[Unit]
+Description=Backup of Trinday
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/trinday/bin/backup
