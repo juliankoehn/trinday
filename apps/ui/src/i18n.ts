@@ -237,6 +237,10 @@ export function format(time: string, options: Intl.DateTimeFormatOptions) {
   return formats.get(key)!.format(new Date(time.length === 10 ? `${time}T00:00Z` : `${time}Z`))
 }
 export const formatTime = (time: string) => format(time, { hour: "numeric", minute: "2-digit" })
+const twelve = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12
+/** For the narrow column beside the grid: "10 AM" for a full hour, and "10:42" for the line of now, which stands between two of them. */
+export const axisTime = (time: string, now = false) =>
+  !twelve ? formatTime(time) : now ? formatTime(time).replace(/\s?[AP]M$/i, "") : time.endsWith(":00") ? format(time, { hour: "numeric" }) : formatTime(time)
 
 export function isoWeek(day: string) {
   const date = new Date(`${day}T00:00Z`)

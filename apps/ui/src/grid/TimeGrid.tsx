@@ -3,7 +3,7 @@ import { type CSSProperties, memo, type MouseEvent, useEffect, useLayoutEffect, 
 import { convertTime, viewTz } from "../core"
 import { addDays, dayOf, minutesOf, timeAt } from "../dates"
 import { cityOf, offsetOf } from "../zones"
-import { format, t } from "../i18n"
+import { axisTime, format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
 import { labelOf, time } from "./label"
 import { type Bar, layoutDays, limitRows, type Piece } from "./layout"
@@ -179,17 +179,17 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
       <div ref={scroller} data-scroll="" className="min-h-0 flex-1 overflow-y-scroll" tabIndex={0} role="region" aria-label={t.grid}>
         <div className="flex" style={{ height: hour * 24, "--hour": `${hour}px` } as CSSProperties}>
           {axis.map(({ zone, times }) => (
-            <div key={zone} data-zone={zone} className="relative w-13 shrink-0 text-[11.5px] text-mute">
+            <div key={zone} data-zone={zone} className="relative w-13 shrink-0 whitespace-nowrap text-[11.5px] text-mute">
               {times.map((at, i) => (
-                <span key={i} title={dayOf(at) === reference ? undefined : format(dayOf(at), { weekday: "long" })} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{time(minutesOf(at))}</span>
+                <span key={i} title={dayOf(at) === reference ? undefined : format(dayOf(at), { weekday: "long" })} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{axisTime(at)}</span>
               ))}
             </div>
           ))}
-          <div className="relative w-13 shrink-0 text-[11.5px] text-mute">
+          <div className="relative w-13 shrink-0 whitespace-nowrap text-[11.5px] text-mute">
             {Array.from({ length: 23 }, (_, i) => Math.abs((i + 1) * 60 - nowMin) > (16 / hour) * 60 || todayColumn < 0 ? (
-              <span key={i} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{time((i + 1) * 60)}</span>
+              <span key={i} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{axisTime(timeAt(reference, (i + 1) * 60))}</span>
             ) : null)}
-            {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{time(nowMin)}</span>}
+            {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{axisTime(now, true)}</span>}
           </div>
           <Parts.Surface
             data-cells={columns}
