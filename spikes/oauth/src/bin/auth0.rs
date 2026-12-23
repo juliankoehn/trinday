@@ -2,13 +2,19 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use spike_oauth::sign_in::{ProviderConfig, refresh, sign_in};
+use spike_oauth::sign_in::{ProviderConfig, Secret, refresh, sign_in};
 use spike_oauth::vault;
 use url::Url;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("clear") {
+    // Domain and client ID are public, so they may also be given as arguments.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [domain, client_id] = &args[..] {
+        vault::put("auth0-domain", &Secret::new(domain))?;
+        vault::put("auth0-client-id", &Secret::new(client_id))?;
+    }
+    if args == ["clear"] {
         vault::clear()?;
         println!("stored secrets deleted");
         return Ok(());
@@ -28,13 +34,13 @@ async fn main() -> anyhow::Result<()> {
         // Always show the sign-in page, so the passkey is really used the second time.
         extra: vec![("prompt".into(), "login".into())],
         ports: vec![51089, 51090, 51091],
-        timeout: Duration::from_secs(300),
+        timeout: Duration::from_secs(900),
     };
 
     let mut port = None;
     let tokens = sign_in(&cfg, |url| {
         port = redirect_port(url);
-        println!("browser opened, waiting up to 5 minutes");
+        println!("browser opened, waiting up to 15 minutes");
         let opened = Command::new("xdg-open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         if opened.is_err() {
             println!("could not open the browser");
