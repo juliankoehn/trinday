@@ -1,4 +1,5 @@
 import type { CalendarEvent } from "./core"
+import { tauri } from "./shell"
 
 export type Calendar = { id: string; name: string; color: string; visible: boolean; version: number }
 export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[] }
@@ -20,8 +21,6 @@ export type Api = {
 }
 
 type Reply = { status: number; body: string }
-type Tauri = { core: { invoke(command: string, args: object): Promise<Reply> } }
-const tauri = (globalThis as { __TAURI__?: Tauri }).__TAURI__
 
 async function send(method: "GET" | "POST", path: string, body?: string): Promise<Reply> {
   if (tauri) return tauri.core.invoke("api", { method, path, body })

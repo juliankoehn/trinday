@@ -14,7 +14,7 @@ const order = WEEKDAYS.map((_, i) => WEEKDAYS[(i + firstDay - 1) % 7])
 function Count({ label, value, disabled, onChange }: { label: string; value: number | null; disabled?: boolean; onChange: (value: number | null) => void }) {
   return (
     <NumberInput value={value} min={1} max={999} disabled={disabled} onValueChange={onChange}>
-      <NumberInputGroup className="flex h-7.5 items-center rounded-[7px] bg-side focus-within:bg-white focus-within:outline-2 focus-within:outline-ink data-disabled:opacity-45">
+      <NumberInputGroup className="flex h-7.5 items-center rounded-[7px] bg-side focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink data-disabled:opacity-45">
         <NumberInputDecrement aria-label={t.less1(label)} className="grid size-7.5 place-items-center rounded-[7px] hover:bg-hover">−</NumberInputDecrement>
         <NumberInputControl aria-label={label} className="w-9 bg-transparent text-center outline-0" />
         <NumberInputIncrement aria-label={t.more1(label)} className="grid size-7.5 place-items-center rounded-[7px] hover:bg-hover">+</NumberInputIncrement>
@@ -28,7 +28,7 @@ type Props = { open: boolean; rule: string | null; anchor: string; onClose: () =
 export function RepeatDialog({ open, onClose, ...props }: Props) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogBackdrop className="fixed inset-0 z-30 bg-ink/20" />
+      <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
       <DialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-92 p-5">
         <DialogTitle className="mb-4 text-[15px] font-semibold">{t.customRepeat}</DialogTitle>
         {open && <Form {...props} />}
@@ -63,7 +63,7 @@ function Form({ rule, anchor, onDone }: Pick<Props, "rule" | "anchor" | "onDone"
       {unit === "WEEKLY" && (
         <ToggleGroup multiple aria-label={t.repeatOn} value={days} onValueChange={(next) => next.length && set({ days: next as Weekday[] })} className="flex justify-between">
           {order.map((name) => (
-            <Toggle key={name} value={name} aria-label={weekdayName(name, "long")} className="grid size-9 cursor-pointer place-items-center rounded-full bg-side font-medium hover:bg-hover data-pressed:bg-ink data-pressed:text-white">
+            <Toggle key={name} value={name} aria-label={weekdayName(name, "long")} className="grid size-9 cursor-pointer place-items-center rounded-full bg-side font-medium hover:bg-hover data-pressed:bg-ink data-pressed:text-paper">
               {weekdayName(name, "short").slice(0, 2)}
             </Toggle>
           ))}
@@ -83,7 +83,7 @@ function Form({ rule, anchor, onDone }: Pick<Props, "rule" | "anchor" | "onDone"
           <div key={kind} className="flex h-7.5 items-center gap-2">
             <label className="flex w-24 cursor-pointer items-center gap-2">
               <Radio value={kind} className="grid size-4 place-items-center rounded-full border border-edge data-checked:border-ink data-checked:bg-ink">
-                <RadioIndicator className="size-1.5 rounded-full bg-white" />
+                <RadioIndicator className="size-1.5 rounded-full bg-paper" />
               </Radio>
               {t.endKinds[kind]}
             </label>

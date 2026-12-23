@@ -5,8 +5,9 @@ import { api } from "./api"
 import { loadCore } from "./core"
 import { browserDisk } from "./disk"
 import { locale, t } from "./i18n"
+import { desktop } from "./shell"
 
 document.documentElement.lang = locale
 document.title = t.title
 await loadCore()
-createRoot(document.getElementById("app")!).render(<App api={api} disk={browserDisk()} />)
+createRoot(document.getElementById("app")!).render(<App api={api} disk={browserDisk()} shell={desktop()} />)

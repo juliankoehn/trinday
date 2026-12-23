@@ -13,6 +13,7 @@ pub enum Error {
     InvalidTime,
     UnknownZone,
     InvalidRule,
+    InvalidReminder,
     UnknownOccurrence,
     TooLong,
 }
@@ -23,6 +24,7 @@ impl fmt::Display for Error {
             Self::InvalidTime => "invalid time",
             Self::UnknownZone => "unknown time zone",
             Self::InvalidRule => "invalid recurrence rule",
+            Self::InvalidReminder => "invalid reminder",
             Self::UnknownOccurrence => "no such date in the series",
             Self::TooLong => "content is too long",
         })
@@ -154,6 +156,9 @@ pub struct Details {
     pub location: Text,
     #[serde(default)]
     pub notes: Text,
+    /// Minutes before the start, or before midnight for an all-day event. Negative means after it.
+    #[serde(default)]
+    pub reminders: Vec<i32>,
     pub when: When,
 }
 
@@ -163,6 +168,9 @@ impl Details {
         let fits = |text: &Text, max| text.0.chars().count() <= max && !text.0.contains('\0');
         if !(fits(&self.title, 1000) && fits(&self.location, 1000) && fits(&self.notes, 20_000)) {
             return Err(Error::TooLong);
+        }
+        if self.reminders.len() > 10 || !self.reminders.iter().all(|minutes| (-1440..=40_320).contains(minutes)) {
+            return Err(Error::InvalidReminder);
         }
         self.when.validate()
     }

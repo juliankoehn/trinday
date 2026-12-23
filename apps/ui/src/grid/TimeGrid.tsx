@@ -104,7 +104,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
         <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
           {days.map((day) => (
             <button key={day} type="button" onClick={() => onDay(day)} aria-current={day === today ? "date" : undefined} aria-label={format(day, { weekday: "long", day: "numeric", month: "long" })} className="flex h-10 items-center gap-1.5 rounded-[7px] px-2.5 text-mute hover:bg-side">
-              <b className={day === today ? "grid size-6.5 place-items-center rounded-full bg-accent text-sm text-white" : "text-[15px] font-semibold text-ink"}>{Number(day.slice(8))}</b>
+              <b className={day === today ? "grid size-6.5 place-items-center rounded-full bg-accent text-sm text-on-accent" : "text-[15px] font-semibold text-ink"}>{Number(day.slice(8))}</b>
               <span className={day === today ? "font-semibold text-ink" : ""}>{format(day, { weekday: columns === 1 ? "long" : "short" })}</span>
             </button>
           ))}

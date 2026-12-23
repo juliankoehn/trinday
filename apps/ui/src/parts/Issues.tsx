@@ -40,7 +40,7 @@ export function Issues({ open, issue, state, onClose, onResolve }: Props) {
   const calendars = conflict ? [] : [...(issue?.calendars.values() ?? [])]
   return (
     <Dialog open={open && issue !== undefined} onOpenChange={(next) => !next && onClose()}>
-      <DialogBackdrop className="fixed inset-0 z-30 bg-ink/20" />
+      <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
       <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[85vh] w-130 flex-col p-5">
         <DialogTitle className="text-[15px] font-semibold">{conflict ? t.conflict : t.refusedTitle}</DialogTitle>
         <DialogDescription className="mt-1 mb-4 text-mute">{conflict ? t.conflictText : t.refusedText}</DialogDescription>

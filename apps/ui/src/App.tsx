@@ -6,7 +6,7 @@ import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Api, Calendar } from "./api"
 import type { Disk } from "./disk"
-import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, type Occurrence, removeEvent, type Scope, viewTz, type When } from "./core"
+import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
 import { type Items, keyOf, toItem, toWhen } from "./grid/item"
 import { describeTime } from "./grid/label"
@@ -17,8 +17,13 @@ import { Swatch } from "./parts/Choice"
 import { Editor, endsBeforeStart } from "./parts/Editor"
 import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
+import { type Action, Palette } from "./parts/Palette"
+import { Preferences } from "./parts/Preferences"
 import { Sidebar } from "./parts/Sidebar"
+import { adapt } from "./reminders"
 import { describeRule } from "./rule"
+import { useSettings } from "./settings"
+import { joinMeeting, type Shell } from "./shell"
 import { type Change, sameEvent, Store } from "./store"
 
 const NEW = "new"
@@ -47,7 +52,7 @@ function anchorTo(key: string) {
 }
 
 const whenOf = (o: Occurrence): When => (o.allDay ? { kind: "allDay", start: o.start, end: o.end } : { kind: "timed", start: o.start, end: o.end, tz: viewTz() })
-const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, calendarId: o.calendarId, rule: event.rule, when: whenOf(o) })
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, calendarId: o.calendarId, rule: event.rule, when: whenOf(o) })
 
 /** Puts the user's edits on top of an event that changed elsewhere, or offers them as a new event when it is gone. */
 function rebase(current: EditorState, event?: CalendarEvent): EditorState {
@@ -75,7 +80,8 @@ function useStored<T extends string>(name: string, fallback: T) {
   return [value, setValue] as const
 }
 
-export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: number }) {
+export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retryMs?: number; shell?: Shell }) {
+  const [settings, setSettings] = useSettings()
   const [toaster] = useState(() => createToaster())
   const [store] = useState(() => new Store(api, disk, retryMs))
   const state = useSyncExternalStore(store.subscribe, store.get)
@@ -99,22 +105,36 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
   const [question, setQuestion] = useState<Question>()
   const [preview, setPreview] = useState<string>()
   const [deciding, setDeciding] = useState(false)
+  const [dialog, setDialog] = useState<"palette" | "settings">()
   /** Counts how often the editor opened, so each time finds its place anew. */
   const [opened, setOpened] = useState(0)
 
   const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
-  const saved = useMemo(() => {
-    const visible = [...state.events.values()].filter((event) => state.calendars.get(event.calendarId)?.visible)
-    return expand(visible, from, addDays(from, days))
-  }, [state.events, state.calendars, from, days])
+  const visible = useMemo(() => [...state.events.values()].filter((event) => state.calendars.get(event.calendarId)?.visible), [state.events, state.calendars])
+  const saved = useMemo(() => expand(visible, from, addDays(from, days)), [visible, from, days])
+
+  const loaded = state.status !== "loading" || state.calendars.size > 0
+  const hour = now.slice(0, 13)
+  useEffect(() => shell?.background(settings.background), [shell, settings.background])
+  useEffect(() => {
+    if (!shell || !loaded) return
+    shell.plan(settings.notify ? remindersOf(visible, Date.now() - 86_400_000, Date.now() + 8 * 86_400_000) : [])
+  }, [shell, loaded, visible, hour, settings.notify])
+
+  /** The call that is on or starts within ten minutes. */
+  const running = useMemo(() => {
+    const soon = timeAt(today, minutesOf(now) + 10)
+    const calls = expand(visible, today, addDays(today, 2)).occurrences.filter((o) => o.meeting && !o.allDay && o.start <= soon && now < o.end)
+    return calls.sort((a, b) => b.start.localeCompare(a.start))[0]
+  }, [visible, today, now])
 
   /** What is on screen: saved events, with the one being edited as it will look. */
   const draft = editor ?? pending
   const occurrences = useMemo(() => {
     if (!draft) return saved.occurrences.toSorted((a, b) => a.start.localeCompare(b.start))
-    const { title, location, notes, calendarId, when } = draft.edit
+    const { title, location, notes, reminders, calendarId, when } = draft.edit
     const [eventId, original] = draft.key === NEW ? [NEW, null] : [draft.key.split("|")[0], draft.key.split("|")[1] || null]
-    const shown: Occurrence = { eventId, original, title: title || (draft.key === NEW ? t.newEventTitle : ""), location, notes, calendarId, start: when.start, end: when.end, allDay: when.kind === "allDay" }
+    const shown: Occurrence = { eventId, original, title: title || (draft.key === NEW ? t.newEventTitle : ""), location, notes, reminders, meeting: meetingOf(location, notes), calendarId, start: when.start, end: when.end, allDay: when.kind === "allDay" }
     const valid = !endsBeforeStart(draft.edit)
     return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])].sort((a, b) => a.start.localeCompare(b.start))
   }, [saved, draft])
@@ -180,7 +200,11 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
   const move = async (key: string, when: When) => {
     const o = saved.occurrences.find((o) => keyOf(o) === key)
     const event = o && store.get().events.get(o.eventId)
-    if (event && (await change(key, event, o.original, { ...editOf(o, event), when })) === "outdated") toaster(t.stale)
+    if (!event) return
+    const edit = editOf(o, event)
+    const allDay = when.kind === "allDay"
+    const reminders = allDay === o.allDay ? edit.reminders : adapt(edit.reminders, allDay)
+    if ((await change(key, event, o.original, { ...edit, when, reminders })) === "outdated") toaster(t.stale)
   }
 
   /** Returns whether the editor could be closed. */
@@ -223,7 +247,8 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
-    const edit: Edit = { title: "", location: "", notes: "", rule: null, calendarId: home.id, when }
+    const reminders = when.kind === "timed" && settings.remind !== null ? [settings.remind] : []
+    const edit: Edit = { title: "", location: "", notes: "", reminders, rule: null, calendarId: home.id, when }
     setPreview(undefined)
     setOpened((n) => n + 1)
     setEditor({ key: NEW, original: null, initial: edit, edit })
@@ -241,6 +266,34 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     create({ kind: "timed", start: timeAt(at, start), end: timeAt(at, start + 60), tz: viewTz() })
   }
 
+  /** Goes to a date anywhere in the calendar and opens it once it is on screen. */
+  const [wanted, setWanted] = useState<string>()
+  function reveal(key: string) {
+    const [id, original] = key.split("|")
+    const event = store.get().events.get(id)
+    if (!event) return void toaster(t.gone1)
+    const at = dayOf(original || event.when.start)
+    const o = expand([event], addDays(at, -400), addDays(at, 400)).occurrences.find((o) => keyOf(o) === key)
+    if (!o) return void toaster(t.gone1)
+    const calendar = store.get().calendars.get(event.calendarId)
+    if (calendar && !calendar.visible) act({ calendars: { upsert: [{ ...calendar, visible: true }] } })
+    setDialog(undefined)
+    setDay(dayOf(o.start))
+    setWanted(key)
+  }
+  const revealed = useRef(reveal)
+  revealed.current = reveal
+  useEffect(() => shell?.onShow((key) => revealed.current(key)), [shell])
+  useEffect(() => {
+    if (!wanted || !saved.occurrences.some((o) => keyOf(o) === wanted)) return
+    setWanted(undefined)
+    find(wanted)?.scrollIntoView({ block: "center" })
+    open(wanted)
+  }, [wanted, saved])
+
+  const joinRunning = () => (running?.meeting ? joinMeeting(running.meeting.url) : void toaster(t.noMeeting))
+  const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit())
+
   const step = (by: number) => setDay(view === "month" ? addMonths(day, by) : addDays(day, view === "week" ? by * 7 : by))
   const showDay = (next: string) => {
     setDay(next)
@@ -250,6 +303,15 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
   const keys = useRef<(event: KeyboardEvent) => void>(undefined)
   keys.current = (event) => {
     const target = event.target as Element
+    const command = event.ctrlKey || event.metaKey ? event.key.toLowerCase() : undefined
+    if (command === "q" && shell) {
+      event.preventDefault()
+      return quit()
+    }
+    if (command && ["k", "f", ","].includes(command) && !editor && !question && !deciding) {
+      event.preventDefault()
+      return setDialog(command === "," ? "settings" : "palette")
+    }
     if (event.defaultPrevented || editor || question || target.closest("input, textarea, [role=spinbutton], [role=dialog], [role=listbox], [role=grid]")) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault()
@@ -261,7 +323,7 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     const focused = target.closest<HTMLElement>("[data-key]")?.dataset.key
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
     const actions: Record<string, () => void> = {
-      n: createNow, h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"),
+      n: createNow, j: joinRunning, h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"),
       ArrowLeft: () => step(-1), ArrowRight: () => step(1),
     }
     const action = actions[event.key]
@@ -280,7 +342,7 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
     clearTimeout(hover.current)
     if (preview && preview !== key) setPreview(undefined)
-    if (key && !editor && !question && event.buttons === 0 && event.pointerType === "mouse") hover.current = setTimeout(() => setPreview(key), 600)
+    if (key && settings.preview && !editor && !question && event.buttons === 0 && event.pointerType === "mouse") hover.current = setTimeout(() => setPreview(key), 600)
   }
   const calm = () => {
     clearTimeout(hover.current)
@@ -306,6 +368,18 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     closing.current = done
     void done.finally(() => closing.current === done && (closing.current = undefined))
   }, [editor, question])
+
+  const control = t.controlKey
+  const actions: Action[] = [
+    { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: createNow },
+    ...(running ? [{ id: "join", label: t.joinNamed(running.title || t.untitled), icon: "video" as const, keys: "J", run: joinRunning }] : []),
+    { id: "today", label: t.today, icon: "calendar", keys: "H", run: () => setDay(today) },
+    ...(["day", "week", "month"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", month: "M" }[name], run: () => setView(name) })),
+    ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: () => void store.undo() }] : []),
+    { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: () => setSidebar(sidebar === "open" ? "closed" : "open") },
+    { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => setDialog("settings") },
+    ...(shell ? [{ id: "quit", label: t.quit, icon: "quit" as const, keys: `${control} Q`, run: quit }] : []),
+  ]
 
   const saveCalendar = (calendar: Calendar) => {
     const known = state.calendars.get(calendar.id)
@@ -346,12 +420,17 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
             {state.issues.length > 0 && <button type="button" onClick={() => setDeciding(true)} className="button min-w-0 bg-side text-accent"><span className="truncate">{t.issues(state.issues.length)}</span></button>}
             {saved.failed.length > 0 && <span className="truncate text-mute">{t.unreadable(saved.failed.length)}</span>}
           </div>
+          {running?.meeting && (
+            <button type="button" onClick={joinRunning} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 bg-side"><Icon name="video" /><span className="truncate">{t.joinNamed(running.title || t.untitled)}</span></button>
+          )}
+          <button type="button" aria-label={t.palette} title={`${t.palette} (${control} K)`} onClick={() => setDialog("palette")} className="icon-button"><Icon name="search" /></button>
+          <button type="button" aria-label={t.settings} title={`${t.settings} (${control} ,)`} onClick={() => setDialog("settings")} className="icon-button"><Icon name="settings" /></button>
           <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
           <button type="button" onClick={() => setDay(today)} className="button">{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
           <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && setView(next as View)} className="mx-1 flex gap-0.5 rounded-[9px] bg-hover p-0.5">
             {(["day", "week", "month"] as const).map((name) => (
-              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-white data-checked:text-ink data-checked:shadow-sm">{t[name]}</SegmentedControlItem>
+              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{t[name]}</SegmentedControlItem>
             ))}
           </SegmentedControl>
           <button type="button" onClick={createNow} className="button primary pl-2"><Icon name="plus" /> {t.newEvent}</button>
@@ -402,12 +481,16 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
               <strong className="text-sm leading-snug font-semibold wrap-anywhere">{previewed.title || t.untitled}</strong>
               <span>{describeTime(previewed)}</span>
               {previewed.location && <span className="flex gap-2 wrap-anywhere"><Icon name="pin" />{previewed.location}</span>}
+              {previewed.meeting && <span className="flex gap-2"><Icon name="video" />{t.services[previewed.meeting.service]}</span>}
               {previewed.original && <span className="flex gap-2 text-mute"><Icon name="repeat" />{describeRule(state.events.get(previewed.eventId)?.rule ?? "", dayOf(previewed.original))}</span>}
               {previewCalendar && <span className="flex items-center gap-2 text-mute"><Swatch color={previewCalendar.color} />{previewCalendar.name}</span>}
             </div>
           )}
         </HoverCardContent>
       </HoverCard>
+
+      <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} />
+      <Preferences open={dialog === "settings"} settings={settings} hasShell={shell !== undefined} onChange={setSettings} onClose={() => setDialog(undefined)} />
 
       <Issues
         open={deciding}
@@ -422,7 +505,7 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
       />
 
       <AlertDialog open={question !== undefined} onOpenChange={(next) => !next && question?.answer()}>
-        <AlertDialogBackdrop className="fixed inset-0 z-30 bg-ink/20" />
+        <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-80 p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{question?.title}</AlertDialogTitle>
           <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.whichDates}</AlertDialogDescription>
@@ -437,9 +520,9 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
 
       <ToastRegion toaster={toaster} className="fixed bottom-5 left-1/2 z-50 w-max -translate-x-1/2">
         {() => (
-          <Toast className="flex w-max items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-white shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
+          <Toast className="flex w-max items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
             <ToastTitle className="py-1.5 pr-2.5" />
-            <ToastAction className="h-7.5 rounded-[7px] px-2.5 font-semibold hover:bg-white/15 focus-visible:outline-white" />
+            <ToastAction className="h-7.5 rounded-[7px] px-2.5 font-semibold hover:bg-paper/15 focus-visible:outline-paper" />
           </Toast>
         )}
       </ToastRegion>

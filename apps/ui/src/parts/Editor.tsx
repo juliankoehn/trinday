@@ -1,16 +1,18 @@
 import { DateInput } from "@ui-sdk/react/date-input"
 import { PopoverTitle } from "@ui-sdk/react/popover"
-import { Switch, SwitchThumb } from "@ui-sdk/react/switch"
 import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useState } from "react"
 import type { Calendar } from "../api"
-import { type Edit, viewTz, type When } from "../core"
+import { type Edit, meetingOf, viewTz, type When } from "../core"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
 import { locale, t } from "../i18n"
+import { adapt, ALL_DAY, describeMinutes, MAX_REMINDERS, tidy, TIMED } from "../reminders"
 import { describeRule, follow, presets } from "../rule"
 import { Choice, Swatch } from "./Choice"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
+import { Toggle } from "./Toggle"
+import { joinMeeting } from "../shell"
 
 type Props = {
   edit: Edit
@@ -47,17 +49,47 @@ function toggleAllDay(when: When, timed?: When): When {
 const row = "grid grid-cols-[80px_1fr] items-center gap-2"
 const label = "text-mute"
 
+function Reminders({ reminders, allDay, onChange }: { reminders: number[]; allDay: boolean; onChange: (next: number[]) => void }) {
+  const known = allDay ? ALL_DAY : TIMED
+  const free = known.find((minutes) => !reminders.includes(minutes))
+  return (
+    <div role="group" aria-label={t.reminder} className={`${row} items-start`}>
+      <span className={`${label} pt-1.5`}>{t.reminder}</span>
+      <span className="flex gap-1.5">
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+          {(reminders.length ? reminders : [undefined]).map((minutes) => {
+            const options = tidy([...known.filter((other) => !reminders.includes(other)), ...(minutes === undefined ? [] : [minutes])])
+            return (
+              <Choice
+                key={minutes ?? "none"}
+                label={t.reminder}
+                value={String(minutes ?? "none")}
+                items={[{ value: "none", label: t.noReminder }, ...options.map((value) => ({ value: String(value), label: describeMinutes(value, allDay) }))]}
+                onChange={(next) => onChange(tidy([...reminders.filter((other) => other !== minutes), ...(next === "none" ? [] : [Number(next)])]))}
+              />
+            )
+          })}
+        </span>
+        {reminders.length > 0 && reminders.length < MAX_REMINDERS && free !== undefined && (
+          <button type="button" aria-label={t.addReminder} title={t.addReminder} onClick={() => onChange(tidy([...reminders, free]))} className="icon-button"><Icon name="plus" /></button>
+        )}
+      </span>
+    </div>
+  )
+}
+
 export function Editor({ edit, original, isNew, calendars, error, onChange, onSave, onCancel, onDelete }: Props) {
   const { when } = edit
   const [repeating, setRepeating] = useState(false)
   // Switching to all day and back brings the time back.
-  const [timed, setTimed] = useState<When>()
+  const [timed, setTimed] = useState<Pick<Edit, "when" | "reminders">>()
   const start = when.start
   const anchor = dayOf(original ?? start)
   const rules = [...new Set([...presets(anchor), ...(edit.rule ? [edit.rule] : [])])]
   // Typing a date passes through other days, so the rule always follows from the day it was chosen on.
   const [chosen, setChosen] = useState({ rule: edit.rule, day: anchor })
   const early = endsBeforeStart(edit)
+  const meeting = meetingOf(edit.location, edit.notes)
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
   const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day) : edit.rule })
   const setRule = (rule: string | null) => {
@@ -82,6 +114,11 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
         onChange={(event) => set({ title: event.target.value })}
         className="-mx-1 h-9 rounded-[7px] px-1 text-[17px] font-semibold outline-0 placeholder:font-medium"
       />
+      {meeting && (
+        <button type="button" onClick={() => joinMeeting(meeting.url)} className="button justify-center bg-side">
+          <Icon name="video" /> {t.join} <span className="font-normal text-mute">{t.services[meeting.service]}</span>
+        </button>
+      )}
       <div role="group" aria-label={t.from} className={row}>
         <span className={label}>{t.from}</span>
         <span className="flex gap-1.5">
@@ -98,16 +135,15 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
       </div>
       <label className={`${row} cursor-pointer`}>
         <span className={label}>{t.allDay}</span>
-        <Switch
+        <Toggle
           checked={when.kind === "allDay"}
-          onCheckedChange={() => {
-            if (when.kind === "timed") setTimed(when)
-            set({ when: toggleAllDay(when, timed) })
+          onChange={() => {
+            const allDay = when.kind === "timed"
+            if (allDay) setTimed({ when, reminders: edit.reminders })
+            const next = toggleAllDay(when, timed?.when)
+            set({ when: next, reminders: next === timed?.when ? timed.reminders : adapt(edit.reminders, allDay) })
           }}
-          className="flex h-5 w-8.5 items-center rounded-full bg-edge p-0.5 transition-colors data-checked:bg-ink"
-        >
-          <SwitchThumb className="size-4 rounded-full bg-white transition-transform data-checked:translate-x-3.5" />
-        </Switch>
+        />
       </label>
       <div className={row}>
         <span className={label}>{t.repeat}</span>
@@ -118,6 +154,7 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
           onChange={(next) => (next === "custom" ? setRepeating(true) : setRule(next === "never" ? null : next))}
         />
       </div>
+      <Reminders reminders={edit.reminders} allDay={when.kind === "allDay"} onChange={(reminders) => set({ reminders })} />
       <div className={row}>
         <span className={label}>{t.calendar}</span>
         <Choice

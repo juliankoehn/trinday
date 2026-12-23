@@ -1,8 +1,16 @@
+mod schedule;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::{Client, Method};
-use serde::Serialize;
-use tauri::{Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+
+use schedule::{Reminder, Schedule};
 
 /// Forwards requests to the server and adds the token, so the web view never sees it.
 struct Server {
@@ -37,6 +45,107 @@ async fn api(server: State<'_, Server>, method: String, path: String, body: Opti
     Ok(Reply { status, body })
 }
 
+/// Words the user interface provides, so all texts live in one place.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Words {
+    title: String,
+    open: String,
+    quit: String,
+    still_running: String,
+}
+
+/// Whether closing the window keeps the app running, so it can remind.
+struct Background {
+    on: AtomicBool,
+    explained: AtomicBool,
+}
+
+#[tauri::command]
+fn plan(schedule: State<'_, Arc<Schedule>>, reminders: Vec<Reminder>) {
+    schedule.plan(reminders);
+}
+
+#[tauri::command]
+fn background(state: State<'_, Background>, on: bool) {
+    state.on.store(on, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
+/// Opens a video call in the browser. Nothing else can be opened.
+#[tauri::command]
+fn join(url: String) -> Result<(), String> {
+    let known = domain::meeting(&url.as_str().into(), &"".into()).filter(|found| found.url == url).ok_or("not a meeting")?;
+    let mut child = std::process::Command::new("xdg-open").arg(known.url).spawn().map_err(|_| "no browser")?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// The tray is the way back to a hidden window. Its words come from the user interface.
+#[tauri::command]
+fn tray(app: AppHandle, words: Words) -> Result<(), String> {
+    if app.tray_by_id("main").is_some() {
+        return Ok(());
+    }
+    let build = || -> tauri::Result<()> {
+        let open = MenuItem::with_id(&app, "open", &words.open, true, None::<&str>)?;
+        let quit = MenuItem::with_id(&app, "quit", &words.quit, true, None::<&str>)?;
+        let icon = app.default_window_icon().cloned().ok_or(tauri::Error::WindowNotFound)?;
+        TrayIconBuilder::with_id("main")
+            .icon(icon)
+            .tooltip(&words.title)
+            .menu(&Menu::with_items(&app, &[&open, &quit])?)
+            .on_menu_event(|app, event| match event.id.as_ref() {
+                "open" => reveal(app),
+                "quit" => app.exit(0),
+                _ => {}
+            })
+            .build(&app)?;
+        Ok(())
+    };
+    build().map_err(|_| "no tray")?;
+    app.manage(words);
+    Ok(())
+}
+
+fn reveal(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// The notification server reads the text as markup.
+fn plain(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn notify(app: &AppHandle, reminder: Reminder) {
+    let app = app.clone();
+    // Waiting for a click blocks until the notification is gone.
+    std::thread::spawn(move || {
+        let mut notification = notify_rust::Notification::new();
+        notification.appname("Calendar").icon("x-office-calendar").summary(&reminder.title).body(&plain(&reminder.body)).action("default", "");
+        if let Some(call) = &reminder.join {
+            notification.action("join", &call.label);
+        }
+        let Ok(handle) = notification.show() else { return eprintln!("notification could not be shown") };
+        handle.wait_for_action(|action| match action {
+            "join" => drop(reminder.join.map(|call| join(call.url))),
+            "default" => {
+                reveal(&app);
+                let _ = app.emit("show-event", reminder.key);
+            }
+            _ => {}
+        });
+    });
+}
+
 fn main() {
     let server = Server {
         client: Client::builder()
@@ -50,14 +159,33 @@ fn main() {
     };
     tauri::Builder::default()
         // Two instances would overwrite each other's waiting changes.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
         .manage(server)
-        .invoke_handler(tauri::generate_handler![api])
-        .run(tauri::generate_context!())
-        .expect("failed to start");
+        .invoke_handler(tauri::generate_handler![api, background, join, plan, quit, tray])
+        .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
+        .setup(|app| {
+            let schedule = Arc::new(Schedule::new(app.path().app_data_dir()?.join("reminded")));
+            app.manage(schedule.clone());
+            let app = app.handle().clone();
+            std::thread::spawn(move || schedule.run(|reminder| notify(&app, reminder)));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else { return };
+            let state = window.state::<Background>();
+            // Without a tray there would be no way back.
+            let Some(words) = window.try_state::<Words>().filter(|_| state.on.load(Ordering::Relaxed)) else { return };
+            api.prevent_close();
+            let _ = window.hide();
+            if !state.explained.swap(true, Ordering::Relaxed) {
+                let _ = notify_rust::Notification::new().appname("Calendar").icon("x-office-calendar").summary(&words.title).body(&words.still_running).show();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<Arc<Schedule>>().close();
+            }
+        });
 }

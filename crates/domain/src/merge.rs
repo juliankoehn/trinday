@@ -44,6 +44,7 @@ fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
     event.details.title = pick(&b.title, &m.title, &t.title, &mut conflict);
     event.details.location = pick(&b.location, &m.location, &t.location, &mut conflict);
     event.details.notes = pick(&b.notes, &m.notes, &t.notes, &mut conflict);
+    event.details.reminders = pick(&b.reminders, &m.reminders, &t.reminders, &mut conflict);
 
     let schedule = |e: &Event| (e.details.when.clone(), e.rule.clone());
     if schedule(mine) == schedule(base) && schedule(theirs) == schedule(base) {

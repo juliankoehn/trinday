@@ -186,8 +186,8 @@ async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(
 }
 
 async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> {
-    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10)";
-    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10 where workspace_id = $1 and id = $2 and version = $3";
+    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11)";
+    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11 where workspace_id = $1 and id = $2 and version = $3";
     let done = sqlx::query(if event.version == 0 { insert } else { update })
         .bind(ws)
         .bind(event.id)
@@ -199,6 +199,7 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
         .bind(Json(&event.details.when))
         .bind(&event.rule)
         .bind(Json(&event.exceptions))
+        .bind(&event.details.reminders)
         .execute(&mut **tx)
         .await
         .map_err(hide)?;
@@ -207,7 +208,7 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
 
 /// Everything in the workspace, or only the rows with the given ids.
 async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot, Error> {
-    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
+    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
@@ -247,6 +248,7 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
             title: text(row, "title")?,
             location: text(row, "location")?,
             notes: text(row, "notes")?,
+            reminders: row.try_get("reminders")?,
             when: row.try_get::<Json<When>, _>("time")?.0,
         },
         rule: row.try_get("rule")?,

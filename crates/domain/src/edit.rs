@@ -152,6 +152,9 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Even
                 *target = new.clone();
             }
         }
+        if shown.reminders != edit.details.reminders {
+            details.reminders.clone_from(&edit.details.reminders);
+        }
     };
     update(&mut next.details);
     next.exceptions.iter_mut().filter_map(|e| e.details.as_mut()).for_each(update);

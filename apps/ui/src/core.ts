@@ -5,13 +5,15 @@ import wasmUrl from "./core-pkg/domain_bg.wasm?url"
 export type When =
   | { kind: "timed"; start: string; end: string; tz: string }
   | { kind: "allDay"; start: string; end: string }
-export type Details = { title: string; location: string; notes: string; when: When }
+export type Details = { title: string; location: string; notes: string; reminders: number[]; when: When }
 export type Edit = Details & { rule: string | null; calendarId: string }
 export type CalendarEvent = Edit & {
   id: string
   exceptions: { original: string; details: Details | null }[]
   version: number
 }
+/** `url` leads into a video call. */
+export type Meeting = { service: "meet" | "teams" | "zoom" | "jitsi"; url: string }
 export type Occurrence = Omit<Details, "when"> & {
   eventId: string
   calendarId: string
@@ -19,7 +21,10 @@ export type Occurrence = Omit<Details, "when"> & {
   start: string
   end: string
   allDay: boolean
+  meeting: Meeting | null
 }
+/** `at` is the moment to remind, as ISO time in UTC. */
+export type Reminder = Occurrence & { at: string; startsAt: string; endsAt: string }
 export type Scope = "this" | "following" | "all"
 export type EventChanges = { upsert: CalendarEvent[]; delete: string[] }
 
@@ -30,6 +35,9 @@ export const loadCore = () => init({ module_or_path: wasmUrl })
 export function expand(events: CalendarEvent[], from: string, to: string) {
   return JSON.parse(wasm.expand(JSON.stringify(events), from, to, viewTz())) as { occurrences: Occurrence[]; failed: string[] }
 }
+export const remindersOf = (events: CalendarEvent[], from: number, to: number): Reminder[] => JSON.parse(wasm.reminders(JSON.stringify(events), from, to, viewTz()))
+export const meetingOf = (location: string, notes: string): Meeting | null => JSON.parse(wasm.meeting(location, notes))
+
 export const createEvent = (edit: Edit): EventChanges => JSON.parse(wasm.create(JSON.stringify(edit), crypto.randomUUID()))
 
 export const changeEvent = (event: CalendarEvent, original: string | null, scope: Scope, edit: Edit): EventChanges =>

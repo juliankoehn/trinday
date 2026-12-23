@@ -9,10 +9,18 @@ const PATHS = {
   sidebar: <><rect x="2.500" y="3" width="11" height="10" rx="2" /><path d="M6.500 3v10" /></>,
   repeat: <path d="M3.500 7V6a1.800 1.800 0 0 1 1.800-1.800h7L10.500 2.500m2 6.500v1a1.800 1.800 0 0 1-1.800 1.800h-7l1.800 1.700" />,
   pin: <><path d="M8 14s4.500-4 4.500-7.300a4.500 4.500 0 0 0-9 0C3.500 10 8 14 8 14Z" /><circle cx="8" cy="6.700" r="1.500" /></>,
+  bell: <path d="M8 2.500a3.700 3.700 0 0 0-3.700 3.700c0 3.300-1.300 4.300-1.300 4.300h10s-1.300-1-1.300-4.300A3.700 3.700 0 0 0 8 2.500ZM6.800 13a1.400 1.400 0 0 0 2.400 0" />,
+  video: <><rect x="2" y="4.500" width="8" height="7" rx="1.800" /><path d="m10 7.300 4-2v5.400l-4-2" /></>,
+  search: <><circle cx="7" cy="7" r="4" /><path d="m10 10 3.500 3.500" /></>,
+  settings: <><path d="M2.500 5h6m4 0h1M2.500 11h1m4 0h6" /><circle cx="10.500" cy="5" r="1.800" /><circle cx="5.500" cy="11" r="1.800" /></>,
+  calendar: <><rect x="2.500" y="3.500" width="11" height="10" rx="2" /><path d="M2.500 6.800h11M5.500 2v2.500M10.500 2v2.500" /></>,
+  undo: <path d="M5.500 3 3 5.500 5.500 8M3 5.500h6.500a3.500 3.500 0 0 1 0 7H6" />,
+  quit: <path d="M6.500 3H4.300A1.300 1.300 0 0 0 3 4.300v7.400A1.300 1.300 0 0 0 4.300 13h2.200M10 5l3 3-3 3m3-3H6.500" />,
   trash: <path d="M3.500 4.500h9M6.500 4.500V3h3v1.500m1.800 0-.5 8.500H5.200l-.5-8.500" />,
 }
 
-export function Icon({ name }: { name: keyof typeof PATHS }) {
+export type IconName = keyof typeof PATHS
+export function Icon({ name }: { name: IconName }) {
   return (
     <svg viewBox="0 0 16 16" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {PATHS[name]}

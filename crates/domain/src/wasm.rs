@@ -1,11 +1,11 @@
 //! JSON in, JSON out. The user interface calls these through `apps/ui/src/core.ts`.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
-use crate::{Edit, Event, Occurrence, Scope};
+use crate::{Edit, Event, Occurrence, Reminder, Scope};
 
 fn read<T: DeserializeOwned>(json: &str) -> Result<T, JsError> {
     serde_json::from_str(json).map_err(|_| JsError::new("invalid input"))
@@ -35,6 +35,22 @@ pub fn expand(events: &str, from: &str, to: &str, view_tz: &str) -> Result<Strin
         }
     }
     write(&out)
+}
+
+/// `from` and `to` are milliseconds since 1970. Unreadable events are already reported by `expand`.
+#[wasm_bindgen]
+pub fn reminders(events: &str, from: f64, to: f64, view_tz: &str) -> Result<String, JsError> {
+    let moment = |ms: f64| DateTime::<Utc>::from_timestamp_millis(ms as i64).ok_or_else(|| JsError::new("invalid time"));
+    let (from, to) = (moment(from)?, moment(to)?);
+    let mut found: Vec<Reminder> = read::<Vec<Event>>(events)?.iter().filter_map(|event| crate::reminders(event, from, to, view_tz).ok()).flatten().collect();
+    found.sort_by_key(|reminder| reminder.at);
+    write(&found)
+}
+
+/// A meeting or `null`.
+#[wasm_bindgen]
+pub fn meeting(location: &str, notes: &str) -> Result<String, JsError> {
+    write(&crate::meeting(&location.into(), &notes.into()))
 }
 
 #[wasm_bindgen]

@@ -1,0 +1,197 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, describe, expect, test, vi } from "vitest"
+import { App } from "../src/App"
+import type { Reminder } from "../src/core"
+import { addDays, dayOf, now, timeAt } from "../src/dates"
+import { adapt, describeMinutes, tidy } from "../src/reminders"
+import { search } from "../src/search"
+import { describeReminder, type Shell } from "../src/shell"
+import { A, B, event, FakeApi } from "./fake-api"
+
+const today = dayOf(now())
+const tz = "Europe/Berlin"
+const at = (day: string, start: string, end: string) => ({ kind: "timed" as const, start: `${day}T${start}`, end: `${day}T${end}`, tz })
+const user = userEvent.setup()
+let api: FakeApi
+let planned: Reminder[][]
+let show: (key: string) => void
+let shell: Shell & { quit: ReturnType<typeof vi.fn<() => void>>; background: ReturnType<typeof vi.fn<(on: boolean) => void>> }
+
+beforeEach(() => {
+  localStorage.clear()
+  api = new FakeApi()
+  planned = []
+  shell = {
+    plan: (reminders) => void planned.push(reminders),
+    background: vi.fn<(on: boolean) => void>(),
+    quit: vi.fn<() => void>(),
+    onShow: (listener) => {
+      show = listener
+      return () => {}
+    },
+  }
+})
+const start = async () => {
+  render(<App api={api} retryMs={20} shell={shell} />)
+  await screen.findByRole("button", { name: "Persönlich" })
+}
+const choose = async (label: string, option: string) => {
+  await user.click(screen.getByRole("combobox", { name: label }))
+  await user.click(await screen.findByRole("option", { name: option }))
+}
+
+describe("reminders", () => {
+  test("a new event gets the default, which the settings change", async () => {
+    await start()
+    await user.keyboard("n")
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "One{Enter}")
+    await waitFor(() => expect([...api.events.values()].map((e) => e.reminders)).toEqual([[10]]))
+    await user.keyboard("{Control>},{/Control}")
+    await screen.findByRole("dialog", { name: "Settings" })
+    await choose("Reminder for new events", "30 min before")
+    await user.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    await user.keyboard("n")
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Two{Enter}")
+    await waitFor(() => expect([...api.events.values()].find((e) => e.title === "Two")?.reminders).toEqual([30]))
+  })
+
+  test("reminders can be added, removed and follow the switch to all day and back", async () => {
+    await start()
+    await user.keyboard("n")
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Trip")
+    await user.click(screen.getByRole("button", { name: "Add reminder" }))
+    const labels = () => within(screen.getByRole("group", { name: "Reminder" })).getAllByRole("combobox").map((box) => box.textContent)
+    expect(labels()).toEqual(["At the start", "10 min before"])
+    await user.click(screen.getByRole("switch", { name: "All day" }))
+    expect(labels()).toEqual([expect.stringMatching(/^On the day, 9:00/)])
+    await user.click(screen.getByRole("switch", { name: "All day" }))
+    expect(labels()).toEqual(["At the start", "10 min before"])
+    await user.click(within(screen.getByRole("group", { name: "Reminder" })).getAllByRole("combobox")[0])
+    await user.click(await screen.findByRole("option", { name: "None" }))
+    expect(labels()).toEqual(["10 min before"])
+  })
+
+  test("the shell gets what is due soon, but nothing from hidden calendars or when switched off", async () => {
+    api.events.set(A, event(A, { title: "Dentist", when: at(addDays(today, 2), "09:00", "10:00"), reminders: [10], version: 1 }))
+    api.events.set(B, event(B, { title: "Far", when: at(addDays(today, 60), "09:00", "10:00"), reminders: [10], version: 1 }))
+    await start()
+    await waitFor(() => expect(planned.at(-1)?.map((r) => r.title)).toEqual(["Dentist"]))
+    await user.click(screen.getByRole("button", { name: "Persönlich" }))
+    await waitFor(() => expect(planned.at(-1)).toEqual([]))
+    await user.click(screen.getByRole("button", { name: "Persönlich" }))
+    await waitFor(() => expect(planned.at(-1)).toHaveLength(1))
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(await screen.findByRole("switch", { name: "Notifications" }))
+    await waitFor(() => expect(planned.at(-1)).toEqual([]))
+  })
+
+  test("nothing is planned before the events are there, or reminders would count as handled", async () => {
+    api.fail = "unavailable"
+    render(<App api={api} retryMs={20} shell={shell} />)
+    expect(planned.flat()).toEqual([])
+    api.events.set(A, event(A, { when: at(addDays(today, 1), "09:00", "10:00"), reminders: [10], version: 1 }))
+    api.fail = undefined
+    await waitFor(() => expect(planned.at(-1)).toHaveLength(1))
+    expect(planned.every((plan) => plan.length === 1)).toBe(true)
+  })
+
+  test("a click on a notification opens the event on its day", async () => {
+    const day = addDays(today, 30)
+    api.events.set(A, event(A, { title: "Dentist", when: at(day, "09:00", "10:00"), version: 1 }))
+    await start()
+    show(`${A}|`)
+    expect(((await screen.findByRole("textbox", { name: "Title" })) as HTMLInputElement).value).toBe("Dentist")
+  })
+
+  test("words for minutes", () => {
+    expect([0, 10, 60, 120, 1440, 10080].map((m) => describeMinutes(m, false))).toEqual(["At the start", "10 min before", "1 hour before", "2 hours before", "1 day before", "1 week before"])
+    expect([-540, 900, 9540].map((m) => describeMinutes(m, true).split(",")[0])).toEqual(["On the day", "The day before", "1 week before"])
+    expect(tidy([30, 5, 30])).toEqual([5, 30])
+    expect([adapt([], true), adapt([5, 60], true), adapt([-540], false)]).toEqual([[], [-540], [10]])
+  })
+
+  test("the notification names the time, and the day only when it is another one", () => {
+    const base = { title: "x", location: "Room 1", notes: "", reminders: [], meeting: null, eventId: A, calendarId: A, original: null, allDay: false, startsAt: "", endsAt: "" }
+    const text = (reminder: Partial<Reminder>) => describeReminder({ ...base, start: "2026-12-23T09:00", end: "2026-12-23T10:00", at: "2026-12-23T07:50:00Z", ...reminder })
+    expect(text({})).toMatch(/^9:00.AM–10:00.AM · Room 1$/)
+    expect(text({ at: "2026-12-22T08:00:00Z" })).toMatch(/^Wed, December 23, 9:00/)
+    expect(text({ location: "https://meet.jit.si/A", meeting: { service: "jitsi", url: "https://meet.jit.si/A" } })).not.toContain("https")
+  })
+})
+
+describe("video calls", () => {
+  test("a link shows a button in the editor and, while it is on, in the header", async () => {
+    const opened = vi.spyOn(window, "open").mockReturnValue(null)
+    const url = "https://meet.google.com/abc-defg-hij"
+    const from = timeAt(today, 0)
+    api.events.set(A, event(A, { title: "Standup", notes: `Join ${url}`, when: { kind: "timed", start: from, end: timeAt(addDays(today, 1), 0), tz }, version: 1 }))
+    await start()
+    await user.keyboard("j")
+    expect(opened).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer")
+    await user.click(await screen.findByRole("button", { name: "Join: Standup" }))
+    expect(opened).toHaveBeenCalledTimes(2)
+    await user.click(await screen.findByRole("button", { name: /^Standup/ }))
+    expect(await screen.findByRole("button", { name: "Join Google Meet" })).toBeTruthy()
+    opened.mockRestore()
+  })
+})
+
+describe("search", () => {
+  const all = [
+    event(A, { title: "Café mit Zoë", when: at("2026-12-10", "09:00", "10:00") }),
+    event(B, { title: "Standup", location: "Cafeteria", when: at("2026-12-01", "09:00", "10:00"), rule: "FREQ=DAILY" }),
+  ]
+  const find = (query: string) => search(all, query, "2026-12-23T12:00").map((o) => `${o.title} ${o.start}`)
+  test("ignores accents and case, needs every word and prefers titles", () => {
+    expect(find("CAFE")).toEqual(["Café mit Zoë 2026-12-10T09:00", "Standup 2026-12-24T09:00"])
+    expect(find("zoe caf")).toEqual(["Café mit Zoë 2026-12-10T09:00"])
+    expect(find("zoe standup")).toEqual([])
+    expect(find("  ")).toEqual([])
+  })
+  test("finds one changed date of a series and events years away", () => {
+    const series = { ...all[1], exceptions: [{ original: "2027-01-05T09:00", details: { title: "Retro", location: "", notes: "", reminders: [], when: at("2027-01-05", "11:00", "12:00") } }] }
+    expect(search([series], "retro", "2026-12-23T12:00").map((o) => o.start)).toEqual(["2027-01-05T11:00"])
+    expect(search([event(A, { title: "Old", when: at("2015-05-05", "09:00", "10:00") })], "old", "2026-12-23T12:00")).toHaveLength(1)
+  })
+  test("the palette opens a found event and runs commands", async () => {
+    api.events.set(A, event(A, { title: "Dentist", when: at(addDays(today, 45), "09:00", "10:00"), version: 1 }))
+    await start()
+    await user.keyboard("{Control>}k{/Control}")
+    await user.type(await screen.findByRole("combobox", { name: "Search and commands" }), "dent")
+    await screen.findByRole("option", { name: /^Dentist/ })
+    await user.keyboard("{Enter}")
+    expect(((await screen.findByRole("textbox", { name: "Title" })) as HTMLInputElement).value).toBe("Dentist")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull())
+    await user.keyboard("{Control>}k{/Control}")
+    await user.type(await screen.findByRole("combobox", { name: "Search and commands" }), "month{Enter}")
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Month" }).getAttribute("aria-checked")).toBe("true"))
+  })
+})
+
+describe("settings", () => {
+  test("light is the default, dark is kept for the next start", async () => {
+    await start()
+    expect(document.documentElement.dataset.theme).toBe("light")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(await screen.findByRole("radio", { name: "Dark" }))
+    expect(document.documentElement.dataset.theme).toBe("dark")
+    expect(JSON.parse(localStorage.getItem("settings")!).theme).toBe("dark")
+  })
+  test("unreadable settings fall back to the defaults", async () => {
+    localStorage.setItem("settings", "{")
+    await start()
+    expect(document.documentElement.dataset.theme).toBe("light")
+  })
+  test("running in the background can be switched off, and Ctrl Q quits", async () => {
+    await start()
+    expect(shell.background).toHaveBeenLastCalledWith(true)
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(await screen.findByRole("switch", { name: "Keep running in the background" }))
+    expect(shell.background).toHaveBeenLastCalledWith(false)
+    await user.keyboard("{Control>}q{/Control}")
+    expect(shell.quit).toHaveBeenCalledOnce()
+  })
+})

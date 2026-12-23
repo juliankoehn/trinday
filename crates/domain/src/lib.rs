@@ -2,6 +2,7 @@
 
 mod edit;
 mod event;
+mod meeting;
 mod merge;
 mod recur;
 #[cfg(target_arch = "wasm32")]
@@ -9,5 +10,6 @@ mod wasm;
 
 pub use edit::{Changes, Edit, Scope, change, create, remove};
 pub use event::{Details, Error, Event, Exception, Text, When, validate};
+pub use meeting::{Meeting, Service, meeting};
 pub use merge::{Merged, merge};
-pub use recur::{Occurrence, expand};
+pub use recur::{Occurrence, Reminder, expand, reminders};

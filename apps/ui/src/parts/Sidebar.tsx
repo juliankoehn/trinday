@@ -24,7 +24,7 @@ function CalendarForm({ calendar, canDelete, onSave, onDelete }: FormProps) {
       <fieldset className="flex justify-between">
         <legend className="sr-only">{t.color}</legend>
         {COLORS.map((value) => (
-          <label key={value} title={t.colors[value]} data-color={value} className="grid size-6 cursor-pointer place-items-center rounded-full bg-(--tone) text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
+          <label key={value} title={t.colors[value]} data-color={value} className="grid size-6 cursor-pointer place-items-center rounded-full bg-(--tone) text-paper has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
             <input type="radio" name="color" value={value} aria-label={t.colors[value]} checked={color === value} onChange={() => setColor(value)} className="sr-only" />
             {color === value && <Icon name="check" />}
           </label>
@@ -73,7 +73,7 @@ export function Sidebar({ day, days, calendars, empty, onDay, onSave, onDelete }
           <CalendarWeeks>
             {(cell) => (
               <CalendarDay value={cell.date} data-shown={days.includes(cell.date) ? "" : undefined} className="group/day cursor-pointer rounded-full p-0 data-outside:text-mute">
-                <span className="mx-auto grid size-6.5 place-items-center rounded-full group-hover/day:bg-hover group-data-shown/day:bg-hover group-data-today/day:bg-accent group-data-today/day:font-bold group-data-today/day:text-white">
+                <span className="mx-auto grid size-6.5 place-items-center rounded-full group-hover/day:bg-hover group-data-shown/day:bg-hover group-data-today/day:bg-accent group-data-today/day:font-bold group-data-today/day:text-on-accent">
                   {Number(cell.date.slice(8))}
                 </span>
               </CalendarDay>

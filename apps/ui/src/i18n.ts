@@ -1,3 +1,4 @@
+import { clock } from "./dates"
 import type { Unit } from "./rule"
 
 const de = {
@@ -33,6 +34,16 @@ const de = {
   changedElsewhere: "Der Termin wurde inzwischen woanders geändert. Deine Eingaben sind noch da, bitte prüf sie und speichere erneut.", gone: "Der Termin wurde woanders gelöscht. Du kannst ihn mit deinen Angaben neu anlegen.",
   stale: "Der Termin wurde woanders geändert. Du siehst jetzt den neuen Stand.",
   unreadable: (n: number) => (n === 1 ? "Ein Termin lässt sich nicht anzeigen." : `${n} Termine lassen sich nicht anzeigen.`),
+  gone1: "Diesen Termin gibt es nicht mehr.", controlKey: "Strg", reminder: "Erinnerung", addReminder: "Erinnerung hinzufügen", noReminder: "Keine", remindStart: "Zu Beginn", remindAfter: (n: number) => `${n} Min. nach Beginn`,
+  remindBefore: (n: number, unit: "minute" | "hour" | "day" | "week") => `${n} ${{ minute: "Min.", hour: "Std.", day: n === 1 ? "Tag" : "Tage", week: n === 1 ? "Woche" : "Wochen" }[unit]} vorher`,
+  remindDay: (days: number, minutes: number): string => `${days === 0 ? "Am selben Tag" : days === 7 ? "1 Woche vorher" : days === 1 ? "Am Vortag" : `${days} Tage vorher`}, ${formatTime(`2000-01-01T${clock(minutes)}`)}`,
+  join: "Beitreten", joinNamed: (title: string) => `Beitreten: ${title}`, services: { meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", jitsi: "Jitsi" }, noMeeting: "Gerade läuft kein Termin mit Videolink.",
+  palette: "Suche und Befehle", palettePlaceholder: "Termin oder Befehl suchen", nothingFound: "Nichts gefunden.", commands: "Befehle", toggleSidebar: "Seitenleiste ein- oder ausblenden",
+  settings: "Einstellungen", close: "Schließen", appearance: "Darstellung", themes: { light: "Hell", dark: "Dunkel", system: "System" },
+  defaultReminder: "Erinnerung für neue Termine", defaultReminderText: "Gilt für Termine mit Uhrzeit.",
+  notifications: "Benachrichtigungen", notificationsText: "Dieser Rechner zeigt Erinnerungen an.", background: "Im Hintergrund weiterlaufen", backgroundText: "Erinnert auch bei geschlossenem Fenster. Strg Q beendet die App.",
+  previewSetting: "Vorschau", previewText: "Details zeigen, wenn die Maus auf einem Termin ruht.",
+  openApp: "Kalender öffnen", quit: "Beenden", stillRunning: "Der Kalender läuft weiter und erinnert dich. Mit Strg Q beendest du ihn ganz.", notQuit: "Es gibt Änderungen, die sonst verloren gehen. Bitte lass die App offen.",
   colors: { blue: "Blau", green: "Grün", orange: "Orange", purple: "Violett", red: "Rot", teal: "Türkis", pink: "Rosa", gray: "Grau" },
 }
 const en: typeof de = {
@@ -68,6 +79,16 @@ const en: typeof de = {
   changedElsewhere: "The event was changed elsewhere. Your input is still here, please check it and save again.", gone: "The event was deleted elsewhere. You can create it again with your details.",
   stale: "The event was changed elsewhere. You now see the new version.",
   unreadable: (n) => (n === 1 ? "One event cannot be shown." : `${n} events cannot be shown.`),
+  gone1: "This event no longer exists.", controlKey: "Ctrl", reminder: "Reminder", addReminder: "Add reminder", noReminder: "None", remindStart: "At the start", remindAfter: (n) => `${n} min after the start`,
+  remindBefore: (n, unit) => `${n} ${{ minute: "min", hour: n === 1 ? "hour" : "hours", day: n === 1 ? "day" : "days", week: n === 1 ? "week" : "weeks" }[unit]} before`,
+  remindDay: (days, minutes) => `${days === 0 ? "On the day" : days === 7 ? "1 week before" : days === 1 ? "The day before" : `${days} days before`}, ${formatTime(`2000-01-01T${clock(minutes)}`)}`,
+  join: "Join", joinNamed: (title) => `Join: ${title}`, services: { meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", jitsi: "Jitsi" }, noMeeting: "No event with a video link is on right now.",
+  palette: "Search and commands", palettePlaceholder: "Search for an event or command", nothingFound: "Nothing found.", commands: "Commands", toggleSidebar: "Show or hide the sidebar",
+  settings: "Settings", close: "Close", appearance: "Appearance", themes: { light: "Light", dark: "Dark", system: "System" },
+  defaultReminder: "Reminder for new events", defaultReminderText: "For events with a time.",
+  notifications: "Notifications", notificationsText: "This computer shows reminders.", background: "Keep running in the background", backgroundText: "Reminds you while the window is closed. Ctrl Q quits the app.",
+  previewSetting: "Preview", previewText: "Show details when the mouse rests on an event.",
+  openApp: "Open calendar", quit: "Quit", stillRunning: "The calendar keeps running and reminds you. Ctrl Q quits it.", notQuit: "Some changes would be lost. Please keep the app open.",
   colors: { blue: "Blue", green: "Green", orange: "Orange", purple: "Purple", red: "Red", teal: "Teal", pink: "Pink", gray: "Grey" },
 }
 

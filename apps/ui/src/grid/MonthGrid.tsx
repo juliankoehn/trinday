@@ -61,7 +61,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                   const name = format(day, { day: "numeric", month: "long" })
                   return (
                     <div key={day} onDoubleClick={(event) => event.target === event.currentTarget && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
-                      <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(name)} aria-current={day === today ? "date" : undefined} className={`m-1 grid h-5.5 min-w-5.5 place-items-center rounded-full px-1 text-xs font-semibold ${day === today ? "bg-accent text-white" : day.startsWith(month) ? "hover:bg-hover" : "font-normal text-mute hover:bg-hover"}`}>
+                      <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(name)} aria-current={day === today ? "date" : undefined} className={`m-1 grid h-5.5 min-w-5.5 place-items-center rounded-full px-1 text-xs font-semibold ${day === today ? "bg-accent text-paper" : day.startsWith(month) ? "hover:bg-hover" : "font-normal text-mute hover:bg-hover"}`}>
                         {Number(day.slice(8))}
                       </button>
                       {count > 0 && (
@@ -84,7 +84,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                         data-color={item.color}
                         data-past={item.end <= now ? "" : undefined}
                         data-open={open === item.id ? "" : undefined}
-                        className={`event items-center gap-1.5 px-1.5 text-[11.5px] ${before ? "" : "rounded-l-[5px]"} ${after ? "" : "rounded-r-[5px]"} ${filled ? "" : "bg-white! hover:bg-(--tint)! data-dragging:bg-(--tint)!"}`}
+                        className={`event items-center gap-1.5 px-1.5 text-[11.5px] ${before ? "" : "rounded-l-[5px]"} ${after ? "" : "rounded-r-[5px]"} ${filled ? "" : "bg-paper! hover:bg-(--tint)! data-dragging:bg-(--tint)!"}`}
                       >
                         {!filled && <span className="size-1.5 shrink-0 rounded-full bg-(--tone)" />}
                         <strong className="truncate font-semibold">{item.title || t.untitled}</strong>

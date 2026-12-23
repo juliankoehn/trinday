@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, TimeZone, Utc};
 use chrono_tz::Tz;
 use rrule::RRuleSet;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::meeting::{Meeting, meeting};
 use crate::event::{Details, Error, Event, Text, When, format_minutes};
 
 const ICAL: &str = "%Y%m%dT%H%M%S";
@@ -19,6 +22,8 @@ pub struct Occurrence {
     pub title: Text,
     pub location: Text,
     pub notes: Text,
+    pub reminders: Vec<i32>,
+    pub meeting: Option<Meeting>,
     pub start: String,
     pub end: String,
     pub all_day: bool,
@@ -144,17 +149,19 @@ pub(crate) fn span(when: &When) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>
 /// All dates that touch the days from `from` up to, but not including, `to`.
 pub fn expand(event: &Event, from: NaiveDate, to: NaiveDate, view_tz: &str) -> Result<Vec<Occurrence>, Error> {
     let view: Tz = view_tz.parse().map_err(|_| Error::UnknownZone)?;
-    let details = &event.details;
     let mut found = Vec::new();
-    let mut add = |original: Option<String>, details: &Details, when: &When| -> Result<(), Error> {
+    each(event, from, to, |original, details, when| {
         found.extend(show(event, original, details, when, (from, to), view)?);
         Ok(())
-    };
+    })?;
+    found.sort_by(|a, b| a.start.cmp(&b.start));
+    Ok(found)
+}
 
-    let Some(rule) = &event.rule else {
-        add(None, details, &details.when)?;
-        return Ok(found);
-    };
+/// Visits every date that may touch the given days, and some around them.
+fn each(event: &Event, from: NaiveDate, to: NaiveDate, mut add: impl FnMut(Option<String>, &Details, &When) -> Result<(), Error>) -> Result<(), Error> {
+    let details = &event.details;
+    let Some(rule) = &event.rule else { return add(None, details, &details.when) };
     // Zones are at most 26 hours apart.
     let stop = to.and_time(NaiveTime::MIN) + TimeDelta::hours(27);
     let begin = from.and_time(NaiveTime::MIN) - details.when.length() - TimeDelta::hours(27);
@@ -169,7 +176,47 @@ pub fn expand(event: &Event, from: NaiveDate, to: NaiveDate, view_tz: &str) -> R
             add(Some(exception.original.clone()), changed, &changed.when)?;
         }
     }
-    found.sort_by(|a, b| a.start.cmp(&b.start));
+    Ok(())
+}
+
+/// The moment to remind of one date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub at: DateTime<Utc>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: DateTime<Utc>,
+    #[serde(flatten)]
+    pub occurrence: Occurrence,
+}
+
+/// All reminders from `from` up to, but not including, `to`, in the order they are due.
+pub fn reminders(event: &Event, from: DateTime<Utc>, to: DateTime<Utc>, view_tz: &str) -> Result<Vec<Reminder>, Error> {
+    let view: Tz = view_tz.parse().map_err(|_| Error::UnknownZone)?;
+    let all = || event.exceptions.iter().filter_map(|e| e.details.as_ref()).chain([&event.details]).flat_map(|d| &d.reminders);
+    let (Some(least), Some(most)) = (all().min(), all().max()) else { return Ok(vec![]) };
+    let day = |time: DateTime<Utc>, minutes: i32| (time + TimeDelta::minutes(minutes.into())).date_naive();
+    // One day more on each side covers every zone.
+    let (first, last) = (day(from, *least) - TimeDelta::days(1), day(to, *most) + TimeDelta::days(2));
+
+    let mut found = Vec::new();
+    each(event, first, last, |original, details, when| {
+        let (starts_at, ends_at) = match when {
+            When::AllDay { start, end } => (to_utc(start.and_time(NaiveTime::MIN), view), to_utc(end.and_time(NaiveTime::MIN), view)),
+            When::Timed { .. } => span(when)?.ok_or(Error::InvalidTime)?,
+        };
+        let minutes: BTreeSet<i32> = details.reminders.iter().copied().collect();
+        let due = minutes.into_iter().map(|minutes| starts_at - TimeDelta::minutes(minutes.into())).filter(|at| (from..to).contains(at));
+        let due: Vec<_> = due.collect();
+        if due.is_empty() {
+            return Ok(());
+        }
+        if let Some(occurrence) = show(event, original, details, when, (NaiveDate::MIN, NaiveDate::MAX), view)? {
+            found.extend(due.into_iter().map(|at| Reminder { at, starts_at, ends_at, occurrence: occurrence.clone() }));
+        }
+        Ok(())
+    })?;
+    found.sort_by_key(|reminder| reminder.at);
     Ok(found)
 }
 
@@ -202,6 +249,8 @@ fn show(
         title: details.title.clone(),
         location: details.location.clone(),
         notes: details.notes.clone(),
+        reminders: details.reminders.clone(),
+        meeting: meeting(&details.location, &details.notes),
         start: labels.0,
         end: labels.1,
         all_day,

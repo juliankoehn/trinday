@@ -61,7 +61,7 @@ impl<'a> User<'a> {
     }
     pub fn event(&self, title: &str) -> Value {
         json!({
-            "id": Uuid::new_v4(), "calendarId": self.calendar, "title": title, "location": "", "notes": "",
+            "id": Uuid::new_v4(), "calendarId": self.calendar, "title": title, "location": "", "notes": "", "reminders": [10],
             "when": { "kind": "timed", "start": "2026-12-23T09:00", "end": "2026-12-23T10:00", "tz": "Europe/Berlin" },
             "rule": null, "exceptions": [], "version": 0
         })

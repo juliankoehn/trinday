@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Build what changed, then run the database, the server and the desktop window. Closing the window stops everything.
+# Build what changed, then run the database, the server and the desktop window. Quitting with Ctrl Q stops everything.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The app keeps running without a window, so a second start only shows it again.
+if pgrep -u "$USER" -f '^target/debug/calendar$' >/dev/null; then
+  set -a; . ./dev.local; set +a
+  exec target/debug/calendar
+fi
 scripts/dev-setup
 server=
 stop() {
