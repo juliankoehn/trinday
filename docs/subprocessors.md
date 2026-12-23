@@ -1,0 +1,20 @@
+# Unterauftragsverarbeiter und angebundene Dienste
+
+Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetragen. Stand 23.12.2026.
+
+## Unterauftragsverarbeiter
+
+| Dienst | Zweck | Daten | Ort | Stand |
+| --- | --- | --- | --- | --- |
+| Auth0 (Okta, USA) | Anmeldung | Name, E-Mail, Bild-Adresse, Anmeldezeiten | EU-Region | in Betrieb (Entwicklung) |
+| Hetzner | Server und Sicherungen | alle, Zugangsdaten verschlüsselt | Deutschland | geplant |
+
+## Vom Nutzer selbst verbundene Anbieter
+
+Hier verbindet der Nutzer sein eigenes Konto. Der Anbieter hat die Daten bereits, und wir tauschen nur auf Wunsch des Nutzers Termine mit ihm aus.
+
+| Anbieter | Zweck | Daten | Verbindung |
+| --- | --- | --- | --- |
+| Apple iCloud | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu `*.icloud.com`, app-spezifisches Passwort |
+
+Das Profilbild lädt die Desktop-App direkt vom Anbieter der Anmeldung, zum Beispiel von Google.
