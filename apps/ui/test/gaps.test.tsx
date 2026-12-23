@@ -14,6 +14,8 @@ let api: FakeApi
 
 beforeEach(() => {
   localStorage.clear()
+  // They would turn up on some days only.
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   api = new FakeApi()
 })
 const start = async () => {

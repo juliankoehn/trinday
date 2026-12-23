@@ -15,6 +15,8 @@ const user = userEvent.setup()
 let api: FakeApi
 beforeEach(() => {
   localStorage.clear()
+  // They would turn up on some days only.
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   api = new FakeApi()
   api.connections = [{ id: CLOUD, provider: "icloud", account: "me@example.com", state: "ready", syncedAt: 1, refused: [], unreadable: 0 }]
   api.calendars.set(WORK, { id: WORK, name: "Arbeit", color: "green", visible: true, version: 1, connection: CLOUD })

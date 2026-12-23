@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Writes the public holidays the app ships with, one file per country.
+
+Needs `pip install holidays==0.111` (https://github.com/vacanza/holidays, MIT) and takes about a minute.
+Run it again with a newer version to follow changed laws. The app itself never asks anyone for holidays.
+"""
+import json
+from collections import defaultdict
+from importlib.metadata import distribution
+from pathlib import Path
+
+import holidays
+
+FIRST, LAST = 2020, 2040
+UI = Path(__file__).resolve().parent.parent / "apps/ui"
+OUT = UI / "src/holidays/data"
+
+
+def language(entity, start):
+    return next((one for one in entity.supported_languages or () if one.startswith(start)), None)
+
+
+def days(code, region, lang):
+    found = holidays.country_holidays(code, subdiv=region, years=range(FIRST, LAST + 1), language=lang, observed=True)
+    return {(day, i): name for day in found for i, name in enumerate(found.get_list(day))}
+
+
+def build(code):
+    entity = getattr(holidays, code)
+    english, german = language(entity, "en"), language(entity, "de")
+
+    def read(region):
+        en = days(code, region, english)
+        de = days(code, region, german) if german else en
+        # The two languages may sort a day with several holidays differently, but never differ in number.
+        return {(day, name, de.get((day, i), name)) for (day, i), name in en.items()}
+
+    named = {}
+    for name, short in (entity.subdivisions_aliases or {}).items():
+        named.setdefault(short, name)
+    nation = read(None)
+    regions = {region: read(region) for region in entity.subdivisions}
+    where = defaultdict(int)
+    for one in nation.union(*regions.values()):
+        day, en, de = one
+        only = tuple(r for r, own in regions.items() if one in own) if one not in nation else ()
+        without = tuple(r for r, own in regions.items() if one not in own) if one in nation else ()
+        where[f"{day:%m-%d}", en, de, only, without] |= 1 << (day.year - FIRST)
+    entries = []
+    for (day, en, de, only, without), years in sorted(where.items()):
+        entry = {"day": day, "years": years, "en": en}
+        entry |= ({"de": de} if de != en else {}) | ({"only": only} if only else {}) | ({"without": without} if without else {})
+        entries.append(entry)
+    return {"regions": sorted(([r, named.get(r, r)] for r in regions), key=lambda pair: pair[1]), "days": entries}
+
+
+def zones():
+    """The country of each time zone, to guess where the user is."""
+    lines = Path("/usr/share/zoneinfo/zone.tab").read_text().splitlines()
+    return {zone: code for code, _, zone, *_ in (line.split("\t") for line in lines if not line.startswith("#"))}
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+OUT.mkdir(parents=True, exist_ok=True)
+for old in OUT.glob("*.json"):
+    old.unlink()
+for code in sorted(holidays.list_supported_countries(include_aliases=False)):
+    if data := build(code) if getattr(holidays, code).supported_languages else None:
+        write(OUT / f"{code}.json", data)
+write(OUT.parent / "zones.json", zones())
+notice = next(f for f in distribution("holidays").files if f.name == "LICENSE")
+(UI / "public/licenses").mkdir(parents=True, exist_ok=True)
+(UI / "public/licenses/holidays.txt").write_text(notice.locate().read_text())

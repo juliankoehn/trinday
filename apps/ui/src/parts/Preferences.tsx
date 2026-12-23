@@ -6,10 +6,11 @@ import type { Settings } from "../settings"
 import { Choice } from "./Choice"
 import { Icon, type IconName } from "./icons"
 import { cityOf, offsetOf } from "../zones"
+import { PlaceSettings } from "./PlaceSettings"
 import { Toggle } from "./Toggle"
 import { ZonePicker } from "./ZonePicker"
 
-export type Section = "general" | "events" | "integrations" | "mirrors" | "keys" | "account"
+export type Section = "general" | "place" | "events" | "integrations" | "mirrors" | "keys" | "account"
 type Props = { settings: Settings; hasShell: boolean; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (
@@ -22,7 +23,7 @@ export const Row = ({ title, text, children }: { title: string; text?: string; c
   </div>
 )
 
-const ICONS: Record<Section, IconName> = { general: "settings", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
+const ICONS: Record<Section, IconName> = { general: "settings", place: "pin", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
 
 export function Preferences({ settings, hasShell, account, integrations, mirrors, section, onSection, onChange }: Props) {
   const toggle = (name: "preview" | "notify" | "background" | "weekends", title: string, text: string) => (
@@ -68,6 +69,7 @@ export function Preferences({ settings, hasShell, account, integrations, mirrors
               {hasShell && toggle("background", t.background, t.backgroundText)}
             </>
           )}
+          {section === "place" && <PlaceSettings settings={settings} onChange={onChange} />}
           {section === "events" && (
             <>
               <Row title={t.defaultReminder} text={t.defaultReminderText}>

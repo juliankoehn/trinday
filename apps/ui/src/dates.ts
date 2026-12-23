@@ -12,8 +12,15 @@ export const clock = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}
 /** Minutes may run past midnight. */
 export const timeAt = (day: string, minutes: number) => `${addDays(day, Math.floor(minutes / 1440))}T${clock(((minutes % 1440) + 1440) % 1440)}`
 
+let chosenTz: string | null = null
+/** `null` follows the system. */
+export const setViewTz = (tz: string | null) => void (chosenTz = tz)
+/** The zone everything on screen is in. */
+export const viewTz = () => chosenTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+
 export function now() {
   const date = new Date()
+  if (chosenTz) return date.toLocaleString("sv", { timeZone: chosenTz }).replace(" ", "T").slice(0, 16)
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 

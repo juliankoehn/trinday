@@ -1,5 +1,6 @@
 import init, * as wasm from "./core-pkg/domain.js"
 import wasmUrl from "./core-pkg/domain_bg.wasm?url"
+import { viewTz } from "./dates"
 
 /** `end` is exclusive. */
 export type When =
@@ -58,7 +59,7 @@ export type Reminder = Occurrence & { at: string; startsAt: string; endsAt: stri
 export type Scope = "this" | "following" | "all"
 export type EventChanges = { upsert: CalendarEvent[]; delete: string[] }
 
-export const viewTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+export { viewTz }
 
 export const loadCore = () => init({ module_or_path: wasmUrl })
 

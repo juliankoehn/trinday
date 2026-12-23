@@ -19,3 +19,7 @@ Hier verbindet der Nutzer sein eigenes Konto. Der Anbieter hat die Daten bereits
 | Nextcloud und andere CalDAV-Server | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu der Adresse, die der Nutzer eingibt, nie ins interne Netz |
 
 Das Profilbild lädt die Desktop-App direkt vom Anbieter der Anmeldung, zum Beispiel von Google.
+
+Der Link „Auf der Karte zeigen“ öffnet erst beim Klick des Nutzers openstreetmap.org im Browser, mit dem Ort des Termins als Suche. Ohne Klick erfährt der Dienst nichts.
+
+Feiertage liegen fest in der App (`scripts/build-holidays`, Daten von Vacanza Holidays, MIT-Lizenz). Dafür wird kein Dienst gefragt.

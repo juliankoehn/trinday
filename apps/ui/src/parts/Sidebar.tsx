@@ -84,6 +84,11 @@ type Props = {
   /** Those without an answer. */
   invitations: Occurrence[]
   onInvitation: (invitation: Occurrence) => void
+  /** One calendar for each country. */
+  holidays: Calendar[]
+  onHolidays: (calendar: Calendar) => void
+  /** Leads to the choice of countries. */
+  onPlace: () => void
   onDay: (day: string) => void
   onSet: (set: number) => void
   onSave: (calendar: Calendar) => void
@@ -92,7 +97,7 @@ type Props = {
   onConnections: (id?: string) => void
 }
 
-export function Sidebar({ day, days, calendars, connections, empty, invitations, onInvitation, onDay, onSet, onSave, onDelete, onConnections }: Props) {
+export function Sidebar({ day, days, calendars, connections, empty, invitations, onInvitation, holidays, onHolidays, onPlace, onDay, onSet, onSave, onDelete, onConnections }: Props) {
   const [open, setOpen] = useState<string>()
   const popup = (id: string) => ({ open: open === id, onOpenChange: (next: boolean) => setOpen(next ? id : undefined) })
   const used = SETS.filter((set) => calendars.some((calendar) => calendar.sets?.includes(set)))
@@ -192,6 +197,22 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
           {list(calendars.filter((calendar) => calendar.connection === connection.id))}
         </section>
       ))}
+      <section aria-label={t.holidays} className="-mt-3">
+        <div className="mb-1 flex items-center">
+          <h2 className="flex-1 pl-1.5 font-semibold">{t.holidays}</h2>
+          <button type="button" aria-label={t.chooseHolidays} title={t.chooseHolidays} onClick={onPlace} className="icon-button"><Icon name="settings" /></button>
+        </div>
+        <ul>
+          {holidays.map((calendar) => (
+            <li key={calendar.id}>
+              <button type="button" aria-label={t.holidaysIn(calendar.name)} aria-pressed={calendar.visible} onClick={() => onHolidays(calendar)} className="flex h-7.5 w-full items-center gap-2.5 rounded-[7px] px-1.5 text-left hover:bg-hover">
+                <Swatch color={calendar.color} off={!calendar.visible} />
+                <span className={`flex-1 truncate ${calendar.visible ? "" : "text-mute"}`}>{calendar.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
       {!connections.length && <button type="button" onClick={() => onConnections()} className="button -mt-3 self-start px-1.5 font-medium text-mute"><Icon name="cloud" /> {t.connectCalendar}</button>}
       {empty && <p className="px-1.5 leading-relaxed text-mute">{t.hint}</p>}
     </aside>

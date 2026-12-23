@@ -20,6 +20,8 @@ let shell: Shell & { quit: ReturnType<typeof vi.fn<() => void>>; background: Ret
 
 beforeEach(() => {
   localStorage.clear()
+  // They would turn up on some days only.
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   api = new FakeApi()
   planned = []
   shell = {

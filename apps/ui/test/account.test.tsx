@@ -18,6 +18,8 @@ let exports: { save: ReturnType<typeof vi.fn<NonNullable<Shell["exports"]>["save
 
 beforeEach(() => {
   localStorage.clear()
+  // They would turn up on some days only.
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   api = new FakeApi()
   disk = new FakeDisk()
   accounts = {

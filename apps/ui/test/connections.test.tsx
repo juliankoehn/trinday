@@ -15,6 +15,8 @@ const user = userEvent.setup()
 let api: FakeApi
 beforeEach(() => {
   localStorage.clear()
+  // They would turn up on some days only.
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   api = new FakeApi()
 })
 const show = () => render(<App api={api} disk={new FakeDisk()} retryMs={20} />)

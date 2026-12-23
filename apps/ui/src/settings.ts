@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { setViewTz } from "./dates"
+import { guessPlace, type Place } from "./holidays"
 
 /** Belong to this device. */
 export type Settings = {
@@ -15,12 +17,36 @@ export type Settings = {
   weekends: boolean
   /** Height of an hour in pixels. */
   hour: number
+  /** Where the user lives; `null` is guessed. */
+  place: Place | null
+  /** Countries whose holidays are shown too. */
+  moreHolidays: Place[]
+  /** Countries whose holidays are switched off for now. */
+  hiddenHolidays: string[]
+  /** `null` follows the system. */
+  tz: string | null
 }
-const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54 }
+const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null }
+
+/** A zone this system does not know would break every time on screen. */
+function known(tz: string | null) {
+  try {
+    return tz && new Intl.DateTimeFormat("en", { timeZone: tz }) && tz
+  } catch {
+    return null
+  }
+}
+
+/** The own country first. */
+export const placesOf = ({ place, moreHolidays }: Pick<Settings, "place" | "moreHolidays">) => {
+  const own = place ?? guessPlace()
+  return [...(own ? [own] : []), ...moreHolidays.filter(({ country }) => country !== own?.country)]
+}
 
 function load(): Settings {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") }
+    const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") }
+    return { ...settings, tz: known(settings.tz) }
   } catch {
     return DEFAULTS
   }
@@ -30,6 +56,8 @@ export const zoom = (hour: number, steps: number) => Math.round(Math.min(160, Ma
 
 export function useSettings() {
   const [settings, setSettings] = useState(load)
+  // Before anything below reads the clock.
+  useMemo(() => setViewTz(settings.tz), [settings.tz])
   useEffect(() => localStorage.setItem("settings", JSON.stringify(settings)), [settings])
   useEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)")

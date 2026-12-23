@@ -34,11 +34,12 @@ import { contactsOf, invited, publicPart, mergeGuests } from "./guests"
 import { exportFiles } from "./export"
 import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
-import { useSettings, zoom } from "./settings"
+import { placesOf, useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
 import { AccountMenu, AccountSettings, DeleteAccountDialog, Deleting, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
 import { cityOf, inView, inZone, zoneOf } from "./zones"
+import { isHoliday, useHolidays } from "./holidays"
 import { type Change, sameEvent, type State, Store } from "./store"
 
 const NEW = "new"
@@ -97,12 +98,13 @@ function rebase(current: EditorState, event?: CalendarEvent): EditorState {
   return { ...current, event, initial: next, edit: { ...next, ...Object.fromEntries(touched), guests: mergeGuests(initial.guests, edit.guests, next.guests) }, error: t.changedElsewhere }
 }
 
-function useNow() {
+function useNow(tz: string | null) {
   const [now, setNow] = useState(readNow)
   useEffect(() => {
+    setNow(readNow())
     const timer = setInterval(() => setNow(readNow()), 10_000)
     return () => clearInterval(timer)
-  }, [])
+  }, [tz])
   return now
 }
 
@@ -142,7 +144,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const [settings, setSettings] = useSettings()
   const [toaster] = useState(() => createToaster())
 
-  const now = useNow()
+  const now = useNow(settings.tz)
   const today = dayOf(now)
   const [view, setView] = useStored<View>("view", "week")
   const [sidebar, setSidebar] = useStored<"open" | "closed">("sidebar", "open")
@@ -173,9 +175,15 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
   const writable = useMemo(() => calendars.filter((calendar) => !calendar.readOnly), [calendars])
   const own = useMemo(() => calendars.filter(isOwn), [calendars])
-  const fixedOf = (event?: CalendarEvent) => event && fixedBy(event, state.calendars.get(event.calendarId))
+  const holidays = useHolidays(placesOf(settings), settings.hiddenHolidays, from, addDays(from, days))
+  const calendarOf = (id: string) => state.calendars.get(id) ?? holidays.calendars.get(id)
+  const eventOf = (id: string) => state.events.get(id) ?? holidays.events.get(id)
+  const fixedOf = (event?: CalendarEvent) => event && fixedBy(event, calendarOf(event.calendarId))
   const visible = useMemo(() => [...state.events.values()].filter((event) => state.calendars.get(event.calendarId)?.visible), [state.events, state.calendars])
-  const saved = useMemo(() => expand(visible, from, addDays(from, days)), [visible, from, days])
+  const saved = useMemo(() => {
+    const { occurrences, failed } = expand(visible, from, addDays(from, days))
+    return { occurrences: [...occurrences, ...holidays.occurrences], failed }
+  }, [visible, holidays, from, days, settings.tz])
 
   const loaded = state.status !== "loading" || state.calendars.size > 0
   /** Pages shown instead of the calendar. */
@@ -257,14 +265,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   useEffect(() => {
     if (!shell || !loaded) return
     shell.plan(settings.notify ? remindersOf([...state.events.values()], Date.now() - 86_400_000, Date.now() + 8 * 86_400_000) : [])
-  }, [shell, loaded, state.events, hour, settings.notify])
+  }, [shell, loaded, state.events, hour, settings.notify, settings.tz])
 
   /** The call that is on or starts within ten minutes. */
   const running = useMemo(() => {
     const soon = timeAt(today, minutesOf(now) + 10)
     const calls = expand(visible, today, addDays(today, 2)).occurrences.filter((o) => o.meeting && !o.allDay && o.answer !== "declined" && o.start <= soon && now < o.end)
     return calls.sort((a, b) => b.start.localeCompare(a.start))[0]
-  }, [visible, today, now])
+  }, [visible, today, now, settings.tz])
 
   /** The next date of everything that waits for an answer. */
   const unanswered = useMemo(() => {
@@ -275,7 +283,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       return expand([event], addDays(day, -2), addDays(day, 3)).occurrences
     })
     return [...single, ...expand(open.filter((event) => event.rule), today, addDays(today, 366)).occurrences].filter((o) => o.answer === "open").sort((a, b) => a.start.localeCompare(b.start))
-  }, [state.events, state.calendars, today])
+  }, [state.events, state.calendars, today, settings.tz])
   const invitations = useMemo(() => {
     const ahead = unanswered.filter((o) => o.end > now)
     return ahead.filter((o, at) => ahead.findIndex((other) => other.eventId === o.eventId) === at)
@@ -296,8 +304,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const stateOf = (id: string) => (disputed.has(id) ? "issue" : away && state.waitingEvents.has(id) ? "waiting" : undefined)
   const idOf = (o: Occurrence) => (o.eventId === NEW ? NEW : keyOf(o))
   const items = useMemo<Items>(
-    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId), fixed: Boolean(fixedOf(state.events.get(o.eventId))), minutes: state.events.get(o.eventId)?.task?.minutes }])),
-    [occurrences, state, from],
+    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, calendarOf(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId), fixed: Boolean(fixedOf(eventOf(o.eventId))), minutes: state.events.get(o.eventId)?.task?.minutes }])),
+    [occurrences, state, holidays, from],
   )
 
   const places = useMemo(() => new Map(occurrences.map((o) => [idOf(o), o.location === o.meeting?.url ? t.services[o.meeting.service] : o.location])), [occurrences])
@@ -369,7 +377,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   async function remove(key: string) {
     const o = saved.occurrences.find((o) => keyOf(o) === key)
-    const event = o && store.get().events.get(o.eventId)
+    const event = o && (store.get().events.get(o.eventId) ?? holidays.events.get(o.eventId))
     if (!event) return
     const fixed = fixedOf(event)
     if (fixed && fixed !== "invitation") return void toaster(t.fixed[fixed])
@@ -410,12 +418,13 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   const known = (key?: string) => {
     const o = saved.occurrences.find((o) => keyOf(o) === key)
-    const event = o && store.get().events.get(o.eventId)
+    const event = o && (store.get().events.get(o.eventId) ?? holidays.events.get(o.eventId))
     return event && { o, event }
   }
   /** Changes one thing about an event without opening it. */
   async function mark(key: string, part: Partial<Edit>) {
     const found = known(key)
+    if (found && isHoliday(found.event.calendarId)) return
     // Colours exist only in this app. On a series they count for all of it.
     if (found && part.color !== undefined && fixedOf(found.event)) {
       const { color } = part
@@ -535,7 +544,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   function open(key: string) {
     if (occupied(() => latest.current!.open(key))) return
     const o = saved.occurrences.find((o) => keyOf(o) === key)
-    const event = o && store.get().events.get(o.eventId)
+    const event = o && (store.get().events.get(o.eventId) ?? holidays.events.get(o.eventId))
     if (!event) return
     setPreview(undefined)
     const edit = editOf(o, event)
@@ -879,6 +888,16 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           invitations={invitations}
           onInvitation={(o) => reveal(keyOf(o))}
           empty={state.status === "ready" && state.events.size === 0}
+          holidays={[...holidays.calendars.values()]}
+          onHolidays={({ id }) => {
+            const country = id.slice(-2)
+            const { hiddenHolidays: hidden } = settings
+            setSettings({ hiddenHolidays: hidden.includes(country) ? hidden.filter((other) => other !== country) : [...hidden, country] })
+          }}
+          onPlace={() => {
+            setSection("place")
+            go("settings")
+          }}
           onDay={setDay}
           onSet={showSet}
           onSave={saveCalendar}
@@ -926,7 +945,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         </div></header>
         <EventMenu
           entries={entries}
-          color={target && { value: target.o.color, onChange: (color) => void mark(hit.key!, { color }) }}
+          color={target && !isHoliday(target.event.calendarId) ? { value: target.o.color, onChange: (color) => void mark(hit.key!, { color }) } : undefined}
           onOpen={(event) => {
             calm()
             const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
@@ -972,7 +991,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} aria-label={shownFixed && t.details} className={`popup max-h-[calc(100vh-24px)] overflow-y-auto ${shownFixed ? "w-100" : "w-96 p-4"}`}>
           {shownEditor.current && shownFixed && (
             <EventCard
-              event={shownOccurrence!} fixed={shownFixed} elsewhere={elsewhere(shownOccurrence!)} calendar={state.calendars.get(shownOccurrence!.calendarId)}
+              event={shownOccurrence!} fixed={shownFixed} elsewhere={elsewhere(shownOccurrence!)} calendar={calendarOf(shownOccurrence!.calendarId)}
               repeats={shownOccurrence!.original ? repeatsOf(shownOccurrence!, shownOccurrence!.original) : undefined} organizer={shownEditor.current.event?.organizer} onAnswer={(answer) => editor && void respond(editor.key, answer)} onEdit={() => {}} onDelete={() => editor && void remove(editor.key)}
             />
           )}
@@ -1007,8 +1026,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
               event={card}
               elsewhere={elsewhere(card)}
               repeats={card.original ? repeatsOf(card, card.original) : undefined}
-              calendar={state.calendars.get(card.calendarId)}
-              fixed={fixedOf(state.events.get(card.eventId))}
+              calendar={calendarOf(card.calendarId)}
+              fixed={fixedOf(eventOf(card.eventId))}
               organizer={state.events.get(card.eventId)?.organizer}
               onAnswer={(answer) => void respond(cardKey, answer)}
               onEdit={() => open(cardKey)}
