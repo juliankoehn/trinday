@@ -6,12 +6,14 @@ mod ical;
 mod meeting;
 mod merge;
 mod recur;
+mod resource;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
 pub use edit::{Changes, Edit, Scope, change, create, remove};
-pub use event::{Details, Error, Event, Exception, Task, Text, When, valid_color, valid_reminders, validate};
+pub use event::{Details, Error, Event, Exception, Lock, Task, Text, When, valid_color, valid_reminders, validate};
 pub use ical::{Ical, ical};
 pub use meeting::{Meeting, Service, meeting};
 pub use merge::{Merged, merge};
+pub use resource::{Reading, read, same_content, with_local, write};
 pub use recur::{Occurrence, convert, Reminder, expand, reminders};

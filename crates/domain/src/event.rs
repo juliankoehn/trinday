@@ -184,7 +184,7 @@ pub fn valid_reminders(reminders: &[i32]) -> bool {
 }
 
 impl Details {
-    fn validate(&self) -> Result<(), Error> {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         // PostgreSQL cannot store NUL.
         let fits = |text: &Text, max| text.0.chars().count() <= max && !text.0.contains('\0');
         if !(fits(&self.title, 1000) && fits(&self.location, 1000) && fits(&self.notes, 20_000)) {
@@ -220,6 +220,16 @@ pub struct Task {
     pub minutes: u16,
 }
 
+/// Why an event of a connected account can only be looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Lock {
+    /// The provider would write to the guests.
+    Guests,
+    /// It holds more than the app can show, so saving could lose something.
+    Format,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
@@ -232,6 +242,9 @@ pub struct Event {
     pub exceptions: Vec<Exception>,
     #[serde(default)]
     pub task: Option<Task>,
+    /// Set by the server only.
+    #[serde(default)]
+    pub locked: Option<Lock>,
     /// Counted by the server; 0 for an event it has not seen yet.
     #[serde(default)]
     pub version: i64,

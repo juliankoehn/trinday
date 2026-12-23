@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::event::{Details, Error, Event, When};
 use crate::recur::{Series, Until, to_utc};
 
-const TIME: &str = "%Y%m%dT%H%M%S";
-const DAY: &str = "%Y%m%d";
+pub(crate) const TIME: &str = "%Y%m%dT%H%M%S";
+pub(crate) const DAY: &str = "%Y%m%d";
 /// Series can go on for ever, the changes of a zone cannot.
 const YEARS_AHEAD: i32 = 30;
 
@@ -27,7 +27,7 @@ pub fn ical(name: &str, events: &[Event], now: DateTime<Utc>) -> Ical {
     let (mut parts, mut failed, mut zones) = (Lines::default(), vec![], Zones::default());
     for event in events {
         let mut part = Lines::default();
-        match write_event(&mut part, event, now) {
+        match write_event(&mut part, event, &event.id.to_string(), now) {
             Ok(()) => {
                 parts.0.push_str(&part.0);
                 zones.collect(event);
@@ -49,11 +49,11 @@ pub fn ical(name: &str, events: &[Event], now: DateTime<Utc>) -> Ical {
 }
 
 #[derive(Default)]
-struct Lines(String);
+pub(crate) struct Lines(pub String);
 
 impl Lines {
     /// Lines hold at most 75 bytes; longer ones go on after a line break and a space.
-    fn add(&mut self, name: &str, value: &str) {
+    pub fn add(&mut self, name: &str, value: &str) {
         let mut width = 0;
         for c in name.chars().chain([':']).chain(value.chars()) {
             if width + c.len_utf8() > 75 {
@@ -67,43 +67,71 @@ impl Lines {
     }
 
     fn text(&mut self, name: &str, value: &str) {
-        let mut plain = String::with_capacity(value.len());
-        for c in value.replace("\r\n", "\n").chars() {
-            match c {
-                '\\' | ';' | ',' => plain.extend(['\\', c]),
-                '\n' | '\r' => plain.push_str("\\n"),
-                '\t' => plain.push(c),
-                c if c.is_control() => {}
-                c => plain.push(c),
-            }
-        }
-        self.add(name, &plain);
+        self.add(name, &escape(value));
     }
 
     /// A moment in the form that `when` uses.
     fn time(&mut self, name: &str, time: NaiveDateTime, when: &When) {
-        match when {
-            When::AllDay { .. } => self.add(&format!("{name};VALUE=DATE"), &time.format(DAY).to_string()),
-            When::Timed { tz, .. } if is_utc(tz) => self.add(name, &format!("{}Z", time.format(TIME))),
-            When::Timed { tz, .. } => self.add(&format!("{name};TZID={tz}"), &time.format(TIME).to_string()),
-        }
+        let (params, value) = moment(time, when);
+        self.add(&format!("{name}{params}"), &value);
     }
 }
 
-fn is_utc(tz: &str) -> bool {
+pub(crate) fn escape(value: &str) -> String {
+    let mut plain = String::with_capacity(value.len());
+    for c in value.replace("\r\n", "\n").chars() {
+        match c {
+            '\\' | ';' | ',' => plain.extend(['\\', c]),
+            '\n' | '\r' => plain.push_str("\\n"),
+            '\t' => plain.push(c),
+            c if c.is_control() => {}
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
+/// Parameters and value of a moment in the form that `when` uses.
+pub(crate) fn moment(time: NaiveDateTime, when: &When) -> (String, String) {
+    match when {
+        When::AllDay { .. } => (";VALUE=DATE".into(), time.format(DAY).to_string()),
+        When::Timed { tz, .. } if is_utc(tz) => (String::new(), format!("{}Z", time.format(TIME))),
+        When::Timed { tz, .. } => (format!(";TZID={tz}"), time.format(TIME).to_string()),
+    }
+}
+
+pub(crate) fn trigger(minutes: i32) -> String {
+    format!("{}PT{}M", if minutes > 0 { "-" } else { "" }, minutes.abs())
+}
+
+/// A new resource for a CalDAV server.
+pub(crate) fn single(event: &Event, uid: &str, now: DateTime<Utc>) -> Result<String, Error> {
+    let (mut part, mut zones, mut out) = (Lines::default(), Zones::default(), Lines::default());
+    write_event(&mut part, event, uid, now)?;
+    zones.collect(event);
+    for (name, value) in [("BEGIN", "VCALENDAR"), ("VERSION", "2.0"), ("PRODID", "-//Calendar//Sync//EN"), ("CALSCALE", "GREGORIAN")] {
+        out.add(name, value);
+    }
+    zones.write(&mut out, now);
+    out.0.push_str(&part.0);
+    out.add("END", "VCALENDAR");
+    Ok(out.0)
+}
+
+pub(crate) fn is_utc(tz: &str) -> bool {
     ["UTC", "Etc/UTC"].contains(&tz)
 }
 
-fn stamp(time: DateTime<Utc>) -> String {
+pub(crate) fn stamp(time: DateTime<Utc>) -> String {
     format!("{}Z", time.format(TIME))
 }
 
-fn write_event(out: &mut Lines, event: &Event, now: DateTime<Utc>) -> Result<(), Error> {
+fn write_event(out: &mut Lines, event: &Event, uid: &str, now: DateTime<Utc>) -> Result<(), Error> {
     crate::validate(event)?;
     let details = &event.details;
     if let Some(task) = &event.task {
         out.add("BEGIN", "VTODO");
-        out.add("UID", &format!("{}-task", event.id));
+        out.add("UID", &format!("{uid}-task"));
         out.add("DTSTAMP", &stamp(now));
         describe(out, details);
         if let Some(due) = task.due {
@@ -118,21 +146,15 @@ fn write_event(out: &mut Lines, event: &Event, now: DateTime<Utc>) -> Result<(),
     // The app does not remind of what is done either.
     let quiet = event.task.as_ref().is_some_and(|task| task.done).then(|| Details { reminders: vec![], ..details.clone() });
     let details = quiet.as_ref().unwrap_or(details);
-    let Some(rule) = &event.rule else { return date(out, event.id, details, now, |_| {}) };
+    let Some(rule) = &event.rule else { return date(out, uid, details, now, |_| {}) };
 
-    // Other programs always count the start as a date, also when the rule leaves it out.
-    let first = Series::new(&details.when, rule)?.starts().next().ok_or(Error::InvalidRule)?;
-    let master = Details { when: details.when.starting(first), ..details.clone() };
-    let rule = rule.split(';').map(|part| match part.strip_prefix("UNTIL=") {
-        Some(until) => Ok(format!("UNTIL={}", end(Until::parse(until, &details.when)?.last(), &details.when)?)),
-        None => Ok(part.to_owned()),
-    });
-    let rule = rule.collect::<Result<Vec<_>, Error>>()?.join(";");
+    let (when, rule) = series(&details.when, rule)?;
+    let master = Details { when, ..details.clone() };
     let mut cancelled = vec![];
     for exception in event.exceptions.iter().filter(|exception| exception.details.is_none()) {
         cancelled.push(details.when.parse_key(&exception.original)?);
     }
-    date(out, event.id, &master, now, |out| {
+    date(out, uid, &master, now, |out| {
         out.add("RRULE", &rule);
         for original in &cancelled {
             out.time("EXDATE", *original, &details.when);
@@ -141,9 +163,20 @@ fn write_event(out: &mut Lines, event: &Event, now: DateTime<Utc>) -> Result<(),
     for exception in &event.exceptions {
         let Some(changed) = &exception.details else { continue };
         let original = details.when.parse_key(&exception.original)?;
-        date(out, event.id, changed, now, |out| out.time("RECURRENCE-ID", original, &details.when))?;
+        date(out, uid, changed, now, |out| out.time("RECURRENCE-ID", original, &details.when))?;
     }
     Ok(())
+}
+
+/// The first date and the rule as other programs read them.
+pub(crate) fn series(when: &When, rule: &str) -> Result<(When, String), Error> {
+    // They always count the start as a date, also when the rule leaves it out.
+    let first = Series::new(when, rule)?.starts().next().ok_or(Error::InvalidRule)?;
+    let parts = rule.split(';').map(|part| match part.strip_prefix("UNTIL=") {
+        Some(until) => Ok(format!("UNTIL={}", end(Until::parse(until, when)?.last(), when)?)),
+        None => Ok(part.to_owned()),
+    });
+    Ok((when.starting(first), parts.collect::<Result<Vec<_>, Error>>()?.join(";")))
 }
 
 /// The last moment of a rule: a date for all-day series, else UTC.
@@ -154,11 +187,11 @@ fn end(last: NaiveDateTime, when: &When) -> Result<String, Error> {
     })
 }
 
-fn date(out: &mut Lines, id: Uuid, details: &Details, now: DateTime<Utc>, more: impl FnOnce(&mut Lines)) -> Result<(), Error> {
+fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more: impl FnOnce(&mut Lines)) -> Result<(), Error> {
     let when = &details.when;
     let start = when.start();
     out.add("BEGIN", "VEVENT");
-    out.add("UID", &id.to_string());
+    out.add("UID", uid);
     out.add("DTSTAMP", &stamp(now));
     out.time("DTSTART", start, when);
     // An end at the start is not allowed. Without one the event takes no time.
@@ -172,7 +205,7 @@ fn date(out: &mut Lines, id: Uuid, details: &Details, now: DateTime<Utc>, more: 
         out.add("BEGIN", "VALARM");
         out.add("ACTION", "DISPLAY");
         out.text("DESCRIPTION", details.title.expose());
-        out.add("TRIGGER", &format!("{}PT{}M", if *minutes > 0 { "-" } else { "" }, minutes.abs()));
+        out.add("TRIGGER", &trigger(*minutes));
         out.add("END", "VALARM");
     }
     out.add("END", "VEVENT");
@@ -193,14 +226,14 @@ fn describe(out: &mut Lines, details: &Details) {
 
 /// The zones in use and the years they are needed for.
 #[derive(Default)]
-struct Zones {
+pub(crate) struct Zones {
     names: BTreeSet<String>,
     years: Option<(i32, i32)>,
     endless: bool,
 }
 
 impl Zones {
-    fn collect(&mut self, event: &Event) {
+    pub fn collect(&mut self, event: &Event) {
         self.endless |= event.rule.is_some();
         let changed = event.exceptions.iter().filter_map(|exception| exception.details.as_ref());
         for details in [&event.details].into_iter().chain(changed) {
@@ -213,7 +246,7 @@ impl Zones {
         }
     }
 
-    fn write(&self, out: &mut Lines, now: DateTime<Utc>) {
+    pub fn write(&self, out: &mut Lines, now: DateTime<Utc>) {
         let Some((from, to)) = self.years else { return };
         let to = if self.endless { to.max(now.year() + YEARS_AHEAD) } else { to };
         for name in &self.names {

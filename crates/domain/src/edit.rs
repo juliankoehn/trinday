@@ -45,7 +45,7 @@ impl Changes {
 }
 
 pub fn create(edit: Edit, id: Uuid) -> Result<Changes, Error> {
-    let event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, version: 0 };
+    let event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, locked: None, version: 0 };
     Changes::write(vec![from_first_date(event)?])
 }
 
@@ -77,6 +77,7 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
                 rule: None,
                 exceptions: vec![],
                 task: None,
+                locked: None,
                 version: 0,
             };
             Changes::write(vec![with_exception(event, date, None), single])

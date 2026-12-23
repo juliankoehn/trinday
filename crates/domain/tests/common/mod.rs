@@ -14,6 +14,7 @@ pub fn event(when: When, rule: Option<&str>) -> Event {
         rule: rule.map(Into::into),
         exceptions: vec![],
         task: None,
+        locked: None,
         version: 3,
     }
 }

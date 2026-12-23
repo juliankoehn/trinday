@@ -1,0 +1,683 @@
+//! Reads and changes one resource of a CalDAV server: an event with all its dates (RFC 5545, RFC 4791).
+//! What the app does not know stays in the text as it was.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, TimeZone, Timelike, Utc};
+use chrono_tz::Tz;
+use uuid::Uuid;
+
+use crate::event::{Details, Error, Event, Exception, Lock, Text, When, validate};
+use crate::ical::{DAY, Lines, TIME, Zones, escape, is_utc, moment, series, single, stamp, trigger};
+use crate::recur::{Series, Until, to_local, to_utc};
+
+pub enum Reading {
+    Event(Box<Event>),
+    /// Holds no event, or a cancelled one.
+    Nothing,
+    /// Holds an event that the app cannot show.
+    Unreadable,
+}
+
+/// `floating` is the zone for times that name none.
+pub fn read(text: &str, id: Uuid, calendar_id: Uuid, floating: &str) -> Reading {
+    let Some(calendar) = parse(text) else { return Reading::Unreadable };
+    match (Reader { calendar: &calendar, floating }).event(id, calendar_id) {
+        Ok(Some(event)) => Reading::Event(Box::new(event)),
+        Ok(None) => Reading::Nothing,
+        Err(_) => Reading::Unreadable,
+    }
+}
+
+/// The resource for `event`. With `raw`, the text it had so far, only what differs is changed.
+pub fn write(event: &Event, raw: Option<&str>, uid: &str, floating: &str, now: DateTime<Utc>) -> Result<String, Error> {
+    validate(event)?;
+    let Some(raw) = raw else { return single(event, uid, now) };
+    let mut calendar = parse(raw).ok_or(Error::InvalidTime)?;
+    let base = Reader { calendar: &calendar, floating }.event(event.id, event.calendar_id)?.ok_or(Error::InvalidTime)?;
+    if base.locked.is_some() || event.task.is_some() {
+        return Err(Error::InvalidMark);
+    }
+    let mut changed = patch(&mut calendar, &base, event, floating, now)?;
+    for date in calendar.dates_mut() {
+        if date.value("UID") != Some(uid) {
+            date.set("UID", "", uid);
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(raw.to_owned());
+    }
+    add_zones(&mut calendar, event, now);
+    let mut out = Lines::default();
+    calendar.write(&mut out);
+    Ok(out.0)
+}
+
+/// Whether two versions of an event say the same to a provider.
+pub fn same_content(a: &Event, b: &Event) -> bool {
+    let plain = |details: &Details| Details { color: None, reminders: BTreeSet::from_iter(details.reminders.clone()).into_iter().collect(), ..details.clone() };
+    let exceptions = |event: &Event| -> BTreeMap<String, Option<Details>> { event.exceptions.iter().map(|e| (e.original.clone(), e.details.as_ref().map(plain))).collect() };
+    plain(&a.details) == plain(&b.details) && a.rule == b.rule && exceptions(a) == exceptions(b)
+}
+
+/// Colours exist only in the app, so an event keeps the ones it has here.
+pub fn with_local(mut event: Event, mine: &Event) -> Event {
+    event.details.color.clone_from(&mine.details.color);
+    for exception in &mut event.exceptions {
+        let known = mine.exceptions.iter().find(|known| known.original == exception.original);
+        let color = known.and_then(|known| known.details.as_ref()).map_or(&mine.details.color, |details| &details.color);
+        if let Some(details) = &mut exception.details {
+            details.color.clone_from(color);
+        }
+    }
+    event
+}
+
+struct Property {
+    name: String,
+    /// As in the text, with the leading semicolon.
+    params: String,
+    value: String,
+}
+
+impl Property {
+    fn param(&self, name: &str) -> Option<&str> {
+        split(&self.params, ';').into_iter().find_map(|param| {
+            let (key, value) = param.split_once('=')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim_matches('"'))
+        })
+    }
+
+    fn text(&self) -> String {
+        let (mut out, mut chars) = (String::new(), self.value.chars());
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => match chars.next() {
+                    Some('n' | 'N') => out.push('\n'),
+                    Some(c) => out.push(c),
+                    None => {}
+                },
+                '\0' => {}
+                c => out.push(c),
+            }
+        }
+        out
+    }
+}
+
+enum Item {
+    Property(Property),
+    Component(Component),
+}
+
+struct Component {
+    name: String,
+    items: Vec<Item>,
+}
+
+/// Splits outside of quotes.
+fn split(text: &str, at: char) -> Vec<&str> {
+    let (mut quoted, mut start, mut parts) = (false, 0, vec![]);
+    for (index, c) in text.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if c == at && !quoted {
+            parts.push(&text[start..index]);
+            start = index + c.len_utf8();
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn parse(text: &str) -> Option<Component> {
+    let text = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
+    let mut open: Vec<Component> = vec![];
+    for line in text.split('\n').filter(|line| !line.trim().is_empty()) {
+        let head = split(line, ':')[0];
+        let value = line.get(head.len() + 1..)?;
+        let name = split(head, ';')[0];
+        let params = &head[name.len()..];
+        let name = name.to_ascii_uppercase();
+        match name.as_str() {
+            // No calendar nests this deep.
+            "BEGIN" if open.len() < 8 => open.push(Component { name: value.trim().to_ascii_uppercase(), items: vec![] }),
+            "END" => {
+                let done = open.pop().filter(|done| done.name == value.trim().to_ascii_uppercase())?;
+                match open.last_mut() {
+                    Some(parent) => parent.items.push(Item::Component(done)),
+                    None => return (done.name == "VCALENDAR").then_some(done),
+                }
+            }
+            "BEGIN" => return None,
+            _ => open.last_mut()?.items.push(Item::Property(Property { name, params: params.to_owned(), value: value.to_owned() })),
+        }
+    }
+    None
+}
+
+impl Component {
+    fn write(&self, out: &mut Lines) {
+        out.add("BEGIN", &self.name);
+        for item in &self.items {
+            match item {
+                Item::Property(p) => out.add(&format!("{}{}", p.name, p.params), &p.value),
+                Item::Component(c) => c.write(out),
+            }
+        }
+        out.add("END", &self.name);
+    }
+
+    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Property> {
+        self.items.iter().filter_map(move |item| match item {
+            Item::Property(p) if p.name == name => Some(p),
+            _ => None,
+        })
+    }
+    fn get(&self, name: &str) -> Option<&Property> {
+        self.items.iter().find_map(|item| match item {
+            Item::Property(p) if p.name == name => Some(p),
+            _ => None,
+        })
+    }
+    fn value(&self, name: &str) -> Option<&str> {
+        self.get(name).map(|p| p.value.as_str())
+    }
+    fn is(&self, name: &str, value: &str) -> bool {
+        self.value(name).is_some_and(|found| found.trim().eq_ignore_ascii_case(value))
+    }
+    fn parts<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Component> {
+        self.items.iter().filter_map(move |item| match item {
+            Item::Component(c) if c.name == name => Some(c),
+            _ => None,
+        })
+    }
+    fn dates_mut(&mut self) -> impl Iterator<Item = &mut Component> {
+        self.items.iter_mut().filter_map(|item| match item {
+            Item::Component(c) if c.name == "VEVENT" => Some(c),
+            _ => None,
+        })
+    }
+
+    fn remove(&mut self, name: &str) {
+        self.items.retain(|item| !matches!(item, Item::Property(p) if p.name == name));
+    }
+    /// Replaces the property where it stands. New ones go before the parts inside.
+    fn set(&mut self, name: &str, params: &str, value: &str) {
+        let new = Item::Property(Property { name: name.into(), params: params.into(), value: value.into() });
+        let at = self.items.iter().position(|item| matches!(item, Item::Property(p) if p.name == name));
+        self.remove(name);
+        let end = self.items.iter().position(|item| matches!(item, Item::Component(_))).unwrap_or(self.items.len());
+        self.items.insert(at.unwrap_or(end).min(end), new);
+    }
+    fn add(&mut self, name: &str, params: &str, value: &str) {
+        let end = self.items.iter().position(|item| matches!(item, Item::Component(_))).unwrap_or(self.items.len());
+        self.items.insert(end, Item::Property(Property { name: name.into(), params: params.into(), value: value.into() }));
+    }
+    fn set_text(&mut self, name: &str, text: &str) {
+        if text.is_empty() { self.remove(name) } else { self.set(name, "", &escape(text)) }
+    }
+    /// Says that this is a newer version.
+    fn touch(&mut self, now: DateTime<Utc>) {
+        let sequence = self.value("SEQUENCE").and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(0);
+        self.set("SEQUENCE", "", &(sequence.saturating_add(1)).to_string());
+        self.set("DTSTAMP", "", &stamp(now));
+        self.set("LAST-MODIFIED", "", &stamp(now));
+    }
+    fn copy(&self) -> Self {
+        let items = self.items.iter().map(|item| match item {
+            Item::Property(p) => Item::Property(Property { name: p.name.clone(), params: p.params.clone(), value: p.value.clone() }),
+            Item::Component(c) => Item::Component(c.copy()),
+        });
+        Self { name: self.name.clone(), items: items.collect() }
+    }
+}
+
+enum Moment {
+    Day(NaiveDate),
+    Time(NaiveDateTime, String),
+}
+
+struct Reader<'a> {
+    calendar: &'a Component,
+    floating: &'a str,
+}
+
+impl Reader<'_> {
+    fn event(&self, id: Uuid, calendar_id: Uuid) -> Result<Option<Event>, Error> {
+        let (changed, masters): (Vec<_>, Vec<_>) = self.calendar.parts("VEVENT").partition(|date| date.get("RECURRENCE-ID").is_some());
+        // Someone invited to single dates of a series gets only those.
+        let Some(master) = masters.first().or(changed.first()) else { return Ok(None) };
+        if masters.first().is_some_and(|master| master.is("STATUS", "CANCELLED")) {
+            return Ok(None);
+        }
+        let (mut details, mut locked) = self.details(master)?;
+        let mut lock = |found: Option<Lock>| locked = locked.or(found);
+        if masters.len() > 1 {
+            lock(Some(Lock::Format));
+        }
+        if masters.is_empty() {
+            lock(Some(Lock::Format));
+            details.when = details.when.starting(self.original(changed[0], &details.when)?);
+        }
+
+        let mut rules = master.all("RRULE");
+        let mut rule = rules.next().filter(|_| !masters.is_empty()).map(|rule| self.rule(&rule.value, &details.when)).transpose()?;
+        if rules.next().is_some() {
+            return Err(Error::InvalidRule);
+        }
+        let mut exceptions = BTreeMap::new();
+        for added in master.all("RDATE") {
+            lock(Some(Lock::Format));
+            for value in added.value.split(',') {
+                let start = self.wall(self.moment(added, value)?, &details.when)?;
+                exceptions.insert(details.when.key(start), Some(Details { when: details.when.starting(start), ..details.clone() }));
+            }
+        }
+        for cancelled in master.all("EXDATE") {
+            for value in cancelled.value.split(',').filter(|value| !value.trim().is_empty()) {
+                let start = self.wall(self.moment(cancelled, value)?, &details.when)?;
+                exceptions.insert(details.when.key(start), None);
+            }
+        }
+        for date in &changed {
+            let key = details.when.key(self.original(date, &details.when)?);
+            if date.get("RECURRENCE-ID").and_then(|p| p.param("RANGE")).is_some() {
+                lock(Some(Lock::Format));
+            }
+            let own = if date.is("STATUS", "CANCELLED") {
+                None
+            } else {
+                let (own, found) = self.details(date)?;
+                lock(found);
+                Some(own)
+            };
+            exceptions.insert(key, own);
+        }
+        if rule.is_none() && !exceptions.is_empty() {
+            rule = Some("FREQ=DAILY;COUNT=1".into());
+        }
+        if let Some(rule) = &rule {
+            // Others count the start as a date, also when the rule leaves it out.
+            let start = details.when.start();
+            if Series::new(&details.when, rule)?.starts().next() != Some(start) {
+                lock(Some(Lock::Format));
+                exceptions.entry(details.when.key(start)).or_insert_with(|| Some(details.clone()));
+            }
+        }
+        let exceptions = exceptions.into_iter().map(|(original, details)| Exception { original, details }).collect();
+        let event = Event { id, calendar_id, details, rule, exceptions, task: None, locked, version: 0 };
+        validate(&event)?;
+        Ok(Some(event))
+    }
+
+    fn details(&self, date: &Component) -> Result<(Details, Option<Lock>), Error> {
+        let mut cut = false;
+        let mut text = |name: &str, max: usize| {
+            let text = date.get(name).map(Property::text).unwrap_or_default();
+            cut |= text.chars().count() > max;
+            Text::from(text.chars().take(max).collect::<String>().as_str())
+        };
+        let (title, location, notes) = (text("SUMMARY", 1000), text("LOCATION", 1000), text("DESCRIPTION", 20_000));
+        let mut reminders = vec![];
+        for minutes in date.parts("VALARM").filter_map(minutes) {
+            if !reminders.contains(&minutes) {
+                reminders.push(minutes);
+            }
+        }
+        cut |= reminders.len() > 10;
+        reminders.truncate(10);
+        let details = Details {
+            title,
+            location,
+            notes,
+            reminders,
+            color: None,
+            free: date.is("TRANSP", "TRANSPARENT"),
+            private: date.is("CLASS", "PRIVATE") || date.is("CLASS", "CONFIDENTIAL"),
+            when: self.when(date)?,
+        };
+        details.validate()?;
+        let guests = date.get("ATTENDEE").is_some();
+        Ok((details, if guests { Some(Lock::Guests) } else { cut.then_some(Lock::Format) }))
+    }
+
+    fn when(&self, date: &Component) -> Result<When, Error> {
+        let start = date.get("DTSTART").ok_or(Error::InvalidTime)?;
+        let end = date.get("DTEND").map(|end| self.moment(end, &end.value)).transpose()?;
+        let length = date.value("DURATION").map(|value| duration(value).ok_or(Error::InvalidTime)).transpose()?;
+        Ok(match self.moment(start, &start.value)? {
+            Moment::Day(start) => {
+                let end = match end {
+                    Some(Moment::Day(end)) => end,
+                    Some(Moment::Time(end, _)) => end.date(),
+                    None => start + length.unwrap_or_default(),
+                };
+                // Some programs write the last day instead of the one after it.
+                When::AllDay { start, end: end.max(start + TimeDelta::days(1)) }
+            }
+            Moment::Time(start, tz) => {
+                let when = When::Timed { start, end: start, tz: tz.clone() };
+                let end = match end {
+                    Some(end) => self.wall(end, &when)?,
+                    None => whole_minutes(start + length.unwrap_or_default()),
+                };
+                When::Timed { start, end: end.max(start), tz }
+            }
+        })
+    }
+
+    fn original(&self, date: &Component, when: &When) -> Result<NaiveDateTime, Error> {
+        let original = date.get("RECURRENCE-ID").ok_or(Error::InvalidTime)?;
+        self.wall(self.moment(original, &original.value)?, when)
+    }
+
+    /// On the clock of the zone that `when` uses.
+    fn wall(&self, moment: Moment, when: &When) -> Result<NaiveDateTime, Error> {
+        Ok(match (moment, when.zone()?) {
+            (Moment::Day(day), Some(_)) => day.and_time(when.start().time()),
+            (Moment::Day(day), None) => day.and_time(NaiveTime::MIN),
+            (Moment::Time(time, _), None) => time.date().and_time(NaiveTime::MIN),
+            (Moment::Time(time, from), Some(to)) => {
+                let from: Tz = from.parse().map_err(|_| Error::UnknownZone)?;
+                if from == to { time } else { to_local(to_utc(time, from), to) }
+            }
+        })
+    }
+
+    fn moment(&self, property: &Property, value: &str) -> Result<Moment, Error> {
+        let value = value.trim();
+        if let Ok(day) = NaiveDate::parse_from_str(value, DAY) {
+            return Ok(Moment::Day(day));
+        }
+        let time = NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), TIME).map_err(|_| Error::InvalidTime)?;
+        let tz = match property.param("TZID") {
+            _ if value.ends_with('Z') => "UTC".into(),
+            Some(name) => self.zone(name).ok_or(Error::UnknownZone)?,
+            None => self.floating.to_owned(),
+        };
+        Ok(Moment::Time(whole_minutes(time), tz))
+    }
+
+    /// The name that the time zone database has for a zone of the file.
+    fn zone(&self, name: &str) -> Option<String> {
+        let known = |name: &str| name.parse::<Tz>().ok().map(|_| name.to_owned());
+        // Some programs put their own name in front, like `/example.org/Europe/Berlin`.
+        let parts: Vec<_> = name.split('/').collect();
+        let tail = (0..parts.len()).find_map(|from| known(&parts[from..].join("/")).filter(|_| from == 0 || parts.len() - from > 1));
+        if tail.is_some() {
+            return tail;
+        }
+        if let Some((_, zone)) = WINDOWS.iter().find(|(windows, _)| windows.eq_ignore_ascii_case(name)) {
+            return known(zone);
+        }
+        let described = self.calendar.parts("VTIMEZONE").find(|zone| zone.value("TZID") == Some(name))?;
+        if let Some(zone) = described.value("X-LIC-LOCATION").and_then(known) {
+            return Some(zone);
+        }
+        let offset = |kind| described.parts(kind).filter_map(|part| part.value("TZOFFSETTO")).last().and_then(seconds);
+        let (standard, summer) = (offset("STANDARD").or(offset("DAYLIGHT"))?, offset("DAYLIGHT"));
+        let same = |zone: &&str| {
+            let Ok(tz) = zone.parse::<Tz>() else { return false };
+            let at = |month| tz.offset_from_utc_datetime(&NaiveDate::from_ymd_opt(YEAR, month, 1).unwrap_or_default().and_time(NaiveTime::MIN)).fix().local_minus_utc();
+            let (january, july) = (at(1), at(7));
+            january.min(july) == standard.min(summer.unwrap_or(standard)) && january.max(july) == standard.max(summer.unwrap_or(standard))
+        };
+        WINDOWS.iter().map(|(_, zone)| *zone).find(same).map(Into::into)
+    }
+
+    /// In the form the app uses: an end at the last second of a day is that day.
+    fn rule(&self, rule: &str, when: &When) -> Result<String, Error> {
+        let parts = rule.trim().trim_end_matches(';').split(';').map(|part| {
+            let part = part.to_ascii_uppercase();
+            let Some(until) = part.strip_prefix("UNTIL=") else { return Ok(part) };
+            let last = Until::parse(until, when)?;
+            Ok(format!("UNTIL={}", match &last {
+                Until::Time(time) if time.num_seconds_from_midnight() == 86_399 => time.format(DAY).to_string(),
+                last => last.write(when)?,
+            }))
+        });
+        Ok(parts.collect::<Result<Vec<_>, Error>>()?.join(";"))
+    }
+}
+
+/// Offsets are compared in a fixed year, so the answer never depends on the day it is asked.
+const YEAR: i32 = 2026;
+
+fn whole_minutes(time: NaiveDateTime) -> NaiveDateTime {
+    time - TimeDelta::seconds(time.second().into())
+}
+
+fn seconds(offset: &str) -> Option<i32> {
+    let (sign, digits) = (if offset.starts_with('-') { -1 } else { 1 }, offset.trim().trim_start_matches(['+', '-']));
+    let part = |from: usize| digits.get(from..from + 2).map_or(Some(0), |two| two.parse::<i32>().ok());
+    Some(sign * (part(0)? * 3600 + part(2)? * 60 + part(4)?))
+}
+
+fn duration(value: &str) -> Option<TimeDelta> {
+    let value = value.trim();
+    let (sign, rest) = value.strip_prefix('-').map_or((1, value.trim_start_matches('+')), |rest| (-1, rest));
+    let (mut total, mut number) = (0i64, String::new());
+    for c in rest.strip_prefix('P')?.chars() {
+        let unit = match c {
+            '0'..='9' if number.len() < 9 => {
+                number.push(c);
+                continue;
+            }
+            'T' if number.is_empty() => continue,
+            'W' => 604_800,
+            'D' => 86_400,
+            'H' => 3600,
+            'M' => 60,
+            'S' => 1,
+            _ => return None,
+        };
+        total += std::mem::take(&mut number).parse::<i64>().ok()? * unit;
+    }
+    number.is_empty().then(|| TimeDelta::seconds(sign * total))
+}
+
+/// Minutes before the start, when an alarm is of the kind the app knows.
+fn minutes(alarm: &Component) -> Option<i32> {
+    let trigger = alarm.get("TRIGGER")?;
+    if trigger.param("RELATED").is_some_and(|end| end.eq_ignore_ascii_case("END")) || alarm.is("ACTION", "NONE") {
+        return None;
+    }
+    let before = -duration(&trigger.value)?.num_seconds();
+    let minutes = i32::try_from(before / 60).ok().filter(|_| before % 60 == 0)?;
+    crate::valid_reminders(&[minutes]).then_some(minutes)
+}
+
+fn patch(calendar: &mut Component, base: &Event, event: &Event, floating: &str, now: DateTime<Utc>) -> Result<bool, Error> {
+    if same_content(base, event) {
+        return Ok(false);
+    }
+    let when = &event.details.when;
+    let schedule = base.details.when != *when || base.rule != event.rule;
+    let (start, rule) = match &event.rule {
+        Some(rule) => series(when, rule).map(|(start, rule)| (start, Some(rule)))?,
+        None => (when.clone(), None),
+    };
+    // The dates that differ, by their original start, as they stand in the text.
+    let reader = Reader { calendar, floating };
+    let mut known: BTreeMap<String, Component> = BTreeMap::new();
+    for date in calendar.parts("VEVENT").filter(|date| date.get("RECURRENCE-ID").is_some()) {
+        known.insert(base.details.when.key(reader.original(date, &base.details.when)?), date.copy());
+    }
+    let cancelled = |event: &Event| -> BTreeSet<String> { event.exceptions.iter().filter(|e| e.details.is_none()).map(|e| e.original.clone()).collect() };
+
+    let master = calendar.dates_mut().find(|date| date.get("RECURRENCE-ID").is_none()).ok_or(Error::InvalidTime)?;
+    let before = master.copy();
+    write_details(master, Some(&base.details), &event.details, schedule.then_some(&start));
+    if schedule {
+        match &rule {
+            Some(rule) => master.set("RRULE", "", rule),
+            None => master.remove("RRULE"),
+        }
+    }
+    let gone = cancelled(event);
+    if schedule || gone != cancelled(base) {
+        master.remove("EXDATE");
+        for original in &gone {
+            let (params, value) = moment(when.parse_key(original)?, when);
+            master.add("EXDATE", &params, &value);
+        }
+    }
+    master.touch(now);
+
+    let mut dates = vec![];
+    for exception in &event.exceptions {
+        let old = base.exceptions.iter().find(|old| old.original == exception.original);
+        let found = known.remove(&exception.original);
+        let Some(details) = &exception.details else {
+            // One that was cancelled in this way stays as it is, unless it is listed now.
+            dates.extend(found.filter(|_| !schedule && gone == cancelled(base)));
+            continue;
+        };
+        let (mut date, was) = match (found, old.and_then(|old| old.details.as_ref())) {
+            (Some(date), Some(was)) => (date, Some(was)),
+            _ => {
+                let mut date = before.copy();
+                for name in ["RRULE", "EXDATE", "RDATE", "RECURRENCE-ID"] {
+                    date.remove(name);
+                }
+                (date, None)
+            }
+        };
+        if was.is_some_and(|was| !differs(was, details)) && !schedule {
+            dates.push(date);
+            continue;
+        }
+        let moved = was.is_none_or(|was| was.when != details.when);
+        write_details(&mut date, was.or(Some(&base.details)), details, moved.then_some(&details.when));
+        let (params, value) = moment(when.parse_key(&exception.original)?, when);
+        date.set("RECURRENCE-ID", &params, &value);
+        date.touch(now);
+        dates.push(date);
+    }
+    calendar.items.retain(|item| !matches!(item, Item::Component(c) if c.name == "VEVENT" && c.get("RECURRENCE-ID").is_some()));
+    calendar.items.extend(dates.into_iter().map(Item::Component));
+    Ok(true)
+}
+
+fn differs(a: &Details, b: &Details) -> bool {
+    let plain = |details: &Details| Details { color: None, ..details.clone() };
+    plain(a) != plain(b)
+}
+
+/// `when` is set where the time has to be written.
+fn write_details(date: &mut Component, was: Option<&Details>, is: &Details, when: Option<&When>) {
+    let changed = |same: fn(&Details, &Details) -> bool| was.is_none_or(|was| !same(was, is));
+    if let Some(when) = when {
+        let (params, value) = moment(when.start(), when);
+        date.set("DTSTART", &params, &value);
+        date.remove("DURATION");
+        if when.length() > TimeDelta::zero() {
+            let (params, value) = moment(when.start() + when.length(), when);
+            date.set("DTEND", &params, &value);
+        } else {
+            date.remove("DTEND");
+        }
+    }
+    if changed(|a, b| a.title == b.title) {
+        date.set("SUMMARY", "", &escape(is.title.expose()));
+    }
+    if changed(|a, b| a.location == b.location) {
+        date.set_text("LOCATION", is.location.expose());
+        // Apple shows this place instead of the text.
+        date.remove("X-APPLE-STRUCTURED-LOCATION");
+    }
+    if changed(|a, b| a.notes == b.notes) {
+        date.set_text("DESCRIPTION", is.notes.expose());
+    }
+    if changed(|a, b| a.free == b.free) {
+        date.set("TRANSP", "", if is.free { "TRANSPARENT" } else { "OPAQUE" });
+    }
+    if changed(|a, b| a.private == b.private) {
+        if is.private { date.set("CLASS", "", "PRIVATE") } else { date.remove("CLASS") }
+    }
+    let wanted: BTreeSet<i32> = is.reminders.iter().copied().collect();
+    let present: BTreeSet<i32> = date.parts("VALARM").filter_map(minutes).collect();
+    if was.is_none_or(|was| was.reminders.iter().copied().collect::<BTreeSet<_>>() != wanted) || present != wanted {
+        date.items.retain(|item| !matches!(item, Item::Component(c) if c.name == "VALARM" && minutes(c).is_some_and(|m| !wanted.contains(&m))));
+        for minutes in wanted.difference(&present) {
+            let mut alarm = Component { name: "VALARM".into(), items: vec![] };
+            alarm.add("ACTION", "", "DISPLAY");
+            alarm.add("DESCRIPTION", "", &escape(is.title.expose()));
+            alarm.add("TRIGGER", "", &trigger(*minutes));
+            date.items.push(Item::Component(alarm));
+        }
+    }
+}
+
+/// Describes the zones that the event uses and the file does not know yet.
+fn add_zones(calendar: &mut Component, event: &Event, now: DateTime<Utc>) {
+    let (mut zones, mut text) = (Zones::default(), Lines::default());
+    zones.collect(event);
+    text.add("BEGIN", "VCALENDAR");
+    zones.write(&mut text, now);
+    text.add("END", "VCALENDAR");
+    let used: BTreeSet<String> = calendar.parts("VEVENT").flat_map(|date| ["DTSTART", "DTEND", "RECURRENCE-ID"].map(|name| date.get(name))).flatten().filter_map(|p| p.param("TZID").map(str::to_owned)).collect();
+    let known: BTreeSet<String> = calendar.parts("VTIMEZONE").filter_map(|zone| zone.value("TZID").map(str::to_owned)).collect();
+    for item in parse(&text.0).into_iter().flat_map(|found| found.items) {
+        let Item::Component(zone) = item else { continue };
+        let name = zone.value("TZID").unwrap_or_default();
+        if used.contains(name) && !known.contains(name) && !is_utc(name) {
+            let at = calendar.items.iter().position(|item| matches!(item, Item::Component(_))).unwrap_or(calendar.items.len());
+            calendar.items.insert(at, Item::Component(zone));
+        }
+    }
+}
+
+/// Names that Microsoft programs use, and the zones to try for one that is only described.
+const WINDOWS: &[(&str, &str)] = &[
+    ("W. Europe Standard Time", "Europe/Berlin"),
+    ("Central Europe Standard Time", "Europe/Budapest"),
+    ("Central European Standard Time", "Europe/Warsaw"),
+    ("Romance Standard Time", "Europe/Paris"),
+    ("GMT Standard Time", "Europe/London"),
+    ("Greenwich Standard Time", "Atlantic/Reykjavik"),
+    ("E. Europe Standard Time", "Europe/Chisinau"),
+    ("FLE Standard Time", "Europe/Helsinki"),
+    ("GTB Standard Time", "Europe/Bucharest"),
+    ("Turkey Standard Time", "Europe/Istanbul"),
+    ("Russian Standard Time", "Europe/Moscow"),
+    ("Israel Standard Time", "Asia/Jerusalem"),
+    ("South Africa Standard Time", "Africa/Johannesburg"),
+    ("W. Central Africa Standard Time", "Africa/Lagos"),
+    ("Arabian Standard Time", "Asia/Dubai"),
+    ("Arab Standard Time", "Asia/Riyadh"),
+    ("Iran Standard Time", "Asia/Tehran"),
+    ("Pakistan Standard Time", "Asia/Karachi"),
+    ("India Standard Time", "Asia/Kolkata"),
+    ("Bangladesh Standard Time", "Asia/Dhaka"),
+    ("SE Asia Standard Time", "Asia/Bangkok"),
+    ("China Standard Time", "Asia/Shanghai"),
+    ("Singapore Standard Time", "Asia/Singapore"),
+    ("Taipei Standard Time", "Asia/Taipei"),
+    ("W. Australia Standard Time", "Australia/Perth"),
+    ("Tokyo Standard Time", "Asia/Tokyo"),
+    ("Korea Standard Time", "Asia/Seoul"),
+    ("AUS Central Standard Time", "Australia/Darwin"),
+    ("Cen. Australia Standard Time", "Australia/Adelaide"),
+    ("AUS Eastern Standard Time", "Australia/Sydney"),
+    ("E. Australia Standard Time", "Australia/Brisbane"),
+    ("New Zealand Standard Time", "Pacific/Auckland"),
+    ("Eastern Standard Time", "America/New_York"),
+    ("US Eastern Standard Time", "America/Indiana/Indianapolis"),
+    ("Central Standard Time", "America/Chicago"),
+    ("Central Standard Time (Mexico)", "America/Mexico_City"),
+    ("Mountain Standard Time", "America/Denver"),
+    ("US Mountain Standard Time", "America/Phoenix"),
+    ("Pacific Standard Time", "America/Los_Angeles"),
+    ("Alaskan Standard Time", "America/Anchorage"),
+    ("Hawaiian Standard Time", "Pacific/Honolulu"),
+    ("Atlantic Standard Time", "America/Halifax"),
+    ("Newfoundland Standard Time", "America/St_Johns"),
+    ("E. South America Standard Time", "America/Sao_Paulo"),
+    ("Argentina Standard Time", "America/Argentina/Buenos_Aires"),
+    ("SA Pacific Standard Time", "America/Bogota"),
+    ("Pacific SA Standard Time", "America/Santiago"),
+    ("UTC", "UTC"),
+];
