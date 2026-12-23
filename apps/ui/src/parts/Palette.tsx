@@ -6,6 +6,8 @@ import type { CalendarEvent, Occurrence } from "../core"
 import { keyOf } from "../grid/item"
 import { describeTime } from "../grid/label"
 import { t } from "../i18n"
+import { hasTime, parseQuick, type Quick, whenOfQuick } from "../quick"
+import { describeRule } from "../rule"
 import { fold, search } from "../search"
 import { Swatch } from "./Choice"
 import { Icon, type IconName } from "./icons"
@@ -19,6 +21,7 @@ type Props = {
   now: string
   onClose: () => void
   onShow: (o: Occurrence) => void
+  onAdd: (quick: Quick) => void
 }
 
 export function Palette({ open, onClose, ...props }: Props) {
@@ -36,17 +39,35 @@ export function Palette({ open, onClose, ...props }: Props) {
 const item = "flex h-9 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 data-highlighted:bg-hover"
 const heading = "px-2.5 pt-2 pb-1 text-xs text-mute"
 
-function Content({ actions, events, calendars, now, onClose, onShow }: Omit<Props, "open">) {
+function Content({ actions, events, calendars, now, onClose, onShow, onAdd }: Omit<Props, "open">) {
   const [query, setQuery] = useState("")
   const wanted = useDeferredValue(query)
   const found = useMemo(() => search(events, wanted, now), [events, wanted, now])
   const words = fold(query).split(/\s+/).filter(Boolean)
   const shown = actions.filter((action) => words.every((word) => fold(action.label).includes(word)))
+  const quick = useMemo(() => parseQuick(query, now), [query, now])
+  const when = whenOfQuick(quick, now, "UTC")
+  const calendar = quick.calendar && [...calendars.values()].find((one) => fold(one.name).startsWith(fold(quick.calendar!)))
+  // With a date or time the line is meant as an event; otherwise it is more likely a search.
+  const add = query.trim() && (
+    <CommandGroup key="add">
+      <CommandGroupLabel className={heading}>{t.newEventTitle}</CommandGroupLabel>
+      <CommandItem value="add-event" className={item}>
+        <Icon name="plus" />
+        <span className="min-w-0 flex-1 truncate font-medium">{quick.title || t.untitled}</span>
+        <span className="flex max-w-[60%] shrink-0 items-center gap-2 truncate text-mute">
+          {calendar && <><Swatch color={calendar.color} />{calendar.name} · </>}
+          {[describeTime({ start: when.start, end: when.end, allDay: when.kind === "allDay" }), quick.rule && describeRule(quick.rule, when.start.slice(0, 10))].filter(Boolean).join(" · ")}
+        </span>
+      </CommandItem>
+    </CommandGroup>
+  )
   function run(value: string) {
     const action = shown.find((action) => action.id === value)
     const event = found.find((o) => keyOf(o) === value)
     onClose()
     // Whatever opens next needs the focus this dialog gives back first.
+    if (value === "add-event") return void setTimeout(() => onAdd(quick))
     setTimeout(() => (action ? action.run() : event && onShow(event)))
   }
   return (
@@ -57,6 +78,7 @@ function Content({ actions, events, calendars, now, onClose, onShow }: Omit<Prop
       </div>
       <CommandEmpty className="empty:hidden p-6 text-center text-mute">{t.nothingFound}</CommandEmpty>
       <CommandList aria-label={t.palette} className="min-h-0 overflow-y-auto p-2 outline-0 empty:hidden">
+        {hasTime(quick) && add}
         {found.length > 0 && (
           <CommandGroup>
             <CommandGroupLabel className={heading}>{t.grid}</CommandGroupLabel>
@@ -81,6 +103,7 @@ function Content({ actions, events, calendars, now, onClose, onShow }: Omit<Prop
             ))}
           </CommandGroup>
         )}
+        {!hasTime(quick) && add}
       </CommandList>
     </Command>
   )

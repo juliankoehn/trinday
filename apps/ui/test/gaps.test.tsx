@@ -122,3 +122,24 @@ describe("views", () => {
     await waitFor(() => expect(columns()).toBe("5"))
   })
 })
+
+describe("one line in the palette", () => {
+  const type = async (text: string) => {
+    await user.keyboard("{Control>}k{/Control}")
+    await user.type(await screen.findByRole("combobox", { name: "Search and commands" }), text)
+  }
+  test("Enter creates the event and shows its day", async () => {
+    await start()
+    await type("Dentist tomorrow 3pm")
+    const option = await screen.findByRole("option", { name: /^Dentist/ })
+    expect(option.textContent).toMatch(/3:00.PM/)
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(all()).toMatchObject([{ title: "Dentist", when: { start: `${addDays(today, 1)}T15:00`, end: `${addDays(today, 1)}T16:00` } }]))
+  })
+  test("without a date commands and events come first", async () => {
+    await start()
+    await type("settings")
+    const options = await screen.findAllByRole("option")
+    expect(options.map((option) => option.textContent)).toEqual([expect.stringMatching(/^Settings/), expect.stringMatching(/^settings/)])
+  })
+})

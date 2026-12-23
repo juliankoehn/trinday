@@ -24,8 +24,10 @@ import { type Action, Palette } from "./parts/Palette"
 import { Preferences, type Section } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { Sidebar } from "./parts/Sidebar"
+import { type Quick, whenOfQuick } from "./quick"
 import { adapt } from "./reminders"
 import { describeRule } from "./rule"
+import { fold } from "./search"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { type Change, sameEvent, Store } from "./store"
@@ -296,14 +298,28 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     setEditor({ key, event, original: o.original, initial: edit, edit })
   }
 
-  function create(when: When) {
-    if (occupied(() => latest.current!.create(when))) return
-    const home = calendars.find((calendar) => calendar.visible) ?? calendars[0]
+  /** A new event as the calendar and the settings want it. */
+  function blank(when: When, home = calendars.find((calendar) => calendar.visible) ?? calendars[0]): Edit | undefined {
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
     const reminders = when.kind === "timed" && settings.remind !== null ? [settings.remind] : []
-    const edit: Edit = { title: "", location: "", notes: "", reminders, color: null, free: false, private: false, rule: null, calendarId: home.id, when }
+    return { title: "", location: "", notes: "", reminders, color: null, free: false, private: false, rule: null, calendarId: home.id, when }
+  }
+  function addQuick(quick: Quick) {
+    const when = whenOfQuick(quick, readNow(), viewTz())
+    const named = quick.calendar && calendars.find((calendar) => fold(calendar.name).startsWith(fold(quick.calendar!)))
+    const edit = blank(when, named || undefined)
+    if (!edit) return
+    go("calendar")
+    setDay(dayOf(when.start))
+    add({ ...edit, title: quick.title, location: quick.location, rule: quick.rule })
+  }
+
+  function create(when: When) {
+    if (occupied(() => latest.current!.create(when))) return
+    const edit = blank(when)
+    if (!edit) return
     setPreview(undefined)
     setOpened((n) => n + 1)
     setEditor({ key: NEW, original: null, initial: edit, edit })
@@ -643,7 +659,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
         </HoverCardContent>
       </HoverCard>
 
-      <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} />
+      <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} onAdd={addQuick} />
 
       <Issues
         open={deciding}
