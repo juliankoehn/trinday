@@ -173,3 +173,42 @@ test("the export names the accounts", () => {
   const { files } = exportFiles({ calendars: api.calendars, events: new Map([[B, event(B)]]), connections: api.connections }, undefined, new Date())
   expect(JSON.parse(files.at(-1)!.text).connections).toEqual([{ id: CLOUD, provider: "icloud", account: "a@example.com" }])
 })
+
+test("busy copies are set up per calendar and ended again", async () => {
+  link()
+  show()
+  await accounts()
+  await user.click(await button("Busy copies"))
+  await user.click(await screen.findByRole("combobox", { name: "Choose a calendar" }))
+  await user.click(await screen.findByRole("option", { name: "Familie" }))
+  const family = await screen.findByRole("region", { name: "Busy times in Familie" })
+  expect(within(family).queryByRole("checkbox", { name: "Familie" })).toBeNull()
+  await user.click(within(family).getByRole("checkbox", { name: "Persönlich" }))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [HOME], refused: 0 }]))
+  await waitFor(() => expect(within(family).getByRole("checkbox", { name: "Persönlich" }).getAttribute("aria-checked")).toBe("true"))
+  await user.click(within(family).getByRole("button", { name: "Stop: Familie" }))
+  await waitFor(() => expect(api.mirrors).toEqual([]))
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Busy times in Familie" })).toBeNull())
+})
+
+test("a calendar that can only be read takes no busy copies", async () => {
+  link(true)
+  show()
+  await accounts()
+  await user.click(await button("Busy copies"))
+  await user.click(await screen.findByRole("combobox", { name: "Choose a calendar" }))
+  await screen.findByRole("option", { name: "Persönlich" })
+  expect(screen.queryByRole("option", { name: "Familie" })).toBeNull()
+})
+
+test("disconnecting asks again when copies stay at the provider", async () => {
+  link()
+  api.copiesLeft = true
+  show()
+  await accounts()
+  await user.click(await button(/^iCloud Connected/))
+  await user.click(await button("Disconnect"))
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Disconnect" }))
+  await user.click(await button("Disconnect anyway"))
+  await waitFor(() => expect(api.connections).toHaveLength(0))
+})

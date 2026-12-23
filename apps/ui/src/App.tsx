@@ -17,6 +17,7 @@ import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer, type Slot } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
+import { Mirrors } from "./parts/Mirrors"
 import { Integrations } from "./parts/Integrations"
 import { Editor, endsBeforeStart } from "./parts/Editor"
 import { EventCard } from "./parts/EventCard"
@@ -841,7 +842,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         open={askDelete} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
         setIntegration(undefined)
         setSection(next)
       }} onChange={setSettings} />}

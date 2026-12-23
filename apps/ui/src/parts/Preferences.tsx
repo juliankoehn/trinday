@@ -9,8 +9,8 @@ import { cityOf, offsetOf } from "../zones"
 import { Toggle } from "./Toggle"
 import { ZonePicker } from "./ZonePicker"
 
-export type Section = "general" | "events" | "integrations" | "keys" | "account"
-type Props = { settings: Settings; hasShell: boolean; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
+export type Section = "general" | "events" | "integrations" | "mirrors" | "keys" | "account"
+type Props = { settings: Settings; hasShell: boolean; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (
   <div className="flex min-h-14 items-center gap-6 border-t border-line py-2.5 first:border-t-0">
@@ -22,9 +22,9 @@ export const Row = ({ title, text, children }: { title: string; text?: string; c
   </div>
 )
 
-const ICONS: Record<Section, IconName> = { general: "settings", events: "calendar", integrations: "apps", keys: "keyboard", account: "user" }
+const ICONS: Record<Section, IconName> = { general: "settings", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
 
-export function Preferences({ settings, hasShell, account, integrations, section, onSection, onChange }: Props) {
+export function Preferences({ settings, hasShell, account, integrations, mirrors, section, onSection, onChange }: Props) {
   const toggle = (name: "preview" | "notify" | "background" | "weekends", title: string, text: string) => (
     <Row title={title} text={text}>
       <Toggle label={title} checked={settings[name]} onChange={(on) => onChange({ [name]: on })} />
@@ -94,6 +94,7 @@ export function Preferences({ settings, hasShell, account, integrations, section
             </>
           )}
           {section === "integrations" && integrations}
+          {section === "mirrors" && mirrors}
           {section === "account" && account}
           {section === "keys" && (
             <dl>

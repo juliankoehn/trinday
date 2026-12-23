@@ -25,14 +25,16 @@ export type Connection = {
   /** How many events the app cannot show. */
   unreadable: number
 }
+/** The events of `sources` show up as busy in `target`, and nothing else about them. */
+export type Mirror = { target: string; sources: string[]; /** How many copies the provider did not accept. */ refused: number }
 export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string }
-/** `connections` only come with the whole snapshot. */
-export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[] }
+/** `connections` and `mirrors` only come with the whole snapshot. */
+export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[]; mirrors?: Mirror[] }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }
 
-/** `unavailable` and `provider` may work later; every other kind will fail again. `erased`: the account was deleted. The last two are about connected accounts. */
-export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid"
+/** `unavailable` and `provider` may work later; every other kind will fail again. `erased`: the account was deleted. The last two are about connected accounts. `left`: copies are still at the provider. */
+export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid" | "left"
 export class ApiError extends Error {
   constructor(readonly kind: Failure) {
     super(kind)
@@ -52,8 +54,10 @@ export type Api = {
   /** Connects a calendar account, or gives one that is connected new credentials. */
   connect(workspace: string, account: { account: string; password: string; tz: string }): Promise<unknown>
   command(workspace: string, connection: string, command: ConnectionCommand): Promise<unknown>
-  /** Removes its calendars here, not at the provider. */
-  disconnect(workspace: string, connection: string): Promise<unknown>
+  /** Removes its calendars here, not at the provider. Only copies go there too; `anyway` accepts that some stay. */
+  disconnect(workspace: string, connection: string, anyway: boolean): Promise<unknown>
+  /** Without sources nothing is copied to the calendar any more. */
+  mirror(workspace: string, target: string, sources: string[]): Promise<unknown>
   /** Deletes the account with everything in it. */
   erase(workspace: string): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
@@ -69,7 +73,7 @@ async function send(method: Method, path: string, body?: string): Promise<Reply>
   return { status: response.status, body: await response.text() }
 }
 
-const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 502: "provider" }
+const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 423: "left", 502: "provider" }
 
 async function call<T>(method: Method, path: string, body?: object): Promise<T> {
   let reply: Reply
@@ -143,7 +147,8 @@ export const api: Api = {
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),
   connect: (workspace, account) => call("POST", `/api/workspaces/${workspace}/connections`, account),
   command: (workspace, connection, command) => call("POST", `/api/workspaces/${workspace}/connections/${connection}`, command),
-  disconnect: (workspace, connection) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}`),
+  disconnect: (workspace, connection, anyway) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}${anyway ? "?anyway=true" : ""}`),
+  mirror: (workspace, target, sources) => call("POST", `/api/workspaces/${workspace}/mirrors/${target}`, { sources }),
   erase: (workspace) => call("DELETE", `/api/workspaces/${workspace}/account`),
   watch,
 }

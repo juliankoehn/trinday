@@ -48,7 +48,7 @@ const de = {
   gone1: "Diesen Termin gibt es nicht mehr.", controlKey: "Strg", reminder: "Erinnerung", addReminder: "Erinnerung hinzufügen", noReminder: "Keine", remindStart: "Zu Beginn", remindAfter: (n: number) => `${n} Min. nach Beginn`,
   remindBefore: (n: number, unit: "minute" | "hour" | "day" | "week") => `${n} ${{ minute: "Min.", hour: "Std.", day: n === 1 ? "Tag" : "Tage", week: n === 1 ? "Woche" : "Wochen" }[unit]} vorher`,
   remindDay: (days: number, minutes: number): string => `${days === 0 ? "Am selben Tag" : days === 7 ? "1 Woche vorher" : days === 1 ? "Am Vortag" : `${days} Tage vorher`}, ${formatTime(`2000-01-01T${clock(minutes)}`)}`,
-  areas: "Bereiche", sections: { general: "Allgemein", events: "Termine", integrations: "Integrationen", keys: "Tastenkürzel", account: "Konto" }, joinWith: (service: string) => `Mit ${service} beitreten`,
+  areas: "Bereiche", sections: { general: "Allgemein", events: "Termine", integrations: "Integrationen", mirrors: "Belegt-Kopien", keys: "Tastenkürzel", account: "Konto" }, joinWith: (service: string) => `Mit ${service} beitreten`,
   keys: [
     ["N", "Neuer Termin"], ["Strg K", "Suchen, eintragen und Befehle"], ["Strg Z", "Rückgängig"], ["Entf", "Ausgewählten Termin löschen"], ["J", "Laufendem Videogespräch beitreten"],
     ["T", "Tag"], ["W", "Woche"], ["M", "Monat"], ["A", "Agenda"], ["X", "Zwei Wochen"], ["Strg 1 bis 9", "So viele Tage zeigen"], ["H", "Heute"], ["← →", "Zurück und weiter"], ["Umschalt + ← →", "Um einen Tag weiter"], ["+ −", "Stunden größer oder kleiner, auch mit Strg + Mausrad"],
@@ -80,6 +80,10 @@ const de = {
   appPasswordText: "Nicht dein normales Apple-Passwort. Es wird verschlüsselt auf dem Server gespeichert.",
   connectRefused: "Apple hat die Anmeldung abgelehnt. Nötig ist ein app-spezifisches Passwort, nicht das normale.", providerAway: "iCloud ist gerade nicht erreichbar. Versuch es später noch einmal.", connectFailed: "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.",
   connectionStates: { new: "Termine werden geladen …", signIn: "Apple nimmt das Passwort nicht mehr an. Bitte gib ein neues ein.", unavailable: "iCloud ist gerade nicht erreichbar." }, synced: (time: string) => `Zuletzt abgeglichen: ${time}`,
+  mirrorsText: "Wer nur einen deiner Kalender sieht, sieht darin auch, wann du durch Termine aus anderen Kalendern belegt bist. Kopiert wird nur die Zeit, mit dem Titel „Belegt“ und als privat. Freie und abgelehnte Termine werden nicht kopiert.",
+  mirrorInto: (name: string) => `Belegt-Zeiten in ${name}`, mirrorFrom: "Termine kopieren aus", mirrorAdd: "In einen Kalender kopieren", mirrorTarget: "Kalender auswählen", mirrorEnd: "Beenden", mirrorNeedsTwo: "Dafür brauchst du mindestens zwei Kalender.", ownCalendar: "Nur in dieser App",
+  mirrorRefused: (n: number) => (n === 1 ? "Eine Kopie wurde vom Anbieter abgelehnt." : `${n} Kopien wurden vom Anbieter abgelehnt.`),
+  copiesLeft: "In diesem Konto stehen noch Belegt-Kopien, die sich gerade nicht löschen lassen. Trennst du es trotzdem, bleiben sie dort stehen, und du müsstest sie selbst löschen.", disconnectAnyway: "Trotzdem trennen",
   syncNow: "Jetzt abgleichen", syncLate: "Der Abgleich ist noch nicht fertig. Die App versucht es weiter.", syncing: "Wird abgeglichen …", signInNeeded: "Anmeldung nötig",
   disconnect: "Trennen", disconnectNamed: (account: string) => `${account} trennen?`, disconnectText: "Die Kalender dieses Kontos und das gespeicherte Passwort werden hier entfernt. Bei iCloud bleiben die Kalender erhalten. Änderungen, die dort noch nicht angekommen sind, gehen verloren.", disconnected: "Konto getrennt",
   refusedByProvider: (n: number) => (n === 1 ? "iCloud hat eine Änderung abgelehnt. Sie steht nur hier." : `iCloud hat ${n} Änderungen abgelehnt. Sie stehen nur hier.`),
@@ -95,7 +99,7 @@ const de = {
   answerSeries: "Auf Serie antworten", deleteInvitation: "Einladung löschen?", deleteInvitationText: "Der Termin verschwindet aus deinem Kalender, und die einladende Person erfährt, dass du nicht kommst.", deleteInvitationSeriesText: "Alle Termine der Serie verschwinden aus deinem Kalender, und die einladende Person erfährt, dass du nicht kommst. Für einen einzelnen Termin sag stattdessen ab.",
   tellGuests: { invite: (n: number) => `${n} Teilnehmer einladen?`, change: (n: number) => `${n} Teilnehmer benachrichtigen?`, cancel: (n: number) => (n === 1 ? "1 Teilnehmer absagen?" : `${n} Teilnehmern absagen?`) }, tellText: "Dein verbundenes Konto schickt ihnen eine Nachricht. Das lässt sich nicht rückgängig machen.", tellFollowing: "Für die folgenden Termine bekommen sie eine neue Einladung.",
   send: { invite: "Einladen", change: "Ändern und senden", cancel: "Löschen und absagen" },
-  fixed: { calendar: "Diesen Kalender kannst du nur lesen.", invitation: "Diesen Termin kann nur ändern, wer dazu eingeladen hat.", guests: "Diesen Termin kann nur ändern, wer dazu eingeladen hat.", format: "Dieser Termin enthält Angaben, die beim Ändern verloren gingen. Deshalb kannst du ihn hier nur lesen." },
+  fixed: { copy: "Diese Kopie hält die App selbst aktuell.", calendar: "Diesen Kalender kannst du nur lesen.", invitation: "Diesen Termin kann nur ändern, wer dazu eingeladen hat.", guests: "Diesen Termin kann nur ändern, wer dazu eingeladen hat.", format: "Dieser Termin enthält Angaben, die beim Ändern verloren gingen. Deshalb kannst du ihn hier nur lesen." },
   colors: { blue: "Blau", green: "Grün", orange: "Orange", purple: "Violett", red: "Rot", teal: "Türkis", pink: "Rosa", gray: "Grau" },
 }
 const en: typeof de = {
@@ -145,7 +149,7 @@ const en: typeof de = {
   gone1: "This event no longer exists.", controlKey: "Ctrl", reminder: "Reminder", addReminder: "Add reminder", noReminder: "None", remindStart: "At the start", remindAfter: (n) => `${n} min after the start`,
   remindBefore: (n, unit) => `${n} ${{ minute: "min", hour: n === 1 ? "hour" : "hours", day: n === 1 ? "day" : "days", week: n === 1 ? "week" : "weeks" }[unit]} before`,
   remindDay: (days, minutes) => `${days === 0 ? "On the day" : days === 7 ? "1 week before" : days === 1 ? "The day before" : `${days} days before`}, ${formatTime(`2000-01-01T${clock(minutes)}`)}`,
-  areas: "Areas", sections: { general: "General", events: "Events", integrations: "Integrations", keys: "Keyboard shortcuts", account: "Account" }, joinWith: (service) => `Join with ${service}`,
+  areas: "Areas", sections: { general: "General", events: "Events", integrations: "Integrations", mirrors: "Busy copies", keys: "Keyboard shortcuts", account: "Account" }, joinWith: (service) => `Join with ${service}`,
   keys: [
     ["N", "New event"], ["Ctrl K", "Search, add and commands"], ["Ctrl Z", "Undo"], ["Del", "Delete the selected event"], ["J", "Join the current call"],
     ["T", "Day"], ["W", "Week"], ["M", "Month"], ["A", "Agenda"], ["X", "Two weeks"], ["Ctrl 1 to 9", "Show that many days"], ["H", "Today"], ["← →", "Previous and next"], ["Shift + ← →", "One day on"], ["+ −", "Make the hours taller or shorter, also with Ctrl + wheel"],
@@ -177,6 +181,10 @@ const en: typeof de = {
   appPasswordText: "Not your usual Apple password. It is stored encrypted on the server.",
   connectRefused: "Apple refused the sign-in. It needs an app-specific password, not the usual one.", providerAway: "iCloud cannot be reached right now. Try again later.", connectFailed: "That did not work. Check your connection and try again.",
   connectionStates: { new: "Loading events …", signIn: "Apple no longer accepts the password. Please enter a new one.", unavailable: "iCloud cannot be reached right now." }, synced: (time) => `Last synchronised: ${time}`,
+  mirrorsText: "People who only see one of your calendars also see there when events in your other calendars keep you busy. Only the time is copied, titled “Belegt” and marked as private. Free and declined events are not copied.",
+  mirrorInto: (name) => `Busy times in ${name}`, mirrorFrom: "Copy events from", mirrorAdd: "Copy to a calendar", mirrorTarget: "Choose a calendar", mirrorEnd: "Stop", mirrorNeedsTwo: "You need at least two calendars for this.", ownCalendar: "Only in this app",
+  mirrorRefused: (n) => (n === 1 ? "The provider refused one copy." : `The provider refused ${n} copies.`),
+  copiesLeft: "This account still holds busy copies that cannot be deleted right now. If you disconnect it anyway, they stay there and you would have to delete them yourself.", disconnectAnyway: "Disconnect anyway",
   syncNow: "Synchronise now", syncLate: "The synchronisation is not finished yet. The app keeps trying.", syncing: "Synchronising …", signInNeeded: "Sign-in needed",
   disconnect: "Disconnect", disconnectNamed: (account) => `Disconnect ${account}?`, disconnectText: "The calendars of this account and the stored password are removed here. The calendars stay at iCloud. Changes that have not arrived there yet are lost.", disconnected: "Account disconnected",
   refusedByProvider: (n) => (n === 1 ? "iCloud refused one change. It is only here." : `iCloud refused ${n} changes. They are only here.`),
@@ -192,7 +200,7 @@ const en: typeof de = {
   answerSeries: "Answer for a series", deleteInvitation: "Delete invitation?", deleteInvitationText: "The event leaves your calendar, and the organizer learns that you are not coming.", deleteInvitationSeriesText: "All events of the series leave your calendar, and the organizer learns that you are not coming. For a single event, decline it instead.",
   tellGuests: { invite: (n) => `Invite ${n === 1 ? "1 guest" : `${n} guests`}?`, change: (n) => `Notify ${n === 1 ? "1 guest" : `${n} guests`}?`, cancel: (n) => `Cancel for ${n === 1 ? "1 guest" : `${n} guests`}?` }, tellText: "Your connected account sends them a message. This cannot be undone.", tellFollowing: "They get a new invitation for the following events.",
   send: { invite: "Invite", change: "Change and send", cancel: "Delete and cancel" },
-  fixed: { calendar: "You can only read this calendar.", invitation: "Only the organizer can change this event.", guests: "Only the organizer can change this event.", format: "This event holds details that a change would lose, so you can only read it here." },
+  fixed: { copy: "The app keeps this copy up to date by itself.", calendar: "You can only read this calendar.", invitation: "Only the organizer can change this event.", guests: "Only the organizer can change this event.", format: "This event holds details that a change would lose, so you can only read it here." },
   colors: { blue: "Blue", green: "Green", orange: "Orange", purple: "Purple", red: "Red", teal: "Teal", pink: "Pink", gray: "Grey" },
 }
 

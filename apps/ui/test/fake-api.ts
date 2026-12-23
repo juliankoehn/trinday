@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Failure, type SignInLeft } from "../src/api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft } from "../src/api"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -29,6 +29,8 @@ export class FakeApi implements Api {
   calendars = new Map<string, Calendar>([[HOME, { id: HOME, name: "Persönlich", color: "blue", visible: true, version: 1 }]])
   events = new Map<string, CalendarEvent>()
   connections: Connection[] = []
+  mirrors: Mirror[] = []
+  copiesLeft = false
   commands: ConnectionCommand[] = []
   passwords: string[] = []
   refuseSignIn = false
@@ -67,8 +69,13 @@ export class FakeApi implements Api {
     this.#check()
     this.commands.push(command)
   }
-  async disconnect(_: string, connection: string) {
+  async mirror(_: string, target: string, sources: string[]) {
     this.#check()
+    this.mirrors = [...this.mirrors.filter((one) => one.target !== target), ...(sources.length ? [{ target, sources, refused: 0 }] : [])]
+  }
+  async disconnect(_: string, connection: string, anyway: boolean) {
+    this.#check()
+    if (this.copiesLeft && !anyway) throw new ApiError("left")
     this.connections = this.connections.filter((one) => one.id !== connection)
     for (const calendar of this.calendars.values()) {
       if (calendar.connection !== connection) continue
@@ -98,7 +105,7 @@ export class FakeApi implements Api {
     this.#check()
     if (workspace !== this.workspace) throw new ApiError("notFound")
     this.loads++
-    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()], connections: this.connections })
+    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()], connections: this.connections, mirrors: this.mirrors })
   }
   async change(_: string, request: ChangeRequest) {
     this.#check()

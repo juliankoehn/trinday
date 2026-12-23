@@ -127,15 +127,30 @@ export function Connections({ state, store, guide, onMessage }: Props) {
   const online = state.status === "ready"
   const [adding, setAdding] = useState(false)
   const [leaving, setLeaving] = useState<Connection>()
+  /** The provider did not take all copies back, so the user decides. */
+  const [left, setLeft] = useState(false)
   // Stays filled while the dialog fades out.
   const shown = useRef<Connection>(undefined)
   if (leaving) shown.current = leaving
   const failed = () => onMessage(t.connectFailed)
   useEffect(() => void store.refresh(), [store])
   const { connections } = state
+  async function disconnect(connection: Connection, anyway: boolean) {
+    try {
+      await store.disconnect(connection.id, anyway)
+      onMessage(t.disconnected)
+    } catch (reason) {
+      if (!(reason instanceof ApiError && reason.kind === "left")) return failed()
+      setLeft(true)
+      setLeaving(connection)
+    }
+  }
   return (
     <>
-      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => setLeaving(connection)} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
+      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => {
+        setLeft(false)
+        setLeaving(connection)
+      }} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
       <section aria-label={t.connectCloud} className="border-t border-line py-5">
         {adding || !connections.length ? (
           <>
@@ -157,10 +172,10 @@ export function Connections({ state, store, guide, onMessage }: Props) {
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{t.disconnectNamed(shown.current?.account ?? "")}</AlertDialogTitle>
-          <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.disconnectText}</AlertDialogDescription>
+          <AlertDialogDescription className="mt-1 mb-4 text-mute">{left ? t.copiesLeft : t.disconnectText}</AlertDialogDescription>
           <div className="flex justify-end gap-1.5">
             <AlertDialogClose className="button">{t.cancel}</AlertDialogClose>
-            <AlertDialogClose onClick={() => void store.disconnect(shown.current!.id).then(() => onMessage(t.disconnected), failed)} className="button text-danger">{t.disconnect}</AlertDialogClose>
+            <AlertDialogClose onClick={() => void disconnect(shown.current!, left)} className="button text-danger">{left ? t.disconnectAnyway : t.disconnect}</AlertDialogClose>
           </div>
         </AlertDialogContent>
       </AlertDialog>

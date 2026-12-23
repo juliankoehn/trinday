@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type SignInLeft, type Snapshot } from "./api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Disk } from "./disk"
 import { invited } from "./guests"
@@ -26,6 +26,7 @@ export type Step = {
 }
 export type State = Data & {
   connections: Connection[]
+  mirrors: Mirror[]
   /** `signedOut`: what is on the device stays usable. `otherAccount`: someone else signed in while actions still wait. `erased`: the account is gone, so this copy has to go. */
   status: "loading" | "ready" | "offline" | "signedOut" | "otherAccount" | "erased"
   /** Actions the server has not confirmed yet, without those in `issues`. */
@@ -193,6 +194,7 @@ export class Store {
   #loaded = false
   #server = EMPTY
   #connections: Connection[] = []
+  #mirrors: Mirror[] = []
   #queue: Step[] = []
   #undo: Step[] = []
   #busy = false
@@ -212,7 +214,7 @@ export class Store {
   #saving?: Promise<void>
   #dirty = false
   #listeners = new Set<() => void>()
-  #state: State = { ...EMPTY, connections: [], status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
+  #state: State = { ...EMPTY, connections: [], mirrors: [], status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
 
   constructor(api: Api, disk?: Disk, retryMs = 3000) {
     this.#api = api
@@ -285,8 +287,12 @@ export class Store {
     await this.#api.command(this.#workspace!, connection, command)
     await this.refresh()
   }
-  async disconnect(connection: string) {
-    await this.#api.disconnect(this.#workspace!, connection)
+  async disconnect(connection: string, anyway = false) {
+    await this.#api.disconnect(this.#workspace!, connection, anyway)
+    await this.refresh()
+  }
+  async mirror(target: string, sources: string[]) {
+    await this.#api.mirror(this.#workspace!, target, sources)
     await this.refresh()
   }
 
@@ -324,6 +330,7 @@ export class Store {
     this.#owner++
     this.#server = EMPTY
     this.#connections = []
+    this.#mirrors = []
     this.#queue = []
     this.#undo = []
     this.#wipe = true
@@ -401,6 +408,7 @@ export class Store {
     this.#state = {
       ...draft,
       connections: this.#foreign ? [] : this.#connections,
+      mirrors: this.#foreign ? [] : this.#mirrors,
       status: this.#foreign ? "otherAccount" : status,
       waiting: this.#queue.length - issues.length,
       waitingEvents: new Set(this.#queue.flatMap((step) => [...step.events.keys()])),
@@ -424,7 +432,7 @@ export class Store {
       if (this.#wipe) await this.#disk?.clear().catch(() => {})
       this.#wipe = false
       if (!this.#workspace) continue
-      const saved = { workspace: this.#workspace, account: this.#account, connections: this.#connections, ...this.#server, queue: [...this.#queue] }
+      const saved = { workspace: this.#workspace, account: this.#account, connections: this.#connections, mirrors: this.#mirrors, ...this.#server, queue: [...this.#queue] }
       const kept = this.#disk ? await this.#disk.save(saved).then(() => true, () => false) : false
       if (kept === this.#kept) continue
       this.#kept = kept
@@ -481,6 +489,7 @@ export class Store {
     this.#account = saved.account
     this.#server = { calendars: saved.calendars, events: saved.events }
     this.#connections = saved.connections ?? []
+    this.#mirrors = saved.mirrors ?? []
     this.#queue = [...saved.queue, ...this.#queue]
   }
 
@@ -524,8 +533,9 @@ export class Store {
       return this.#endSession()
     }
     this.#lost = false
-    const { calendars, events, connections = [] } = loaded
+    const { calendars, events, connections = [], mirrors = [] } = loaded
     this.#connections = connections
+    this.#mirrors = mirrors
     this.#server = { calendars: byId(calendars), events: byId(events) }
     this.#attempted.clear()
     this.#queue = withoutUndone(this.#queue, this.#server)
