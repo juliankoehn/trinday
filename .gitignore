@@ -6,3 +6,4 @@ dist/
 .tools/
 .limit.lock
 *.local
+spikes/desktop/gen/
