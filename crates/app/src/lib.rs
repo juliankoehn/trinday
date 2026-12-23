@@ -1,11 +1,13 @@
 //! Use cases and the one permission check. Identity and storage are traits.
 
+pub mod sync;
+
 use std::fmt;
 use std::future::Future;
 
 use domain::{Event, Text};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
@@ -22,6 +24,10 @@ pub enum Error {
     /// Someone else changed the same thing first.
     Stale,
     Invalid,
+    /// The calendar provider does not accept the credentials.
+    Refused,
+    /// The calendar provider cannot be reached.
+    Provider,
     Storage(&'static str),
 }
 
@@ -34,6 +40,8 @@ impl fmt::Display for Error {
             Self::NotFound => f.write_str("not found"),
             Self::Stale => f.write_str("changed by someone else"),
             Self::Invalid => f.write_str("invalid"),
+            Self::Refused => f.write_str("credentials refused"),
+            Self::Provider => f.write_str("the calendar provider could not be reached"),
             Self::Storage(what) => write!(f, "storage: {what}"),
         }
     }
@@ -87,6 +95,13 @@ pub struct Calendar {
     /// Numbers from 1 to 9; the user shows all calendars of one number at once.
     #[serde(default)]
     pub sets: Vec<i16>,
+    /// The account it belongs to. This and the next two are set by the server only.
+    #[serde(default)]
+    pub connection: Option<Uuid>,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub shared: bool,
     #[serde(default)]
     pub version: i64,
 }
@@ -95,6 +110,8 @@ pub struct Calendar {
 pub struct Snapshot {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Event>,
+    /// Only when everything was asked for.
+    pub connections: Vec<sync::Connection>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -163,7 +180,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: Send + Sync + 'static {
+pub trait Store: sync::SyncStore {
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
     /// Fails with `Erased` for a login from before a deletion, and while the sign-in still has to go. Also when the
     /// client `known` a workspace of the deleted account: its login is renewed by itself and is no new sign-up.
@@ -184,6 +201,7 @@ pub trait Store: Send + Sync + 'static {
 pub struct Watch {
     workspace_id: Uuid,
     changes: broadcast::Receiver<(Uuid, Uuid)>,
+    _opened: sync::Opened,
 }
 impl Watch {
     /// The id of the next change set, or nil when some were missed. Ends with the service.
@@ -199,18 +217,22 @@ impl Watch {
     }
 }
 
-pub struct Service<I, S> {
+pub struct Service<I, S, P> {
     identity: I,
     store: S,
+    provider: P,
+    open: sync::Open,
+    /// Calls when an account may have become due.
+    wake: Notify,
     /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
     changes: broadcast::Sender<(Uuid, Uuid)>,
     /// Held while a sign-in is removed, so nobody removes the one of someone who signed up again meanwhile.
     finishing: Mutex<()>,
 }
 
-impl<I: Identity, S: Store> Service<I, S> {
-    pub fn new(identity: I, store: S) -> Self {
-        Self { identity, store, changes: broadcast::Sender::new(256), finishing: Mutex::default() }
+impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
+    pub fn new(identity: I, store: S, provider: P) -> Self {
+        Self { identity, store, provider, open: sync::Open::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default() }
     }
 
     /// `known` is the workspace the client already has something of.
@@ -275,13 +297,18 @@ impl<I: Identity, S: Store> Service<I, S> {
         let saved = self.store.apply(access, changes).await?;
         // Fails only when nobody is watching.
         let _ = self.changes.send((access.workspace_id, id));
+        self.wake.notify_one();
         Ok(saved)
     }
 
     /// Checked once, so the caller has to end it after a while and let the user ask again.
     pub async fn watch(&self, token: &str, workspace_id: Uuid) -> Result<Watch, Error> {
         let access = self.authorize(token, workspace_id).await?;
-        Ok(Watch { workspace_id: access.workspace_id, changes: self.changes.subscribe() })
+        let watch = Watch { workspace_id: access.workspace_id, changes: self.changes.subscribe(), _opened: self.open.add(workspace_id) };
+        // Nobody was looking, so the last sync can be a while ago.
+        self.store.hurry(access, std::time::Duration::from_secs(120)).await?;
+        self.wake.notify_one();
+        Ok(watch)
     }
 
     async fn authorize(&self, token: &str, workspace_id: Uuid) -> Result<Access, Error> {

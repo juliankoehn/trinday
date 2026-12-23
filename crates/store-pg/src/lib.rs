@@ -1,22 +1,30 @@
+mod sync;
+mod vault;
+
+use std::collections::HashMap;
+
 use app::{Access, Calendar, ChangeSet, Error, Login, Session, Snapshot, Store, Subject};
-use domain::{Details, Event, Exception, Task, Text, When};
+use domain::{Details, Event, Exception, Lock, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+pub use vault::MasterKey;
+
 type Tx = Transaction<'static, Postgres>;
 
 pub struct PgStore {
     pool: PgPool,
+    master: MasterKey,
 }
 
 impl PgStore {
-    pub async fn connect(url: &str) -> Result<Self, Error> {
+    pub async fn connect(url: &str, master: MasterKey) -> Result<Self, Error> {
         let options: PgConnectOptions = url.parse().map_err(|_| Error::Storage("bad database address"))?;
         let pool = PgPoolOptions::new().max_connections(8).connect_with(options.disable_statement_logging()).await.map_err(hide)?;
         sqlx::migrate!().run(&pool).await.map_err(|_| Error::Storage("migration failed"))?;
-        Ok(Self { pool })
+        Ok(Self { pool, master })
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -82,7 +90,7 @@ impl Store for PgStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(hide)?;
-                let first = Calendar { id: Uuid::new_v4(), name: "Persönlich".into(), color: "blue".into(), visible: true, reminders: None, all_day_reminders: None, sets: vec![], version: 0 };
+                let first = Calendar { id: Uuid::new_v4(), name: "Persönlich".into(), color: "blue".into(), visible: true, reminders: None, all_day_reminders: None, sets: vec![], connection: None, read_only: false, shared: false, version: 0 };
                 insert_calendar(&mut tx, workspace_id, &first).await?;
                 tx.commit().await.map_err(hide)?;
                 return Ok(Session { user_id, workspace_id });
@@ -108,10 +116,11 @@ impl Store for PgStore {
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        read(&mut tx, access.workspace_id(), None).await
+        let snapshot = read(&mut tx, access.workspace_id(), None).await?;
+        Ok(Snapshot { connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
     }
 
-    async fn apply(&self, access: Access, changes: ChangeSet) -> Result<Snapshot, Error> {
+    async fn apply(&self, access: Access, mut changes: ChangeSet) -> Result<Snapshot, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         let ids = changes.calendars.upsert.iter().map(|c| c.id).chain(changes.events.upsert.iter().map(|e| e.id)).collect();
@@ -124,8 +133,11 @@ impl Store for PgStore {
         if first.rows_affected() == 0 {
             return read(&mut tx, ws, Some(ids)).await;
         }
+        let (events, calendars) = check(&mut tx, ws, &mut changes).await?;
         // Calendars go last, so events can move out of one that is deleted in the same set.
-        delete(&mut tx, "delete from event where workspace_id = $1 and id = $2 and version = $3", "select 1 from event where workspace_id = $1 and id = $2", ws, &changes.events.delete).await?;
+        for event in &changes.events.delete {
+            delete_event(&mut tx, ws, event.id, event.version).await?;
+        }
         for calendar in &changes.calendars.upsert {
             if calendar.version == 0 {
                 insert_calendar(&mut tx, ws, calendar).await?;
@@ -158,9 +170,10 @@ impl Store for PgStore {
         }
         delete(&mut tx, "delete from calendar where workspace_id = $1 and id = $2 and version = $3", "select 1 from calendar where workspace_id = $1 and id = $2", ws, &changes.calendars.delete).await?;
         if !changes.calendars.delete.is_empty() {
-            let left = sqlx::query("select 1 from calendar where workspace_id = $1 limit 1").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?;
+            let left = sqlx::query("select 1 from calendar where workspace_id = $1 and connection_id is null limit 1").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?;
             left.ok_or(Error::Invalid)?;
         }
+        sync::touch(&mut tx, ws, &events, &calendars).await?;
         let result = read(&mut tx, ws, Some(ids)).await?;
         tx.commit().await.map_err(hide)?;
         Ok(result)
@@ -203,6 +216,45 @@ impl Store for PgStore {
     }
 }
 
+/// Refuses what a connected calendar does not allow. Returns the events and calendars that the changes touch.
+async fn check(tx: &mut Tx, ws: Uuid, changes: &mut ChangeSet) -> Result<(Vec<Uuid>, Vec<Uuid>), Error> {
+    let (upsert, gone) = (&mut changes.events.upsert, &changes.events.delete);
+    let events: Vec<_> = upsert.iter().map(|e| e.id).chain(gone.iter().map(|e| e.id)).collect();
+    let before: HashMap<_, _> = read(tx, ws, Some(events.clone())).await?.events.into_iter().map(|event| (event.id, event)).collect();
+    let mut calendars: Vec<_> = upsert.iter().map(|e| e.calendar_id).chain(before.values().map(|e| e.calendar_id)).collect();
+    calendars.extend(changes.calendars.delete.iter().map(|c| c.id));
+    let linked = sqlx::query("select id, read_only from calendar where workspace_id = $1 and id = any($2) and connection_id is not null").bind(ws).bind(&calendars);
+    let linked: HashMap<Uuid, bool> = linked.fetch_all(&mut **tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
+    let fixed = |event: &Event| event.locked.is_some() || linked.get(&event.calendar_id) == Some(&true);
+
+    for event in upsert {
+        let old = before.get(&event.id);
+        event.locked = old.and_then(|old| old.locked);
+        if old.is_some_and(|old| old.version != event.version) {
+            return Err(Error::Stale);
+        }
+        // Colours exist only here, so they can always change.
+        let same = old.is_some_and(|old| old.calendar_id == event.calendar_id && domain::same_content(old, event));
+        let blocked = !same && (fixed(event) || old.is_some_and(fixed));
+        if blocked || (event.task.is_some() && linked.contains_key(&event.calendar_id)) {
+            return Err(Error::Invalid);
+        }
+    }
+    // An account is disconnected as a whole.
+    if gone.iter().any(|gone| before.get(&gone.id).is_some_and(fixed)) || changes.calendars.delete.iter().any(|c| linked.contains_key(&c.id)) {
+        return Err(Error::Invalid);
+    }
+    Ok((events, calendars))
+}
+
+async fn delete_event(tx: &mut Tx, ws: Uuid, id: Uuid, version: i64) -> Result<(), Error> {
+    let item = app::Versioned { id, version };
+    delete(tx, "delete from event where workspace_id = $1 and id = $2 and version = $3", "select 1 from event where workspace_id = $1 and id = $2", ws, &[item]).await?;
+    // If it comes back, its versions start anew.
+    let forget = sqlx::query("update remote set version = 0 where workspace_id = $1 and event_id = $2").bind(ws).bind(id);
+    forget.execute(&mut **tx).await.map(drop).map_err(hide)
+}
+
 fn written(rows: u64) -> Result<(), Error> {
     if rows == 1 { Ok(()) } else { Err(Error::Stale) }
 }
@@ -235,8 +287,8 @@ async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(
 }
 
 async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> {
-    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)";
-    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15 where workspace_id = $1 and id = $2 and version = $3";
+    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)";
+    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15, locked = $16 where workspace_id = $1 and id = $2 and version = $3";
     let done = sqlx::query(if event.version == 0 { insert } else { update })
         .bind(ws)
         .bind(event.id)
@@ -253,6 +305,10 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
         .bind(event.details.free)
         .bind(event.details.private)
         .bind(event.task.as_ref().map(Json))
+        .bind(event.locked.map(|lock| match lock {
+            Lock::Guests => "guests",
+            Lock::Format => "format",
+        }))
         .execute(&mut **tx)
         .await
         .map_err(hide)?;
@@ -261,13 +317,13 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
 
 /// Everything in the workspace, or only the rows with the given ids.
 async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot, Error> {
-    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
+    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
         .await
         .map_err(hide)?;
-    let calendars = sqlx::query("select id, name, color, visible, reminders, all_day_reminders, sets, version from calendar where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by created_at, id")
+    let calendars = sqlx::query("select id, name, color, visible, reminders, all_day_reminders, sets, connection_id, read_only, shared, version from calendar where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by created_at, id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
@@ -276,6 +332,7 @@ async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot,
     Ok(Snapshot {
         calendars: calendars.iter().map(to_calendar).collect::<Result<_, _>>().map_err(hide)?,
         events: events.iter().map(to_event).collect::<Result<_, _>>().map_err(hide)?,
+        connections: vec![],
     })
 }
 
@@ -292,6 +349,9 @@ fn to_calendar(row: &PgRow) -> Result<Calendar, sqlx::Error> {
         reminders: row.try_get("reminders")?,
         all_day_reminders: row.try_get("all_day_reminders")?,
         sets: row.try_get("sets")?,
+        connection: row.try_get("connection_id")?,
+        read_only: row.try_get("read_only")?,
+        shared: row.try_get("shared")?,
         version: row.try_get("version")?,
     })
 }
@@ -313,6 +373,7 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
         rule: row.try_get("rule")?,
         exceptions: row.try_get::<Json<Vec<Exception>>, _>("exceptions")?.0,
         task: row.try_get::<Option<Json<Task>>, _>("task")?.map(|task| task.0),
+        locked: row.try_get::<Option<&str>, _>("locked")?.map(|lock| if lock == "guests" { Lock::Guests } else { Lock::Format }),
         version: row.try_get("version")?,
     })
 }

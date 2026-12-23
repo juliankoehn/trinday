@@ -1,0 +1,423 @@
+//! Connected calendar accounts, against a small CalDAV server.
+mod common;
+use std::sync::Arc;
+
+use app::Service;
+use axum::Router;
+use caldav::{CalDav, Site};
+use common::fake::{Fail, Fake, event};
+use common::*;
+use serde_json::{Value, json};
+use server::{DevIdentity, router};
+use store_pg::PgStore;
+use tokio::sync::{Mutex, MutexGuard};
+use uuid::Uuid;
+
+/// A server works off what is due for all users, so these tests take turns.
+static TURN: Mutex<()> = Mutex::const_new(());
+
+struct World {
+    fake: Fake,
+    service: Arc<Service<DevIdentity, PgStore, CalDav>>,
+    api: Router,
+    token: String,
+    workspace: String,
+    connection: String,
+    store: PgStore,
+    _turn: MutexGuard<'static, ()>,
+}
+
+const HOME: &str = "/1/calendars/home/";
+
+impl World {
+    async fn new() -> Self {
+        let turn = TURN.lock().await;
+        let store = PgStore::connect(&database(), master()).await.unwrap();
+        sqlx::query("delete from sync_job").execute(store.pool()).await.unwrap();
+        let fake = Fake::start(0).await;
+        let token = Uuid::new_v4().to_string();
+        let identity = DevIdentity::new([(token.clone(), token.clone())]);
+        let site = Site::icloud().moved_to(&fake.url).unwrap();
+        let service = Arc::new(Service::new(identity, PgStore::connect(&database(), master()).await.unwrap(), CalDav::new(site).unwrap()));
+        let api = router(service.clone());
+        let (_, session) = send(&api, Some(&token), "GET", "/api/session", None).await;
+        let workspace = session["workspaceId"].as_str().unwrap().to_owned();
+        Self { fake, service, api, token, workspace, connection: String::new(), store, _turn: turn }
+    }
+    async fn connected() -> Self {
+        let mut world = Self::new().await;
+        world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", "LOCATION:Mitte\n"));
+        world.connect("abcd-efgh").await;
+        world.service.sync_due().await.unwrap();
+        world
+    }
+    async fn connect(&mut self, password: &str) -> u16 {
+        let body = json!({ "account": " ich@example.com ", "password": password, "tz": "Europe/Berlin" });
+        let (status, body) = send(&self.api, Some(&self.token), "POST", &format!("/api/workspaces/{}/connections", self.workspace), Some(body)).await;
+        if status == 200 {
+            self.connection = body["id"].as_str().unwrap().into();
+        }
+        status.as_u16()
+    }
+    async fn command(&self, body: Value) -> u16 {
+        send(&self.api, Some(&self.token), "POST", &format!("/api/workspaces/{}/connections/{}", self.workspace, self.connection), Some(body)).await.0.as_u16()
+    }
+    /// As if the next time had come.
+    async fn sync(&self) {
+        sqlx::query("update sync_job set due_at = now() where due_at <> 'infinity'").execute(self.store.pool()).await.unwrap();
+        self.service.sync_due().await.unwrap();
+    }
+    async fn snapshot(&self) -> Value {
+        send(&self.api, Some(&self.token), "GET", &format!("/api/workspaces/{}/snapshot", self.workspace), None).await.1
+    }
+    async fn calendar(&self, name: &str) -> Value {
+        self.snapshot().await["calendars"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no calendar {name}")).clone()
+    }
+    async fn titles(&self) -> Vec<String> {
+        let mut titles: Vec<_> = self.snapshot().await["events"].as_array().unwrap().iter().map(|e| e["title"].as_str().unwrap().to_owned()).collect();
+        titles.sort();
+        titles
+    }
+    async fn event(&self, title: &str) -> Value {
+        let snapshot = self.snapshot().await;
+        snapshot["events"].as_array().unwrap().iter().find(|e| e["title"] == title).unwrap_or_else(|| panic!("no event {title}")).clone()
+    }
+    async fn change(&self, mut body: Value) -> u16 {
+        body["id"] = json!(Uuid::new_v4());
+        send(&self.api, Some(&self.token), "POST", &format!("/api/workspaces/{}/changes", self.workspace), Some(body)).await.0.as_u16()
+    }
+    async fn save(&self, event: &Value) -> u16 {
+        self.change(json!({ "events": { "upsert": [event] } })).await
+    }
+    async fn delete(&self, event: &Value) -> u16 {
+        self.change(json!({ "events": { "delete": [{ "id": event["id"], "version": event["version"] }] } })).await
+    }
+    /// Changes one field and saves it.
+    async fn edit(&self, title: &str, field: &str, value: &str) -> u16 {
+        let mut event = self.event(title).await;
+        event[field] = json!(value);
+        self.save(&event).await
+    }
+    async fn new_event(&self, title: &str, calendar: &str) -> Value {
+        json!({
+            "id": Uuid::new_v4(), "calendarId": self.calendar(calendar).await["id"], "title": title, "location": "", "notes": "", "reminders": [10, 5],
+            "when": { "kind": "timed", "start": "2026-12-24T09:00", "end": "2026-12-24T10:00", "tz": "Europe/Berlin" },
+            "rule": null, "exceptions": [], "version": 0
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_account_brings_its_calendars_and_events() {
+    let mut world = World::new().await;
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", ""));
+    world.fake.data().put(&format!("{HOME}b.ics"), &event("B", "Essen", "ATTENDEE:mailto:b@example.com\n"));
+    world.fake.data().put(&format!("{HOME}c.ics"), "BEGIN:VCALENDAR\nkaputt");
+    assert_eq!(world.connect("falsch").await, 403);
+    assert_eq!(world.connect("").await, 422);
+    assert_eq!(world.snapshot().await["connections"], json!([]));
+
+    assert_eq!(world.connect("abcd-efgh").await, 200);
+    let snapshot = world.snapshot().await;
+    assert_eq!(snapshot["connections"][0]["state"], "new");
+    world.service.sync_due().await.unwrap();
+    let snapshot = world.snapshot().await;
+    let seen: Vec<_> = snapshot["calendars"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap(), c["color"].as_str().unwrap(), c["readOnly"] == true, c["shared"] == true, c["connection"].is_string())).collect();
+    assert!(seen.contains(&("Privat", "blue", false, false, true)) && seen.contains(&("Familie", "purple", false, true, true)) && seen.contains(&("Schule", "green", true, true, true)), "{seen:?}");
+    assert_eq!(seen.len(), 4, "the list of reminders is none, and the own calendar stays");
+    assert_eq!(world.titles().await, ["Arzt", "Essen"]);
+    assert_eq!(world.event("Essen").await["locked"], "guests");
+    let connection = &snapshot["connections"][0];
+    assert_eq!((&connection["state"], &connection["account"], &connection["unreadable"]), (&json!("ready"), &json!("ich@example.com"), &json!(1)));
+
+    // Nothing new: one look at the list is enough.
+    world.fake.data().requests.clear();
+    world.sync().await;
+    assert_eq!(world.fake.data().requests, ["PROPFIND /1/calendars/"]);
+}
+
+#[tokio::test]
+async fn changes_here_arrive_there() {
+    let world = World::connected().await;
+    let new = world.new_event("Kino", "Privat").await;
+    assert_eq!(world.save(&new).await, 200);
+    assert_eq!(world.edit("Arzt", "title", "Zahnarzt").await, 200);
+    // Made due by the changes themselves.
+    world.service.sync_due().await.unwrap();
+    {
+        let data = world.fake.data();
+        assert!(data.with("SUMMARY:Kino").1.contains("TRIGGER:-PT10M"));
+        let (path, raw) = data.with("SUMMARY:Zahnarzt");
+        assert_eq!(path, format!("{HOME}a.ics"));
+        assert!(raw.contains("UID:A\r\n") && raw.contains("X-KEEP:ja") && raw.contains("LOCATION:Mitte"));
+    }
+    world.fake.data().requests.clear();
+    world.sync().await;
+    assert!(!world.fake.data().requests.iter().any(|r| r.starts_with("PUT")), "sent only once");
+
+    assert_eq!(world.delete(&world.event("Kino").await).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.fake.data().items.len(), 1);
+    assert_eq!(world.titles().await, ["Zahnarzt"]);
+}
+
+#[tokio::test]
+async fn changes_there_arrive_here() {
+    let world = World::connected().await;
+    let before = world.event("Arzt").await;
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Zahnarzt", ""));
+    world.fake.data().put("/1/calendars/family/z.ics", &event("Z", "Zoo", ""));
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Zahnarzt", "Zoo"]);
+    assert_eq!(world.event("Zahnarzt").await["id"], before["id"]);
+    world.fake.data().remove(&format!("{HOME}a.ics"));
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Zoo"]);
+}
+
+#[tokio::test]
+async fn changes_on_both_sides_come_together() {
+    let world = World::connected().await;
+    let path = format!("{HOME}a.ics");
+    // Different fields: both count.
+    world.edit("Arzt", "notes", "nüchtern").await;
+    world.fake.data().put(&path, &event("A", "Zahnarzt", "LOCATION:Mitte\n"));
+    world.sync().await;
+    assert_eq!(world.event("Zahnarzt").await["notes"], "nüchtern");
+    assert!(world.fake.data().with("SUMMARY:Zahnarzt").1.contains("DESCRIPTION:nüchtern"));
+    // The same field: the one from here.
+    world.edit("Zahnarzt", "title", "Von hier").await;
+    world.fake.data().put(&path, &event("A", "Von dort", ""));
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Von hier"]);
+    world.fake.data().with("SUMMARY:Von hier");
+    // Deleted there, changed here: it stays.
+    world.edit("Von hier", "title", "Bleibt").await;
+    world.fake.data().remove(&path);
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Bleibt"]);
+    let (path, _) = world.fake.data().with("SUMMARY:Bleibt");
+    // Deleted here, changed there: it comes back.
+    world.delete(&world.event("Bleibt").await).await;
+    world.fake.data().put(&path, &event("A", "Wieder da", ""));
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Wieder da"]);
+    assert_eq!(world.fake.data().items.len(), 1);
+}
+
+#[tokio::test]
+async fn a_change_right_after_the_last_look_is_not_overwritten() {
+    let world = World::connected().await;
+    world.edit("Arzt", "notes", "x").await;
+    world.fake.data().fail = Some(("PUT", Fail::With(412)));
+    world.service.sync_due().await.unwrap();
+    assert!(world.fake.data().with("SUMMARY:Arzt").1.contains("DESCRIPTION:x"), "tried again with the new version");
+}
+
+#[tokio::test]
+async fn what_may_not_change_does_not() {
+    let world = World::new().await;
+    world.fake.data().put("/1/calendars/school/s.ics", &event("S", "Elternabend", ""));
+    world.fake.data().put(&format!("{HOME}g.ics"), &event("G", "Runde", "ATTENDEE:mailto:b@example.com\n"));
+    let mut world = world;
+    world.connect("abcd-efgh").await;
+    world.service.sync_due().await.unwrap();
+    for title in ["Elternabend", "Runde"] {
+        assert_eq!(world.edit(title, "title", "x").await, 422, "{title}");
+        assert_eq!(world.delete(&world.event(title).await).await, 422, "{title}");
+        assert_eq!(world.edit(title, "color", "red").await, 200, "the colour is only here");
+    }
+    assert_eq!(world.save(&world.new_event("x", "Schule").await).await, 422);
+    let mut task = world.new_event("x", "Privat").await;
+    task["task"] = json!({ "done": false, "planned": true, "due": null, "minutes": 30 });
+    assert_eq!(world.save(&task).await, 422);
+    let mut lying = world.event("Runde").await;
+    lying["locked"] = Value::Null;
+    lying["title"] = json!("x");
+    assert_eq!(world.save(&lying).await, 422);
+    let home = world.calendar("Privat").await;
+    assert_eq!(world.change(json!({ "calendars": { "delete": [{ "id": home["id"], "version": home["version"] }] } })).await, 422);
+    world.sync().await;
+    assert!(!world.fake.data().requests.iter().any(|r| r.starts_with("PUT") || r.starts_with("DELETE")));
+}
+
+#[tokio::test]
+async fn a_refused_change_waits_for_the_user() {
+    let world = World::connected().await;
+    let id = world.event("Arzt").await["id"].clone();
+    world.edit("Arzt", "title", "Nein").await;
+    world.fake.data().fail = Some(("PUT", Fail::With(403)));
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.snapshot().await["connections"][0]["refused"], json!([id]));
+    world.fake.data().requests.clear();
+    world.sync().await;
+    assert!(!world.fake.data().requests.iter().any(|r| r.starts_with("PUT")), "not again by itself");
+    assert_eq!(world.command(json!({ "action": "discard", "event": id })).await, 200);
+    assert_eq!((world.titles().await, &world.snapshot().await["connections"][0]["refused"]), (vec!["Arzt".to_owned()], &json!([])));
+
+    world.edit("Arzt", "title", "Doch").await;
+    world.fake.data().fail = Some(("PUT", Fail::With(403)));
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.command(json!({ "action": "sync" })).await, 200);
+    world.service.sync_due().await.unwrap();
+    world.fake.data().with("SUMMARY:Doch");
+    assert_eq!(world.snapshot().await["connections"][0]["refused"], json!([]));
+
+    // One that never got there disappears.
+    let new = world.new_event("Neu", "Privat").await;
+    world.save(&new).await;
+    world.fake.data().fail = Some(("PUT", Fail::With(400)));
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.command(json!({ "action": "discard", "event": new["id"] })).await, 200);
+    assert_eq!(world.titles().await, ["Doch"]);
+
+    // A refused deletion brings it back.
+    world.delete(&world.event("Doch").await).await;
+    world.fake.data().fail = Some(("DELETE", Fail::With(403)));
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.titles().await, ["Doch"]);
+}
+
+#[tokio::test]
+async fn an_interruption_neither_loses_nor_doubles_anything() {
+    let world = World::connected().await;
+    world.save(&world.new_event("Neu", "Privat").await).await;
+    world.fake.data().fail = Some(("PUT", Fail::After));
+    world.service.sync_due().await.unwrap();
+    world.edit("Neu", "location", "Hier").await;
+    world.sync().await;
+    assert!(world.fake.data().with("SUMMARY:Neu").1.contains("LOCATION:Hier"));
+    world.edit("Neu", "location", "Dort").await;
+    world.fake.data().fail = Some(("PUT", Fail::After));
+    world.service.sync_due().await.unwrap();
+    world.sync().await;
+    assert!(world.fake.data().with("SUMMARY:Neu").1.contains("LOCATION:Dort"));
+    world.delete(&world.event("Neu").await).await;
+    world.fake.data().fail = Some(("DELETE", Fail::After));
+    world.service.sync_due().await.unwrap();
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn a_forgotten_marker_and_long_lists_lose_nothing() {
+    let world = World::connected().await;
+    for n in 0..7 {
+        world.fake.data().put(&format!("{HOME}n{n}.ics"), &event(&format!("N{n}"), &format!("N{n}"), ""));
+    }
+    world.fake.data().page = 2;
+    world.sync().await;
+    assert_eq!(world.titles().await.len(), 8);
+    world.edit("Arzt", "title", "Wartet").await;
+    {
+        let mut data = world.fake.data();
+        data.remove(&format!("{HOME}n0.ics"));
+        data.forgotten = 1000;
+        data.page = usize::MAX;
+    }
+    world.sync().await;
+    assert_eq!(world.titles().await, ["N1", "N2", "N3", "N4", "N5", "N6", "Wartet"]);
+    world.fake.data().with("SUMMARY:Wartet");
+}
+
+#[tokio::test]
+async fn moving_creates_first_and_then_deletes() {
+    let world = World::connected().await;
+    let mut moved = world.event("Arzt").await;
+    moved["calendarId"] = world.calendar("Familie").await["id"].clone();
+    world.save(&moved).await;
+    world.fake.data().fail = Some(("PUT", Fail::With(503)));
+    world.service.sync_due().await.unwrap();
+    assert!(world.fake.data().with("SUMMARY:Arzt").0.starts_with(HOME), "stays until it has arrived");
+    world.sync().await;
+    let (path, raw) = world.fake.data().with("SUMMARY:Arzt");
+    assert!(path.starts_with("/1/calendars/family/") && raw.contains("X-KEEP:ja") && !raw.contains("UID:A\r\n"));
+
+    let mut own = world.event("Arzt").await;
+    own["calendarId"] = world.calendar("Persönlich").await["id"].clone();
+    world.save(&own).await;
+    world.service.sync_due().await.unwrap();
+    assert_eq!((world.fake.data().items.len(), world.titles().await), (0, vec!["Arzt".to_owned()]));
+}
+
+#[tokio::test]
+async fn what_was_undone_before_the_sync_changes_nothing() {
+    let world = World::connected().await;
+    let mut arzt = world.event("Arzt").await;
+    world.delete(&arzt).await;
+    arzt["version"] = json!(0);
+    arzt["notes"] = json!("neu");
+    world.save(&arzt).await;
+    world.service.sync_due().await.unwrap();
+    assert!(world.fake.data().with("SUMMARY:Arzt").1.contains("DESCRIPTION:neu"));
+    assert_eq!(world.fake.data().items.len(), 1);
+}
+
+#[tokio::test]
+async fn a_password_that_stops_working_is_asked_for_again() {
+    let mut world = World::connected().await;
+    world.fake.data().password = "neu".into();
+    world.edit("Arzt", "title", "Wartet").await;
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.snapshot().await["connections"][0]["state"], "signIn");
+    world.fake.data().requests.clear();
+    world.sync().await;
+    assert!(world.fake.data().requests.is_empty(), "no more attempts, or the account gets blocked");
+
+    let before = world.connection.clone();
+    assert_eq!(world.connect("neu").await, 200);
+    assert_eq!(world.connection, before);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.snapshot().await["connections"][0]["state"], "ready");
+    world.fake.data().with("SUMMARY:Wartet");
+}
+
+#[tokio::test]
+async fn an_outage_shows_only_when_it_lasts() {
+    let world = World::connected().await;
+    for expected in ["ready", "ready", "unavailable"] {
+        world.fake.data().fail = Some(("PROPFIND", Fail::With(503)));
+        world.sync().await;
+        assert_eq!(world.snapshot().await["connections"][0]["state"], expected);
+    }
+    assert_eq!(world.titles().await, ["Arzt"]);
+    world.sync().await;
+    assert_eq!(world.snapshot().await["connections"][0]["state"], "ready");
+}
+
+#[tokio::test]
+async fn a_calendar_no_longer_shared_disappears() {
+    let world = World::connected().await;
+    world.fake.data().put("/1/calendars/family/z.ics", &event("Z", "Zoo", ""));
+    world.sync().await;
+    world.fake.data().calendars.retain(|c| c.name != "Familie");
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Arzt"]);
+    assert_eq!(world.snapshot().await["calendars"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn disconnecting_removes_everything_here_and_nothing_there() {
+    let world = World::connected().await;
+    let ws = Uuid::parse_str(&world.workspace).unwrap();
+    let count = async |table: &'static str| -> i64 {
+        let mut tx = world.store.pool().begin().await.unwrap();
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(ws.to_string()).execute(&mut *tx).await.unwrap();
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select count(*) from {table} where workspace_id = $1"))).bind(ws).fetch_one(&mut *tx).await.unwrap()
+    };
+    let mut tx = world.store.pool().begin().await.unwrap();
+    sqlx::query("select set_config('app.workspace_id', $1, true)").bind(ws.to_string()).execute(&mut *tx).await.unwrap();
+    let sealed: Vec<u8> = sqlx::query_scalar("select sealed from credential where workspace_id = $1").bind(ws).fetch_one(&mut *tx).await.unwrap();
+    drop(tx);
+    assert!(!sealed.windows(4).any(|part| part == b"abcd"));
+    assert_eq!(count("credential_access").await, 1);
+
+    let path = format!("/api/workspaces/{}/connections/{}", world.workspace, world.connection);
+    assert_eq!(send(&world.api, Some(&world.token), "DELETE", &path, None).await.0, 200);
+    assert_eq!(send(&world.api, Some(&world.token), "DELETE", &path, None).await.0, 404);
+    for table in ["connection", "credential", "remote", "sync_job"] {
+        assert_eq!(count(table).await, 0, "{table}");
+    }
+    assert_eq!((world.titles().await.len(), world.snapshot().await["calendars"].as_array().unwrap().len()), (0, 1));
+    assert_eq!(world.fake.data().items.len(), 1);
+}

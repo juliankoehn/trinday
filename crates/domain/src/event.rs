@@ -176,6 +176,9 @@ pub struct Details {
     pub when: When,
 }
 
+pub fn valid_zone(name: &str) -> bool {
+    name.parse::<chrono_tz::Tz>().is_ok()
+}
 pub fn valid_color(color: &str) -> bool {
     (1..=20).contains(&color.len()) && color.bytes().all(|b| b.is_ascii_lowercase())
 }

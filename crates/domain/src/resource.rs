@@ -30,9 +30,10 @@ pub fn read(text: &str, id: Uuid, calendar_id: Uuid, floating: &str) -> Reading 
 }
 
 /// The resource for `event`. With `raw`, the text it had so far, only what differs is changed.
-pub fn write(event: &Event, raw: Option<&str>, uid: &str, floating: &str, now: DateTime<Utc>) -> Result<String, Error> {
+/// Without `uid` it keeps the one it has.
+pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, floating: &str, now: DateTime<Utc>) -> Result<String, Error> {
     validate(event)?;
-    let Some(raw) = raw else { return single(event, uid, now) };
+    let Some(raw) = raw else { return single(event, uid.unwrap_or(&event.id.to_string()), now) };
     let mut calendar = parse(raw).ok_or(Error::InvalidTime)?;
     let base = Reader { calendar: &calendar, floating }.event(event.id, event.calendar_id)?.ok_or(Error::InvalidTime)?;
     if base.locked.is_some() || event.task.is_some() {
@@ -40,7 +41,7 @@ pub fn write(event: &Event, raw: Option<&str>, uid: &str, floating: &str, now: D
     }
     let mut changed = patch(&mut calendar, &base, event, floating, now)?;
     for date in calendar.dates_mut() {
-        if date.value("UID") != Some(uid) {
+        if let Some(uid) = uid.filter(|uid| date.value("UID") != Some(uid)) {
             date.set("UID", "", uid);
             changed = true;
         }

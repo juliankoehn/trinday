@@ -33,7 +33,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
     let before = owner.snapshot().await;
 
     for endpoint in Endpoint::ALL {
-        let path = endpoint.path().replace("{workspace}", &owner.workspace);
+        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar);
         let attempts = match endpoint {
             Endpoint::Session => {
                 let (_, own) = send(&api, Some(&b), "GET", &path, None).await;
@@ -41,6 +41,8 @@ async fn nobody_reaches_the_workspace_of_another_user() {
                 vec![]
             }
             Endpoint::Account => vec![("DELETE", None)],
+            Endpoint::Connections => vec![("POST", Some(json!({ "account": "a@example.com", "password": "x", "tz": "UTC" })))],
+            Endpoint::Connection => vec![("DELETE", None), ("POST", Some(json!({ "action": "sync" })))],
             Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
             Endpoint::Changes => vec![
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } }))),
@@ -48,16 +50,17 @@ async fn nobody_reaches_the_workspace_of_another_user() {
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "calendars": { "delete": [{ "id": owner.calendar, "version": 1 }] } }))),
             ],
         };
+        let valid = attempts.iter().rev().find_map(|(_, body)| body.clone());
         for (method, body) in attempts {
             assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
         }
         let method = match endpoint {
-            Endpoint::Changes => "POST",
+            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection => "POST",
             Endpoint::Account => "DELETE",
             _ => "GET",
         };
         assert_eq!(send(&api, None, method, &path, None).await.0, 401);
-        assert_eq!(send(&api, Some("wrong"), method, &path, Some(json!({ "id": Uuid::new_v4() }))).await.0, 401);
+        assert_eq!(send(&api, Some("wrong"), method, &path, valid).await.0, 401);
     }
 
     // From the stranger's own workspace: foreign ids neither work nor reveal anything.
@@ -74,8 +77,8 @@ async fn row_level_security_hides_rows_without_a_workspace() {
     let (api, a, _) = api().await;
     let user = User::open(&api, &a).await;
     user.change(json!({ "events": { "upsert": [user.event("Arzt")] } })).await;
-    let store = PgStore::connect(&database()).await.unwrap();
-    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation"] {
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation", "select count(*) from connection", "select count(*) from credential", "select count(*) from credential_access", "select count(*) from user_key", "select count(*) from remote"] {
         let count: i64 = sqlx::query_scalar(table).fetch_one(store.pool()).await.unwrap();
         assert_eq!(count, 0, "{table}");
     }

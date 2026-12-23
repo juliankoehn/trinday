@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use app::sync::{Command, Connect, Provider};
 use app::{ChangeSet, Error, Identity, Login, Service, Store, Subject};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
@@ -57,10 +58,12 @@ pub enum Endpoint {
     Changes,
     Live,
     Account,
+    Connections,
+    Connection,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 5] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account];
+    pub const ALL: [Self; 7] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -69,21 +72,25 @@ impl Endpoint {
             Self::Changes => "/api/workspaces/{workspace}/changes",
             Self::Live => "/api/workspaces/{workspace}/live",
             Self::Account => "/api/workspaces/{workspace}/account",
+            Self::Connections => "/api/workspaces/{workspace}/connections",
+            Self::Connection => "/api/workspaces/{workspace}/connections/{connection}",
         }
     }
 
-    fn handler<I: Identity, S: Store>(self) -> MethodRouter<Arc<Service<I, S>>> {
+    fn handler<I: Identity, S: Store, P: Provider>(self) -> MethodRouter<Arc<Service<I, S, P>>> {
         match self {
-            Self::Session => get(session::<I, S>),
-            Self::Snapshot => get(snapshot::<I, S>),
-            Self::Changes => post(changes::<I, S>),
-            Self::Live => get(live::<I, S>),
-            Self::Account => delete(erase::<I, S>),
+            Self::Session => get(session::<I, S, P>),
+            Self::Snapshot => get(snapshot::<I, S, P>),
+            Self::Changes => post(changes::<I, S, P>),
+            Self::Live => get(live::<I, S, P>),
+            Self::Account => delete(erase::<I, S, P>),
+            Self::Connections => post(connect::<I, S, P>),
+            Self::Connection => post(command::<I, S, P>).delete(disconnect::<I, S, P>),
         }
     }
 }
 
-pub fn router<I: Identity, S: Store>(service: Arc<Service<I, S>>) -> Router {
+pub fn router<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>) -> Router {
     Endpoint::ALL
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
@@ -116,6 +123,8 @@ impl IntoResponse for Failure {
             Error::NotFound => (StatusCode::NOT_FOUND, "notFound"),
             Error::Stale => (StatusCode::CONFLICT, "stale"),
             Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+            Error::Refused => (StatusCode::FORBIDDEN, "refused"),
+            Error::Provider => (StatusCode::BAD_GATEWAY, "provider"),
             Error::Identity => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Error::Storage(what) => {
                 tracing::error!(what, "storage failed");
@@ -140,32 +149,32 @@ struct Known {
     workspace: Option<Uuid>,
 }
 
-async fn session<I: Identity, S: Store>(
-    State(service): State<Arc<Service<I, S>>>,
+async fn session<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
     Query(known): Query<Known>,
     headers: HeaderMap,
 ) -> Reply<app::Session> {
     Ok(Json(service.session(token(&headers)?, known.workspace).await?))
 }
 
-async fn erase<I: Identity, S: Store>(
-    State(service): State<Arc<Service<I, S>>>,
+async fn erase<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
     Ok(Json(json!({ "signIn": service.erase(token(&headers)?, workspace).await? })))
 }
 
-async fn snapshot<I: Identity, S: Store>(
-    State(service): State<Arc<Service<I, S>>>,
+async fn snapshot<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
 ) -> Reply<app::Snapshot> {
     Ok(Json(service.snapshot(token(&headers)?, workspace).await?))
 }
 
-async fn changes<I: Identity, S: Store>(
-    State(service): State<Arc<Service<I, S>>>,
+async fn changes<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
     body: Result<Json<ChangeSet>, JsonRejection>,
@@ -176,14 +185,47 @@ async fn changes<I: Identity, S: Store>(
     Ok(Json(service.apply(token, workspace, changes).await?))
 }
 
+async fn connect<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<Json<Connect>, JsonRejection>,
+) -> Reply<serde_json::Value> {
+    let token = token(&headers)?;
+    // The rejection text can quote the password, so it is dropped here.
+    let Json(request) = body.map_err(|_| Error::Invalid)?;
+    Ok(Json(json!({ "id": service.connect(token, workspace, request).await? })))
+}
+
+async fn command<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path((workspace, connection)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    body: Result<Json<Command>, JsonRejection>,
+) -> Reply<serde_json::Value> {
+    let token = token(&headers)?;
+    let Json(command) = body.map_err(|_| Error::Invalid)?;
+    service.command(token, workspace, connection, command).await?;
+    Ok(Json(json!({})))
+}
+
+async fn disconnect<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path((workspace, connection)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Reply<serde_json::Value> {
+    service.disconnect(token(&headers)?, workspace, connection).await?;
+    Ok(Json(json!({})))
+}
+
 /// Then the client connects again, and whether it may is checked anew.
 const LIVE: Duration = Duration::from_secs(15 * 60);
 /// Clients take a connection as lost when these stop. A browser does not show comments to the page, so it is an event.
 const PING: Duration = Duration::from_secs(20);
 
 /// Sends the id of each change set, never what changed. Clients then load the new state.
-async fn live<I: Identity, S: Store>(
-    State(service): State<Arc<Service<I, S>>>,
+async fn live<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Failure> {

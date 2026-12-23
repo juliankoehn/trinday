@@ -12,4 +12,6 @@ CALENDAR_DEV_TOKEN=$(openssl rand -hex 32)
 EOF
   )
 fi
+# Encrypts the credentials of calendar accounts. Without it they cannot be read any more.
+grep -q '^CALENDAR_MASTER_KEY=' dev.local || echo "CALENDAR_MASTER_KEY=$(openssl rand -hex 32)" >> dev.local
 docker compose --env-file dev.local up -d --wait --quiet-pull

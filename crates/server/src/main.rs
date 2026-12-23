@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::{Identity, Service};
+use caldav::{CalDav, Site};
 use server::{Auth0, DevIdentity, OidcIdentity, router};
-use store_pg::PgStore;
+use store_pg::{MasterKey, PgStore};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -13,7 +14,7 @@ async fn main() -> Result<(), Failure> {
     tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
     let read = |name: &str| env::var(name).map_err(|_| format!("{name} is not set, run scripts/dev-setup"));
 
-    let store = PgStore::connect(&read("DATABASE_URL")?).await?;
+    let store = PgStore::connect(&read("DATABASE_URL")?, MasterKey::from_hex(&read("CALENDAR_MASTER_KEY")?).ok_or("CALENDAR_MASTER_KEY needs 64 hexadecimal digits")?).await?;
     match env::var("CALENDAR_ISSUER") {
         Ok(issuer) => {
             let mut identity = OidcIdentity::new(issuer.clone(), &read("CALENDAR_AUDIENCE")?)?;
@@ -34,7 +35,8 @@ async fn run(identity: impl Identity, store: PgStore) -> Result<(), Failure> {
     // The development identity is only safe on this computer.
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 4870)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
-    let service = Arc::new(Service::new(identity, store));
+    let service = Arc::new(Service::new(identity, store, CalDav::new(icloud()?)?));
+    tokio::spawn(service.clone().sync_forever());
     let tidying = service.clone();
     tokio::spawn(async move {
         let mut hourly = tokio::time::interval(Duration::from_secs(3600));
@@ -54,6 +56,17 @@ async fn run(identity: impl Identity, store: PgStore) -> Result<(), Failure> {
         () = async { stop().await; tokio::time::sleep(Duration::from_secs(3)).await } => {}
     }
     Ok(())
+}
+
+/// The real one, unless a server on this computer stands in for it.
+fn icloud() -> Result<Site, &'static str> {
+    match env::var("CALENDAR_ICLOUD_URL") {
+        Ok(address) => {
+            tracing::warn!("a local server stands in for iCloud");
+            Site::icloud().moved_to(&address).ok_or("CALENDAR_ICLOUD_URL has to be http://127.0.0.1")
+        }
+        Err(_) => Ok(Site::icloud()),
+    }
 }
 
 async fn stop() {

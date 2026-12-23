@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 app = { path = "../app" }
+aws-lc-rs = "1"
 domain = { path = "../domain" }
 sqlx = { version = "0.9", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
 uuid = { version = "1", features = ["v4"] }

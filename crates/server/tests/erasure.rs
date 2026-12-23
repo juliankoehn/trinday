@@ -46,9 +46,9 @@ impl Identity for Provider {
     }
 }
 
-async fn setup() -> (Router, Arc<Service<Provider, PgStore>>, Provider, String) {
+async fn setup() -> (Router, Arc<Service<Provider, PgStore, caldav::CalDav>>, Provider, String) {
     let provider = Provider { issuer: Uuid::new_v4().to_string(), ..Provider::default() };
-    let service = Arc::new(Service::new(provider.clone(), PgStore::connect(&database()).await.unwrap()));
+    let service = Arc::new(Service::new(provider.clone(), PgStore::connect(&database(), master()).await.unwrap(), nowhere()));
     (router(service.clone()), service, provider, Uuid::new_v4().to_string())
 }
 async fn erase(api: &Router, token: &str, workspace: &str) -> (StatusCode, Value) {
@@ -66,7 +66,7 @@ fn erased() -> (StatusCode, Value) {
 
 /// How many rows each table holds for one workspace, past the row-level security.
 async fn rows(workspace: &str) -> Vec<i64> {
-    let store = PgStore::connect(&database()).await.unwrap();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
     let mut tx = store.pool().begin().await.unwrap();
     sqlx::query("select set_config('app.workspace_id', $1, true)").bind(workspace).execute(&mut *tx).await.unwrap();
     let mut counts = vec![];
@@ -89,7 +89,7 @@ async fn deleting_the_account_leaves_nothing_and_touches_nobody_else() {
     // The development identity cannot delete the sign-in, and says so.
     assert_eq!(erase(&api, &a, &gone.workspace).await, (StatusCode::OK, json!({ "signIn": "kept" })));
     assert_eq!(rows(&gone.workspace).await, [0, 0, 0, 0]);
-    let store = PgStore::connect(&database()).await.unwrap();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
     let users: i64 = sqlx::query_scalar("select count(*) from app_user where subject = $1").bind(&a).fetch_one(store.pool()).await.unwrap();
     assert_eq!(users, 0);
     assert_eq!(stays.snapshot().await, before);
@@ -150,7 +150,7 @@ async fn finished_deletions_are_forgotten_after_the_backups() {
     let token = format!("{name}@{}", now() - 100);
     let workspace = open(&api, &token).await;
     erase(&api, &token, &workspace).await;
-    let store = PgStore::connect(&database()).await.unwrap();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
     let left = async || -> i64 { sqlx::query_scalar("select count(*) from erasure where subject = $1").bind(&name).fetch_one(store.pool()).await.unwrap() };
     service.tidy().await.unwrap();
     assert_eq!(left().await, 1);

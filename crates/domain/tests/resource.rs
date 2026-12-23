@@ -31,7 +31,7 @@ fn is_unreadable(text: &str) -> bool {
 fn changed(raw: &str, edit: impl FnOnce(&mut Event)) -> String {
     let mut event = got(raw);
     edit(&mut event);
-    let text = write(&event, Some(raw), "A-1", BERLIN, now()).unwrap();
+    let text = write(&event, Some(raw), None, BERLIN, now()).unwrap();
     assert!(same_content(&got(&text), &event), "reads back as written:\n{text}");
     text
 }
@@ -128,10 +128,10 @@ fn only_single_dates_of_a_series() {
 fn an_unchanged_event_keeps_its_text() {
     let raw = one(SERIES);
     let event = got(&raw);
-    assert_eq!(write(&event, Some(&raw), "A-1", BERLIN, now()).unwrap(), raw);
+    assert_eq!(write(&event, Some(&raw), None, BERLIN, now()).unwrap(), raw);
     let mut coloured = event;
     coloured.details.color = Some("red".into());
-    assert_eq!(write(&coloured, Some(&raw), "A-1", BERLIN, now()).unwrap(), raw);
+    assert_eq!(write(&coloured, Some(&raw), None, BERLIN, now()).unwrap(), raw);
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn a_new_event_reads_back_the_same() {
     events[1].details.private = true;
     events[2].details.free = true;
     for event in events {
-        let text = write(&event, None, "neu-1", BERLIN, now()).unwrap();
+        let text = write(&event, None, Some("neu-1"), BERLIN, now()).unwrap();
         assert!(text.contains("UID:neu-1\r\n"));
         let back = got(&text);
         assert!(same_content(&back, &event) && back.locked.is_none(), "{text}");
@@ -204,7 +204,7 @@ fn a_new_event_reads_back_the_same() {
 #[test]
 fn a_copy_gets_its_own_name() {
     let raw = one(SERIES);
-    let text = write(&got(&raw), Some(&raw), "B-2", BERLIN, now()).unwrap();
+    let text = write(&got(&raw), Some(&raw), Some("B-2"), BERLIN, now()).unwrap();
     assert_eq!((text.matches("UID:B-2\r\n").count(), text.contains("A-1")), (2, false));
 }
 
@@ -213,5 +213,5 @@ fn nothing_locked_is_written() {
     let raw = one("DTSTART:20261223T080000Z\nATTENDEE:mailto:b@example.com");
     let mut event = got(&raw);
     event.details.title = "x".into();
-    assert!(write(&event, Some(&raw), "A-1", BERLIN, now()).is_err());
+    assert!(write(&event, Some(&raw), None, BERLIN, now()).is_err());
 }

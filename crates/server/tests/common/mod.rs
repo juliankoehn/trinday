@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+pub mod fake;
+
 use std::sync::Arc;
 
 use app::Service;
@@ -6,13 +8,22 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
+use caldav::{CalDav, Site};
 use server::{DevIdentity, router};
-use store_pg::PgStore;
+use store_pg::{MasterKey, PgStore};
 use tower::ServiceExt;
 use uuid::Uuid;
 
 pub fn database() -> String {
     std::env::var("TEST_DATABASE_URL").expect("run through scripts/test-server")
+}
+
+pub fn master() -> MasterKey {
+    MasterKey::from_hex(&"5a".repeat(32)).unwrap()
+}
+/// Reaches nothing.
+pub fn nowhere() -> CalDav {
+    CalDav::new(Site::icloud().moved_to("http://127.0.0.1:9/").unwrap()).unwrap()
 }
 
 pub struct User<'a> {
@@ -25,9 +36,9 @@ pub struct User<'a> {
 /// Fresh users for every test, so tests share one database.
 pub async fn api() -> (Router, String, String) {
     let (a, b) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-    let store = PgStore::connect(&database()).await.unwrap();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
     let identity = DevIdentity::new([(a.clone(), a.clone()), (b.clone(), b.clone())]);
-    (router(Arc::new(Service::new(identity, store))), a, b)
+    (router(Arc::new(Service::new(identity, store, nowhere()))), a, b)
 }
 
 pub async fn send(api: &Router, token: Option<&str>, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
