@@ -232,13 +232,15 @@ fn invite(details: &Details, organizer: Option<&Person>, owner: Option<&Owner>) 
         Some(person) if !person.email.expose().is_empty() => vec![("ORGANIZER", cn(person.name.expose()), mailto(person.email.expose()))],
         _ => vec![],
     };
-    if details.guests.is_empty() {
+    let own = |guest: &&Guest| owner.is_some_and(|owner| owner.addresses.iter().any(|own| own == guest.email.expose()));
+    let guests: Vec<_> = details.guests.iter().filter(|guest| !own(guest)).collect();
+    if guests.is_empty() {
         return Ok(lines);
     }
     if let (None, Some(owner)) = (organizer, owner) {
         lines.extend(host(owner)?);
     }
-    lines.extend(details.guests.iter().map(attendee));
+    lines.extend(guests.into_iter().map(attendee));
     Ok(lines)
 }
 

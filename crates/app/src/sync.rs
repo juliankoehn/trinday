@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use domain::{Event, Lock, Owner, Reading, Text, merge, read, same_content, with_local, without_answers, write};
+use domain::{Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -737,8 +737,8 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     let resource = match news {
         News::Gone(path) => {
             remote?;
-            // What was changed here stays, and is created anew.
-            let write = if unsent { Write::Nothing } else { delete(mine) };
+            // What was changed here stays, and is created anew. Guests were told that it is off, so nobody invites them again.
+            let write = if unsent && !base.as_ref().is_some_and(has_guests) { Write::Nothing } else { delete(mine) };
             return Some(Settled { path: path.clone(), write, remote: None, synced: None, unreadable: false });
         }
         News::Is(resource) => resource,

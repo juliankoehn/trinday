@@ -714,18 +714,83 @@ async fn an_answer_of_a_guest_does_not_bring_back_what_was_deleted() {
     assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
 }
 
+const HOSTED: &str = "ORGANIZER:mailto:ich@example.com\nATTENDEE;PARTSTAT=ACCEPTED:mailto:ich@example.com\nATTENDEE;PARTSTAT=ACCEPTED:mailto:lou@example.com\n";
+
+/// Runs it where the rows of the user are visible, and makes sure that it found some.
+async fn as_user(world: &World, query: &'static str) {
+    let mut tx = world.store.pool().begin().await.unwrap();
+    sqlx::query("select set_config('app.workspace_id', $1, true)").bind(&world.workspace).execute(&mut *tx).await.unwrap();
+    assert!(sqlx::query(query).execute(&mut *tx).await.unwrap().rows_affected() > 0, "{query}");
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn events_from_before_the_guests_are_read_again() {
     let world = invited().await;
     world.edit("Einladung", "color", "red").await;
     world.service.sync_due().await.unwrap();
     // As the last version left it.
-    for query in ["update event set locked = 'guests', guests = '[]', answer = null, organizer = null where title = 'Einladung'", "update connection set home = null, addresses = '{}'", "update calendar set marker = null", "update remote set etag = '' where raw like '%ATTENDEE%'"] {
-        sqlx::query(query).execute(world.store.pool()).await.unwrap();
-    }
+    as_user(&world, "update event set locked = 'guests', guests = '[]', answer = null, organizer = null where title = 'Einladung'").await;
+    as_user(&world, "update connection set home = null, addresses = '{}'").await;
     let before = world.fake.data().with("Einladung");
     world.sync().await;
     let event = world.event("Einladung").await;
     assert_eq!((&event["locked"], &event["guests"][0]["email"], &event["color"]), (&json!("invitation"), &json!("lou@example.com"), &json!("red")));
     assert_eq!(world.fake.data().with("Einladung"), before, "nothing was sent");
+}
+
+#[tokio::test]
+async fn an_event_read_by_an_older_version_keeps_its_guests() {
+    let world = World::connected().await;
+    world.fake.data().put(&format!("{HOME}h.ics"), &event("H", "Runde", HOSTED));
+    world.sync().await;
+    as_user(&world, "update event set locked = 'guests', guests = '[]' where title = 'Runde'").await;
+    let before = world.fake.data().with("Runde");
+    assert_eq!(world.edit("Runde", "color", "red").await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.fake.data().with("Runde"), before);
+}
+
+#[tokio::test]
+async fn a_new_address_shows_what_it_is_invited_to() {
+    let world = invited().await;
+    as_user(&world, "update connection set addresses = '{}'").await;
+    world.fake.data().put(&format!("{HOME}i.ics"), &event("I", "Einladung", &format!("{INVITED}X-NEW:1\n")));
+    world.sync().await;
+    assert_eq!(world.event("Einladung").await["locked"], "guests");
+    // A day later the account is looked at again.
+    as_user(&world, "update connection set found_at = now() - interval '2 days'").await;
+    world.sync().await;
+    assert_eq!(world.event("Einladung").await["locked"], "invitation");
+}
+
+#[tokio::test]
+async fn guests_are_not_invited_again_to_what_was_called_off() {
+    let world = World::connected().await;
+    let path = format!("{HOME}h.ics");
+    world.fake.data().put(&path, &event("H", "Runde", HOSTED));
+    world.sync().await;
+    let mut round = world.event("Runde").await;
+    round["reminders"] = json!([10]);
+    assert_eq!(world.save(&round).await, 200);
+    world.fake.data().remove(&path);
+    world.sync().await;
+    assert!(!world.titles().await.contains(&"Runde".to_owned()));
+    assert!(!world.fake.data().with("").1.contains("SUMMARY:Runde"));
+}
+
+#[tokio::test]
+async fn a_deleted_series_stays_deleted_when_a_guest_answers_one_date() {
+    let world = World::connected().await;
+    let path = format!("{HOME}h.ics");
+    let series = event("H", "Runde", &format!("{HOSTED}RRULE:FREQ=WEEKLY\n"));
+    world.fake.data().put(&path, &series);
+    world.sync().await;
+    assert_eq!(world.delete(&world.event("Runde").await).await, 200);
+    let start = series.lines().find(|line| line.starts_with("DTSTART")).unwrap();
+    let no = event("H", "Runde", &HOSTED.replace("ACCEPTED:mailto:lou", "DECLINED:mailto:lou")).replace("END:VEVENT", &format!("{}\nEND:VEVENT", start.replace("DTSTART", "RECURRENCE-ID")));
+    let date = &no[no.find("BEGIN:VEVENT").unwrap()..no.find("END:VCALENDAR").unwrap()];
+    world.fake.data().put(&path, &series.replace("END:VCALENDAR", &format!("{date}END:VCALENDAR")));
+    world.sync().await;
+    assert!(!world.titles().await.contains(&"Runde".to_owned()));
 }

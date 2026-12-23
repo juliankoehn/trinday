@@ -217,7 +217,7 @@ fn nothing_locked_is_written() {
     let raw = one("DTSTART:20261223T080000Z\nATTENDEE:mailto:b@example.com");
     let mut event = got(&raw);
     event.details.title = "x".into();
-    assert!(write(&event, Some(&raw), None, &berlin(), now()).is_err());
+    assert_eq!(write(&event, Some(&raw), None, &berlin(), now()).unwrap(), raw);
 }
 
 #[test]

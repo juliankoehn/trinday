@@ -73,6 +73,9 @@ fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
         let series = |e: &Event| (schedule(e), e.exceptions.clone());
         ((event.details.when, event.rule), event.exceptions) = pick(&series(base), &series(mine), &series(theirs), &mut conflict);
     }
+    if schedule(&event) != schedule(theirs) {
+        guests::ask_again(&mut event);
+    }
     Merged { event: Some(event), conflict }
 }
 
@@ -115,7 +118,15 @@ fn carry(base: &Event, other: &Event, lead: &Event) -> Option<Vec<Exception>> {
         if find(lead, &original).is_some() {
             return None;
         }
-        out.push(Exception { original, details: changed.details.clone() });
+        let mut details = changed.details.clone();
+        // Someone answered only for this date: it moves with the others.
+        if let Some(own) = details.as_mut().filter(|own| own.when == base.details.when.starting(day.and_time(base.details.when.start().time())))
+            && own.when != when.starting(start)
+        {
+            own.when = when.starting(start);
+            guests::reopen(&mut own.guests);
+        }
+        out.push(Exception { original, details });
     }
     out.sort_by(|a, b| a.original.cmp(&b.original));
     Some(out)
@@ -128,11 +139,22 @@ fn exceptions(base: &Event, mine: &Event, theirs: &Event, conflict: &mut bool) -
     let mut both = |date: &str| {
         let sides = (find(base, date), find(mine, date), find(theirs, date));
         // Answers arrive at any time and must not count as the same change.
-        if let (Some(Exception { details: Some(b), .. }), Some(Exception { details: Some(m), .. }), Some(Exception { details: Some(t), original })) = &sides
+        // One that is new on a side is compared with what the series says about the date.
+        let full = |side: &Option<Exception>, event: &Event| match side {
+            Some(exception) => exception.details.clone(),
+            None if sides.0.is_none() => guests::regular(event, date),
+            None => None,
+        };
+        if let (Some(b), Some(m), Some(t)) = (full(&sides.0, base), full(&sides.1, mine), full(&sides.2, theirs))
             && !(b.guests.is_empty() && t.guests.is_empty())
         {
             let when = pick(&b.when, &m.when, &t.when, conflict);
-            return Some(Exception { original: original.clone(), details: Some(Details { when, ..details(b, m, t, conflict) }) });
+            let moved = when != t.when;
+            let mut merged = Details { when, ..details(&b, &m, &t, conflict) };
+            if moved {
+                guests::reopen(&mut merged.guests);
+            }
+            return Some(Exception { original: date.to_owned(), details: Some(merged) });
         }
         pick(&sides.0, &sides.1, &sides.2, conflict)
     };

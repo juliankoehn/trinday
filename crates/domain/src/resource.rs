@@ -8,7 +8,7 @@ use chrono_tz::Tz;
 use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, Exception, Lock, Text, When, validate};
-use crate::guests::{Answer, Guest, Owner, Person, only_answers, plain_name, valid_email};
+use crate::guests::{Answer, Guest, Owner, Person, only_answers, plain_name, regular, valid_email};
 use crate::ical::{DAY, Lines, TIME, Zones, attendee, escape, host, is_utc, moment, partstat, role, series, single, stamp, trigger};
 use crate::recur::{Series, Until, to_local, to_utc};
 
@@ -38,7 +38,9 @@ pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, owner: &Owner,
     let base = Reader { calendar: &calendar, owner }.event(event.id, event.calendar_id)?.ok_or(Error::InvalidTime)?;
     // Colours exist only here, also for what nobody may change.
     let named = uid.is_none_or(|uid| calendar.parts("VEVENT").all(|date| date.value("UID") == Some(uid)));
-    if named && event.task.is_none() && same_content(&base, event) {
+    // What nobody may change here can only differ because an older version read it differently.
+    let foreign = matches!(event.locked, Some(Lock::Guests | Lock::Format));
+    if named && event.task.is_none() && (foreign || same_content(&base, event)) {
         return Ok(raw.to_owned());
     }
     if base.locked == Some(Lock::Invitation) && named && only_answers(&base, event) {
@@ -66,14 +68,24 @@ pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, owner: &Owner,
     Ok(out.0)
 }
 
+/// What a provider gets to see of it.
+fn plain(details: &Details) -> Details {
+    let mut guests = details.guests.clone();
+    guests.sort_by(|a, b| a.email.expose().cmp(b.email.expose()));
+    Details { color: None, guests, reminders: BTreeSet::from_iter(details.reminders.clone()).into_iter().collect(), ..details.clone() }
+}
+
+/// Whether a date only differs from its series in what exists only here.
+fn only_local(event: &Event, exception: &Exception) -> bool {
+    exception.details.as_ref().is_some_and(|own| regular(event, &exception.original).is_some_and(|regular| plain(own) == plain(&regular)))
+}
+
 /// Whether two versions of an event say the same to a provider.
 pub fn same_content(a: &Event, b: &Event) -> bool {
-    let plain = |details: &Details| {
-        let mut guests = details.guests.clone();
-        guests.sort_by(|a, b| a.email.expose().cmp(b.email.expose()));
-        Details { color: None, guests, reminders: BTreeSet::from_iter(details.reminders.clone()).into_iter().collect(), ..details.clone() }
+    let exceptions = |event: &Event| -> BTreeMap<String, Option<Details>> {
+        let sent = event.exceptions.iter().filter(|e| !only_local(event, e));
+        sent.map(|e| (e.original.clone(), e.details.as_ref().map(plain))).collect()
     };
-    let exceptions = |event: &Event| -> BTreeMap<String, Option<Details>> { event.exceptions.iter().map(|e| (e.original.clone(), e.details.as_ref().map(plain))).collect() };
     plain(&a.details) == plain(&b.details) && a.rule == b.rule && exceptions(a) == exceptions(b)
 }
 
@@ -86,6 +98,17 @@ pub fn with_local(mut event: Event, mine: &Event) -> Event {
         if let Some(details) = &mut exception.details {
             details.color.clone_from(color);
         }
+    }
+    if event.details.when == mine.details.when && event.rule == mine.rule {
+        for own in mine.exceptions.iter().filter(|own| only_local(mine, own)) {
+            if event.exceptions.iter().any(|known| known.original == own.original) {
+                continue;
+            }
+            let color = own.details.as_ref().and_then(|details| details.color.clone());
+            let details = regular(&event, &own.original).map(|details| Details { color, ..details });
+            event.exceptions.push(Exception { original: own.original.clone(), details });
+        }
+        event.exceptions.sort_by(|a, b| a.original.cmp(&b.original));
     }
     event
 }
@@ -265,9 +288,12 @@ impl Component {
         if text.is_empty() { self.remove(name) } else { self.set(name, "", &escape(text)) }
     }
     /// Says that this is a newer version.
-    fn touch(&mut self, now: DateTime<Utc>) {
-        let sequence = self.value("SEQUENCE").and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(0);
-        self.set("SEQUENCE", "", &(sequence.saturating_add(1)).to_string());
+    /// Servers tell guests about a new revision, so private changes are none.
+    fn touch(&mut self, now: DateTime<Utc>, revision: bool) {
+        if revision {
+            let sequence = self.value("SEQUENCE").and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(0);
+            self.set("SEQUENCE", "", &(sequence.saturating_add(1)).to_string());
+        }
         self.set("DTSTAMP", "", &stamp(now));
         self.set("LAST-MODIFIED", "", &stamp(now));
     }
@@ -599,7 +625,7 @@ fn answer(calendar: &mut Component, base: &Event, event: &Event, owner: &Owner, 
     for exception in &event.exceptions {
         let (Some(details), Some(master)) = (&exception.details, &master) else { continue };
         let known = keys.iter().flatten().any(|key| *key == exception.original);
-        if known || base.exceptions.iter().any(|e| e.original == exception.original) && own(base, &exception.original) == details.answer {
+        if known || only_local(event, exception) || base.exceptions.iter().any(|e| e.original == exception.original) && own(base, &exception.original) == details.answer {
             continue;
         }
         let mut date = single_date(master);
@@ -656,7 +682,10 @@ fn patch(calendar: &mut Component, base: &Event, event: &Event, owner: &Owner, n
             master.add("EXDATE", &params, &value);
         }
     }
-    master.touch(now);
+    let replanned = schedule || gone != cancelled(base);
+    if replanned || differs(&base.details, &event.details) {
+        master.touch(now, replanned || revises(&base.details, &event.details));
+    }
 
     let mut dates = vec![];
     for exception in &event.exceptions {
@@ -667,6 +696,9 @@ fn patch(calendar: &mut Component, base: &Event, event: &Event, owner: &Owner, n
             dates.extend(found.filter(|_| !schedule && gone == cancelled(base)));
             continue;
         };
+        if found.is_none() && only_local(event, exception) {
+            continue;
+        }
         let (mut date, was) = match (found, old.and_then(|old| old.details.as_ref())) {
             (Some(date), Some(was)) => (date, Some(was)),
             _ => (single_date(&before), None),
@@ -679,12 +711,19 @@ fn patch(calendar: &mut Component, base: &Event, event: &Event, owner: &Owner, n
         write_details(&mut date, was.or(Some(&base.details)), details, moved.then_some(&details.when), owner)?;
         let (params, value) = moment(when.parse_key(&exception.original)?, when);
         date.set("RECURRENCE-ID", &params, &value);
-        date.touch(now);
+        let before = was.cloned().or_else(|| regular(base, &exception.original));
+        date.touch(now, schedule || before.is_none_or(|before| revises(&before, details)));
         dates.push(date);
     }
     calendar.items.retain(|item| !matches!(item, Item::Component(c) if c.name == "VEVENT" && c.get("RECURRENCE-ID").is_some()));
     calendar.items.extend(dates.into_iter().map(Item::Component));
     Ok(true)
+}
+
+/// Whether guests have to know about the change.
+fn revises(a: &Details, b: &Details) -> bool {
+    let people = |details: &Details| -> BTreeMap<String, bool> { details.guests.iter().map(|guest| (guest.email.expose().to_owned(), guest.optional)).collect() };
+    a.when != b.when || a.title != b.title || a.location != b.location || a.notes != b.notes || people(a) != people(b)
 }
 
 fn differs(a: &Details, b: &Details) -> bool {
@@ -743,7 +782,8 @@ fn write_details(date: &mut Component, was: Option<&Details>, is: &Details, when
 
 /// What the app does not know about a guest stays.
 fn write_guests(date: &mut Component, guests: &[Guest], owner: &Owner) -> Result<(), Error> {
-    if guests.is_empty() {
+    let own = |guest: &Guest| owner.addresses.iter().any(|own| own == guest.email.expose());
+    if guests.iter().all(own) {
         date.remove("ATTENDEE");
         date.remove("ORGANIZER");
         return Ok(());
@@ -764,11 +804,12 @@ fn write_guests(date: &mut Component, guests: &[Guest], owner: &Owner) -> Result
         }
     }
     let mut lines = vec![];
-    if date.get("ORGANIZER").is_none() {
+    // A file from elsewhere can name someone else. Invitations go out in the user's name.
+    if date.get("ORGANIZER").is_none_or(|organizer| !organizer.is_of(owner)) {
+        date.remove("ORGANIZER");
         date.items.retain(|item| !matches!(item, Item::Property(p) if p.name == "ATTENDEE" && p.is_of(owner)));
         lines.extend(host(owner)?);
     }
-    let own = |guest: &&Guest| owner.addresses.iter().any(|own| own == guest.email.expose());
     lines.extend(guests.iter().filter(|guest| !known.contains(guest.email.expose()) && !own(guest)).map(attendee));
     for (name, params, value) in lines {
         date.add(name, &params, &value);

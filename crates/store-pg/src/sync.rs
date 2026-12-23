@@ -98,7 +98,7 @@ impl SyncStore for PgStore {
 
     async fn origin(&self, access: Access, connection: Uuid) -> Result<(Option<String>, Owner), Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let row = sqlx::query("select home, tz, account, addresses from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);
+        let row = sqlx::query("select case when found_at > now() - interval '1 day' then home end, tz, account, addresses from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);
         let row = row.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
         Ok((row.get(0), to_owner(&row)))
     }
@@ -106,7 +106,23 @@ impl SyncStore for PgStore {
     async fn link(&self, access: Access, connection: Uuid, found: &Found) -> Result<(Vec<Link>, bool), Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        let home = sqlx::query("update connection set home = $3, addresses = coalesce($4, addresses) where workspace_id = $1 and id = $2").bind(ws).bind(connection).bind(&found.home).bind(&found.addresses);
+        // Under a new address the user may be someone else in events that are known already.
+        if let Some(addresses) = &found.addresses {
+            let known = sqlx::query("select 1 from connection where workspace_id = $1 and id = $2 and addresses @> $3 and addresses <@ $3").bind(ws).bind(connection).bind(addresses);
+            if known.fetch_optional(&mut *tx).await.map_err(hide)?.is_none() {
+                let calendars = sqlx::query("update calendar set marker = null where workspace_id = $1 and connection_id = $2").bind(ws).bind(connection);
+                calendars.execute(&mut *tx).await.map_err(hide)?;
+                let events = sqlx::query(
+                    "update remote r set etag = '' from calendar c where r.workspace_id = $1 and c.workspace_id = $1 and c.id = r.calendar_id and c.connection_id = $2
+                     and r.etag is not null and r.raw like '%ATTENDEE%'",
+                );
+                events.bind(ws).bind(connection).execute(&mut *tx).await.map_err(hide)?;
+            }
+        }
+        let home = sqlx::query(
+            "update connection set home = $3, addresses = coalesce($4, addresses), found_at = case when $4 is null then found_at else now() end where workspace_id = $1 and id = $2",
+        );
+        let home = home.bind(ws).bind(connection).bind(&found.home).bind(&found.addresses);
         if home.execute(&mut *tx).await.map_err(hide)?.rows_affected() == 0 {
             return Err(Error::NotFound);
         }

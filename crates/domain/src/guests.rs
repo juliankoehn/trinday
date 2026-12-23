@@ -83,6 +83,13 @@ fn at<'a>(event: &'a Event, original: &str) -> Option<&'a Details> {
     event.exceptions.iter().find(|e| e.original == original).map_or(Some(&event.details), |e| e.details.as_ref())
 }
 
+/// One date of a series as the series itself plans it.
+pub(crate) fn regular(event: &Event, original: &str) -> Option<Details> {
+    event.rule.as_ref()?;
+    let when = &event.details.when;
+    Some(Details { when: when.starting(when.parse_key(original).ok()?), ..event.details.clone() })
+}
+
 /// Answers an invitation, for one date of a series or for all of them.
 pub fn respond(event: &Event, original: Option<&str>, answer: Answer) -> Result<Event, Error> {
     if event.locked != Some(Lock::Invitation) {

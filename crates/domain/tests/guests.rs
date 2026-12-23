@@ -2,7 +2,7 @@ mod common;
 
 use chrono::{TimeZone, Utc};
 use common::timed;
-use domain::{Answer, Details, Edit, Error, Event, Exception, Guest, Lock, Owner, Person, Reading, Scope, change, create, merge, only_answers, read, reminders, respond, settle, write};
+use domain::{Answer, Details, Edit, Error, Event, Exception, Guest, Lock, Owner, Person, Reading, Scope, Text, When, change, create, merge, only_answers, read, reminders, respond, same_content, settle, without_answers, write};
 use uuid::Uuid;
 
 fn owner() -> Owner {
@@ -283,4 +283,126 @@ fn does_not_remind_of_what_was_declined() {
     let due = |event: &Event| reminders(event, now(), now() + chrono::TimeDelta::days(9), "Europe/Berlin").unwrap().len();
     assert_eq!(due(&event), 1);
     assert_eq!(due(&respond(&event, None, Answer::Declined).unwrap()), 0);
+}
+
+fn accepted(event: &Event) -> Answer {
+    event.details.guests.iter().find(|g| g.email == Text::from("lou@example.com")).unwrap().answer
+}
+fn at(start: &str, end: &str) -> When {
+    When::timed(start, end, "Europe/Berlin").unwrap()
+}
+fn weekly() -> String {
+    text(&format!("{}RRULE:FREQ=WEEKLY\n", MINE.replace("TENTATIVE", "ACCEPTED")))
+}
+
+#[test]
+fn what_nobody_may_change_is_never_rewritten() {
+    // As the version before guests kept it.
+    let raw = text(MINE);
+    let mut event = open(&raw);
+    (event.locked, event.details.guests, event.details.color) = (Some(Lock::Guests), vec![], Some("red".into()));
+    assert_eq!(write(&event, Some(&raw), None, &owner(), now()).unwrap(), raw);
+}
+
+#[test]
+fn old_answers_do_not_count_for_a_new_time() {
+    let base = open(&text(&MINE.replace("TENTATIVE", "ACCEPTED")));
+    let mut mine = base.clone();
+    mine.details.when = at("2026-12-23T15:00", "2026-12-23T16:00");
+    mine.details.guests[0].answer = Answer::Open;
+    let mut theirs = base.clone();
+    theirs.details.guests.push(guest("sam@example.com", false, Answer::Declined));
+    let merged = merge(Some(&base), Some(&mine), Some(&theirs)).event.unwrap();
+    assert_eq!(merged.details.when, mine.details.when);
+    assert!(merged.details.guests.iter().all(|guest| guest.answer == Answer::Open));
+}
+
+#[test]
+fn what_exists_only_here_is_not_sent_and_private_things_are_no_revision() {
+    let raw = weekly();
+    let event = open(&raw);
+    let second = Details { when: at("2026-12-30T09:00", "2026-12-30T10:00"), ..event.details.clone() };
+    let red = Details { color: Some("red".into()), ..second.clone() };
+    let next = change(&event, Some("2026-12-30T09:00"), Scope::This, edit(&event, red), Uuid::from_u128(5)).unwrap().upsert.remove(0);
+    assert_eq!(next.exceptions.len(), 1);
+    assert_eq!(write(&next, Some(&raw), None, &owner(), now()).unwrap(), raw);
+
+    let mut quiet = event.clone();
+    quiet.details.reminders = vec![10];
+    let saved = save(&quiet, &raw);
+    assert!(saved.contains("VALARM") && saved.contains("SEQUENCE:3"));
+    let mut moved = event.clone();
+    moved.details.location = "Büro".into();
+    assert!(save(&moved, &raw).contains("SEQUENCE:4"));
+
+    // Another date changes, the series itself does not.
+    let other = Details { location: "Büro".into(), ..second };
+    let next = change(&event, Some("2026-12-30T09:00"), Scope::This, edit(&event, other), Uuid::from_u128(5)).unwrap().upsert.remove(0);
+    let saved = save(&next, &raw);
+    assert!(saved.contains("SEQUENCE:3") && saved.contains("SEQUENCE:4"));
+}
+
+#[test]
+fn an_answer_for_one_date_survives_an_edit_of_that_date() {
+    let base = open(&weekly());
+    let regular = Details { when: at("2026-12-30T09:00", "2026-12-30T10:00"), ..base.details.clone() };
+    let with = |details: Details| Event { exceptions: vec![Exception { original: "2026-12-30T09:00".into(), details: Some(details) }], ..base.clone() };
+    let mine = with(Details { title: "Neu".into(), ..regular.clone() });
+    let mut no = regular.clone();
+    no.guests[0].answer = Answer::Declined;
+    let merged = merge(Some(&base), Some(&mine), Some(&with(no)));
+    let date = merged.event.unwrap().exceptions.remove(0).details.unwrap();
+    assert_eq!((date.title, date.guests[0].answer, merged.conflict), ("Neu".into(), Answer::Declined, false));
+
+    // The answer to the whole series also reaches a date that only differs here.
+    let mut theirs = base.clone();
+    theirs.details.guests[0].answer = Answer::Declined;
+    let merged = merge(Some(&base), Some(&mine), Some(&theirs)).event.unwrap();
+    assert_eq!(merged.exceptions[0].details.as_ref().unwrap().guests[0].answer, Answer::Declined);
+}
+
+#[test]
+fn a_date_with_its_own_answer_moves_with_the_series() {
+    let base = open(&weekly());
+    let mut mine = base.clone();
+    mine.details.when = at("2026-12-23T11:00", "2026-12-23T12:00");
+    mine.details.guests[0].answer = Answer::Open;
+    let mut no = Details { when: at("2026-12-30T09:00", "2026-12-30T10:00"), ..base.details.clone() };
+    no.guests[0].answer = Answer::Declined;
+    let theirs = Event { exceptions: vec![Exception { original: "2026-12-30T09:00".into(), details: Some(no) }], ..base.clone() };
+    let merged = merge(Some(&base), Some(&mine), Some(&theirs)).event.unwrap();
+    let date = &merged.exceptions[0];
+    let details = date.details.as_ref().unwrap();
+    assert_eq!((date.original.as_str(), &details.when, details.guests[0].answer), ("2026-12-30T11:00", &at("2026-12-30T11:00", "2026-12-30T12:00"), Answer::Open));
+    assert_eq!(accepted(&merged), Answer::Open);
+}
+
+#[test]
+fn an_answer_for_one_date_is_no_other_plan() {
+    let base = open(&weekly());
+    let mut no = Details { when: at("2026-12-30T09:00", "2026-12-30T10:00"), ..base.details.clone() };
+    no.guests[0].answer = Answer::Declined;
+    let answered = Event { exceptions: vec![Exception { original: "2026-12-30T09:00".into(), details: Some(no) }], ..base.clone() };
+    assert!(same_content(&without_answers(&base), &without_answers(&answered)));
+}
+
+#[test]
+fn the_user_invites_in_their_own_name() {
+    let raw = text("ORGANIZER:mailto:events@shop.example\n");
+    let mut event = open(&raw);
+    assert_eq!(event.locked, None);
+    event.details.guests = vec![guest("lou@example.com", false, Answer::Open)];
+    let saved = save(&event, &raw);
+    assert!(saved.contains("ORGANIZER:mailto:ich@example.com") && !saved.contains("shop.example"), "{saved}");
+    assert_eq!(open(&saved).locked, None);
+}
+
+#[test]
+fn nobody_invites_themselves() {
+    let mut event = open(&text(""));
+    event.details.guests = vec![guest("alias@example.com", false, Answer::Open), guest("lou@example.com", false, Answer::Open)];
+    let saved = unfold(&write(&event, None, None, &owner(), now()).unwrap());
+    assert!(!saved.contains("alias@example.com") && saved.contains("lou@example.com"), "{saved}");
+    event.details.guests.pop();
+    assert!(!write(&event, None, None, &owner(), now()).unwrap().contains("ATTENDEE"));
 }
