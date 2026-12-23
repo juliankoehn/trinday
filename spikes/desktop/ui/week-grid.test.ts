@@ -6,11 +6,16 @@ let view: ReturnType<typeof setup>
 function setup() {
   const mounted = mount(
     weekGrid,
-    { defaultEvents: { a: { id: "a", day: 2, startMin: 600, endMin: 660, hue: "work", title: "A" } } },
-    `<root><event value="a">A</event></root>`,
+    {
+      defaultEvents: {
+        a: { id: "a", day: 2, startMin: 600, endMin: 660, hue: "work", title: "A" },
+        t: { id: "t", day: 1, days: 3, startMin: 0, endMin: 0, hue: "fam", title: "T" },
+      },
+    },
+    `<root><event value="t">T</event><surface><event value="a">A</event><tail></tail></surface></root>`,
   )
   // 100 px per day, 1 px per minute
-  mounted.root.getBoundingClientRect = () => new DOMRect(0, 0, 700, 1440)
+  mounted.part("surface")!.getBoundingClientRect = () => new DOMRect(0, 0, 700, 1440)
   return mounted
 }
 beforeEach(() => void (view = setup()))
@@ -59,4 +64,39 @@ test("Alt with an arrow moves the focused event", async () => {
   view.part("event", "a")!.focus()
   await view.keys("Alt+ArrowDown")
   expect(view.state.events.a).toMatchObject({ startMin: 615, endMin: 675 })
+})
+
+test("dragging past midnight shows the rest on the next day", async () => {
+  const el = view.part("event", "a")!
+  const tail = view.part("tail")!
+  point("pointerdown", 250, 610, el)
+  point("pointermove", 250, 800)
+  await view.settle()
+  point("pointermove", 250, 1420)
+  await view.settle()
+  expect(tail.style.height).toBe("30px")
+  expect(tail.style.left).toBe("300px")
+  expect(el.style.height).toBe("30px")
+  point("pointerup", 250, 1420)
+  await view.settle()
+  expect(view.state.events.a).toMatchObject({ day: 2, startMin: 1410, endMin: 1470 })
+  expect(tail.style.height).toBe("")
+})
+
+test("an all-day event moves by whole days", async () => {
+  const el = view.part("event", "t")!
+  point("pointerdown", 150, 10, el)
+  point("pointermove", 200, 60)
+  await view.settle()
+  point("pointermove", 360, 300)
+  await view.settle()
+  point("pointerup", 360, 300)
+  await view.settle()
+  expect(view.state.events.t).toMatchObject({ day: 3, days: 3, startMin: 0 })
+})
+
+test("Alt, Shift and an arrow make an all-day event longer", async () => {
+  view.part("event", "t")!.focus()
+  await view.keys("Alt+Shift+ArrowRight")
+  expect(view.state.events.t).toMatchObject({ day: 1, days: 4 })
 })

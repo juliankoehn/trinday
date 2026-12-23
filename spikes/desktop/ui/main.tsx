@@ -22,13 +22,19 @@ async function run() {
   scroller.scrollTop = 400
   await wait(300)
   const area = scroller.getBoundingClientRect()
-  const target = [...document.querySelectorAll<HTMLElement>('[data-slot$="event"]')].find((el) => {
+  const inView = (el: HTMLElement) => {
     const box = el.getBoundingClientRect()
     return box.top > area.top + 100 && box.bottom < area.bottom - 100
-  })!
-  const drag = await measureDrag(target, area)
+  }
+  const all = [...document.querySelectorAll<HTMLElement>('[data-slot$="event"]')]
+  const drag = await measureDrag(all.find((el) => !("bar" in el.dataset) && inView(el))!, area)
+  const bar = await measureDrag(all.find((el) => "bar" in el.dataset)!, area)
+  const night = await measureDrag(
+    all.find((el) => !("bar" in el.dataset) && inView(el))!,
+    new DOMRect(area.left, area.bottom + 200, area.width, 500),
+  )
   const scroll = await measureScroll(scroller)
-  return { events: document.querySelectorAll('[data-slot$="event"]').length, drag, scroll, dpr: devicePixelRatio, size: `${innerWidth}x${innerHeight}`, visible: document.visibilityState }
+  return { events: document.querySelectorAll('[data-slot$="event"]').length, drag, bar, night, scroll, dpr: devicePixelRatio, size: `${innerWidth}x${innerHeight}`, visible: document.visibilityState }
 }
 
 function App() {
@@ -40,7 +46,7 @@ function App() {
     setEvents(next ? many : few)
   }
   const measureNow = async () => {
-    setResult("Misst, bitte 15 Sekunden nichts anfassen")
+    setResult("Misst, bitte 30 Sekunden nichts anfassen")
     const text = JSON.stringify(await run().catch((error: unknown) => ({ error: String(error) })))
     setResult(text)
     await invoke?.("report", { result: text })
@@ -60,7 +66,7 @@ function App() {
           Dezember <span className="font-normal text-mute">2026</span>
         </h1>
         <button type="button" className="rounded-[7px] bg-side px-3 py-1.5 font-medium hover:bg-line" onClick={() => show(!dense)}>
-          {dense ? "Normale Woche (40 Termine)" : "Volle Woche (300 Termine)"}
+          {dense ? "Normale Woche (47 Termine)" : "Volle Woche (307 Termine)"}
         </button>
         <button type="button" className="rounded-[7px] bg-ink px-3 py-1.5 font-medium text-white" onClick={measureNow}>
           Messen

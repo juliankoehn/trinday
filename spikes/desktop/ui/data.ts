@@ -33,5 +33,18 @@ export async function loadEvents(series: number, single: number): Promise<Events
     const startMin = 420 + ((i * 195) % 840)
     add({ day: i % 7, startMin, endMin: startMin + 45 + (i % 4) * 30 }, i + 3)
   }
+  const special: Omit<Ev, "id">[] = [
+    { day: -2, days: 4, startMin: 0, endMin: 0, hue: "work", title: "Messe Hannover" },
+    { day: 3, days: 3, startMin: 0, endMin: 0, hue: "fam", title: "Weihnachten" },
+    { day: 4, days: 10, startMin: 0, endMin: 0, hue: "priv", title: "Urlaub" },
+    { day: 2, days: 1, startMin: 0, endMin: 0, hue: "fam", title: "Geburtstag Oma" },
+    { day: 0, startMin: 1080, endMin: 1080 + 2 * 1440, hue: "ms", title: "Rufbereitschaft" },
+    { day: 1, startMin: 1320, endMin: 1560, hue: "work", title: "Wartungsfenster" },
+    { day: 5, startMin: 1260, endMin: 1590, hue: "priv", title: "Konzert" },
+  ]
+  for (const ev of special) {
+    const id = `s${Object.keys(events).length}`
+    events[id] = { ...ev, id }
+  }
   return events
 }
