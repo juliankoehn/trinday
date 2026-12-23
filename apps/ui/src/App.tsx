@@ -9,6 +9,7 @@ import type { Api, Calendar } from "./api"
 import type { Disk } from "./disk"
 import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
+import { Agenda } from "./grid/Agenda"
 import { DAY, type Items, keyOf, toItem, toWhen } from "./grid/item"
 import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer } from "./grid/press"
@@ -25,7 +26,7 @@ import { type Area, Rail } from "./parts/Rail"
 import { Sidebar } from "./parts/Sidebar"
 import { adapt } from "./reminders"
 import { describeRule } from "./rule"
-import { useSettings } from "./settings"
+import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { type Change, sameEvent, Store } from "./store"
 
@@ -104,8 +105,15 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const [view, setView] = useStored<View>("view", "week")
   const [sidebar, setSidebar] = useStored<"open" | "closed">("sidebar", "open")
   const [day, setDay] = useState(today)
-  const range = useMemo(() => rangeOf(view, day, firstDay), [view, day])
-  const { from, days } = range
+  const [count, setCount] = useStored<string>("days", "3")
+  /** The agenda grows by 30 days at a time and starts anew with another day. */
+  const [agenda, setAgenda] = useState({ day, days: 30 })
+  const { from, days, columns } = useMemo(
+    () => rangeOf(view, day, { firstDay, weekends: settings.weekends, count: view === "agenda" ? (agenda.day === day ? agenda.days : 30) : Number(count) }),
+    [view, day, settings.weekends, count, agenda],
+  )
+
+  const isHours = view === "day" || view === "days" || view === "week"
 
   const [editor, setEditor] = useState<EditorState>()
   const [pending, setPending] = useState<{ key: string; edit: Edit }>()
@@ -153,6 +161,8 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId) }])),
     [occurrences, state, from],
   )
+
+  const places = useMemo(() => new Map(occurrences.map((o) => [idOf(o), o.location === o.meeting?.url ? t.services[o.meeting.service] : o.location])), [occurrences])
 
   /** The offer to undo always means the latest action, so the next one replaces it. */
   const act = (change: Change, text?: string) => {
@@ -307,10 +317,10 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     const start = at === today ? Math.min(1380, Math.ceil((minutesOf(now) + 1) / 30) * 30) : 540
     if (at !== day) setDay(at)
     const scroller = document.querySelector("[data-scroll]")
-    // The hours are 54 pixels high. Only an early or late event needs scrolling.
-    if (scroller) {
-      const top = start * 0.9
-      if (top < scroller.scrollTop || top + 54 > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top - 54
+    // Only an early or late event needs scrolling.
+    if (scroller && isHours) {
+      const top = (start / 60) * settings.hour
+      if (top < scroller.scrollTop || top + settings.hour > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top - settings.hour
     }
     create({ kind: "timed", start: timeAt(at, start), end: timeAt(at, start + 60), tz: viewTz() })
   }
@@ -362,7 +372,17 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const joinRunning = () => (running?.meeting ? joinMeeting(running.meeting.url) : void toaster(t.noMeeting))
   const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit())
 
-  const step = (by: number) => setDay(view === "month" ? addMonths(day, by) : addDays(day, view === "week" ? by * 7 : by))
+  const step = (by: number) => setDay(view === "month" ? addMonths(day, by) : addDays(day, by * { day: 1, days: Number(count), week: 7, two: 14, agenda: 7 }[view]))
+  const showDays = (next: number) => {
+    setCount(String(next))
+    setView(next === 1 ? "day" : "days")
+  }
+  /** One day on, whatever the view. A week that no longer starts on its first day is a number of days. */
+  const shift = (by: number) => {
+    if (view === "month" || view === "two") return
+    if (view === "week") showDays(days)
+    setDay(addDays(from, by))
+  }
   const showDay = (next: string) => {
     setDay(next)
     setView("day")
@@ -395,7 +415,12 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
       event.preventDefault()
       return command === "v" ? paste() : command === "c" ? copy(key!) : duplicate(key!)
     }
+    if (area === "calendar" && command && /^[1-9]$/.test(command)) {
+      event.preventDefault()
+      return showDays(Number(command))
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.shiftKey && area === "calendar" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return shift(event.key === "ArrowLeft" ? -1 : 1)
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
     const actions: Record<string, () => void> = {
       n: inCalendar(createNow), j: joinRunning, g: () => go("calendar"),
@@ -404,7 +429,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
         go("settings")
       },
       ...(area === "calendar"
-        ? { h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
+        ? { h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"), a: () => setView("agenda"), x: () => setView("two"), "+": () => setSettings({ hour: zoom(settings.hour, 1) }), "-": () => setSettings({ hour: zoom(settings.hour, -1) }), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
         : { Escape: () => go("calendar") }),
     }
     const action = actions[event.key]
@@ -483,7 +508,9 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: inCalendar(createNow) },
     ...(running ? [{ id: "join", label: t.joinNamed(running.title || t.untitled), icon: "video" as const, keys: "J", run: joinRunning }] : []),
     { id: "today", label: t.today, icon: "calendar", keys: "H", run: inCalendar(() => setDay(today)) },
-    ...(["day", "week", "month"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", month: "M" }[name], run: inCalendar(() => setView(name)) })),
+    ...(["day", "week", "two", "month", "agenda"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", two: "X", month: "M", agenda: "A" }[name], run: inCalendar(() => setView(name)) })),
+    { id: "days", label: `${t.view}: ${t.days(3)}`, icon: "calendar", keys: `${control} 3`, run: inCalendar(() => showDays(3)) },
+    { id: "weekends", label: settings.weekends ? t.hideWeekends : t.showWeekends, icon: "calendar", run: inCalendar(() => setSettings({ weekends: !settings.weekends })) },
     ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: () => void store.undo() }] : []),
     { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => setSidebar(sidebar === "open" ? "closed" : "open")) },
     { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => go("settings") },
@@ -506,7 +533,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
-          days={view === "month" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
+          days={view === "month" || view === "agenda" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
           calendars={calendars}
           empty={state.status === "ready" && state.events.size === 0}
           onDay={setDay}
@@ -520,7 +547,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           <h1 className="text-xl font-semibold tracking-tight whitespace-nowrap">
             {format(day, { month: "long" })} <span className="font-normal text-mute">{day.slice(0, 4)}</span>
           </h1>
-          {view !== "month" && <span className="ml-1 whitespace-nowrap text-mute">{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
+          {view !== "month" && view !== "agenda" && <span className="ml-1 whitespace-nowrap text-mute">{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
           {/* In the header, so the grid never moves when the connection comes and goes. */}
           <div role="status" className="ml-2 flex min-w-0 flex-1 items-center gap-1.5">
             {(state.status === "offline" || (state.atRisk && state.issues.length > 0)) && (
@@ -538,8 +565,9 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           <button type="button" onClick={() => setDay(today)} className="button">{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
           <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && setView(next as View)} className="mx-1 flex gap-0.5 rounded-[9px] bg-hover p-0.5">
-            {(["day", "week", "month"] as const).map((name) => (
-              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{t[name]}</SegmentedControlItem>
+            {/* Two weeks and a number of days have keys. They only show up here while they are on. */}
+            {([...(view === "two" || view === "days" ? [view] : []), "day", "week", "month", "agenda"] as const).map((name) => (
+              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{name === "days" ? t.days(Number(count)) : t[name]}</SegmentedControlItem>
             ))}
           </SegmentedControl>
           <button type="button" onClick={createNow} className="button primary pl-2"><Icon name="plus" /> {t.newEvent}</button>
@@ -554,9 +582,11 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           }}
           className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}
         >
-          {view === "month" ? (
+          {view === "agenda" ? (
+            <Agenda from={from} items={items} places={places} now={now} open={editor?.key} onOpen={open} onDay={showDay} onMore={() => setAgenda({ day, days: days + 30 })} />
+          ) : !isHours ? (
             <MonthGrid
-              from={from} weeks={days / 7} month={day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
+              from={from} weeks={days / 7} columns={columns} month={view === "two" ? "" : day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
               onMove={(key, by, copying) => {
                 const item = items[key]
                 if (item) void move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()), copying)
@@ -565,6 +595,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
             />
           ) : (
             <TimeGrid
+              hour={settings.hour} onZoom={(steps) => setSettings({ hour: zoom(settings.hour, steps) })}
               from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
               onMove={(item, copying) => void move(item.id, toWhen(item, from, viewTz()), copying)}
               onCreate={(range) => create(toWhen(range, from, viewTz()))}

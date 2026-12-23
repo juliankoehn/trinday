@@ -93,7 +93,7 @@
 [role="spinbutton"][data-type="dayPeriod"] { @apply w-7; }
 
 @utility hours {
-  background: repeating-linear-gradient(var(--color-line) 0 1px, transparent 1px 54px);
+  background: repeating-linear-gradient(var(--color-line) 0 1px, transparent 1px var(--hour));
 }
 
 /* A fixed width keeps the day headings in line with the columns below. */

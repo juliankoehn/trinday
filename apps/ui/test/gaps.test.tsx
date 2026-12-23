@@ -80,5 +80,45 @@ describe("marks", () => {
     expect(isCopy(new KeyboardEvent("keydown", { ctrlKey: true }))).toBe(false)
   })
 })
-void addDays
-void within
+
+describe("views", () => {
+  const columns = () => document.querySelector("[data-hours]")?.getAttribute("data-cells")
+
+  test("keys show several days, two weeks and the agenda", async () => {
+    api.events.set(A, event(A, { title: "Trip", location: "Oslo", when: { kind: "allDay", start: addDays(today, -1), end: addDays(today, 2) }, version: 1 }))
+    await start()
+    await user.keyboard("{Control>}4{/Control}")
+    expect(columns()).toBe("4")
+    expect(screen.getByRole("radio", { name: "4 days" }).getAttribute("aria-checked")).toBe("true")
+    await user.keyboard("x")
+    expect(document.querySelector("[data-weeks]")?.getAttribute("data-weeks")).toBe("2")
+    await user.keyboard("a")
+    const day = screen.getByRole("region", { name: "Events" }).querySelector("section")!
+    expect(within(day).getByText("Oslo")).toBeTruthy()
+    expect(within(day).getByText(/^until/)).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: /^Trip/ }))
+    expect(await screen.findByRole("textbox", { name: "Title" })).toHaveProperty("value", "Trip")
+  })
+
+  test("Shift and an arrow move the week by one day", async () => {
+    await start()
+    const first = () => document.querySelector("[data-cells]")!.parentElement!.querySelector("button")!.getAttribute("aria-label")
+    const before = first()
+    await user.keyboard("{Shift>}{ArrowRight}{/Shift}")
+    expect(columns()).toBe("7")
+    expect(first()).not.toBe(before)
+  })
+
+  test("weekends can be hidden, and the hours grow and shrink", async () => {
+    await start()
+    const height = () => parseFloat(document.querySelector<HTMLElement>("[data-hours]")!.parentElement!.style.height)
+    const before = height()
+    await user.keyboard("+")
+    expect(height()).toBeGreaterThan(before)
+    await user.keyboard("--")
+    expect(height()).toBeLessThan(before)
+    await user.keyboard("{Control>}k{/Control}")
+    await user.type(await screen.findByRole("combobox", { name: "Search and commands" }), "hide week{Enter}")
+    await waitFor(() => expect(columns()).toBe("5"))
+  })
+})

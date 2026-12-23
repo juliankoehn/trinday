@@ -8,8 +8,11 @@ export type Settings = {
   background: boolean
   /** Minutes before a new event with a time; `null` for none. */
   remind: number | null
+  weekends: boolean
+  /** Height of an hour in pixels. */
+  hour: number
 }
-const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10 }
+const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, weekends: true, hour: 54 }
 
 function load(): Settings {
   try {
@@ -18,6 +21,8 @@ function load(): Settings {
     return DEFAULTS
   }
 }
+
+export const zoom = (hour: number, steps: number) => Math.round(Math.min(160, Math.max(28, hour * 1.12 ** steps)) * 10) / 10
 
 export function useSettings() {
   const [settings, setSettings] = useState(load)

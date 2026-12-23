@@ -23,7 +23,7 @@ const Row = ({ title, text, children }: { title: string; text?: string; children
 const ICONS: Record<Section, IconName> = { general: "settings", events: "calendar", keys: "keyboard" }
 
 export function Preferences({ settings, hasShell, section, onSection, onChange }: Props) {
-  const toggle = (name: "preview" | "notify" | "background", title: string, text: string) => (
+  const toggle = (name: "preview" | "notify" | "background" | "weekends", title: string, text: string) => (
     <Row title={title} text={text}>
       <Toggle label={title} checked={settings[name]} onChange={(on) => onChange({ [name]: on })} />
     </Row>
@@ -50,6 +50,7 @@ export function Preferences({ settings, hasShell, section, onSection, onChange }
                   ))}
                 </SegmentedControl>
               </Row>
+              {toggle("weekends", t.weekends, t.weekendsText)}
               {hasShell && toggle("notify", t.notifications, t.notificationsText)}
               {hasShell && toggle("background", t.background, t.backgroundText)}
             </>

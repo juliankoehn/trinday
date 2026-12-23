@@ -12,12 +12,12 @@ import { monthGrid } from "./month-grid"
 const Parts = createParts(monthGrid, { root: "div", event: "button" })
 const ROW = 22
 const HEAD = 30
-const pct = (part: number) => `${(part / 7) * 100}%`
 
 type Props = {
   from: string
   weeks: number
-  /** Like "2026-12"; other months are dimmed. */
+  columns: number
+  /** Like "2026-12"; other months are dimmed. Empty dims none. */
   month: string
   items: Items
   now: string
@@ -28,8 +28,10 @@ type Props = {
   onDay: (day: string) => void
 }
 
-export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen, onCreate, onDay }: Props) {
-  const layout = useMemo(() => layoutMonth(Object.values(items), weeks), [items, weeks])
+export function MonthGrid({ from, weeks, columns, month, items, now, open, onMove, onOpen, onCreate, onDay }: Props) {
+  const layout = useMemo(() => layoutMonth(Object.values(items), weeks, columns), [items, weeks, columns])
+  const pct = (part: number) => `${(part / columns) * 100}%`
+  const template = { gridTemplateColumns: `repeat(${columns}, 1fr)` }
   const frame = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(700)
   useLayoutEffect(() => {
@@ -47,17 +49,17 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="grid grid-cols-7 border-b border-line">
-        {Array.from({ length: 7 }, (_, i) => (
+      <div className="grid border-b border-line" style={template}>
+        {Array.from({ length: columns }, (_, i) => (
           <span key={i} className="px-2.5 pb-2 font-medium text-mute">{format(addDays(from, i), { weekday: "short" })}</span>
         ))}
       </div>
       <div ref={frame} className="min-h-0 flex-1">
-        <Parts.Root weeks={weeks} onMove={onMove} onClick={click} data-cells={7} data-weeks={weeks} className="flex h-full flex-col" role="region" aria-label={t.grid}>
+        <Parts.Root weeks={weeks} columns={columns} onMove={onMove} onClick={click} data-cells={columns} data-weeks={weeks} className="flex h-full flex-col" role="region" aria-label={t.grid}>
           {layout.map((bars, week) => {
-            const { shown, hidden } = limitRows(bars, rows, 7)
+            const { shown, hidden } = limitRows(bars, rows, columns)
             return (
-              <div key={week} className="relative grid flex-1 grid-cols-7">
+              <div key={week} className="relative grid flex-1" style={template}>
                 {hidden.map((count, column) => {
                   const day = addDays(from, week * 7 + column)
                   const name = format(day, { day: "numeric", month: "long" })

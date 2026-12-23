@@ -10,13 +10,10 @@ function toPieces(item: Item, columns: number): Piece[] {
   return pieces.filter(({ day }) => day >= 0 && day < columns)
 }
 
-/** Shorter events are drawn this tall, so they must not overlap below that. */
-export const MIN_HEIGHT = 22
-
-function assignLanes(pieces: Piece[]) {
+function assignLanes(pieces: Piece[], least: number) {
   let group: Piece[] = []
   let end = -1
-  const bottom = (piece: Piece) => Math.max(piece.to, piece.from + MIN_HEIGHT)
+  const bottom = (piece: Piece) => Math.max(piece.to, piece.from + least)
   const close = () => {
     const lanes = Math.max(0, ...group.map((piece) => piece.lane + 1))
     for (const piece of group) piece.lanes = lanes
@@ -33,11 +30,12 @@ function assignLanes(pieces: Piece[]) {
 }
 
 /** The part of an item between two days, for the bar above the grid and for a week of the month. */
-function toBar(item: Item, from: number, columns: number): Bar | undefined {
+function toBar(item: Item, from: number, columns: number, week = columns): Bar | undefined {
   const start = item.day - from
   const last = start + (isBar(item) ? barDays(item) : 1) - 1
   if (last < 0 || start >= columns) return
-  return { item, first: Math.max(0, start), last: Math.min(columns - 1, last), before: start < 0, after: last >= columns, row: 0 }
+  // `week` counts the hidden weekend too, so an event that ends there does not run on.
+  return { item, first: Math.max(0, start), last: Math.min(columns - 1, last), before: start < 0, after: last >= week, row: 0 }
 }
 
 function assignRows(bars: Bar[]) {
@@ -53,16 +51,17 @@ function assignRows(bars: Bar[]) {
 const order = (a: Bar, b: Bar) =>
   Number(isBar(b.item)) - Number(isBar(a.item)) || a.first - b.first || b.last - a.last || a.item.startMin - b.item.startMin
 
-export function layoutDays(items: Item[], columns: number) {
+/** Events shorter than `least` minutes are drawn that tall, so they must not overlap below that. */
+export function layoutDays(items: Item[], columns: number, least = 22) {
   const pieces = items.filter((item) => !isBar(item)).flatMap((item) => toPieces(item, columns))
-  for (let day = 0; day < columns; day++) assignLanes(pieces.filter((piece) => piece.day === day))
+  for (let day = 0; day < columns; day++) assignLanes(pieces.filter((piece) => piece.day === day), least)
   const bars = items.filter(isBar).flatMap((item) => toBar(item, 0, columns) ?? []).sort(order)
   return { pieces, bars, rows: assignRows(bars) }
 }
 
-export function layoutMonth(items: Item[], weeks: number) {
+export function layoutMonth(items: Item[], weeks: number, columns = 7) {
   return Array.from({ length: weeks }, (_, week) => {
-    const bars = items.flatMap((item) => toBar(item, week * 7, 7) ?? []).sort(order)
+    const bars = items.flatMap((item) => toBar(item, week * 7, columns, 7) ?? []).sort(order)
     assignRows(bars)
     return bars
   })

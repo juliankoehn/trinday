@@ -1,26 +1,27 @@
 import { createParts } from "@ui-sdk/react/primitive"
-import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, memo, type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { addDays, dayOf, minutesOf } from "../dates"
 import { format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
 import { labelOf, time } from "./label"
-import { type Bar, layoutDays, limitRows, MIN_HEIGHT, type Piece } from "./layout"
+import { type Bar, layoutDays, limitRows, type Piece } from "./layout"
 import { isCopy, isPlainClick } from "./press"
 import { Marks } from "./Marks"
 import { type Range, timeGrid } from "./time-grid"
 
 const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div", bar: "div", card: "div" })
 const ROW = 26
-const HOUR = 54
 const pct = (part: number, of: number) => `${(part / of) * 100}%`
 
-type Shared = { from: string; columns: number; now: string; open?: string }
+/** The height an event needs to be read, in pixels. */
+const LEAST = 20
+type Shared = { from: string; columns: number; now: string; open?: string; hour: number }
 const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined, "data-state": item.state, "data-free": item.free ? "" : undefined, "data-done": item.done ? "" : undefined })
 
 const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes, ...shared }: Omit<Piece, "key" | "from"> & { top: number } & { id: string } & Shared) {
   const rest = id !== item.id
-  const height = Math.max(to - top, MIN_HEIGHT)
-  const low = height < 45
+  const height = Math.max(to - top, (LEAST / shared.hour) * 60)
+  const low = (height / 60) * shared.hour < 40
   return (
     <div className="absolute p-px" style={{ left: pct(day + lane / lanes, shared.columns), width: pct(1 / lanes, shared.columns), top: pct(top, DAY), height: pct(height, DAY) }}>
       <Parts.Event
@@ -54,14 +55,17 @@ type Props = {
   items: Items
   now: string
   open?: string
+  /** Height of an hour in pixels. */
+  hour: number
+  onZoom: (steps: number) => void
   onMove: (item: Item, copy: boolean) => void
   onOpen: (id: string) => void
   onCreate: (range: Range & { days?: number }) => void
   onDay: (day: string) => void
 }
 
-export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCreate, onDay }: Props) {
-  const { pieces, bars, rows } = useMemo(() => layoutDays(Object.values(items), columns), [items, columns])
+export function TimeGrid({ from, columns, items, now, open, hour, onZoom, onMove, onOpen, onCreate, onDay }: Props) {
+  const { pieces, bars, rows } = useMemo(() => layoutDays(Object.values(items), columns, (LEAST / hour) * 60), [items, columns, hour])
   const [expanded, setExpanded] = useState(false)
   const collapsed = rows > 3 && !expanded
   const { shown, hidden } = collapsed ? limitRows(bars, 3, columns) : { shown: bars, hidden: [] }
@@ -69,13 +73,35 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
 
   const scroller = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    scroller.current!.scrollTop = 7 * HOUR - 12
+    scroller.current!.scrollTop = 7 * hour - 12
+  }, [])
+  // Zooming keeps the time under the pointer, or else the middle, where it is.
+  const zoomed = useRef({ hour, y: 0 })
+  useLayoutEffect(() => {
+    const el = scroller.current!
+    const { hour: before, y } = zoomed.current
+    if (before !== hour) el.scrollTop = ((el.scrollTop + (y || el.clientHeight / 2)) * hour) / before - (y || el.clientHeight / 2)
+    zoomed.current = { hour, y: 0 }
+  }, [hour])
+  const zoom = useRef(onZoom)
+  zoom.current = onZoom
+  useEffect(() => {
+    const el = scroller.current!
+    // React listens passively, and the page itself must not zoom.
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return
+      event.preventDefault()
+      zoomed.current.y = event.clientY - el.getBoundingClientRect().top
+      zoom.current(-event.deltaY / 100)
+    }
+    el.addEventListener("wheel", wheel, { passive: false })
+    return () => el.removeEventListener("wheel", wheel)
   }, [])
 
   const today = dayOf(now)
   const days = Array.from({ length: columns }, (_, i) => addDays(from, i))
   const lines = days.map((day, i) => <i key={day} className="pointer-events-none absolute inset-y-0 border-l border-line" style={{ left: pct(i, columns) }} />)
-  const shared = { from, columns, now, open }
+  const shared = { from, columns, now, open, hour }
   const nowMin = minutesOf(now)
   const todayColumn = days.indexOf(today)
 
@@ -134,9 +160,9 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
         </div>
       </div>
       <div ref={scroller} data-scroll="" className="min-h-0 flex-1 overflow-y-scroll" tabIndex={0} role="region" aria-label={t.grid}>
-        <div className="flex h-[1296px]">
+        <div className="flex" style={{ height: hour * 24, "--hour": `${hour}px` } as CSSProperties}>
           <div className="relative w-13 shrink-0 text-[11.5px] text-mute">
-            {Array.from({ length: 23 }, (_, i) => Math.abs((i + 1) * 60 - nowMin) > 18 || todayColumn < 0 ? (
+            {Array.from({ length: 23 }, (_, i) => Math.abs((i + 1) * 60 - nowMin) > (16 / hour) * 60 || todayColumn < 0 ? (
               <span key={i} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{time((i + 1) * 60)}</span>
             ) : null)}
             {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{time(nowMin)}</span>}

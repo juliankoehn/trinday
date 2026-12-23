@@ -3,6 +3,8 @@ import { isCopy } from "./press"
 
 export type MonthGridOptions = {
   weeks?: number
+  /** Shown days of each week. */
+  columns?: number
   /** An event was moved by whole days. */
   onMove?: (id: string, days: number, copy: boolean) => void
 }
@@ -11,10 +13,10 @@ const idOf = (key: string) => key.split("#")[0]
 
 export const monthGrid = definePrimitive({
   name: "month-grid",
-  options: { weeks: "number", onMove: "callback" },
+  options: { weeks: "number", columns: "number", onMove: "callback" },
   live: ["drafts"],
-  state: (options: MonthGridOptions) => ({ weeks: options.weeks ?? 5, drafts: {} as Record<string, { x: number; y: number }> }),
-  sync: (options) => ({ weeks: options.weeks ?? 5 }),
+  state: (options: MonthGridOptions) => ({ weeks: options.weeks ?? 5, columns: options.columns ?? 7, drafts: {} as Record<string, { x: number; y: number }> }),
+  sync: (options) => ({ weeks: options.weeks ?? 5, columns: options.columns ?? 7 }),
   api: (context) => {
     let surface: HTMLElement | undefined
     let stop: (() => void) | undefined
@@ -27,7 +29,7 @@ export const monthGrid = definePrimitive({
         if (event.button !== 0 || !surface) return
         stop?.()
         const box = surface.getBoundingClientRect()
-        const [width, height] = [box.width / 7, box.height / context.store.get().weeks]
+        const [width, height] = [box.width / context.store.get().columns, box.height / context.store.get().weeks]
         let days = 0
         stop = bindDrag(el, event, {
           threshold: dragThreshold,

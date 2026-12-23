@@ -123,3 +123,9 @@ test("a timed event dropped above the grid covers its days", () => {
   expect(convert(item({ day: 2, startMin: 540, endMin: 600 }), 7, 1, "bars", { day: 3, minute: -9 })).toMatchObject({ day: 3, days: 1 })
   expect(convert(item({ day: 2, startMin: 1320, endMin: 1560 }), 7, 0, "bars", { day: 2, minute: -9 })).toMatchObject({ day: 2, days: 2 })
 })
+
+test("a month without weekends drops what lies on them and cuts what reaches into them", () => {
+  const bar = (id: string, day: number, days: number) => ({ id, title: id, color: "blue", day, days, startMin: 0, endMin: 0, end: "" })
+  const [week] = layoutMonth([bar("weekend", 5, 2), bar("friday", 4, 3), bar("on", 4, 5)], 1, 5)
+  expect(week.map(({ item, first, last, after }) => [item.id, first, last, after])).toEqual([["friday", 4, 4, false], ["on", 4, 4, true]])
+})

@@ -29,12 +29,22 @@ export function addMonths(day: string, months: number) {
   return addDays(first, Math.min(Number(day.slice(8, 10)), last) - 1)
 }
 
-export type View = "day" | "week" | "month"
+/** `days` shows `count` days from the chosen one on, `two` two weeks in large boxes. */
+export type View = "day" | "days" | "week" | "two" | "month" | "agenda"
+export type RangeOptions = { firstDay: number; weekends?: boolean; count?: number }
 
-export function rangeOf(view: View, day: string, firstDay: number) {
-  if (view === "day") return { from: day, days: 1 }
-  if (view === "week") return { from: startOfWeek(day, firstDay), days: 7 }
-  const from = startOfWeek(startOfMonth(day), firstDay)
+/** `columns` is how many days of each week are shown. Without weekends a week starts on Monday, so they are its end. */
+export function rangeOf(view: View, day: string, { firstDay, weekends = true, count = 3 }: RangeOptions) {
+  const first = weekends ? firstDay : 1
+  const columns = weekends ? 7 : 5
+  if (view === "day") return { from: day, days: 1, columns: 1 }
+  if (view === "days") return { from: day, days: count, columns: count }
+  if (view === "agenda") return { from: day, days: count, columns }
+  if (view === "week") return { from: startOfWeek(day, first), days: columns, columns }
+  if (view === "two") return { from: startOfWeek(day, first), days: 14, columns }
+  const from = startOfWeek(startOfMonth(day), first)
   const last = addDays(startOfMonth(addMonths(day, 1)), -1)
-  return { from, days: daysBetween(from, startOfWeek(last, firstDay)) + 7 }
+  // A month that starts on a weekend would begin with a week of other days only.
+  const start = !weekends && addDays(from, columns) <= startOfMonth(day) ? addDays(from, 7) : from
+  return { from: start, days: daysBetween(start, startOfWeek(last, first)) + 7, columns }
 }
