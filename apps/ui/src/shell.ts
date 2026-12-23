@@ -53,7 +53,7 @@ export function describeReminder(reminder: Reminder) {
 export function desktop(): Shell | undefined {
   if (!tauri) return
   const run = (command: string, args?: object) => void tauri.core.invoke(command, args).catch(() => {})
-  run("tray", { words: { title: t.title, open: t.openApp, quit: t.quit, stillRunning: t.stillRunning } })
+  run("tray", { words: { title: t.app, open: t.openApp, quit: t.quit, stillRunning: t.stillRunning } })
   return {
     plan: (reminders) =>
       run("plan", {
@@ -71,7 +71,7 @@ export function desktop(): Shell | undefined {
     account: {
       current: () => tauri.core.invoke<Account | null>("account"),
       picture: () => tauri.core.invoke<string | null>("picture"),
-      signIn: () => tauri.core.invoke<Account>("sign_in", { pages: { title: t.title, done: t.signInDone, cancelled: t.signInCancelled } }),
+      signIn: () => tauri.core.invoke<Account>("sign_in", { pages: { title: t.app, done: t.signInDone, cancelled: t.signInCancelled } }),
       cancel: () => run("cancel_sign_in"),
       signOut: (gone = false) => tauri.core.invoke<void>("sign_out", { gone }),
     },

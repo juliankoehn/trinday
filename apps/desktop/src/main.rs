@@ -199,7 +199,7 @@ fn notify(app: &AppHandle, reminder: Reminder) {
     // Waiting for a click blocks until the notification is gone.
     std::thread::spawn(move || {
         let mut notification = notify_rust::Notification::new();
-        notification.appname("Calendar").icon("x-office-calendar").summary(&reminder.title).body(&plain(&reminder.body)).action("default", "");
+        notification.appname("Trinday").icon("x-office-calendar").summary(&reminder.title).body(&plain(&reminder.body)).action("default", "");
         if let Some(call) = &reminder.join {
             notification.action("join", &call.label);
         }
@@ -257,7 +257,7 @@ fn main() {
             api.prevent_close();
             let _ = window.hide();
             if !state.explained.swap(true, Ordering::Relaxed) {
-                let _ = notify_rust::Notification::new().appname("Calendar").icon("x-office-calendar").summary(&words.title).body(&words.still_running).show();
+                let _ = notify_rust::Notification::new().appname("Trinday").icon("x-office-calendar").summary(&words.title).body(&words.still_running).show();
             }
         })
         .build(tauri::generate_context!())

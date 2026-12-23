@@ -54,7 +54,7 @@ const Page = ({ title, text, signIn, children }: { title: string; text: string; 
 )
 
 /** `notice` says why the user is here again. */
-export const SignIn = ({ signIn, notice }: { signIn?: SignInState; notice?: string }) => <Page title={signIn ? t.title : t.signedOut} text={notice ?? (signIn ? t.signInText : "")} signIn={signIn} />
+export const SignIn = ({ signIn, notice }: { signIn?: SignInState; notice?: string }) => <Page title={signIn ? t.app : t.signedOut} text={notice ?? (signIn ? t.signInText : "")} signIn={signIn} />
 
 export const Deleting = () => <Page title={t.deletingAccount} text="" />
 

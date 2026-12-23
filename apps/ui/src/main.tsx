@@ -8,6 +8,6 @@ import { locale, t } from "./i18n"
 import { desktop } from "./shell"
 
 document.documentElement.lang = locale
-document.title = t.title
+document.title = t.app
 await loadCore()
 createRoot(document.getElementById("app")!).render(<App api={api} disk={browserDisk()} shell={desktop()} />)

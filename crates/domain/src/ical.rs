@@ -39,7 +39,7 @@ pub fn ical(name: &str, events: &[Event], now: DateTime<Utc>) -> Ical {
     let mut out = Lines::default();
     out.add("BEGIN", "VCALENDAR");
     out.add("VERSION", "2.0");
-    out.add("PRODID", "-//Calendar//Export//EN");
+    out.add("PRODID", "-//Trinday//Export//EN");
     out.add("CALSCALE", "GREGORIAN");
     out.text("NAME", name);
     out.text("X-WR-CALNAME", name);
@@ -110,7 +110,7 @@ pub(crate) fn single(event: &Event, uid: &str, owner: &Owner, now: DateTime<Utc>
     let (mut part, mut zones, mut out) = (Lines::default(), Zones::default(), Lines::default());
     write_event(&mut part, event, uid, Some(owner), now)?;
     zones.collect(event);
-    for (name, value) in [("BEGIN", "VCALENDAR"), ("VERSION", "2.0"), ("PRODID", "-//Calendar//Sync//EN"), ("CALSCALE", "GREGORIAN")] {
+    for (name, value) in [("BEGIN", "VCALENDAR"), ("VERSION", "2.0"), ("PRODID", "-//Trinday//Sync//EN"), ("CALSCALE", "GREGORIAN")] {
         out.add(name, value);
     }
     zones.write(&mut out, now);

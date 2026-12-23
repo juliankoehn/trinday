@@ -2,7 +2,7 @@ import { clock } from "./dates"
 import type { Unit } from "./rule"
 
 const de = {
-  title: "Kalender", today: "Heute", previous: "Zurück", next: "Weiter", previousMonth: "Voriger Monat", nextMonth: "Nächster Monat", view: "Ansicht", day: "Tag", week: "Woche", month: "Monat",
+  app: "Trinday", title: "Kalender", today: "Heute", previous: "Zurück", next: "Weiter", previousMonth: "Voriger Monat", nextMonth: "Nächster Monat", view: "Ansicht", day: "Tag", week: "Woche", month: "Monat",
   weekNumber: (n: number) => `KW ${n}`, newEvent: "Termin", newEventTitle: "Neuer Termin", untitled: "Ohne Titel", sidebar: "Seitenleiste",
   allDay: "Ganztägig", more: (n: number) => `+${n} weitere`, less: "Weniger", showDay: (day: string) => `${day} öffnen`, grid: "Termine",
   calendars: "Kalender", addCalendar: "Kalender hinzufügen", editCalendar: (name: string) => `${name} bearbeiten`, newCalendar: "Neuer Kalender",
@@ -64,7 +64,7 @@ const de = {
   defaultReminder: "Erinnerung für neue Termine", defaultReminderText: "Gilt für Termine mit Uhrzeit.",
   notifications: "Benachrichtigungen", notificationsText: "Dieser Rechner zeigt Erinnerungen an.", background: "Im Hintergrund weiterlaufen", backgroundText: "Erinnert auch bei geschlossenem Fenster. Strg Q beendet die App.",
   previewSetting: "Vorschau", previewText: "Details zeigen, wenn die Maus auf einem Termin ruht.",
-  openApp: "Kalender öffnen", quit: "Beenden", stillRunning: "Der Kalender läuft weiter und erinnert dich. Mit Strg Q beendest du ihn ganz.", notQuit: "Es gibt Änderungen, die sonst verloren gehen. Bitte lass die App offen.",
+  openApp: "Trinday öffnen", quit: "Beenden", stillRunning: "Trinday läuft weiter und erinnert dich. Mit Strg Q beendest du ihn ganz.", notQuit: "Es gibt Änderungen, die sonst verloren gehen. Bitte lass die App offen.",
   two: "2 Wochen", agenda: "Agenda", days: (n: number) => (n === 1 ? "1 Tag" : `${n} Tage`), weekends: "Wochenenden", weekendsText: "Samstag und Sonntag in Woche und Monat zeigen.", hideWeekends: "Wochenenden ausblenden", showWeekends: "Wochenenden einblenden",
   noEvents: "Keine Termine in dieser Zeit.", moreDays: "Weitere Tage laden", untilDate: (day: string) => `bis ${day}`,
   holidays: "Feiertage", holidaysIn: (country: string) => `Feiertage: ${country}`, chooseHolidays: "Länder auswählen", country: "Land", countryText: "Bestimmt die Feiertage in deinem Kalender.", countryGuessed: "Aus deiner Zeitzone geschätzt. Bestimmt die Feiertage in deinem Kalender.", chooseCountry: "Land auswählen", searchCountry: "Land suchen", addCountry: "Land hinzufügen",
@@ -111,7 +111,7 @@ const de = {
   colors: { blue: "Blau", green: "Grün", orange: "Orange", purple: "Violett", red: "Rot", teal: "Türkis", pink: "Rosa", gray: "Grau" },
 }
 const en: typeof de = {
-  title: "Calendar", today: "Today", previous: "Previous", next: "Next", previousMonth: "Previous month", nextMonth: "Next month", view: "View", day: "Day", week: "Week", month: "Month",
+  app: "Trinday", title: "Calendar", today: "Today", previous: "Previous", next: "Next", previousMonth: "Previous month", nextMonth: "Next month", view: "View", day: "Day", week: "Week", month: "Month",
   weekNumber: (n) => `Week ${n}`, newEvent: "Event", newEventTitle: "New event", untitled: "Untitled", sidebar: "Sidebar",
   allDay: "All day", more: (n) => `+${n} more`, less: "Less", showDay: (day) => `Open ${day}`, grid: "Events",
   calendars: "Calendars", addCalendar: "Add calendar", editCalendar: (name) => `Edit ${name}`, newCalendar: "New calendar",
@@ -173,7 +173,7 @@ const en: typeof de = {
   defaultReminder: "Reminder for new events", defaultReminderText: "For events with a time.",
   notifications: "Notifications", notificationsText: "This computer shows reminders.", background: "Keep running in the background", backgroundText: "Reminds you while the window is closed. Ctrl Q quits the app.",
   previewSetting: "Preview", previewText: "Show details when the mouse rests on an event.",
-  openApp: "Open calendar", quit: "Quit", stillRunning: "The calendar keeps running and reminds you. Ctrl Q quits it.", notQuit: "Some changes would be lost. Please keep the app open.",
+  openApp: "Open Trinday", quit: "Quit", stillRunning: "Trinday keeps running and reminds you. Ctrl Q quits it.", notQuit: "Some changes would be lost. Please keep the app open.",
   two: "2 weeks", agenda: "Agenda", days: (n) => (n === 1 ? "1 day" : `${n} days`), weekends: "Weekends", weekendsText: "Show Saturday and Sunday in week and month.", hideWeekends: "Hide weekends", showWeekends: "Show weekends",
   noEvents: "No events in this time.", moreDays: "Load more days", untilDate: (day) => `until ${day}`,
   holidays: "Holidays", holidaysIn: (country) => `Holidays: ${country}`, chooseHolidays: "Choose countries", country: "Country", countryText: "Decides which holidays your calendar shows.", countryGuessed: "Guessed from your time zone. Decides which holidays your calendar shows.", chooseCountry: "Choose a country", searchCountry: "Search for a country", addCountry: "Add country",
