@@ -139,7 +139,7 @@ export function Tasks({ events, calendars, now, onAdd, onSave, onDone, onDelete,
   }
 
   return (
-    <aside aria-label={t.tasks} className="flex w-70 shrink-0 flex-col border-l border-line bg-side">
+    <aside aria-label={t.tasks} className="flex w-70 shrink-0 flex-col border-l border-line bg-side max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-10 max-[1100px]:shadow-pop">
       <div className="flex items-center py-3 pr-2 pl-5">
         <h2 className="flex-1 text-[15px] font-semibold">{t.tasks}</h2>
         <button type="button" aria-label={t.closeTasks} onClick={onClose} className="icon-button"><Icon name="close" /></button>

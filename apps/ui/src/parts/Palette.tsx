@@ -55,10 +55,10 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
       <CommandGroupLabel className={heading}>{t.addHeading}</CommandGroupLabel>
       <CommandItem value="add-event" className={item}>
         <Icon name="plus" />
-        <span className="min-w-0 flex-1 truncate font-medium">{quick.title || t.untitled}</span>
-        <span className="flex max-w-[60%] shrink-0 items-center gap-2 truncate text-mute">
-          {calendar && <><Swatch color={calendar.color} />{calendar.name} · </>}
-          {[describeTime({ start: when.start, end: when.end, allDay: when.kind === "allDay" }), quick.rule && describeRule(quick.rule, when.start.slice(0, 10))].filter(Boolean).join(" · ")}
+        <span className="min-w-20 flex-1 truncate font-medium">{quick.title || t.untitled}</span>
+        <span className="flex min-w-0 items-center gap-2 text-mute">
+          {calendar && <Swatch color={calendar.color} />}
+          <span className="truncate">{[calendar && calendar.name, describeTime({ start: when.start, end: when.end, allDay: when.kind === "allDay" }), quick.rule && describeRule(quick.rule, when.start.slice(0, 10))].filter(Boolean).join(" · ")}</span>
         </span>
       </CommandItem>
       <CommandItem value="add-task" className={item}><Icon name="tasks" /><span className="flex-1">{t.addAsTask}</span></CommandItem>

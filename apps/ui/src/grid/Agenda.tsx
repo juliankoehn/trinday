@@ -33,7 +33,7 @@ export function Agenda({ from, items, places, now, open, onOpen, onDay, onMore }
           <section key={day} aria-label={format(day, { weekday: "long", day: "numeric", month: "long" })} className="grid grid-cols-[7.5rem_1fr] gap-4 border-b border-line py-3 last:border-b-0">
             <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(format(day, { day: "numeric", month: "long" }))} aria-current={day === today ? "date" : undefined} className="flex h-9 items-center gap-2.5 self-start rounded-[7px] px-1 text-left text-mute hover:bg-side">
               <b className={`grid size-8 shrink-0 place-items-center text-lg font-semibold ${day === today ? "rounded-full bg-accent text-on-accent" : "text-ink"}`}>{Number(day.slice(8))}</b>
-              <span className={day === today ? "font-semibold text-ink" : ""}>{format(day, { weekday: "short", month: "short" }).replace(/^(\S+?),?\s+(\S+)$/, "$1, $2")}</span>
+              <span className={day === today ? "font-semibold text-ink" : ""}>{format(day, { weekday: "short" })}, {format(day, { month: "short" })}</span>
             </button>
             <ul className="min-w-0">
               {list.map((item) => (

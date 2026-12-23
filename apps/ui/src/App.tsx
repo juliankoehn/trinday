@@ -607,12 +607,12 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
         />
       )}
       {area === "calendar" && <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 px-3 py-3">
+        <header className="@container"><div className="flex items-center gap-2 px-3 py-3">
           <button type="button" aria-label={t.sidebar} aria-expanded={sidebar === "open"} onClick={() => setSidebar(sidebar === "open" ? "closed" : "open")} className="icon-button"><Icon name="sidebar" /></button>
           <h1 className="text-xl font-semibold tracking-tight whitespace-nowrap">
-            {format(day, { month: "long" })} <span className="font-normal text-mute">{day.slice(0, 4)}</span>
+            {format(day, { month: "long" })} <span className="hidden font-normal text-mute @2xl:inline">{day.slice(0, 4)}</span>
           </h1>
-          {view !== "month" && view !== "agenda" && <span className="ml-1 whitespace-nowrap text-mute">{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
+          {view !== "month" && view !== "agenda" && <span className={`ml-1 whitespace-nowrap text-mute ${view === "week" ? "hidden @min-[52rem]:inline" : "hidden @5xl:inline"}`}>{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
           {/* In the header, so the grid never moves when the connection comes and goes. */}
           <div role="status" className="ml-2 flex min-w-0 flex-1 items-center gap-1.5">
             {(state.status === "offline" || (state.atRisk && state.issues.length > 0)) && (
@@ -624,19 +624,21 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
             {saved.failed.length > 0 && <span className="truncate text-mute">{t.unreadable(saved.failed.length)}</span>}
           </div>
           {running?.meeting && (
-            <button type="button" onClick={joinRunning} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 bg-side"><Icon name="video" /><span className="truncate">{t.joinNamed(running.title || t.untitled)}</span></button>
+            <button type="button" onClick={joinRunning} aria-label={t.joinNamed(running.title || t.untitled)} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 shrink-0 bg-side">
+              <Icon name="video" /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
+            </button>
           )}
           <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
-          <button type="button" onClick={() => setDay(today)} className="button">{t.today}</button>
+          <button type="button" onClick={() => setDay(today)} className={`button hidden ${view === "two" || view === "days" ? "@3xl:flex" : "@xl:flex"}`}>{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
-          <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && setView(next as View)} className="mx-1 flex gap-0.5 rounded-[9px] bg-hover p-0.5">
+          <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && setView(next as View)} className="flex shrink-0 gap-0.5 rounded-[9px] bg-hover p-0.5 @5xl:mx-1">
             {/* Two weeks and a number of days have keys. They only show up here while they are on. */}
             {([...(view === "two" || view === "days" ? [view] : []), "day", "week", "month", "agenda"] as const).map((name) => (
-              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{name === "days" ? t.days(Number(count)) : t[name]}</SegmentedControlItem>
+              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-1.5 font-medium whitespace-nowrap text-mute @3xl:px-2 @5xl:px-3 data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{name === "days" ? t.days(Number(count)) : t[name]}</SegmentedControlItem>
             ))}
           </SegmentedControl>
-          <button type="button" onClick={createNow} className="button primary pl-2"><Icon name="plus" /> {t.newEvent}</button>
-        </header>
+          <button type="button" onClick={createNow} aria-label={t.newEvent} className="button primary shrink-0 px-2 @min-[52rem]:pr-3"><Icon name="plus" /> <span className="hidden @min-[52rem]:inline">{t.newEvent}</span></button>
+        </div></header>
         <EventMenu
           entries={entries}
           color={target && { value: target.o.color, onChange: (color) => void mark(hit.key!, { color }) }}
@@ -748,7 +750,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
         </AlertDialogContent>
       </AlertDialog>
 
-      <ToastRegion toaster={toaster} className="fixed bottom-5 left-1/2 z-50 w-max -translate-x-1/2">
+      <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max">
         {() => (
           <Toast className="flex w-max items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
             <ToastTitle className="py-1.5 pr-2.5" />
