@@ -140,7 +140,7 @@ async fn changes<I: Identity, S: Store>(
 
 /// Then the client connects again, and whether it may is checked anew.
 const LIVE: Duration = Duration::from_secs(15 * 60);
-/// Clients take a connection that is silent for longer as lost.
+/// Clients take a connection as lost when these stop. A browser does not show comments to the page, so it is an event.
 const PING: Duration = Duration::from_secs(20);
 
 /// Sends the id of each change set, never what changed. Clients then load the new state.
@@ -155,5 +155,5 @@ async fn live<I: Identity, S: Store>(
         let id = tokio::time::timeout_at(end, watch.next()).await.ok()??;
         Some((Ok(Event::default().data(id.to_string())), watch))
     });
-    Ok(Sse::new(changes).keep_alive(KeepAlive::new().interval(PING)))
+    Ok(Sse::new(changes).keep_alive(KeepAlive::new().interval(PING).event(Event::default().event("ping").data("ping"))))
 }

@@ -222,7 +222,7 @@ fn moving_a_weekday_moves_it_in_every_week() {
     let (event, days) = moved_days("2026-12-21", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4", "2027-01-06", "2027-01-08");
     assert_eq!((event.rule.as_deref(), days), (Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;COUNT=4"), vec!["12-21".into(), "12-25".into(), "01-04".into(), "01-08".into()]));
     // The first date can become the later one of its week.
-    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3", "2026-12-21", "2026-12-24").1, ["12-23", "12-24", "12-30"]);
+    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3", "2026-12-21", "2026-12-24").1, ["12-23", "12-24", "12-31"]);
 }
 #[test]
 fn moving_a_weekday_onto_another_one_of_the_series_joins_them() {
@@ -248,6 +248,43 @@ fn joining_from_here_on_leaves_no_double_date() {
     let whole = onto("2026-12-23", "2026-12-21");
     assert_eq!(starts(&whole), ["2026-12-21T11:00", "2026-12-28T11:00", "2027-01-04T11:00"]);
     assert_eq!((whole.upsert.len(), whole.upsert[0].id, whole.upsert[0].version), (1, event.id, event.version));
+}
+#[test]
+fn moving_from_here_on_leaves_the_dates_in_between_alone() {
+    let from_friday = |rule: &str, to: &str| {
+        let event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some(rule));
+        let changes = change(&event, Some("2026-12-25T09:00"), Scope::Following, at(&event, &format!("{to}T11:00"), &format!("{to}T12:00")), NEW).unwrap();
+        starts(&changes).iter().map(|start| start[5..13].to_owned()).collect::<Vec<_>>()
+    };
+    let workdays = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=10";
+    assert_eq!(from_friday(workdays, "2026-12-23"), ["12-21T09", "12-22T09", "12-23T11", "12-24T09", "12-28T11", "12-29T11", "12-30T11", "12-31T11"]);
+    assert_eq!(from_friday("FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=5", "2026-12-22"), ["12-21T09", "12-22T11", "12-23T09", "12-28T11", "12-30T11"]);
+    // Without an end it goes on like that.
+    let endless = from_friday("FREQ=WEEKLY;BYDAY=MO,WE,FR", "2026-12-21");
+    assert_eq!(endless[..4], ["12-21T11", "12-23T09", "12-28T11", "12-30T11"]);
+}
+#[test]
+fn a_date_dropped_onto_a_cancelled_one_is_there() {
+    let mut event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4"));
+    event.exceptions = ["2026-12-23T09:00", "2026-12-30T09:00"].map(|original| Exception { original: original.into(), details: None }).into();
+    let changes = change(&event, Some("2026-12-21T09:00"), Scope::All, at(&event, "2026-12-23T11:00", "2026-12-23T12:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-23T11:00"]);
+}
+#[test]
+fn a_new_time_across_the_midnight_of_another_zone_keeps_every_weekday() {
+    let when = When::timed("2026-12-14T20:00", "2026-12-14T21:00", "America/New_York").unwrap();
+    let days = |rule: &str, from: &str, to: &str| {
+        let event = event(when.clone(), Some(rule));
+        let changes = change(&event, Some(&format!("{from}T20:00")), Scope::All, at(&event, &format!("{to}T08:00"), &format!("{to}T09:00")), NEW).unwrap();
+        starts(&changes).iter().map(|start| start[5..13].to_owned()).collect::<Vec<_>>()
+    };
+    // Seen from Berlin, Tuesday to Saturday at 2:00 becomes Tuesday to Saturday at 8:00.
+    let workdays = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=6";
+    assert_eq!(days(workdays, "2026-12-15", "2026-12-16"), ["12-15T08", "12-16T08", "12-17T08", "12-18T08", "12-19T08", "12-22T08"]);
+    // Wednesday joins Thursday.
+    assert_eq!(days(workdays, "2026-12-15", "2026-12-17"), ["12-15T08", "12-17T08", "12-18T08", "12-19T08", "12-22T08"]);
+    // Sunday evening there is Monday here, two weeks apart from the next.
+    assert_eq!(days("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;COUNT=4", "2026-12-14", "2026-12-15"), ["12-15T08", "12-21T08", "12-29T08", "01-04T08"]);
 }
 #[test]
 fn moving_the_last_weekday_forward_keeps_the_others_of_the_last_week() {

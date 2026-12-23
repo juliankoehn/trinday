@@ -25,7 +25,7 @@ export function nthOf(day: string): Nth[] {
 function untilOf(value: string, timeZone?: string) {
   const [, year, month, day, time] = value.match(/^(\d{4})(\d\d)(\d\d)(?:T(\d{6}))?/) ?? []
   if (!year) return null
-  if (!time) return `${year}-${month}-${day}`
+  if (!time || !value.endsWith("Z")) return `${year}-${month}-${day}`
   return new Intl.DateTimeFormat("sv", { timeZone }).format(new Date(`${year}-${month}-${day}T${time.slice(0, 2)}:${time.slice(2, 4)}Z`))
 }
 
@@ -94,8 +94,8 @@ export function presets(anchor: string) {
 }
 
 /** Keeps "every second Tuesday of the month" true when a new event moves to another day. */
-export function follow(rule: string | null, from: string, to: string) {
-  const repeat = rule && parseRule(rule, from)
+export function follow(rule: string | null, from: string, to: string, zone?: string) {
+  const repeat = rule && parseRule(rule, from, zone)
   if (!repeat) return rule
   if (repeat.nth) {
     const options = nthOf(to)

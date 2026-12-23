@@ -403,11 +403,15 @@ test("the echo of an own change loads nothing, a gap in the messages does", asyn
   await vi.waitFor(() => expect(api.loads).toBe(before + 1))
 })
 
-test("a closed store no longer listens", async () => {
+test("a closed store listens only after the next refresh", async () => {
   await settled()
   const before = api.loads
   store.close()
   api.announce(B)
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(api.loads).toBe(before)
+  await store.refresh()
+  api.events.set(A, event(A, { version: 1 }))
+  api.announce(B)
+  await vi.waitFor(() => expect(store.get().events.has(A)).toBe(true))
 })

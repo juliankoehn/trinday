@@ -68,7 +68,8 @@ async fn watch(app: AppHandle, server: State<'_, Server>, path: String) -> Resul
         text.extend_from_slice(&part);
         while let Some(end) = text.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = text.drain(..=end).collect();
-            if let Some(data) = line.strip_prefix(b"data: ") {
+            // The read timeout already watches over the signs of life.
+            if let Some(data) = line.strip_prefix(b"data: ").filter(|data| !data.starts_with(b"ping")) {
                 let _ = app.emit("live", String::from_utf8_lossy(data).trim());
             }
         }

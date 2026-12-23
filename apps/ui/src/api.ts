@@ -50,6 +50,9 @@ async function call<T>(method: "GET" | "POST", path: string, body?: object): Pro
   throw new ApiError(FAILURES[reply.status] ?? "unavailable")
 }
 
+/** The server sends a sign of life every 20 seconds. */
+const SILENCE_MS = 50_000
+
 /** Passes on what the server sends, starting with an empty message, until the connection ends. */
 async function listen(path: string, signal: AbortSignal, onMessage: (data: string) => void): Promise<void> {
   if (tauri) {
@@ -58,12 +61,27 @@ async function listen(path: string, signal: AbortSignal, onMessage: (data: strin
     return tauri.core.invoke<void>("watch", { path }).finally(stop)
   }
   const source = new EventSource(path)
+  let timer: ReturnType<typeof setTimeout> | undefined
   await new Promise<void>((resolve) => {
-    source.onopen = () => onMessage("")
-    source.onmessage = ({ data }) => onMessage(data)
+    // After standby or behind a proxy a dead connection can look open for ever.
+    const alive = () => {
+      clearTimeout(timer)
+      timer = setTimeout(resolve, SILENCE_MS)
+    }
+    alive()
+    source.onopen = () => {
+      alive()
+      onMessage("")
+    }
+    source.onmessage = ({ data }) => {
+      alive()
+      onMessage(data)
+    }
+    source.addEventListener("ping", alive)
     source.onerror = () => resolve()
     signal.addEventListener("abort", () => resolve())
   })
+  clearTimeout(timer)
   source.close()
 }
 

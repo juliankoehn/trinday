@@ -182,6 +182,7 @@ export class Store {
   /** The latest requests of this window. */
   #sent = new Set<string>()
   #unwatch?: () => void
+  #closed = false
   /** Actions the server may have got since the last load. */
   #attempted = new Set<string>()
   #timer?: ReturnType<typeof setTimeout>
@@ -228,10 +229,16 @@ export class Store {
   }
 
   /** Also picks up what another window changed. */
-  refresh = () => this.#work(true)
+  refresh = () => {
+    this.#closed = false
+    return this.#work(true)
+  }
 
+  /** Until the next `refresh`. */
   close() {
+    this.#closed = true
     this.#unwatch?.()
+    this.#unwatch = undefined
     clearTimeout(this.#timer)
   }
 
@@ -334,6 +341,11 @@ export class Store {
     try {
       if (!this.#loaded) await this.#restore()
       if (!this.#signedIn) await this.#signIn()
+      if (!this.#closed) {
+        this.#unwatch ??= this.#api.watch(this.#workspace!, (id) => {
+          if (!id || !this.#sent.has(id)) void this.refresh()
+        })
+      }
       while (true) {
         const next = this.#nextStep()
         if (this.#reload) await this.#load()
@@ -346,7 +358,7 @@ export class Store {
       // Others may have changed something meanwhile, whoever starts the next attempt.
       this.#reload = true
       this.#publish("offline")
-      this.#timer = setTimeout(() => void this.#work(true), Math.min(this.#retryMs * 2 ** this.#failures++, MAX_RETRY_MS))
+      if (!this.#closed) this.#timer = setTimeout(() => void this.#work(true), Math.min(this.#retryMs * 2 ** this.#failures++, MAX_RETRY_MS))
     } finally {
       this.#busy = false
     }
@@ -372,10 +384,6 @@ export class Store {
     this.#workspace = workspaceId
     this.#signedIn = true
     this.#reload = true
-    this.#unwatch?.()
-    this.#unwatch = this.#api.watch(workspaceId, (id) => {
-      if (!id || !this.#sent.has(id)) void this.refresh()
-    })
   }
 
   /** The first step that does not build on one with an issue. */

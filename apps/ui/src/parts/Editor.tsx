@@ -102,7 +102,7 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
   const early = endsBeforeStart(edit)
   const meeting = meetingOf(edit.location, edit.notes)
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
-  const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day) : edit.rule })
+  const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day, zoneOf(when)) : edit.rule })
   const setRule = (rule: string | null) => {
     setChosen({ rule, day: anchor })
     set({ rule })
