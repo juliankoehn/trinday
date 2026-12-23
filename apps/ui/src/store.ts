@@ -50,7 +50,7 @@ const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) 
 const result = <T>({ mine, merged }: ItemEdit<T>) => (merged === undefined ? mine : merged)
 
 /** Events kept by an older version lack the later fields. */
-const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, task: null, locked: null, ...(event as Partial<CalendarEvent>), version: 0 })
+const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, guests: [], answer: null, task: null, locked: null, organizer: null, ...(event as Partial<CalendarEvent>), version: 0 })
 export function sameEvent(a?: CalendarEvent | null, b?: CalendarEvent | null) {
   return a && b ? plainEvent(a) === plainEvent(b) : !a && !b
 }
@@ -222,10 +222,10 @@ export class Store {
     return () => void this.#listeners.delete(listener)
   }
 
-  /** Returns the name of the action, for `undo`. */
-  run(change: Change) {
+  /** Returns the name of the action, for `undo`. A `final` one told others about it, so nothing before it can be undone for these events. */
+  run(change: Change, final = false) {
     const step = toStep(this.#state, change)
-    this.#undo = [...this.#undo, inverse(step)].slice(-UNDO_STEPS)
+    this.#undo = final ? this.#undo.filter((other) => ![...step.events.keys()].some((id) => other.events.has(id))) : [...this.#undo, inverse(step)].slice(-UNDO_STEPS)
     this.#enqueue(step)
     return step.action
   }

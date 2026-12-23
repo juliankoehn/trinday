@@ -111,7 +111,7 @@ describe("reminders", () => {
   })
 
   test("the notification names the time, and the day only when it is another one", () => {
-    const base = { title: "x", location: "Room 1", notes: "", reminders: [], color: null, free: false, private: false, done: null, meeting: null, eventId: A, calendarId: A, original: null, allDay: false, startsAt: "", endsAt: "" }
+    const base = { title: "x", location: "Room 1", notes: "", reminders: [], color: null, free: false, private: false, guests: [], answer: null, done: null, meeting: null, eventId: A, calendarId: A, original: null, allDay: false, startsAt: "", endsAt: "" }
     const text = (reminder: Partial<Reminder>) => describeReminder({ ...base, start: "2026-12-23T09:00", end: "2026-12-23T10:00", at: "2026-12-23T07:50:00Z", ...reminder })
     expect(text({})).toMatch(/^9:00.AM–10:00.AM · Room 1$/)
     expect(text({ at: "2026-12-22T08:00:00Z" })).toMatch(/^Wed, December 23, 9:00/)
@@ -149,7 +149,7 @@ describe("search", () => {
     expect(find("  ")).toEqual([])
   })
   test("finds one changed date of a series and events years away", () => {
-    const series = { ...all[1], exceptions: [{ original: "2027-01-05T09:00", details: { title: "Retro", location: "", notes: "", reminders: [], color: null, free: false, private: false, when: at("2027-01-05", "11:00", "12:00") } }] }
+    const series = { ...all[1], exceptions: [{ original: "2027-01-05T09:00", details: { title: "Retro", location: "", notes: "", reminders: [], color: null, free: false, private: false, guests: [], answer: null, when: at("2027-01-05", "11:00", "12:00") } }] }
     expect(search([series], "retro", "2026-12-23T12:00").map((o) => o.start)).toEqual(["2027-01-05T11:00"])
     expect(search([event(A, { title: "Old", when: at("2015-05-05", "09:00", "10:00") })], "old", "2026-12-23T12:00")).toHaveLength(1)
   })

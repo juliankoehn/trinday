@@ -1,7 +1,7 @@
 import type { Calendar } from "./api"
 import type { CalendarEvent } from "./core"
 
-/** Why an event can only be looked at, if so. The server decides the same. */
+/** Why an event cannot be changed, if so. The server decides the same. */
 export const fixedBy = (event?: Pick<CalendarEvent, "locked">, calendar?: Calendar) => (calendar?.readOnly ? "calendar" : (event?.locked ?? undefined))
 export type Fixed = NonNullable<ReturnType<typeof fixedBy>>
 

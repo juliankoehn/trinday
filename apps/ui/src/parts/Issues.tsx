@@ -2,6 +2,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import type { CalendarEvent } from "../core"
 import { dayOf } from "../dates"
 import { describeTime } from "../grid/label"
+import { nameOfGuest } from "../guests"
 import { format, t } from "../i18n"
 import { describeMinutes } from "../reminders"
 import { describeRule } from "../rule"
@@ -18,6 +19,8 @@ const details: ((event: CalendarEvent) => string)[] = [
   ({ free }) => `${t.showAs}: ${free ? t.free : t.busy}`,
   (event) => `${t.visibility}: ${event.private ? t.private : t.normal}`,
   ({ task }) => (task ? [task.done ? t.taskDone : t.task, task.due && t.dueOn(format(task.due, { day: "numeric", month: "short" })), t.duration(task.minutes)].filter(Boolean).join(" · ") : ""),
+  ({ guests = [] }) => (guests.length ? `${t.guests}: ${guests.map((guest) => nameOfGuest(guest) + (guest.optional ? ` (${t.optional})` : "")).join(", ")}` : ""),
+  ({ answer }) => (answer ? t.invitationIs[answer] : ""),
   ({ when }) => (when.kind === "timed" ? `${t.zone}: ${cityOf(when.tz)}` : ""),
 ]
 

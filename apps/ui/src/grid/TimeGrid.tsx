@@ -18,7 +18,7 @@ const pct = (part: number, of: number) => `${(part / of) * 100}%`
 /** The height an event needs to be read, in pixels. */
 const LEAST = 20
 type Shared = { from: string; columns: number; now: string; open?: string; hour: number }
-const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined, "data-state": item.state, "data-free": item.free ? "" : undefined, "data-done": item.done ? "" : undefined })
+const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined, "data-state": item.state, "data-free": item.free ? "" : undefined, "data-done": item.done ? "" : undefined, "data-answer": item.answer })
 
 const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes, ...shared }: Omit<Piece, "key" | "from"> & { top: number } & { id: string } & Shared) {
   const rest = id !== item.id

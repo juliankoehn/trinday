@@ -4,6 +4,8 @@ const PATHS = {
   down: <path d="m4 6.500 4 4 4-4" />,
   plus: <path d="M8 3.500v9M3.500 8h9" />,
   close: <path d="m4.500 4.500 7 7m0-7-7 7" />,
+  question: <path d="M5.800 6a2.200 2.200 0 1 1 3.200 2c-.700.400-1 .800-1 1.500M8 12h.010" />,
+  mail: <><rect x="2" y="3.500" width="12" height="9" rx="1.800" /><path d="m2.500 5 5.500 4 5.500-4" /></>,
   check: <path d="m3.500 8.500 3 3 6-7" />,
   more: <path d="M3.500 8h.01M8 8h.01M12.500 8h.01" strokeWidth="2.200" />,
   sidebar: <><rect x="2.500" y="3" width="11" height="10" rx="2" /><path d="M6.500 3v10" /></>,

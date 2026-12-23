@@ -36,7 +36,7 @@ export const CATALOG: Integration[] = [
       features: [
         "Termine anlegen, ändern, verschieben und löschen",
         "Geteilte Kalender, bei Schreibrecht auch zum Ändern",
-        "Termine mit Gästen kannst du sehen und kopieren, aber noch nicht ändern",
+        "Teilnehmer einladen und auf Einladungen antworten",
       ],
       access: [
         "Die App liest und ändert die Kalender deines Accounts. Mails, Fotos und Dateien nutzt sie nicht.",
@@ -55,7 +55,7 @@ export const CATALOG: Integration[] = [
       features: [
         "Create, change, move and delete events",
         "Shared calendars, with changes where you may write",
-        "Events with guests can be seen and copied, but not changed yet",
+        "Invite guests and answer invitations",
       ],
       access: [
         "The app reads and changes the calendars of your account. It does not use mail, photos or files.",

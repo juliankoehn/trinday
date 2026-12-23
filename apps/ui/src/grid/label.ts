@@ -9,7 +9,7 @@ export function labelOf(item: Item, from: string) {
   const long = { weekday: "long", day: "numeric", month: "long" } as const
   const last = item.days ? item.days - 1 : Math.floor(item.endMin / 1440)
   const days = [format(addDays(from, item.day), long), ...(item.days && last ? [format(addDays(from, item.day + last), long)] : [])].join(" – ")
-  return [item.title || t.untitled, days, item.days ? t.allDay : `${time(item.startMin)}–${time(item.endMin)}`].concat(item.done === undefined ? [] : [item.done ? t.taskDone : t.task], item.free ? [t.free] : [], item.private ? [t.private] : [], item.state ? [item.state === "issue" ? t.needsDecision : t.waits] : []).join(", ")
+  return [item.title || t.untitled, days, item.days ? t.allDay : `${time(item.startMin)}–${time(item.endMin)}`].concat(item.done === undefined ? [] : [item.done ? t.taskDone : t.task], item.free ? [t.free] : [], item.private ? [t.private] : [], item.answer ? [t.invitationIs[item.answer]] : [], item.state ? [item.state === "issue" ? t.needsDecision : t.waits] : []).join(", ")
 }
 
 export function describeTime({ start, end, allDay }: { start: string; end: string; allDay: boolean }) {

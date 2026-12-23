@@ -42,9 +42,9 @@ export function Agenda({ from, items, places, now, open, onOpen, onDay, onMore }
                     type="button" data-key={item.id} data-color={item.color} data-state={item.state} data-open={open === item.id ? "" : undefined} aria-label={labelOf(item, from)} onClick={() => onOpen(item.id)}
                     className={`relative flex min-h-9 w-full items-center gap-3 rounded-[7px] px-2.5 text-left hover:bg-side data-open:bg-hover ${item.end <= (item.days ? today : now) ? "text-mute" : ""}`}
                   >
-                    <span className={`h-5 w-1 shrink-0 rounded-full ${item.free ? "border border-(--tone)" : "bg-(--tone)"}`} />
+                    <span className={`h-5 w-1 shrink-0 rounded-full ${item.free || item.answer === "open" ? "border border-(--tone)" : "bg-(--tone)"}`} />
                     <span className="w-28 shrink-0 text-mute">{when(item)}</span>
-                    <strong className={`truncate font-medium ${item.done ? "line-through opacity-65" : ""}`}><Marks item={item} />{item.title || t.untitled}</strong>
+                    <strong className={`truncate font-medium ${item.done || item.answer === "declined" ? "line-through opacity-65" : ""}`}><Marks item={item} />{item.title || t.untitled}</strong>
                     {places.get(item.id) && <span className="ml-auto max-w-[40%] truncate pl-3 text-mute">{places.get(item.id)}</span>}
                   </button>
                 </li>

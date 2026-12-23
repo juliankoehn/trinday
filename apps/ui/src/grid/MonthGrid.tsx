@@ -86,6 +86,7 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
                         data-state={item.state}
                         data-free={item.free ? "" : undefined}
                         data-done={item.done ? "" : undefined}
+                        data-answer={item.answer}
                         data-key={item.id}
                         data-color={item.color}
                         data-past={item.end <= now ? "" : undefined}

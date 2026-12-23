@@ -8,7 +8,7 @@ import { flushSync } from "react-dom"
 import type { Api, Calendar } from "./api"
 import { fixedBy, isOwn } from "./connections"
 import type { Disk } from "./disk"
-import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
+import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
 import { Agenda } from "./grid/Agenda"
 import { DAY, type Items, keyOf, toItem, toWhen } from "./grid/item"
@@ -29,6 +29,7 @@ import { type Area, Rail } from "./parts/Rail"
 import { inSet, Sidebar } from "./parts/Sidebar"
 import { type TaskChange, Tasks } from "./parts/Tasks"
 import { type Quick, whenOfQuick } from "./quick"
+import { contactsOf, invited, publicPart } from "./guests"
 import { exportFiles } from "./export"
 import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
@@ -41,7 +42,8 @@ import { type Change, sameEvent, type State, Store } from "./store"
 
 const NEW = "new"
 type EditorState = { key: string; event?: CalendarEvent; original: string | null; initial: Edit; edit: Edit; error?: string }
-type Question = { title: string; scopes: Scope[]; answer: (scope?: Scope) => void }
+type Choices<T extends string> = { title: string; text: string; choices: { value: T; label: string; primary?: boolean }[] }
+type Question = Choices<string> & { answer: (value?: string) => void }
 
 const find = (key: string) => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
 /** Stays where it opened while the event below changes, and moves only when the grid scrolls. */
@@ -74,7 +76,7 @@ function ownWhen(o: Occurrence, event: CalendarEvent): When {
   const own = expand([event], addDays(day, -2), addDays(day, 3), tz).occurrences.find((other) => other.original === o.original)
   return own ? whenOf(own, tz) : inZone(whenOf(o), tz)
 }
-const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, calendarId: o.calendarId, rule: event.rule, task: event.task, when: ownWhen(o, event) })
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, guests: o.guests, answer: o.answer, calendarId: o.calendarId, rule: event.rule, task: event.task, when: ownWhen(o, event) })
 
 const occurrenceOf = ({ when, rule: _, task, ownZone: __, ...edit }: Edit): Occurrence => ({
   ...edit, eventId: NEW, original: null, start: inView(when).start, end: inView(when).end, allDay: when.kind === "allDay", done: task ? task.done : null, meeting: meetingOf(edit.location, edit.notes),
@@ -252,12 +254,23 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** The call that is on or starts within ten minutes. */
   const running = useMemo(() => {
     const soon = timeAt(today, minutesOf(now) + 10)
-    const calls = expand(visible, today, addDays(today, 2)).occurrences.filter((o) => o.meeting && !o.allDay && o.start <= soon && now < o.end)
+    const calls = expand(visible, today, addDays(today, 2)).occurrences.filter((o) => o.meeting && !o.allDay && o.answer !== "declined" && o.start <= soon && now < o.end)
     return calls.sort((a, b) => b.start.localeCompare(a.start))[0]
   }, [visible, today, now])
 
+  /** The next date of everything that waits for an answer. */
+  const invitations = useMemo(() => {
+    const open = [...state.events.values()].filter((event) => fixedOf(event) === "invitation")
+    if (!open.length) return []
+    const next = new Map<string, Occurrence>()
+    for (const o of expand(open, today, addDays(today, 366)).occurrences.filter((o) => o.answer === "open").sort((a, b) => a.start.localeCompare(b.start))) if (!next.has(o.eventId)) next.set(o.eventId, o)
+    return [...next.values()]
+  }, [state.events, state.calendars, today])
+  const editorOpen = editor !== undefined
+  const contacts = useMemo(() => (editorOpen ? contactsOf(state.events.values()) : []), [editorOpen, state.events])
+
   /** What is on screen: saved events, with the one being edited as it will look. */
-  const draft = editor ?? pending
+  const draft = editor && !fixedOf(editor.event) ? editor : pending
   const occurrences = useMemo(() => {
     if (!draft) return saved.occurrences.toSorted((a, b) => a.start.localeCompare(b.start))
     const [eventId, original] = draft.key === NEW ? [NEW, null] : [draft.key.split("|")[0], draft.key.split("|")[1] || null]
@@ -276,25 +289,29 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const places = useMemo(() => new Map(occurrences.map((o) => [idOf(o), o.location === o.meeting?.url ? t.services[o.meeting.service] : o.location])), [occurrences])
 
   /** The offer to undo always means the latest action, so the next one replaces it. */
-  const act = (change: Change, text?: string) => {
+  const act = (change: Change, text?: string, final = false) => {
     toaster.dismiss()
-    const action = store.run(change)
-    if (text) toaster(text, { action: { label: t.undo, onAction: () => void (store.undo(action) || toaster(t.stale)) } })
+    const action = store.run(change, final)
+    if (text) toaster(text, final ? undefined : { action: { label: t.undo, onAction: () => void (store.undo(action) || toaster(t.stale)) } })
   }
-  const ask = (title: string, scopes: Scope[]) =>
-    new Promise<Scope | undefined>((resolve) =>
+  const ask = <T extends string>(choices: Choices<T>) =>
+    new Promise<T | undefined>((resolve) =>
       setQuestion({
-        title,
-        scopes,
-        answer: (scope) => {
+        ...choices,
+        answer: (value) => {
           setQuestion(undefined)
-          resolve(scope)
+          resolve(value as T | undefined)
         },
       }),
     )
-  const actEvents = (make: () => EventChanges, text?: string) => {
+  const askScope = (title: string, scopes: Scope[]) => ask({ title, text: t.whichDates, choices: scopes.map((value) => ({ value, label: t.scope[value] })) })
+  /** Nothing reaches other people without the user knowing. */
+  const askGuests = async (count: number, what: keyof typeof t.tellGuests, more = "") =>
+    count === 0 || (await ask({ title: t.tellGuests[what](count), text: `${t.tellText}${more}`, choices: [{ value: "send", label: t.send[what], primary: true }] })) === "send"
+  /** `told`: others hear of it, so it cannot be undone. */
+  const actEvents = (make: () => EventChanges, text?: string, told = false) => {
     try {
-      act({ events: make() }, text)
+      act({ events: make() }, text, told)
       return "done"
     } catch {
       return "invalid"
@@ -310,13 +327,17 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     let scope: Scope | undefined = "all"
     if (event.rule) {
       setPending({ key, edit })
-      scope = await ask(t.changeSeries, edit.rule === event.rule ? ["this", "following", "all"] : ["following", "all"])
-      setPending(undefined)
+      scope = await askScope(t.changeSeries, edit.rule === event.rule ? ["this", "following", "all"] : ["following", "all"])
     }
-    if (!scope) return "cancelled"
+    const before = known(key)
+    const count = scope && !(before && publicPart(editOf(before.o, before.event)) === publicPart(edit)) ? invited(event, edit) : 0
+    if (count) setPending({ key, edit })
+    const agreed = scope && (await askGuests(count, "change", scope === "following" ? ` ${t.tellFollowing}` : ""))
+    setPending(undefined)
+    if (!scope || !agreed) return "cancelled"
     const latest = store.get().events.get(event.id)
     if (!latest || !sameEvent(event, latest)) return "outdated"
-    return actEvents(() => changeEvent(latest, original, scope, edit), t.changed)
+    return actEvents(() => changeEvent(latest, original, scope, edit), t.changed, count > 0)
   }
 
   async function remove(key: string) {
@@ -324,11 +345,29 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const event = o && store.get().events.get(o.eventId)
     if (!event) return
     const fixed = fixedOf(event)
-    if (fixed) return void toaster(t.fixed[fixed])
+    if (fixed && fixed !== "invitation") return void toaster(t.fixed[fixed])
     setEditor(undefined)
-    const scope = event.rule ? await ask(t.deleteSeries, ["this", "following", "all"]) : "all"
-    if (scope && sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), t.deleted)
-    else if (scope) toaster(t.stale)
+    if (fixed) {
+      const agreed = await ask({ title: t.deleteInvitation, text: event.rule ? t.deleteInvitationSeriesText : t.deleteInvitationText, choices: [{ value: "delete", label: t.delete, primary: true }] })
+      if (!agreed) return
+      if (!sameEvent(event, store.get().events.get(event.id))) return void toaster(t.stale)
+      return act({ events: { delete: [event.id] } }, t.deleted, true)
+    }
+    const scope = event.rule ? await askScope(t.deleteSeries, ["this", "following", "all"]) : "all"
+    const count = invited(event)
+    if (!scope || !(await askGuests(count, "cancel"))) return
+    if (sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), t.deleted, count > 0)
+    else toaster(t.stale)
+  }
+
+  async function respond(key: string, answer: Answer) {
+    const found = known(key)
+    if (!found?.o.answer || fixedOf(found.event) !== "invitation") return
+    const { o, event } = found
+    const scope = event.rule ? await askScope(t.answerSeries, ["this", "all"]) : "all"
+    if (!scope) return
+    if (!sameEvent(event, store.get().events.get(event.id))) return void toaster(t.stale)
+    actEvents(() => ({ upsert: [respondEvent(event, scope === "this" ? o.original : null, answer)], delete: [] }), t.answered[answer], true)
   }
 
   const known = (key?: string) => {
@@ -353,7 +392,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (!found) return
     const edit = editOf(found.o, found.event)
     const home = writable.some((calendar) => calendar.id === edit.calendarId) ? edit.calendarId : homeOf()?.id
-    return home === undefined ? undefined : { ...edit, calendarId: home, rule: null, task: found.event.task && { ...found.event.task, done: false } }
+    return home === undefined ? undefined : { ...edit, calendarId: home, rule: null, guests: [], answer: null, task: found.event.task && { ...found.event.task, done: false } }
   }
   function copy(key: string) {
     setClipboard(copyOf(key))
@@ -426,7 +465,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (endsBeforeStart(edit)) return false
     setEditor((now) => (now?.key === key ? undefined : now))
     if (event && JSON.stringify(edit) === JSON.stringify(initial)) return true
-    const result = event ? await change(key, event, original, { ...edit, ownZone: true }) : actEvents(() => createEvent(edit), t.created)
+    let result: string
+    if (event) result = await change(key, event, original, { ...edit, ownZone: true })
+    else {
+      const count = invited(edit)
+      if (count) setPending({ key, edit })
+      result = (await askGuests(count, "invite")) ? actEvents(() => createEvent(edit), t.created, count > 0) : "cancelled"
+      setPending(undefined)
+    }
     if (result === "cancelled") setEditor(current)
     if (result === "invalid") setEditor({ ...current, error: t.notSaved })
     if (result === "fixed") toaster(t.fixed[fixedOf(event)!])
@@ -460,7 +506,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
-    return { title: "", location: "", notes: "", reminders: defaultReminders(home, settings, when.kind === "allDay"), color: null, free: false, private: false, rule: null, calendarId: home.id, when }
+    return { title: "", location: "", notes: "", reminders: defaultReminders(home, settings, when.kind === "allDay"), color: null, free: false, private: false, guests: [], answer: null, rule: null, calendarId: home.id, when }
   }
   function addQuick(quick: Quick) {
     const when = whenOfQuick(quick, readNow(), viewTz())
@@ -670,18 +716,27 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     return t.elsewhere(describeTime({ ...there, allDay: false }), cityOf(when.tz))
   }
   const shownFixed = fixedOf(shownEditor.current?.event)
-  const shownOccurrence = shownFixed && shownEditor.current && { ...occurrenceOf(shownEditor.current.initial), eventId: shownEditor.current.event!.id, original: shownEditor.current.original }
+  // The answer changes while the details are open.
+  const live = saved.occurrences.find((o) => keyOf(o) === editorKey)
+  const shownOccurrence = shownFixed && shownEditor.current && (live ?? { ...occurrenceOf(shownEditor.current.initial), eventId: shownEditor.current.event!.id, original: shownEditor.current.original })
+  const editing = useRef(editor)
+  editing.current = editor
   const close = useCallback((next: boolean, reason: string, cancel: () => void) => {
+    // A typed address counts, also when the click beside the editor comes first.
+    const typing = document.activeElement
+    if (!next && typing instanceof HTMLElement && typing.matches("[data-commit]") && reason !== "escape-key" && reason !== "window-blur") flushSync(() => typing.blur())
+    const editor = editing.current
     if (next || !editor) return
     // Looking something up in another window or changing the date must not end the edit.
     if (reason === "window-blur" || reason === "anchor-hidden" || question) return cancel()
     const untouched = JSON.stringify(editor.edit) === JSON.stringify(editor.initial)
-    if (reason !== "escape-key" && !untouched && endsBeforeStart(editor.edit)) return cancel()
+    const homeless = editor.edit.guests.length > 0 && !state.calendars.get(editor.edit.calendarId)?.connection
+    if (reason !== "escape-key" && !untouched && (endsBeforeStart(editor.edit) || homeless)) return cancel()
     if (reason === "escape-key" || untouched) setEditor(undefined)
     const done = reason === "escape-key" || untouched ? new Promise<boolean>((resolve) => setTimeout(() => resolve(true))) : save(editor)
     closing.current = done
     void done.finally(() => closing.current === done && (closing.current = undefined))
-  }, [editor, question])
+  }, [editor, question, saved, state.calendars])
 
   const control = t.controlKey
   /** What the right click hit: an event or a place in the grid. */
@@ -696,6 +751,11 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         ...(target.o.meeting ? [{ id: "join", label: t.join, icon: "video" as const, run: () => joinMeeting(target.o.meeting!.url) }] : []),
         { id: "copy", label: t.copy, icon: "copy", keys: `${control} C`, run: () => copy(hit.key!) },
         { id: "duplicate", label: t.duplicate, icon: "plus", keys: `${control} D`, run: () => duplicate(hit.key!) },
+        ...(targetFixed === "invitation" ? [
+        "line" as const,
+        ...(target.o.answer ? (["accepted", "tentative", "declined"] as const).filter((answer) => answer !== target.o.answer).map((answer) => ({ id: answer, label: t.respond[answer], icon: ({ accepted: "check", tentative: "question", declined: "close" } as const)[answer], run: () => void respond(hit.key!, answer) })) : []),
+        { id: "delete", label: t.delete, icon: "trash" as const, danger: true, keys: t.deleteKey, run: () => void remove(hit.key!) },
+        ] : []),
         ...(targetFixed ? [] : [
         "line" as const,
         { id: "free", label: target.o.free ? t.makeBusy : t.makeFree, icon: "clock" as const, run: () => void mark(hit.key!, { free: !target.o.free }) },
@@ -769,6 +829,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           days={view === "month" || view === "agenda" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
           calendars={calendars}
           connections={state.connections}
+          invitations={invitations}
+          onInvitation={(o) => reveal(keyOf(o))}
           empty={state.status === "ready" && state.events.size === 0}
           onDay={setDay}
           onSet={showSet}
@@ -860,11 +922,11 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       )}
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
-        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} aria-label={shownFixed && t.details} className={`popup ${shownFixed ? "w-100" : "w-96 p-4"}`}>
+        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} aria-label={shownFixed && t.details} className={`popup max-h-[calc(100vh-24px)] overflow-y-auto ${shownFixed ? "w-100" : "w-96 p-4"}`}>
           {shownEditor.current && shownFixed && (
             <EventCard
               event={shownOccurrence!} fixed={shownFixed} elsewhere={elsewhere(shownOccurrence!)} calendar={state.calendars.get(shownOccurrence!.calendarId)}
-              repeats={shownOccurrence!.original ? repeatsOf(shownOccurrence!, shownOccurrence!.original) : undefined} onEdit={() => {}} onDelete={() => {}}
+              repeats={shownOccurrence!.original ? repeatsOf(shownOccurrence!, shownOccurrence!.original) : undefined} organizer={shownEditor.current.event?.organizer} onAnswer={(answer) => editor && void respond(editor.key, answer)} onEdit={() => {}} onDelete={() => editor && void remove(editor.key)}
             />
           )}
           {shownEditor.current && !shownFixed && (
@@ -875,6 +937,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
               isNew={shownEditor.current.key === NEW}
               calendars={shownEditor.current.edit.task ? own : writable}
               connections={state.connections}
+              contacts={contacts}
+              announced={shownEditor.current.event !== undefined && invited(shownEditor.current.event) > 0}
               defaults={(id, allDay) => defaultReminders(state.calendars.get(id), settings, allDay)}
               error={shownEditor.current.error}
               onChange={(edit) => editor && setEditor({ ...editor, edit, error: undefined })}
@@ -898,6 +962,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
               repeats={card.original ? repeatsOf(card, card.original) : undefined}
               calendar={state.calendars.get(card.calendarId)}
               fixed={fixedOf(state.events.get(card.eventId))}
+              organizer={state.events.get(card.eventId)?.organizer}
+              onAnswer={(answer) => void respond(cardKey, answer)}
               onEdit={() => open(cardKey)}
               onDelete={() => {
                 calm()
@@ -926,10 +992,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-80 p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{question?.title}</AlertDialogTitle>
-          <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.whichDates}</AlertDialogDescription>
+          <AlertDialogDescription className="mt-1 mb-4 text-mute">{question?.text}</AlertDialogDescription>
           <div className="flex flex-col gap-1.5">
-            {question?.scopes.map((scope) => (
-              <button key={scope} type="button" onClick={() => question.answer(scope)} className="button h-9 justify-center bg-side">{t.scope[scope]}</button>
+            {question?.choices.map(({ value, label, primary }) => (
+              <button key={value} type="button" onClick={() => question.answer(value)} className={`button h-9 justify-center ${primary ? "primary" : "bg-side"}`}>{label}</button>
             ))}
             <AlertDialogClose className="button h-9 justify-center">{t.cancel}</AlertDialogClose>
           </div>

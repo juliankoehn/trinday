@@ -40,7 +40,7 @@ test("a new event keeps the sense of its rule on another day", () => {
 test("the core accepts everything the menu offers, and repeats it on the right days", () => {
   const dates = (rule: string, to: string) => {
     const when = { kind: "allDay", start: "2026-12-25", end: "2026-12-26" } as const
-    const { upsert } = createEvent({ title: "", location: "", notes: "", reminders: [], color: null, free: false, private: false, calendarId: HOME, rule, when })
+    const { upsert } = createEvent({ title: "", location: "", notes: "", reminders: [], color: null, free: false, private: false, guests: [], answer: null, calendarId: HOME, rule, when })
     return expand(upsert, "2026-12-01", to).occurrences.map((o) => o.start)
   }
   for (const rule of presets("2026-12-25")) expect(dates(rule, "2028-01-01").length).toBeGreaterThan(1)

@@ -1,14 +1,16 @@
 import type { ReactNode } from "react"
 import type { Calendar } from "../api"
 import type { Fixed } from "../connections"
-import type { Occurrence } from "../core"
+import type { Answer, CalendarEvent, Occurrence } from "../core"
 import { describeTime } from "../grid/label"
+import { nameOfGuest } from "../guests"
 import { t } from "../i18n"
 import { describeMinutes } from "../reminders"
 import { joinMeeting } from "../shell"
+import { AnswerButtons, GuestList, summaryOf } from "./Guests"
 import { Icon, type IconName } from "./icons"
 
-type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; /** Why it can only be looked at. */ fixed?: Fixed; onEdit: () => void; onDelete: () => void }
+type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; organizer?: CalendarEvent["organizer"]; /** Why it cannot be changed. */ fixed?: Fixed; onAnswer?: (answer: Answer) => void; onEdit: () => void; onDelete: () => void }
 
 const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   <div className="grid grid-cols-[1rem_1fr] gap-x-4">
@@ -17,12 +19,13 @@ const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   </div>
 )
 
-export function EventCard({ event, repeats, elsewhere, calendar, fixed, onEdit, onDelete }: Props) {
-  const { meeting, location, notes, reminders } = event
+export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixed, onAnswer, onEdit, onDelete }: Props) {
+  const { meeting, location, notes, reminders, guests, answer } = event
+  const invitation = fixed === "invitation"
   return (
     <>
-      {fixed ? <div className="h-4" /> : <div className="flex justify-end gap-0.5 px-2 pt-2">
-        <button type="button" aria-label={t.event} title={t.event} onClick={onEdit} className="icon-button"><Icon name="edit" /></button>
+      {fixed && !invitation ? <div className="h-4" /> : <div className="flex justify-end gap-0.5 px-2 pt-2">
+        {!fixed && <button type="button" aria-label={t.event} title={t.event} onClick={onEdit} className="icon-button"><Icon name="edit" /></button>}
         <button type="button" aria-label={t.delete} title={t.delete} onClick={onDelete} className="icon-button"><Icon name="trash" /></button>
       </div>}
       <div className="flex flex-col gap-3.5 px-5 pt-1 pb-5">
@@ -43,11 +46,18 @@ export function EventCard({ event, repeats, elsewhere, calendar, fixed, onEdit, 
         )}
         {location && location !== meeting?.url && <Row icon="pin">{location}</Row>}
         {notes && notes !== meeting?.url && <Row icon="notes"><p className="max-h-32 overflow-y-auto whitespace-pre-wrap">{notes}</p></Row>}
+        {(guests.length > 0 || organizer) && (
+          <Row icon="people">
+            {organizer && <p title={organizer.email}>{t.invitedBy(nameOfGuest(organizer))}</p>}
+            {guests.length > 0 && <><p className={organizer ? "mt-1.5 text-mute" : ""}>{t.guestCount(guests.length)}<span className="text-mute"> · {summaryOf(guests)}</span></p><GuestList guests={guests} /></>}
+          </Row>
+        )}
         {reminders.length > 0 && <Row icon="bell">{reminders.map((minutes) => <p key={minutes}>{describeMinutes(minutes, event.allDay)}</p>)}</Row>}
         {event.done !== null && <Row icon="tasks">{event.done ? t.taskDone : t.task}</Row>}
         {(event.free || event.private) && <Row icon={event.private ? "lock" : "clock"}>{[event.private && t.private, event.free && t.free].filter(Boolean).join(" · ")}</Row>}
         {calendar && <Row icon="calendar">{calendar.name}</Row>}
-        {fixed && <p className="border-t border-line pt-3 text-mute">{t.fixed[fixed]}</p>}
+        {invitation && answer && onAnswer && <Row icon="mail"><p className="mb-2">{answer === "open" ? t.willYouCome : t.invitationIs[answer]}</p><AnswerButtons value={answer} onAnswer={onAnswer} /></Row>}
+        {fixed && !invitation && <p className="border-t border-line pt-3 text-mute">{t.fixed[fixed]}</p>}
       </div>
     </>
   )

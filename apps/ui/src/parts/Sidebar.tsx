@@ -3,6 +3,8 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/r
 import { type FormEvent, useState } from "react"
 import type { Calendar, Connection } from "../api"
 import { isOwn } from "../connections"
+import type { Occurrence } from "../core"
+import { describeTime } from "../grid/label"
 import { t } from "../i18n"
 import { ALL_DAY, describeMinutes, tidy, TIMED } from "../reminders"
 import { Choice, Swatch } from "./Choice"
@@ -79,6 +81,9 @@ type Props = {
   calendars: Calendar[]
   connections: Connection[]
   empty: boolean
+  /** Those without an answer. */
+  invitations: Occurrence[]
+  onInvitation: (invitation: Occurrence) => void
   onDay: (day: string) => void
   onSet: (set: number) => void
   onSave: (calendar: Calendar) => void
@@ -87,7 +92,7 @@ type Props = {
   onConnections: (id?: string) => void
 }
 
-export function Sidebar({ day, days, calendars, connections, empty, onDay, onSet, onSave, onDelete, onConnections }: Props) {
+export function Sidebar({ day, days, calendars, connections, empty, invitations, onInvitation, onDay, onSet, onSave, onDelete, onConnections }: Props) {
   const [open, setOpen] = useState<string>()
   const popup = (id: string) => ({ open: open === id, onOpenChange: (next: boolean) => setOpen(next ? id : undefined) })
   const used = SETS.filter((set) => calendars.some((calendar) => calendar.sets?.includes(set)))
@@ -137,6 +142,22 @@ export function Sidebar({ day, days, calendars, connections, empty, onDay, onSet
   return (
     <aside aria-label={t.sidebar} className="flex w-59 shrink-0 flex-col gap-6 overflow-auto border-r border-line bg-side px-3.5 py-3">
       <MonthPicker day={day} days={days} onDay={onDay} />
+
+      {invitations.length > 0 && (
+        <section aria-label={t.invitations}>
+          <h2 className="mb-1 pl-1.5 font-semibold">{t.invitations} <span className="font-normal text-mute">{invitations.length}</span></h2>
+          <ul className="max-h-48 overflow-y-auto">
+            {invitations.map((invitation) => (
+              <li key={invitation.eventId}>
+                <button type="button" onClick={() => onInvitation(invitation)} className="w-full rounded-[7px] px-1.5 py-1 text-left hover:bg-hover">
+                  <span className="block truncate font-medium">{invitation.title || t.untitled}</span>
+                  <span className="block truncate text-mute">{describeTime(invitation)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-label={t.calendars}>
         <div className="mb-1 flex items-center">

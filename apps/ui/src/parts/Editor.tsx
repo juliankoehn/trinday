@@ -3,6 +3,7 @@ import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useState } from "react"
 import type { Calendar, Connection } from "../api"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
+import type { Contact } from "../guests"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
 import { locale, t } from "../i18n"
 import { adapt, ALL_DAY, describeMinutes, MAX_REMINDERS, tidy, TIMED } from "../reminders"
@@ -11,6 +12,7 @@ import { ZonePicker } from "./ZonePicker"
 import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
+import { GuestField } from "./Guests"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
@@ -26,6 +28,9 @@ type Props = {
   isNew: boolean
   calendars: Calendar[]
   connections: Connection[]
+  contacts: Contact[]
+  /** Whether guests know the event already. They hear from the provider of its calendar, so it has to stay there. */
+  announced: boolean
   defaults: (calendarId: string, allDay: boolean) => number[]
   error?: string
   onChange: (edit: Edit) => void
@@ -85,7 +90,7 @@ function Reminders({ reminders, allDay, onChange }: { reminders: number[]; allDa
   )
 }
 
-export function Editor({ edit, original, isNew, calendars, connections, defaults, error, onChange, onSave, onCancel, onDelete }: Props) {
+export function Editor({ edit, original, isNew, calendars, connections, contacts, announced, defaults, error, onChange, onSave, onCancel, onDelete }: Props) {
   const { when } = edit
   const [repeating, setRepeating] = useState(false)
   // Switching to all day and back brings the time back.
@@ -102,6 +107,11 @@ export function Editor({ edit, original, isNew, calendars, connections, defaults
   /** Reminders nobody touched follow the calendar and the kind of event. */
   const untouched = isNew && JSON.stringify(edit.reminders) === JSON.stringify(defaults(edit.calendarId, allDay))
   const early = endsBeforeStart(edit)
+  const connection = connections.find((one) => one.id === calendars.find((calendar) => calendar.id === edit.calendarId)?.connection)
+  const [guestText, setGuestText] = useState("")
+  const [noAddress, setNoAddress] = useState(false)
+  /** Nobody would write to the guests. */
+  const unsent = edit.guests.length > 0 && !connection
   const meeting = meetingOf(edit.location, edit.notes)
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
   const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day, zoneOf(when)) : edit.rule })
@@ -119,7 +129,8 @@ export function Editor({ edit, original, isNew, calendars, connections, defaults
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!early) onSave()
+    setNoAddress(guestText.trim() !== "")
+    if (!early && !unsent && !guestText.trim()) onSave()
   }
   return (
     <>
@@ -190,10 +201,21 @@ export function Editor({ edit, original, isNew, calendars, connections, defaults
         <Choice
           label={t.calendar}
           value={edit.calendarId}
-          items={calendars.map((calendar) => ({ value: calendar.id, label: nameOf(calendar), mark: <Swatch color={calendar.color} /> }))}
+          items={calendars.filter((calendar) => !announced || calendar.id === edit.calendarId).map((calendar) => ({ value: calendar.id, label: nameOf(calendar), mark: <Swatch color={calendar.color} /> }))}
           onChange={(calendarId) => set({ calendarId, reminders: untouched ? defaults(calendarId, allDay) : edit.reminders })}
         />
       </div>
+      {!edit.task && (
+        <div role="group" aria-label={t.guests} className={`${row} items-start`}>
+          <span className={`${label} pt-1.5`}>{t.guests}</span>
+          {connection || unsent ? (
+            <GuestField guests={edit.guests} account={connection?.account} contacts={contacts} text={guestText} onText={(text) => {
+              setGuestText(text)
+              setNoAddress(false)
+            }} onChange={(guests) => set({ guests })} />
+          ) : <span className="px-2 py-1.5 text-mute">{connections.length ? t.guestsNeedCalendar : t.guestsNeedConnection}</span>}
+        </div>
+      )}
       <div className={`${row} min-h-7.5`}>
         <span className={label}>{t.color}</span>
         <ColorPicker canClear value={edit.color} onChange={(color) => set({ color })} />
@@ -213,7 +235,8 @@ export function Editor({ edit, original, isNew, calendars, connections, defaults
         <span className={`${label} pt-1.5`}>{t.notes}</span>
         <textarea value={edit.notes} rows={3} maxLength={20_000} onChange={(event) => set({ notes: event.target.value })} className="field h-auto resize-none py-1.5" />
       </label>
-      {(early || error) && <p role="alert" className="text-danger">{early ? t.endBeforeStart : error}</p>}
+      {announced && <p className="text-mute">{t.guestsStay}</p>}
+      {(early || unsent || noAddress || error) && <p role="alert" className="text-danger">{early ? t.endBeforeStart : unsent ? t.guestsNeedCalendar : noAddress ? t.noAddress(guestText.trim()) : error}</p>}
       <div className="mt-1 flex items-center justify-end gap-1.5">
         {!isNew && (
           <button type="button" onClick={onDelete} className="button mr-auto -ml-2 px-2 text-danger">
@@ -221,7 +244,7 @@ export function Editor({ edit, original, isNew, calendars, connections, defaults
           </button>
         )}
         <button type="button" onClick={onCancel} className="button">{t.cancel}</button>
-        <button type="submit" disabled={early} className="button primary">{isNew ? t.create : t.save}</button>
+        <button type="submit" disabled={early || unsent} className="button primary">{isNew ? t.create : t.save}</button>
       </div>
     </form>
     {/* Outside the form, or Enter in it would save the event. */}

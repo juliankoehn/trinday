@@ -83,6 +83,10 @@
   [data-key][data-state="issue"]::after { @apply border-accent bg-accent; }
   /* Free time stays open: only an outline. */
   .event[data-free] { @apply border-[1.5px] border-(--tone)/45 bg-paper; }
+  /* Not agreed yet. */
+  .event:is([data-answer="open"], [data-answer="tentative"]) { @apply border-[1.5px] border-dashed border-(--tone)/60; }
+  .event[data-answer="open"] { @apply bg-paper; }
+  .event[data-answer="declined"] { @apply border border-(--tone)/45 bg-paper line-through opacity-70; }
   .event[data-done] { @apply line-through opacity-65; }
   .event[data-open] { @apply shadow-md outline-2 -outline-offset-2 outline-(--tone); }
 }

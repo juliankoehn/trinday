@@ -1,4 +1,4 @@
-import type { Occurrence, When } from "../core"
+import type { Answer, Occurrence, When } from "../core"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
 
 export const DAY = 1440
@@ -19,6 +19,8 @@ export type Item = {
   end: string
   free?: boolean
   private?: boolean
+  /** The user's answer to an invitation. */
+  answer?: Answer
   /** Can only be looked at or copied. */
   fixed?: boolean
   /** Set for a task. */
@@ -34,7 +36,7 @@ export const keyOf = (o: Pick<Occurrence, "eventId" | "original">) => `${o.event
 
 export function toItem(o: Occurrence, color: string, from: string): Item {
   const day = daysBetween(from, dayOf(o.start))
-  const base = { id: keyOf(o), title: o.title, color: o.color ?? color, day, end: o.end, free: o.free, private: o.private, done: o.done ?? undefined }
+  const base = { id: keyOf(o), title: o.title, color: o.color ?? color, day, end: o.end, free: o.free, private: o.private, done: o.done ?? undefined, answer: o.answer ?? undefined }
   if (o.allDay) return { ...base, days: daysBetween(o.start, o.end), startMin: 0, endMin: 0 }
   const startMin = minutesOf(o.start)
   return { ...base, startMin, endMin: daysBetween(dayOf(o.start), dayOf(o.end)) * DAY + minutesOf(o.end) }

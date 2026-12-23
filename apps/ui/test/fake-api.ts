@@ -146,6 +146,8 @@ export const event = (id: string, over: Partial<CalendarEvent> = {}): CalendarEv
   color: null,
   free: false,
   private: false,
+  guests: [],
+  answer: null,
   when: { kind: "timed", start: "2026-12-23T09:00", end: "2026-12-23T10:00", tz: "Europe/Berlin" },
   rule: null,
   exceptions: [],

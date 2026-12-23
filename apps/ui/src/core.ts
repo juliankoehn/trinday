@@ -5,6 +5,9 @@ import wasmUrl from "./core-pkg/domain_bg.wasm?url"
 export type When =
   | { kind: "timed"; start: string; end: string; tz: string }
   | { kind: "allDay"; start: string; end: string }
+export type Answer = "open" | "accepted" | "tentative" | "declined"
+/** Neither the organizer nor the user. `email` is in lower case. */
+export type Guest = { email: string; name: string; optional: boolean; answer: Answer }
 export type Details = {
   title: string
   location: string
@@ -14,6 +17,9 @@ export type Details = {
   color: string | null
   free: boolean
   private: boolean
+  guests: Guest[]
+  /** What the user answered. Only set for an invitation. */
+  answer: Answer | null
   when: When
 }
 /** `minutes` is how long it will take. Without `planned` it has no place on the calendar and its `when` means nothing. */
@@ -28,8 +34,10 @@ export type Edit = Details & {
 export type CalendarEvent = Omit<Edit, "ownZone"> & {
   id: string
   exceptions: { original: string; details: Details | null }[]
-  /** Why it can only be looked at. Only the server sets this. */
-  locked?: "guests" | "format" | null
+  /** Why it cannot be changed. An `invitation` can be answered. Only the server sets this. */
+  locked?: "invitation" | "guests" | "format" | null
+  /** Who invited the user. Only the server sets this. */
+  organizer?: { email: string; name: string } | null
   version: number
 }
 /** `url` leads into a video call. */
@@ -73,6 +81,9 @@ export const changeEvent = (event: CalendarEvent, original: string | null, scope
 
 export const removeEvent = (event: CalendarEvent, original: string | null, scope: Scope): EventChanges =>
   JSON.parse(wasm.remove(JSON.stringify(event), original, scope))
+
+/** Without `original` for the whole series. */
+export const respondEvent = (event: CalendarEvent, original: string | null, answer: Answer): CalendarEvent => JSON.parse(wasm.respond(JSON.stringify(event), original, answer))
 
 type Side = CalendarEvent | null
 /** `event` is null when it is gone. In a conflict it holds the user's version of the fields both sides changed. */
