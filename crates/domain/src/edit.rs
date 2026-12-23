@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, Exception, Task, When, validate};
+use crate::guests::{ask_again, carry_over, reopen};
 use crate::recur::{Series, Until, span, to_local, to_utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +46,9 @@ impl Changes {
 }
 
 pub fn create(edit: Edit, id: Uuid) -> Result<Changes, Error> {
-    let event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, locked: None, version: 0 };
+    let mut event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, locked: None, organizer: None, version: 0 };
+    event.details.answer = None;
+    ask_again(&mut event);
     Changes::write(vec![from_first_date(event)?])
 }
 
@@ -56,7 +59,10 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
         edit.details.when = edit.details.when.in_zone_of(&event.details.when)?;
     }
     let Some(rule) = &event.rule else {
-        let next = Event { calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, task: edit.task, ..event.clone() };
+        let mut next = Event { calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, task: edit.task, ..event.clone() };
+        if next.details.when != event.details.when || next.rule.is_some() {
+            ask_again(&mut next);
+        }
         return Changes::write(vec![from_first_date(next)?]);
     };
     let when = &event.details.when;
@@ -66,10 +72,16 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
 
     match scope {
         Scope::This if edit.calendar_id == event.calendar_id => {
+            let key = when.key(date);
+            let known = event.exceptions.iter().find(|e| e.original == key).and_then(|e| e.details.as_ref());
+            if known.map_or_else(|| when.starting(date), |known| known.when.clone()) != edit.details.when {
+                reopen(&mut edit.details.guests);
+            }
             Changes::write(vec![with_exception(event, date, Some(edit.details))])
         }
         // A series lives in one calendar, so a date moved to another one becomes its own event.
         Scope::This => {
+            reopen(&mut edit.details.guests);
             let single = Event {
                 id: new_id,
                 calendar_id: edit.calendar_id,
@@ -78,6 +90,7 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
                 exceptions: vec![],
                 task: None,
                 locked: None,
+                organizer: None,
                 version: 0,
             };
             Changes::write(vec![with_exception(event, date, None), single])
@@ -92,7 +105,8 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
             if edit.rule.as_ref() == Some(rule) {
                 edit.rule = tail.rule.clone();
             }
-            let tail = change_all(&tail, date, edit, roll)?;
+            let mut tail = change_all(&tail, date, edit, roll)?;
+            ask_again(&mut tail);
             let mut head = head(event, rule, date, index, before)?;
             if fixed {
                 // Dropped onto an earlier date of the series: that one belongs to the new part now.
@@ -108,7 +122,13 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
             }
             Changes::write(vec![head, tail])
         }
-        Scope::Following | Scope::All => Changes::write(vec![change_all(event, date, edit, roll)?]),
+        Scope::Following | Scope::All => {
+            let mut next = change_all(event, date, edit, roll)?;
+            if next.details.when != event.details.when || next.rule != event.rule {
+                ask_again(&mut next);
+            }
+            Changes::write(vec![next])
+        }
     }
 }
 
@@ -201,6 +221,7 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit, roll: i64) -> 
         replace(&shown.color, &new.color, &mut details.color);
         replace(&shown.free, &new.free, &mut details.free);
         replace(&shown.private, &new.private, &mut details.private);
+        carry_over(&shown.guests, &new.guests, &mut details.guests);
     };
     update(&mut next.details);
     next.exceptions.iter_mut().filter_map(|e| e.details.as_mut()).for_each(update);

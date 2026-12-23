@@ -4,7 +4,7 @@ mod vault;
 use std::collections::HashMap;
 
 use app::{Access, Calendar, ChangeSet, Error, Login, Session, Snapshot, Store, Subject};
-use domain::{Details, Event, Exception, Lock, Task, Text, When};
+use domain::{Answer, Details, Event, Exception, Guest, Lock, Person, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
@@ -238,14 +238,24 @@ async fn check(tx: &mut Tx, ws: Uuid, changes: &mut ChangeSet) -> Result<(Vec<Uu
             return Err(Error::Stale);
         }
         // Colours exist only here, so they can always change.
+        domain::settle(old, event);
         let same = old.is_some_and(|old| old.calendar_id == event.calendar_id && domain::same_content(old, event));
-        let blocked = !same && (fixed(event) || old.is_some_and(fixed));
+        let blocked = !same
+            && if let Some(old) = old.filter(|old| old.locked == Some(Lock::Invitation)) {
+                linked.get(&old.calendar_id) == Some(&true) || !domain::only_answers(old, event)
+            } else {
+                // Guests hear from the provider of the calendar, so it has to stay the same one.
+                let moved = old.is_some_and(|old| old.calendar_id != event.calendar_id && domain::has_guests(old));
+                fixed(event) || old.is_some_and(fixed) || moved || (domain::has_guests(event) && !linked.contains_key(&event.calendar_id))
+            };
         if blocked || (event.task.is_some() && linked.contains_key(&event.calendar_id)) {
             return Err(Error::Invalid);
         }
     }
     // An account is disconnected as a whole.
-    if gone.iter().any(|gone| before.get(&gone.id).is_some_and(fixed)) || changes.calendars.delete.iter().any(|c| linked.contains_key(&c.id)) {
+    // Without an invitation the organizer learns that the user does not come.
+    let kept = |event: &Event| if event.locked == Some(Lock::Invitation) { linked.get(&event.calendar_id) == Some(&true) } else { fixed(event) };
+    if gone.iter().any(|gone| before.get(&gone.id).is_some_and(kept)) || changes.calendars.delete.iter().any(|c| linked.contains_key(&c.id)) {
         return Err(Error::Invalid);
     }
     Ok((events, calendars))
@@ -291,8 +301,8 @@ async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(
 }
 
 async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> {
-    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)";
-    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15, locked = $16 where workspace_id = $1 and id = $2 and version = $3";
+    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)";
+    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15, locked = $16, guests = $17, answer = $18, organizer = $19 where workspace_id = $1 and id = $2 and version = $3";
     let done = sqlx::query(if event.version == 0 { insert } else { update })
         .bind(ws)
         .bind(event.id)
@@ -310,9 +320,18 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
         .bind(event.details.private)
         .bind(event.task.as_ref().map(Json))
         .bind(event.locked.map(|lock| match lock {
+            Lock::Invitation => "invitation",
             Lock::Guests => "guests",
             Lock::Format => "format",
         }))
+        .bind(Json(&event.details.guests))
+        .bind(event.details.answer.map(|answer| match answer {
+            Answer::Open => "open",
+            Answer::Accepted => "accepted",
+            Answer::Tentative => "tentative",
+            Answer::Declined => "declined",
+        }))
+        .bind(event.organizer.as_ref().map(Json))
         .execute(&mut **tx)
         .await
         .map_err(hide)?;
@@ -321,7 +340,7 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
 
 /// Everything in the workspace, or only the rows with the given ids.
 async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot, Error> {
-    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
+    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
@@ -372,12 +391,24 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
             color: row.try_get("color")?,
             free: row.try_get("free")?,
             private: row.try_get("private")?,
+            guests: row.try_get::<Json<Vec<Guest>>, _>("guests")?.0,
+            answer: row.try_get::<Option<&str>, _>("answer")?.map(|answer| match answer {
+                "accepted" => Answer::Accepted,
+                "tentative" => Answer::Tentative,
+                "declined" => Answer::Declined,
+                _ => Answer::Open,
+            }),
             when: row.try_get::<Json<When>, _>("time")?.0,
         },
         rule: row.try_get("rule")?,
         exceptions: row.try_get::<Json<Vec<Exception>>, _>("exceptions")?.0,
         task: row.try_get::<Option<Json<Task>>, _>("task")?.map(|task| task.0),
-        locked: row.try_get::<Option<&str>, _>("locked")?.map(|lock| if lock == "guests" { Lock::Guests } else { Lock::Format }),
+        locked: row.try_get::<Option<&str>, _>("locked")?.map(|lock| match lock {
+            "invitation" => Lock::Invitation,
+            "guests" => Lock::Guests,
+            _ => Lock::Format,
+        }),
+        organizer: row.try_get::<Option<Json<Person>>, _>("organizer")?.map(|person| person.0),
         version: row.try_get("version")?,
     })
 }

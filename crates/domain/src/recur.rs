@@ -6,6 +6,7 @@ use rrule::RRuleSet;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::guests::{Answer, Guest};
 use crate::meeting::{Meeting, meeting};
 use crate::event::{Details, Error, Event, Text, When, format_minutes, parse_minutes};
 
@@ -26,6 +27,9 @@ pub struct Occurrence {
     pub color: Option<String>,
     pub free: bool,
     pub private: bool,
+    pub guests: Vec<Guest>,
+    /// What the user answered to an invitation.
+    pub answer: Option<Answer>,
     /// Set for a task.
     pub done: Option<bool>,
     pub meeting: Option<Meeting>,
@@ -212,6 +216,9 @@ pub fn reminders(event: &Event, from: DateTime<Utc>, to: DateTime<Utc>, view_tz:
 
     let mut found = Vec::new();
     each(event, first, last, |original, details, when| {
+        if details.answer == Some(Answer::Declined) {
+            return Ok(());
+        }
         let (starts_at, ends_at) = match when {
             When::AllDay { start, end } => (to_utc(start.and_time(NaiveTime::MIN), view), to_utc(end.and_time(NaiveTime::MIN), view)),
             When::Timed { .. } => span(when)?.ok_or(Error::InvalidTime)?,
@@ -270,6 +277,8 @@ fn show(
         color: details.color.clone(),
         free: details.free,
         private: details.private,
+        guests: details.guests.clone(),
+        answer: details.answer,
         done: event.task.as_ref().map(|task| task.done),
         meeting: meeting(&details.location, &details.notes),
         start: labels.0,

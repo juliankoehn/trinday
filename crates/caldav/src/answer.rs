@@ -17,6 +17,7 @@ pub struct Answer {
     pub data: Option<String>,
     pub user: Option<Url>,
     pub home: Option<Url>,
+    pub addresses: Vec<String>,
     /// Said what kind of thing it is.
     pub typed: bool,
     /// Holds events; lists of reminders look alike but do not.
@@ -79,6 +80,17 @@ fn status(node: Node) -> Option<u16> {
     text(child(node, DAV, "status")?)?.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// In lower case, without the kind of address, the preferred one first.
+fn addresses(set: Node) -> Vec<String> {
+    let mut found: Vec<_> = set.children().filter(|node| node.has_tag_name((DAV, "href"))).collect();
+    found.sort_by_key(|node| node.attribute("preferred") != Some("1"));
+    let plain = |node: Node| {
+        let address = text(node)?.trim().to_lowercase();
+        Some(address.strip_prefix("mailto:").unwrap_or(&address).to_owned()).filter(|address| !address.is_empty())
+    };
+    found.into_iter().filter_map(plain).collect()
+}
+
 fn response(node: Node, url: &Url) -> Option<Answer> {
     let link = |node: Node| url.join(text(child(node, DAV, "href")?)?.trim()).ok();
     let mut answer = Answer { path: link(node)?.path().to_owned(), status: status(node), writable: true, ..Answer::default() };
@@ -93,6 +105,7 @@ fn response(node: Node, url: &Url) -> Option<Answer> {
                 (Some(CALDAV), "calendar-data") => answer.data = text(property),
                 (Some(DAV), "current-user-principal") => answer.user = link(property),
                 (Some(CALDAV), "calendar-home-set") => answer.home = link(property),
+                (Some(CALDAV), "calendar-user-address-set") => answer.addresses = addresses(property),
                 (Some(DAV), "displayname") => answer.name = text(property).unwrap_or_default(),
                 (Some(DAV), "sync-token") => answer.marker = text(property),
                 (Some(APPLE), "calendar-color") => answer.color = text(property).map(|color| color.trim().to_owned()),
@@ -152,6 +165,13 @@ mod tests {
             ("/1/calendars/tasks/", false, true, false, ""),
         ]);
         assert_eq!((answers[1].marker.as_deref(), answers[1].color.as_deref()), (Some("t1"), Some("#1BADF8FF")));
+    }
+
+    #[test]
+    fn reads_the_addresses_of_the_user() {
+        let body = r#"<multistatus xmlns="DAV:"><response><href>/1/principal/</href><propstat><prop><C:calendar-user-address-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+            <href>/1/principal/</href><href>mailto:Ich@me.com</href><href preferred="1">MAILTO:ich@example.com</href></C:calendar-user-address-set></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>"#;
+        assert_eq!(read(body, &at()).unwrap()[0].addresses, ["ich@example.com", "/1/principal/", "ich@me.com"]);
     }
 
     #[test]

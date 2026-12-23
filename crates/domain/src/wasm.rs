@@ -5,7 +5,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
-use crate::{Edit, Event, Occurrence, Reminder, Scope};
+use crate::{Answer, Edit, Event, Occurrence, Reminder, Scope};
 
 fn read<T: DeserializeOwned>(json: &str) -> Result<T, JsError> {
     serde_json::from_str(json).map_err(|_| JsError::new("invalid input"))
@@ -68,6 +68,13 @@ pub fn change(event: &str, original: Option<String>, scope: &str, edit: &str, ne
 pub fn remove(event: &str, original: Option<String>, scope: &str) -> Result<String, JsError> {
     let scope: Scope = read(&format!("\"{scope}\""))?;
     write(&crate::remove(&read::<Event>(event)?, original.as_deref(), scope)?)
+}
+
+/// Without `original` for the whole series.
+#[wasm_bindgen]
+pub fn respond(event: &str, original: Option<String>, answer: &str) -> Result<String, JsError> {
+    let answer: Answer = read(&format!("\"{answer}\""))?;
+    write(&crate::respond(&read::<Event>(event)?, original.as_deref(), answer)?)
 }
 
 /// Each side is an event or `null`.

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use app::sync::{Connection, Credential, Found, Job, Known, Link, Outcome, Outgoing, Remote, Settled, State, SyncStore, Write, nearest_color};
 use app::{Access, Error};
-use domain::{Event, Text};
+use domain::{Event, Owner, Text};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::vault::{Key, new_key, open, seal};
 use crate::{PgStore, Tx, delete_event, hide, text, to_event, write_event};
 
-const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.version";
+const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.version";
 
 impl PgStore {
     /// The key of the user, made when it is needed first.
@@ -96,17 +96,17 @@ impl SyncStore for PgStore {
         Ok(Credential { account: text(&row, "account").map_err(hide)?, password: password.as_str().into() })
     }
 
-    async fn origin(&self, access: Access, connection: Uuid) -> Result<(Option<String>, String), Error> {
+    async fn origin(&self, access: Access, connection: Uuid) -> Result<(Option<String>, Owner), Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let row = sqlx::query("select home, tz from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);
+        let row = sqlx::query("select home, tz, account, addresses from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);
         let row = row.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
-        Ok((row.get(0), row.get(1)))
+        Ok((row.get(0), to_owner(&row)))
     }
 
     async fn link(&self, access: Access, connection: Uuid, found: &Found) -> Result<(Vec<Link>, bool), Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        let home = sqlx::query("update connection set home = $3 where workspace_id = $1 and id = $2").bind(ws).bind(connection).bind(&found.home);
+        let home = sqlx::query("update connection set home = $3, addresses = coalesce($4, addresses) where workspace_id = $1 and id = $2").bind(ws).bind(connection).bind(&found.home).bind(&found.addresses);
         if home.execute(&mut *tx).await.map_err(hide)?.rows_affected() == 0 {
             return Err(Error::NotFound);
         }
@@ -138,16 +138,16 @@ impl SyncStore for PgStore {
         Ok((rows.iter().map(link).collect(), changed))
     }
 
-    async fn lost(&self, access: Access) -> Result<Vec<(Uuid, String, Known)>, Error> {
+    async fn lost(&self, access: Access) -> Result<Vec<(Uuid, Owner, Known)>, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         let rows = sqlx::query(
-            "select c.id, n.tz, r.path, r.etag, r.raw, r.event_id from remote r
+            "select c.id, n.tz, n.account, n.addresses, r.path, r.etag, r.raw, r.event_id from remote r
              join calendar c on c.workspace_id = $1 and c.id = r.calendar_id join connection n on n.workspace_id = $1 and n.id = c.connection_id
              where r.workspace_id = $1 and r.raw is not null and r.event_id is not null and not r.deleted
                and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id)",
         );
-        let known = |row: &PgRow| (row.get("id"), row.get("tz"), Known { remote: to_remote(row, row.get("path")), event: None });
+        let known = |row: &PgRow| (row.get("id"), to_owner(row), Known { remote: to_remote(row, row.get("path")), event: None });
         Ok(rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(known).collect())
     }
 
@@ -424,6 +424,16 @@ pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>
         })
     };
     rows.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(connection).collect::<Result<_, _>>().map_err(hide)
+}
+
+/// The name of the account is an address too, and serves until the provider names others.
+fn to_owner(row: &PgRow) -> Owner {
+    let mut addresses: Vec<String> = row.get("addresses");
+    let account: String = row.get("account");
+    if account.contains('@') && !addresses.contains(&account) {
+        addresses.push(account);
+    }
+    Owner { tz: row.get("tz"), addresses }
 }
 
 fn to_remote(row: &PgRow, path: String) -> Remote {

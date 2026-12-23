@@ -6,6 +6,10 @@ use uuid::Uuid;
 
 const BERLIN: &str = "Europe/Berlin";
 
+fn berlin() -> domain::Owner {
+    domain::Owner { tz: BERLIN.into(), addresses: vec![] }
+}
+
 fn now() -> DateTime<Utc> {
     "2026-12-23T12:00:00Z".parse().unwrap()
 }
@@ -16,22 +20,22 @@ fn one(lines: &str) -> String {
     file(&format!("BEGIN:VEVENT\nUID:A-1\n{}\nEND:VEVENT", lines.trim()))
 }
 fn got(text: &str) -> Event {
-    match read(text, Uuid::from_u128(1), Uuid::from_u128(9), BERLIN) {
+    match read(text, Uuid::from_u128(1), Uuid::from_u128(9), &berlin()) {
         Reading::Event(event) => *event,
         Reading::Nothing => panic!("nothing"),
         Reading::Unreadable => panic!("unreadable"),
     }
 }
 fn is_nothing(text: &str) -> bool {
-    matches!(read(text, Uuid::nil(), Uuid::nil(), BERLIN), Reading::Nothing)
+    matches!(read(text, Uuid::nil(), Uuid::nil(), &berlin()), Reading::Nothing)
 }
 fn is_unreadable(text: &str) -> bool {
-    matches!(read(text, Uuid::nil(), Uuid::nil(), BERLIN), Reading::Unreadable)
+    matches!(read(text, Uuid::nil(), Uuid::nil(), &berlin()), Reading::Unreadable)
 }
 fn changed(raw: &str, edit: impl FnOnce(&mut Event)) -> String {
     let mut event = got(raw);
     edit(&mut event);
-    let text = write(&event, Some(raw), None, BERLIN, now()).unwrap();
+    let text = write(&event, Some(raw), None, &berlin(), now()).unwrap();
     assert!(same_content(&got(&text), &event), "reads back as written:\n{text}");
     text
 }
@@ -128,10 +132,10 @@ fn only_single_dates_of_a_series() {
 fn an_unchanged_event_keeps_its_text() {
     let raw = one(SERIES);
     let event = got(&raw);
-    assert_eq!(write(&event, Some(&raw), None, BERLIN, now()).unwrap(), raw);
+    assert_eq!(write(&event, Some(&raw), None, &berlin(), now()).unwrap(), raw);
     let mut coloured = event;
     coloured.details.color = Some("red".into());
-    assert_eq!(write(&coloured, Some(&raw), None, BERLIN, now()).unwrap(), raw);
+    assert_eq!(write(&coloured, Some(&raw), None, &berlin(), now()).unwrap(), raw);
 }
 
 #[test]
@@ -194,7 +198,7 @@ fn a_new_event_reads_back_the_same() {
     events[1].details.private = true;
     events[2].details.free = true;
     for event in events {
-        let text = write(&event, None, Some("neu-1"), BERLIN, now()).unwrap();
+        let text = write(&event, None, Some("neu-1"), &berlin(), now()).unwrap();
         assert!(text.contains("UID:neu-1\r\n"));
         let back = got(&text);
         assert!(same_content(&back, &event) && back.locked.is_none(), "{text}");
@@ -204,7 +208,7 @@ fn a_new_event_reads_back_the_same() {
 #[test]
 fn a_copy_gets_its_own_name() {
     let raw = one(SERIES);
-    let text = write(&got(&raw), Some(&raw), Some("B-2"), BERLIN, now()).unwrap();
+    let text = write(&got(&raw), Some(&raw), Some("B-2"), &berlin(), now()).unwrap();
     assert_eq!((text.matches("UID:B-2\r\n").count(), text.contains("A-1")), (2, false));
 }
 
@@ -213,7 +217,7 @@ fn nothing_locked_is_written() {
     let raw = one("DTSTART:20261223T080000Z\nATTENDEE:mailto:b@example.com");
     let mut event = got(&raw);
     event.details.title = "x".into();
-    assert!(write(&event, Some(&raw), None, BERLIN, now()).is_err());
+    assert!(write(&event, Some(&raw), None, &berlin(), now()).is_err());
 }
 
 #[test]
@@ -224,7 +228,7 @@ fn a_zone_that_is_only_described_keeps_its_summer() {
         )
     };
     for (text, expected) in [(zone("4", "9"), "America/Santiago"), (zone("11", "3"), "America/Halifax")] {
-        let domain::Reading::Event(event) = domain::read(&text, uuid::Uuid::nil(), uuid::Uuid::nil(), "Europe/Berlin") else { panic!("{expected}") };
+        let domain::Reading::Event(event) = domain::read(&text, uuid::Uuid::nil(), uuid::Uuid::nil(), &berlin()) else { panic!("{expected}") };
         assert!(matches!(&event.details.when, domain::When::Timed { tz, .. } if tz == expected), "{expected}: {:?}", event.details.when);
     }
 }
@@ -232,8 +236,8 @@ fn a_zone_that_is_only_described_keeps_its_summer() {
 #[test]
 fn a_cancelled_date_brings_its_zone_along() {
     let raw = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:w\nDTSTART;TZID=W. Europe Standard Time:20261223T090000\nDTEND;TZID=W. Europe Standard Time:20261223T100000\nRRULE:FREQ=DAILY;COUNT=5\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n";
-    let domain::Reading::Event(mut event) = domain::read(raw, uuid::Uuid::nil(), uuid::Uuid::nil(), "Europe/Berlin") else { panic!() };
+    let domain::Reading::Event(mut event) = domain::read(raw, uuid::Uuid::nil(), uuid::Uuid::nil(), &berlin()) else { panic!() };
     event.exceptions.push(domain::Exception { original: "2026-12-24T09:00".into(), details: None });
-    let text = domain::write(&event, Some(raw), None, "Europe/Berlin", chrono::Utc::now()).unwrap();
+    let text = domain::write(&event, Some(raw), None, &berlin(), chrono::Utc::now()).unwrap();
     assert!(text.contains("EXDATE;TZID=Europe/Berlin:20261224T090000") && text.contains("TZID:Europe/Berlin"), "{text}");
 }

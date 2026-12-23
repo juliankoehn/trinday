@@ -61,7 +61,7 @@ struct Request<'a> {
 }
 
 const FIND_USER: &str = r#"<propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>"#;
-const FIND_HOME: &str = r#"<propfind xmlns="DAV:"><prop><c:calendar-home-set xmlns:c="urn:ietf:params:xml:ns:caldav"/></prop></propfind>"#;
+const FIND_HOME: &str = r#"<propfind xmlns="DAV:"><prop><c:calendar-home-set xmlns:c="urn:ietf:params:xml:ns:caldav"/><c:calendar-user-address-set xmlns:c="urn:ietf:params:xml:ns:caldav"/></prop></propfind>"#;
 const FIND_CALENDARS: &str = r#"<propfind xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><prop><resourcetype/><displayname/><sync-token/><current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/></prop></propfind>"#;
 
 fn propfind(depth: &'static str, body: &str) -> Request<'static> {
@@ -173,12 +173,14 @@ impl Provider for CalDav {
     }
 
     async fn find(&self, credential: &Credential, home: Option<&str>) -> Result<Found, Fault> {
+        let mut addresses = None;
         let home = match home.and_then(|home| Url::parse(home).ok()) {
             Some(home) => home,
             None => {
                 let first = |answers: Vec<Answer>, pick: fn(Answer) -> Option<Url>| answers.into_iter().find_map(pick).ok_or(Fault::Later(None));
                 let (_, answers) = self.ask(credential, self.site.start.clone(), &propfind("0", FIND_USER)).await?;
                 let (_, answers) = self.ask(credential, first(answers, |answer| answer.user)?, &propfind("0", FIND_HOME)).await?;
+                addresses = Some(answers.iter().flat_map(|answer| answer.addresses.clone()).collect());
                 first(answers, |answer| answer.home)?
             }
         };
@@ -192,7 +194,7 @@ impl Provider for CalDav {
             shared: answer.shared,
             marker: answer.marker,
         });
-        Ok(Found { calendars: calendars.collect(), home: home.into(), complete })
+        Ok(Found { calendars: calendars.collect(), home: home.into(), addresses, complete })
     }
 
     async fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> Result<Listing, Fault> {

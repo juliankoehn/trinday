@@ -8,6 +8,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, When};
+use crate::guests::{Answer, Guest, Owner, Person};
 use crate::recur::{Series, Until, to_utc};
 
 pub(crate) const TIME: &str = "%Y%m%dT%H%M%S";
@@ -27,7 +28,7 @@ pub fn ical(name: &str, events: &[Event], now: DateTime<Utc>) -> Ical {
     let (mut parts, mut failed, mut zones) = (Lines::default(), vec![], Zones::default());
     for event in events {
         let mut part = Lines::default();
-        match write_event(&mut part, event, &event.id.to_string(), now) {
+        match write_event(&mut part, event, &event.id.to_string(), None, now) {
             Ok(()) => {
                 parts.0.push_str(&part.0);
                 zones.collect(event);
@@ -105,9 +106,9 @@ pub(crate) fn trigger(minutes: i32) -> String {
 }
 
 /// A new resource for a CalDAV server.
-pub(crate) fn single(event: &Event, uid: &str, now: DateTime<Utc>) -> Result<String, Error> {
+pub(crate) fn single(event: &Event, uid: &str, owner: &Owner, now: DateTime<Utc>) -> Result<String, Error> {
     let (mut part, mut zones, mut out) = (Lines::default(), Zones::default(), Lines::default());
-    write_event(&mut part, event, uid, now)?;
+    write_event(&mut part, event, uid, Some(owner), now)?;
     zones.collect(event);
     for (name, value) in [("BEGIN", "VCALENDAR"), ("VERSION", "2.0"), ("PRODID", "-//Calendar//Sync//EN"), ("CALSCALE", "GREGORIAN")] {
         out.add(name, value);
@@ -126,7 +127,8 @@ pub(crate) fn stamp(time: DateTime<Utc>) -> String {
     format!("{}Z", time.format(TIME))
 }
 
-fn write_event(out: &mut Lines, event: &Event, uid: &str, now: DateTime<Utc>) -> Result<(), Error> {
+/// Without `owner` nobody can be named as the one who invites, so other programs do not write to the guests.
+fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>, now: DateTime<Utc>) -> Result<(), Error> {
     crate::validate(event)?;
     let details = &event.details;
     if let Some(task) = &event.task {
@@ -146,7 +148,13 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, now: DateTime<Utc>) ->
     // The app does not remind of what is done either.
     let quiet = event.task.as_ref().is_some_and(|task| task.done).then(|| Details { reminders: vec![], ..details.clone() });
     let details = quiet.as_ref().unwrap_or(details);
-    let Some(rule) = &event.rule else { return date(out, uid, details, now, |_| {}) };
+    let people = |out: &mut Lines, details: &Details| -> Result<(), Error> {
+        for (name, params, value) in invite(details, event.organizer.as_ref(), owner)? {
+            out.add(&format!("{name}{params}"), &value);
+        }
+        Ok(())
+    };
+    let Some(rule) = &event.rule else { return date(out, uid, details, now, |out| people(out, details)) };
 
     let (when, rule) = series(&details.when, rule)?;
     let master = Details { when, ..details.clone() };
@@ -159,11 +167,15 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, now: DateTime<Utc>) ->
         for original in &cancelled {
             out.time("EXDATE", *original, &details.when);
         }
+        people(out, &master)
     })?;
     for exception in &event.exceptions {
         let Some(changed) = &exception.details else { continue };
         let original = details.when.parse_key(&exception.original)?;
-        date(out, uid, changed, now, |out| out.time("RECURRENCE-ID", original, &details.when))?;
+        date(out, uid, changed, now, |out| {
+            out.time("RECURRENCE-ID", original, &details.when);
+            people(out, changed)
+        })?;
     }
     Ok(())
 }
@@ -187,7 +199,7 @@ fn end(last: NaiveDateTime, when: &When) -> Result<String, Error> {
     })
 }
 
-fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more: impl FnOnce(&mut Lines)) -> Result<(), Error> {
+fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more: impl FnOnce(&mut Lines) -> Result<(), Error>) -> Result<(), Error> {
     let when = &details.when;
     let start = when.start();
     out.add("BEGIN", "VEVENT");
@@ -198,7 +210,7 @@ fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more:
     if when.length() > TimeDelta::zero() {
         out.time("DTEND", start + when.length(), when);
     }
-    more(out);
+    more(out)?;
     describe(out, details);
     out.add("TRANSP", if details.free { "TRANSPARENT" } else { "OPAQUE" });
     for minutes in &details.reminders {
@@ -210,6 +222,53 @@ fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more:
     }
     out.add("END", "VEVENT");
     Ok(())
+}
+
+/// Name, parameters and value of each line about people.
+type Line = (&'static str, String, String);
+
+fn invite(details: &Details, organizer: Option<&Person>, owner: Option<&Owner>) -> Result<Vec<Line>, Error> {
+    let mut lines = match organizer {
+        Some(person) if !person.email.expose().is_empty() => vec![("ORGANIZER", cn(person.name.expose()), mailto(person.email.expose()))],
+        _ => vec![],
+    };
+    if details.guests.is_empty() {
+        return Ok(lines);
+    }
+    if let (None, Some(owner)) = (organizer, owner) {
+        lines.extend(host(owner)?);
+    }
+    lines.extend(details.guests.iter().map(attendee));
+    Ok(lines)
+}
+
+/// The user as the one who invites.
+pub(crate) fn host(owner: &Owner) -> Result<[Line; 2], Error> {
+    let own = owner.addresses.iter().find(|address| address.contains('@')).ok_or(Error::InvalidGuest)?;
+    Ok([("ORGANIZER", String::new(), mailto(own)), ("ATTENDEE", ";ROLE=CHAIR;PARTSTAT=ACCEPTED".into(), mailto(own))])
+}
+
+pub(crate) fn attendee(guest: &Guest) -> Line {
+    let rsvp = if guest.answer == Answer::Open { ";RSVP=TRUE" } else { "" };
+    let params = format!("{};ROLE={};PARTSTAT={}{rsvp}", cn(guest.name.expose()), role(guest.optional), partstat(guest.answer));
+    ("ATTENDEE", params, mailto(guest.email.expose()))
+}
+fn cn(name: &str) -> String {
+    if name.is_empty() { String::new() } else { format!(";CN=\"{}\"", crate::guests::plain_name(name)) }
+}
+fn mailto(email: &str) -> String {
+    format!("mailto:{email}")
+}
+pub(crate) fn role(optional: bool) -> &'static str {
+    if optional { "OPT-PARTICIPANT" } else { "REQ-PARTICIPANT" }
+}
+pub(crate) fn partstat(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Open => "NEEDS-ACTION",
+        Answer::Accepted => "ACCEPTED",
+        Answer::Tentative => "TENTATIVE",
+        Answer::Declined => "DECLINED",
+    }
 }
 
 fn describe(out: &mut Lines, details: &Details) {

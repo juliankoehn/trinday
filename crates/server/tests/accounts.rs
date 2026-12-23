@@ -610,3 +610,122 @@ async fn the_same_account_is_connected_once() {
     let (_, body) = send(&world.api, Some(&world.token), "POST", &format!("/api/workspaces/{}/connections", world.workspace), Some(body)).await;
     assert_eq!(body["id"].as_str(), Some(world.connection.as_str()));
 }
+
+const INVITED: &str = "ORGANIZER;CN=Kim:mailto:kim@example.com\nATTENDEE:mailto:kim@example.com\nATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:alias@example.com\nATTENDEE;PARTSTAT=ACCEPTED:mailto:lou@example.com\n";
+
+async fn invited() -> World {
+    let world = World::connected().await;
+    world.fake.data().put(&format!("{HOME}i.ics"), &event("I", "Einladung", INVITED));
+    world.sync().await;
+    world
+}
+
+#[tokio::test]
+async fn an_invitation_is_answered() {
+    let world = invited().await;
+    let mut event = world.event("Einladung").await;
+    assert_eq!((&event["locked"], &event["answer"], &event["organizer"]["name"]), (&json!("invitation"), &json!("open"), &json!("Kim")));
+    assert_eq!(event["guests"], json!([{ "email": "lou@example.com", "name": "", "optional": false, "answer": "accepted" }]));
+    assert_eq!(world.edit("Einladung", "title", "x").await, 422);
+
+    event["answer"] = json!("declined");
+    assert_eq!(world.save(&event).await, 200);
+    world.service.sync_due().await.unwrap();
+    let (_, raw) = world.fake.data().with("Einladung");
+    assert!(raw.contains("ATTENDEE;PARTSTAT=DECLINED:mailto:alias@example.com") && raw.contains("PARTSTAT=ACCEPTED:mailto:lou@example.com"), "{raw}");
+    assert_eq!((world.event("Einladung").await["answer"].clone(), world.refused().await), (json!("declined"), 0));
+}
+
+#[tokio::test]
+async fn an_answer_does_not_count_for_a_new_time() {
+    let world = invited().await;
+    assert_eq!(world.edit("Einladung", "answer", "accepted").await, 200);
+    world.fake.data().put(&format!("{HOME}i.ics"), &event("I", "Einladung", INVITED).replace("T090000", "T080000"));
+    world.sync().await;
+    let event = world.event("Einladung").await;
+    assert_eq!((&event["when"]["start"], &event["answer"]), (&json!("2026-12-23T08:00"), &json!("open")));
+}
+
+#[tokio::test]
+async fn an_invitation_that_was_called_off_goes_even_with_an_unsent_answer() {
+    let world = invited().await;
+    world.edit("Einladung", "answer", "accepted").await;
+    world.fake.data().remove(&format!("{HOME}i.ics"));
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn an_invitation_can_be_deleted() {
+    let world = invited().await;
+    assert_eq!(world.delete(&world.event("Einladung").await).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn guests_are_invited_and_their_answers_arrive() {
+    let world = World::connected().await;
+    let mut event = world.new_event("Runde", "Privat").await;
+    event["guests"] = json!([{ "email": "lou@example.com", "name": "Lou", "optional": true, "answer": "accepted" }]);
+    assert_eq!(world.save(&event).await, 200);
+    assert_eq!(world.event("Runde").await["guests"][0]["answer"], "open", "nobody answers for others");
+    world.service.sync_due().await.unwrap();
+    let (path, raw) = world.fake.data().with("Runde");
+    let raw = raw.replace("\r\n ", "");
+    assert!(raw.contains("ORGANIZER:mailto:alias@example.com") && raw.contains("ROLE=OPT-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:lou@example.com"), "{raw}");
+
+    world.fake.data().put(&path, &raw.replace("PARTSTAT=NEEDS-ACTION;RSVP=TRUE", "PARTSTAT=TENTATIVE"));
+    // The user changes something else before the answer is here.
+    world.edit("Runde", "location", "Büro").await;
+    world.sync().await;
+    let event = world.event("Runde").await;
+    assert_eq!((&event["guests"][0]["answer"], &event["location"], &event["locked"]), (&json!("tentative"), &json!("Büro"), &Value::Null));
+    assert!(world.fake.data().with("Runde").1.contains("PARTSTAT=TENTATIVE"));
+}
+
+#[tokio::test]
+async fn guests_stay_with_their_calendar() {
+    let world = World::connected().await;
+    let mut event = world.new_event("Runde", "Privat").await;
+    event["guests"] = json!([{ "email": "lou@example.com" }]);
+    assert_eq!(world.save(&event).await, 200);
+    let mut moved = world.event("Runde").await;
+    moved["calendarId"] = world.calendar("Familie").await["id"].clone();
+    assert_eq!(world.save(&moved).await, 422);
+    let mut own = event.clone();
+    own["id"] = json!(Uuid::new_v4());
+    let calendars = world.snapshot().await["calendars"].clone();
+    own["calendarId"] = calendars.as_array().unwrap().iter().find(|c| c["connection"].is_null()).unwrap()["id"].clone();
+    assert_eq!(world.save(&own).await, 422, "nobody would write to them");
+}
+
+#[tokio::test]
+async fn an_answer_of_a_guest_does_not_bring_back_what_was_deleted() {
+    let world = World::connected().await;
+    let mut event = world.new_event("Runde", "Privat").await;
+    event["guests"] = json!([{ "email": "lou@example.com" }]);
+    world.save(&event).await;
+    world.service.sync_due().await.unwrap();
+    let (path, raw) = world.fake.data().with("Runde");
+    world.delete(&world.event("Runde").await).await;
+    world.fake.data().put(&path, &raw.replace("NEEDS-ACTION", "ACCEPTED"));
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn events_from_before_the_guests_are_read_again() {
+    let world = invited().await;
+    world.edit("Einladung", "color", "red").await;
+    world.service.sync_due().await.unwrap();
+    // As the last version left it.
+    for query in ["update event set locked = 'guests', guests = '[]', answer = null, organizer = null where title = 'Einladung'", "update connection set home = null, addresses = '{}'", "update calendar set marker = null", "update remote set etag = '' where raw like '%ATTENDEE%'"] {
+        sqlx::query(query).execute(world.store.pool()).await.unwrap();
+    }
+    let before = world.fake.data().with("Einladung");
+    world.sync().await;
+    let event = world.event("Einladung").await;
+    assert_eq!((&event["locked"], &event["guests"][0]["email"], &event["color"]), (&json!("invitation"), &json!("lou@example.com"), &json!("red")));
+    assert_eq!(world.fake.data().with("Einladung"), before, "nothing was sent");
+}

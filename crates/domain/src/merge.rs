@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use crate::event::{Event, Exception, Task};
+use crate::event::{Details, Event, Exception, Lock, Task};
+use crate::guests;
 use crate::recur::Series;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -19,10 +20,18 @@ pub fn merge(base: Option<&Event>, mine: Option<&Event>, theirs: Option<&Event>)
     match (mine, theirs) {
         (None, None) => done(None, false),
         (Some(_), None) if base.is_some() && same(base, mine) => done(None, false),
+        // Answers mean nothing once the event is called off.
+        (Some(mine), None) if base.is_some() && mine.locked.is_some() => done(None, false),
         (Some(_), None) => done(mine, base.is_some()),
         (None, Some(_)) => done(None, !same(base, theirs)),
         (Some(mine), Some(theirs)) => match base {
             _ if same(Some(mine), Some(theirs)) => done(Some(theirs), false),
+            Some(base) if theirs.locked == Some(Lock::Invitation) => {
+                let mut conflict = false;
+                let mut event = guests::answers(base, mine, theirs);
+                event.details.color = pick(&base.details.color, &mine.details.color, &theirs.details.color, &mut conflict);
+                Merged { event: Some(event), conflict }
+            }
             Some(base) => fields(base, mine, theirs),
             None => Merged { event: Some(Event { version: theirs.version, ..mine.clone() }), conflict: true },
         },
@@ -38,17 +47,9 @@ fn same(a: Option<&Event>, b: Option<&Event>) -> bool {
 
 fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
     let mut conflict = false;
-    let (b, m, t) = (&base.details, &mine.details, &theirs.details);
-
     let mut event = theirs.clone();
     event.calendar_id = pick(&base.calendar_id, &mine.calendar_id, &theirs.calendar_id, &mut conflict);
-    event.details.title = pick(&b.title, &m.title, &t.title, &mut conflict);
-    event.details.location = pick(&b.location, &m.location, &t.location, &mut conflict);
-    event.details.notes = pick(&b.notes, &m.notes, &t.notes, &mut conflict);
-    event.details.reminders = pick(&b.reminders, &m.reminders, &t.reminders, &mut conflict);
-    event.details.color = pick(&b.color, &m.color, &t.color, &mut conflict);
-    event.details.free = pick(&b.free, &m.free, &t.free, &mut conflict);
-    event.details.private = pick(&b.private, &m.private, &t.private, &mut conflict);
+    event.details = details(&base.details, &mine.details, &theirs.details, &mut conflict);
     event.task = match (&base.task, &mine.task, &theirs.task) {
         (Some(b), Some(m), Some(t)) => Some(Task {
             done: pick(&b.done, &m.done, &t.done, &mut conflict),
@@ -73,6 +74,21 @@ fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
         ((event.details.when, event.rule), event.exceptions) = pick(&series(base), &series(mine), &series(theirs), &mut conflict);
     }
     Merged { event: Some(event), conflict }
+}
+
+fn details(b: &Details, m: &Details, t: &Details, conflict: &mut bool) -> Details {
+    Details {
+        title: pick(&b.title, &m.title, &t.title, conflict),
+        location: pick(&b.location, &m.location, &t.location, conflict),
+        notes: pick(&b.notes, &m.notes, &t.notes, conflict),
+        reminders: pick(&b.reminders, &m.reminders, &t.reminders, conflict),
+        color: pick(&b.color, &m.color, &t.color, conflict),
+        free: pick(&b.free, &m.free, &t.free, conflict),
+        private: pick(&b.private, &m.private, &t.private, conflict),
+        guests: guests::merge(&b.guests, &m.guests, &t.guests, conflict),
+        answer: t.answer,
+        when: t.when.clone(),
+    }
 }
 
 /// The dates that `other` changed, brought to the new schedule of `lead`. Empty when one has no counterpart there.
@@ -109,10 +125,21 @@ fn exceptions(base: &Event, mine: &Event, theirs: &Event, conflict: &mut bool) -
     let find = |event: &Event, original: &str| event.exceptions.iter().find(|e| e.original == original).cloned();
     let all = [base, mine, theirs].into_iter().flat_map(|e| &e.exceptions);
     let dates: BTreeSet<&str> = all.map(|e| e.original.as_str()).collect();
-    dates.into_iter().filter_map(|date| pick(&find(base, date), &find(mine, date), &find(theirs, date), conflict)).collect()
+    let mut both = |date: &str| {
+        let sides = (find(base, date), find(mine, date), find(theirs, date));
+        // Answers arrive at any time and must not count as the same change.
+        if let (Some(Exception { details: Some(b), .. }), Some(Exception { details: Some(m), .. }), Some(Exception { details: Some(t), original })) = &sides
+            && !(b.guests.is_empty() && t.guests.is_empty())
+        {
+            let when = pick(&b.when, &m.when, &t.when, conflict);
+            return Some(Exception { original: original.clone(), details: Some(Details { when, ..details(b, m, t, conflict) }) });
+        }
+        pick(&sides.0, &sides.1, &sides.2, conflict)
+    };
+    dates.into_iter().filter_map(&mut both).collect()
 }
 
-fn pick<T: Clone + PartialEq>(base: &T, mine: &T, theirs: &T, conflict: &mut bool) -> T {
+pub(crate) fn pick<T: Clone + PartialEq>(base: &T, mine: &T, theirs: &T, conflict: &mut bool) -> T {
     if mine == base {
         return theirs.clone();
     }

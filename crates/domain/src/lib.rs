@@ -2,6 +2,7 @@
 
 mod edit;
 mod event;
+mod guests;
 mod ical;
 mod meeting;
 mod merge;
@@ -12,6 +13,7 @@ mod wasm;
 
 pub use edit::{Changes, Edit, Scope, change, create, remove};
 pub use event::{Details, Error, Event, Exception, Lock, Task, Text, When, valid_color, valid_reminders, valid_zone, validate};
+pub use guests::{Answer, Guest, Owner, Person, has_guests, only_answers, respond, settle, without_answers};
 pub use ical::{Ical, ical};
 pub use meeting::{Meeting, Service, meeting};
 pub use merge::{Merged, merge};

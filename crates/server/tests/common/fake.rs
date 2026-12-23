@@ -151,7 +151,7 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
     let etag = |version: u64| format!("\"v{version}\"");
     match method {
         "PROPFIND" if path == "/" => multi(&found("/", "<current-user-principal><href>/1/principal/</href></current-user-principal>")),
-        "PROPFIND" if path == "/1/principal/" => multi(&found(path, "<c:calendar-home-set><href>/1/calendars/</href></c:calendar-home-set>")),
+        "PROPFIND" if path == "/1/principal/" => multi(&found(path, "<c:calendar-home-set><href>/1/calendars/</href></c:calendar-home-set><c:calendar-user-address-set><href>mailto:Alias@example.com</href><href>/1/principal/</href></c:calendar-user-address-set>")),
         "PROPFIND" if path == "/1/calendars/" => {
             let marker = data.history.len();
             let list: String = data

@@ -5,6 +5,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::guests::{self, Answer, Guest, Person};
 use crate::recur::{Series, to_local, to_utc};
 
 /// Never carries event content, so it may be logged.
@@ -15,6 +16,7 @@ pub enum Error {
     InvalidRule,
     InvalidReminder,
     InvalidMark,
+    InvalidGuest,
     UnknownOccurrence,
     /// The rule names its days in a way that cannot follow a date to another day.
     FixedDays,
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Self::InvalidRule => "invalid recurrence rule",
             Self::InvalidReminder => "invalid reminder",
             Self::InvalidMark => "invalid colour or task",
+            Self::InvalidGuest => "invalid guest or answer",
             Self::UnknownOccurrence => "no such date in the series",
             Self::FixedDays => "the rule names fixed days",
             Self::TooLong => "content is too long",
@@ -173,6 +176,11 @@ pub struct Details {
     /// Others may only see that the time is taken.
     #[serde(default)]
     pub private: bool,
+    #[serde(default)]
+    pub guests: Vec<Guest>,
+    /// What the user answered. Empty if nobody invited them.
+    #[serde(default)]
+    pub answer: Option<Answer>,
     pub when: When,
 }
 
@@ -199,6 +207,7 @@ impl Details {
         if !self.color.as_deref().is_none_or(valid_color) {
             return Err(Error::InvalidMark);
         }
+        guests::validate(&self.guests)?;
         self.when.validate()
     }
 }
@@ -223,11 +232,13 @@ pub struct Task {
     pub minutes: u16,
 }
 
-/// Why an event of a connected account can only be looked at.
+/// Why an event of a connected account cannot be changed freely.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lock {
-    /// The provider would write to the guests.
+    /// Someone else planned it. The user can answer.
+    Invitation,
+    /// Others meet, and the user is not among them.
     Guests,
     /// It holds more than the app can show, so saving could lose something.
     Format,
@@ -248,6 +259,9 @@ pub struct Event {
     /// Set by the server only.
     #[serde(default)]
     pub locked: Option<Lock>,
+    /// Who invited the user. Set by the server only.
+    #[serde(default)]
+    pub organizer: Option<Person>,
     /// Counted by the server; 0 for an event it has not seen yet.
     #[serde(default)]
     pub version: i64,
