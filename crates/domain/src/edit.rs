@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -78,6 +80,7 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
             Changes::write(vec![with_exception(event, date, None), single])
         }
         Scope::Following if index > 0 => {
+            let merges = edit.rule.as_ref() == Some(rule) && matches!(Pattern::moved(rule, date.date(), edit.details.when.start().date()), Some(Pattern::Weekly { merges: true, .. }));
             let mut tail = event.clone();
             (tail.id, tail.version) = (new_id, 0);
             tail.details.when = when.starting(date);
@@ -86,7 +89,16 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
             if edit.rule.as_ref() == Some(rule) {
                 edit.rule = tail.rule.clone();
             }
-            Changes::write(vec![head(event, rule, date, index, before)?, change_all(&tail, date, edit)?])
+            let tail = change_all(&tail, date, edit)?;
+            // Dropped onto the date before it, on a weekday the series has: that date belongs to the new part now.
+            if let Some(last) = before.filter(|last| merges && last.date() == tail.details.when.start().date()) {
+                if index == 1 {
+                    return Changes::write(vec![Event { id: event.id, version: event.version, ..tail }]);
+                }
+                let (index, before) = Series::new(when, rule)?.find(last)?;
+                return Changes::write(vec![head(event, rule, last, index, before)?, tail]);
+            }
+            Changes::write(vec![head(event, rule, date, index, before)?, tail])
         }
         Scope::Following | Scope::All => Changes::write(vec![change_all(event, date, edit)?]),
     }
@@ -180,7 +192,12 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Even
         if same_rule && let Some(pattern) = Pattern::moved(&rule, date.date(), target.date()) {
             return pattern.apply(event, next, &key, &edit.details.when);
         }
+        rule = without_implied(&rule, date.date());
         let by_day = ["BYDAY", "BYMONTHDAY", "BYMONTH", "BYYEARDAY", "BYWEEKNO"].iter().any(|name| part(&rule, name).is_some());
+        // Which day such a rule should name now cannot be told, and moving only the time would be wrong.
+        if same_rule && by_day && target.date() != date.date() {
+            return Err(Error::FixedDays);
+        }
         by_month = !by_day && matches!(part(&rule, "FREQ"), Some("MONTHLY" | "YEARLY"));
         let shift = |time: NaiveDateTime| {
             if by_day { time.date().and_time(target.time()) } else { time + (target - date) }
@@ -224,6 +241,19 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Even
 
 const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
+/// Drops a day of the month or year that says no more than the date itself, so the rule can follow the date.
+fn without_implied(rule: &str, date: NaiveDate) -> String {
+    let yearly = part(rule, "FREQ") == Some("YEARLY");
+    let is = |name: &str, value: u32| part(rule, name) == Some(&value.to_string());
+    let implied = match part(rule, "FREQ") {
+        Some("MONTHLY") => is("BYMONTHDAY", date.day()),
+        Some("YEARLY") => is("BYMONTH", date.month()) && (part(rule, "BYMONTHDAY").is_none() || is("BYMONTHDAY", date.day())),
+        _ => false,
+    };
+    let kept: Vec<_> = rule.split(';').filter(|p| !(p.starts_with("BYMONTHDAY=") || yearly && p.starts_with("BYMONTH="))).collect();
+    if implied && kept.iter().all(|p| is_plain(p) && !p.starts_with("BYDAY=")) { kept.join(";") } else { rule.to_owned() }
+}
+
 /// Whether a part belongs to the rules whose dates can be worked out here.
 fn is_plain(part: &str) -> bool {
     ["FREQ", "INTERVAL", "BYDAY", "COUNT", "UNTIL", "WKST"].contains(&part.split('=').next().unwrap_or_default())
@@ -247,7 +277,8 @@ fn nth_weekday(month: NaiveDate, n: i64, day: i64) -> Option<NaiveDate> {
 /// A series on fixed weekdays after one of its dates was dragged to another day.
 enum Pattern {
     /// Weekday `from` becomes `to`, and everything moves by whole weeks.
-    Weekly { by_day: String, from: i64, to: i64, weeks: i64, week_start: i64 },
+    /// With `merges` the series had `to` already, so both become one date.
+    Weekly { by_day: String, from: i64, to: i64, weeks: i64, week_start: i64, merges: bool },
     Monthly { by_day: String, n: i64, to: i64, months: i32 },
 }
 
@@ -264,7 +295,9 @@ impl Pattern {
                 let week_start = part(rule, "WKST").map_or(Some(0), weekday_index)?;
                 let mut weeks = (week_of(target, week_start) - week_of(date, week_start)).num_weeks();
                 let known = days.contains(&to);
+                let merges = known && from != to;
                 if known {
+                    days.retain(|day| !merges || *day != from);
                     // The other weeks already have this day, so only a week without the series matters.
                     weeks %= part(rule, "INTERVAL").and_then(|n| n.parse().ok()).unwrap_or(1);
                 } else {
@@ -272,7 +305,7 @@ impl Pattern {
                     days.sort_unstable();
                 }
                 let by_day = days.iter().map(|day| WEEKDAYS[*day as usize]).collect::<Vec<_>>().join(",");
-                Some(Self::Weekly { by_day, from, to: if known { from } else { to }, weeks, week_start })
+                Some(Self::Weekly { by_day, from, to, weeks, week_start, merges })
             }
             "MONTHLY" => {
                 let (n, name) = by_day.split_at_checked(by_day.len().checked_sub(2)?)?;
@@ -307,6 +340,10 @@ impl Pattern {
         let first = series.starts().take(7).map(moved).collect::<Result<Vec<_>, _>>()?.into_iter().min().ok_or(Error::InvalidRule)?;
 
         next.exceptions.retain(|e| e.original != key || e.details.is_none());
+        if let Self::Weekly { from, merges: true, .. } = *self {
+            // The date they were about gave way to the one that is there already.
+            next.exceptions.retain(|e| when.parse_key(&e.original).is_ok_and(|start| weekday(start.date()) != from));
+        }
         for exception in &mut next.exceptions {
             exception.original = target.key(moved(when.parse_key(&exception.original)?)?);
         }
@@ -317,8 +354,12 @@ impl Pattern {
             Self::Weekly { by_day, .. } | Self::Monthly { by_day, .. } => by_day,
         };
         let mut rule = rule.split(';').map(|p| if p.starts_with("BYDAY=") { format!("BYDAY={by_day}") } else { p.to_owned() }).collect::<Vec<_>>().join(";");
-        if let (Some(until), Some(last)) = (part(&rule, "UNTIL"), series.starts().last()) {
-            let last = moved(last)?;
+        if part(&rule, "COUNT").is_some() && matches!(self, Self::Weekly { merges: true, .. }) {
+            let left = series.starts().map(moved).collect::<Result<BTreeSet<_>, _>>()?.len();
+            rule = with_part(&rule, "COUNT", &left.to_string());
+        }
+        // Another day of the last week can be the last one now.
+        if let (Some(until), Some(last)) = (part(&rule, "UNTIL"), series.starts().map(moved).collect::<Result<Vec<_>, _>>()?.into_iter().max()) {
             let until = match Until::parse(until, when)? {
                 Until::Time(_) => Until::Time(last),
                 Until::Day(day) => {

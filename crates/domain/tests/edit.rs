@@ -225,10 +225,58 @@ fn moving_a_weekday_moves_it_in_every_week() {
     assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3", "2026-12-21", "2026-12-24").1, ["12-23", "12-24", "12-30"]);
 }
 #[test]
-fn moving_a_weekday_onto_another_one_of_the_series_keeps_all_days() {
-    let rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=5";
-    let (event, days) = moved_days("2026-12-21", rule, "2026-12-23", "2026-12-24");
-    assert_eq!((event.rule.as_deref(), days.len(), days[0].as_str()), (Some(rule), 5, "12-21"));
+fn moving_a_weekday_onto_another_one_of_the_series_joins_them() {
+    let (event, days) = moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=6", "2026-12-23", "2026-12-24");
+    assert_eq!((event.rule.as_deref(), days), (Some("FREQ=WEEKLY;BYDAY=MO,TU,TH,FR;COUNT=5"), ["12-21", "12-22", "12-24", "12-25", "12-28"].map(String::from).into()));
+    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261231", "2026-12-21", "2026-12-23").1, ["12-23", "12-30"]);
+}
+#[test]
+fn what_was_changed_on_a_joined_day_does_not_hide_the_other_one() {
+    let mut event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4"));
+    event.exceptions = vec![Exception { original: "2026-12-28T09:00".into(), details: None }];
+    let changes = change(&event, Some("2026-12-21T09:00"), Scope::All, at(&event, "2026-12-23T09:00", "2026-12-23T10:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-23T09:00", "2026-12-30T09:00"]);
+}
+#[test]
+fn joining_from_here_on_leaves_no_double_date() {
+    let event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"));
+    let onto = |from: &str, to: &str| {
+        let edit = at(&event, &format!("{to}T11:00"), &format!("{to}T12:00"));
+        change(&event, Some(&format!("{from}T09:00")), Scope::Following, edit, NEW).unwrap()
+    };
+    assert_eq!(starts(&onto("2026-12-30", "2026-12-28")), ["2026-12-21T09:00", "2026-12-23T09:00", "2026-12-28T11:00", "2027-01-04T11:00"]);
+    let whole = onto("2026-12-23", "2026-12-21");
+    assert_eq!(starts(&whole), ["2026-12-21T11:00", "2026-12-28T11:00", "2027-01-04T11:00"]);
+    assert_eq!((whole.upsert.len(), whole.upsert[0].id, whole.upsert[0].version), (1, event.id, event.version));
+}
+#[test]
+fn moving_the_last_weekday_forward_keeps_the_others_of_the_last_week() {
+    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20261225T080000Z", "2026-12-25", "2026-12-22").1, ["12-21", "12-22", "12-23"]);
+}
+#[test]
+fn a_series_of_another_zone_follows_across_its_midnight() {
+    let new_york = |start: &str, end: &str| When::timed(start, end, "America/New_York").unwrap();
+    let moved = |rule: &str| {
+        let event = event(new_york("2026-12-15T20:00", "2026-12-15T21:00"), Some(rule));
+        // From 2:00 to 8:00 on the same day in Berlin is from the 15th to the 16th in New York.
+        change(&event, Some("2026-12-15T20:00"), Scope::All, at(&event, "2026-12-16T08:00", "2026-12-16T09:00"), NEW)
+    };
+    for (rule, next) in [
+        ("FREQ=MONTHLY;BYMONTHDAY=15;COUNT=2", "2027-01-16T08:00"),
+        ("FREQ=WEEKLY;BYDAY=TU;COUNT=2", "2026-12-23T08:00"),
+        ("FREQ=DAILY;UNTIL=20261216", "2026-12-17T08:00"),
+    ] {
+        assert_eq!(starts(&moved(rule).unwrap()), ["2026-12-16T08:00", next], "{rule}");
+    }
+    let yearly = moved("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=15").unwrap();
+    assert_eq!(yearly.upsert[0].details.when, new_york("2026-12-16T02:00", "2026-12-16T03:00"));
+}
+#[test]
+fn a_rule_with_fixed_days_takes_a_new_time_but_no_other_day() {
+    let event = timed("2026-12-15T09:00", "2026-12-15T10:00", Some("FREQ=MONTHLY;BYMONTHDAY=1,15;COUNT=2"));
+    let to = |start: &str, end: &str| change(&event, Some("2026-12-15T09:00"), Scope::All, at(&event, start, end), NEW);
+    assert_eq!(starts(&to("2026-12-15T11:00", "2026-12-15T12:00").unwrap()), ["2026-12-15T11:00", "2027-01-01T11:00"]);
+    assert_eq!(to("2026-12-16T11:00", "2026-12-16T12:00"), Err(domain::Error::FixedDays));
 }
 #[test]
 fn moving_a_weekday_to_the_next_week_takes_the_series_along() {

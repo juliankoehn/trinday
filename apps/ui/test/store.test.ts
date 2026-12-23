@@ -387,3 +387,27 @@ test("a dispute that would not survive closing the window is reported", async ()
   await conflicted()
   await vi.waitFor(() => expect(store.get().atRisk).toBe(true))
 })
+
+test("what someone else saves appears at once", async () => {
+  api.events.set(A, event(A, { title: "from elsewhere", version: 1 }))
+  api.announce(B)
+  await vi.waitFor(() => expect(store.get().events.get(A)?.title).toBe("from elsewhere"))
+})
+
+test("the echo of an own change loads nothing, a gap in the messages does", async () => {
+  const before = api.loads
+  store.run({ events: { upsert: [event(A)] } })
+  await settled()
+  expect(api.loads).toBe(before)
+  api.announce()
+  await vi.waitFor(() => expect(api.loads).toBe(before + 1))
+})
+
+test("a closed store no longer listens", async () => {
+  await settled()
+  const before = api.loads
+  store.close()
+  api.announce(B)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(api.loads).toBe(before)
+})

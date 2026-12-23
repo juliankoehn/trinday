@@ -1,9 +1,11 @@
 mod common;
-use axum::http::StatusCode;
+use axum::http::{Request, StatusCode};
 use common::*;
+use futures_util::StreamExt;
 use serde_json::json;
 use server::Endpoint;
 use store_pg::PgStore;
+use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -38,7 +40,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
                 assert_ne!(own["workspaceId"], json!(owner.workspace));
                 vec![]
             }
-            Endpoint::Snapshot => vec![("GET", None)],
+            Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
             Endpoint::Changes => vec![
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } }))),
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "delete": [{ "id": event["id"], "version": 1 }] } }))),
@@ -154,4 +156,34 @@ async fn marks_tasks_and_calendar_options_come_back_as_sent() {
     }
     now["calendars"][0]["sets"] = json!([10]);
     assert_eq!(user.change(json!({ "calendars": { "upsert": [now["calendars"][0]] } })).await.0, 422);
+}
+
+/// Reads until `count` ids arrived.
+async fn ids(body: axum::body::Body, count: usize) -> Vec<String> {
+    let mut stream = body.into_data_stream();
+    let mut text = String::new();
+    while text.matches("\n\n").count() < count {
+        let part = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next()).await.expect("nothing arrived").unwrap().unwrap();
+        text.push_str(std::str::from_utf8(&part).unwrap());
+    }
+    text.lines().filter_map(|line| line.strip_prefix("data: ")).map(Into::into).collect()
+}
+
+#[tokio::test]
+async fn a_watcher_hears_of_saved_changes_in_its_workspace_and_nothing_else() {
+    let (api, a, b) = api().await;
+    let (user, stranger) = (User::open(&api, &a).await, User::open(&api, &b).await);
+    let request = Request::get(format!("/api/workspaces/{}/live", user.workspace)).header("authorization", format!("Bearer {a}"));
+    let response = api.clone().oneshot(request.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+    assert_eq!((response.status().as_u16(), response.headers()["content-type"].to_str().unwrap()), (200, "text/event-stream"));
+
+    assert_eq!(stranger.change(json!({ "events": { "upsert": [stranger.event("GEHEIM")] } })).await.0, 200);
+    let mut broken = user.event("x");
+    broken["when"]["end"] = json!("2026-12-23T08:00");
+    assert_eq!(user.change(json!({ "events": { "upsert": [broken] } })).await.0, 422);
+    let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
+    for id in [one, two] {
+        assert_eq!(user.change(json!({ "id": id, "events": { "upsert": [user.event("x")] } })).await.0, 200);
+    }
+    assert_eq!(ids(response.into_body(), 2).await, [one.to_string(), two.to_string()]);
 }

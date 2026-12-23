@@ -6,7 +6,7 @@ import { format, t } from "../i18n"
 import { describeMinutes } from "../reminders"
 import { describeRule } from "../rule"
 import { sameEvent, type State, type Step } from "../store"
-import { cityOf } from "../zones"
+import { cityOf, zoneOf } from "../zones"
 import { Swatch } from "./Choice"
 
 type Side = CalendarEvent | null
@@ -32,7 +32,7 @@ function Version({ name, event, other, state }: { name: string; event: Side; oth
         <>
           <strong className="text-sm leading-snug font-semibold wrap-anywhere">{event.title || t.untitled}</strong>
           <span>{describeTime({ start, end, allDay: kind === "allDay" })}</span>
-          {event.rule && <span>{describeRule(event.rule, dayOf(start))}</span>}
+          {event.rule && <span>{describeRule(event.rule, dayOf(start), zoneOf(event.when))}</span>}
           {event.exceptions.length > 0 && dates(event) !== dates(other) && <span>{t.changedDates(event.exceptions.length)}</span>}
           {event.location && <span className="wrap-anywhere">{event.location}</span>}
           {event.notes && <span className="line-clamp-4 whitespace-pre-wrap text-mute">{event.notes}</span>}

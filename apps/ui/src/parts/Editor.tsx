@@ -16,7 +16,7 @@ import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
 import { joinMeeting } from "../shell"
-import { cityOf } from "../zones"
+import { cityOf, zoneOf } from "../zones"
 
 type Props = {
   edit: Edit
@@ -172,7 +172,7 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
         <Choice
           label={t.repeat}
           value={edit.rule ?? "never"}
-          items={[{ value: "never", label: t.noRepeat }, ...rules.map((rule) => ({ value: rule, label: describeRule(rule, anchor) })), { value: "custom", label: t.custom }]}
+          items={[{ value: "never", label: t.noRepeat }, ...rules.map((rule) => ({ value: rule, label: describeRule(rule, anchor, zoneOf(when)) })), { value: "custom", label: t.custom }]}
           onChange={(next) => (next === "custom" ? setRepeating(true) : setRule(next === "never" ? null : next))}
         />
       </div>}
@@ -221,6 +221,7 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
       open={repeating}
       rule={edit.rule}
       anchor={anchor}
+      zone={zoneOf(when)}
       onClose={() => setRepeating(false)}
       onDone={(rule) => {
         setRepeating(false)

@@ -1,17 +1,20 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use app::{ChangeSet, Error, Identity, Service, Store, Subject};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use axum::{Json, Router};
+use futures_util::{Stream, stream};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -36,16 +39,18 @@ pub enum Endpoint {
     Session,
     Snapshot,
     Changes,
+    Live,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 3] = [Self::Session, Self::Snapshot, Self::Changes];
+    pub const ALL: [Self; 4] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live];
 
     pub fn path(self) -> &'static str {
         match self {
             Self::Session => "/api/session",
             Self::Snapshot => "/api/workspaces/{workspace}/snapshot",
             Self::Changes => "/api/workspaces/{workspace}/changes",
+            Self::Live => "/api/workspaces/{workspace}/live",
         }
     }
 
@@ -54,6 +59,7 @@ impl Endpoint {
             Self::Session => get(session::<I, S>),
             Self::Snapshot => get(snapshot::<I, S>),
             Self::Changes => post(changes::<I, S>),
+            Self::Live => get(live::<I, S>),
         }
     }
 }
@@ -130,4 +136,24 @@ async fn changes<I: Identity, S: Store>(
     // The rejection text can quote the body, so it is dropped here.
     let Json(changes) = body.map_err(|_| Error::Invalid)?;
     Ok(Json(service.apply(token, workspace, changes).await?))
+}
+
+/// Then the client connects again, and whether it may is checked anew.
+const LIVE: Duration = Duration::from_secs(15 * 60);
+/// Clients take a connection that is silent for longer as lost.
+const PING: Duration = Duration::from_secs(20);
+
+/// Sends the id of each change set, never what changed. Clients then load the new state.
+async fn live<I: Identity, S: Store>(
+    State(service): State<Arc<Service<I, S>>>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Failure> {
+    let watch = service.watch(token(&headers)?, workspace).await?;
+    let end = tokio::time::Instant::now() + LIVE;
+    let changes = stream::unfold(watch, move |mut watch| async move {
+        let id = tokio::time::timeout_at(end, watch.next()).await.ok()??;
+        Some((Ok(Event::default().data(id.to_string())), watch))
+    });
+    Ok(Sse::new(changes).keep_alive(KeepAlive::new().interval(PING)))
 }

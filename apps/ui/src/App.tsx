@@ -32,7 +32,7 @@ import { describeRule } from "./rule"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
-import { cityOf, inView, inZone } from "./zones"
+import { cityOf, inView, inZone, zoneOf } from "./zones"
 import { type Change, sameEvent, Store } from "./store"
 
 const NEW = "new"
@@ -114,7 +114,10 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     void store.refresh()
     const events = ["focus", "online"]
     for (const name of events) window.addEventListener(name, store.refresh)
-    return () => events.forEach((name) => window.removeEventListener(name, store.refresh))
+    return () => {
+      events.forEach((name) => window.removeEventListener(name, store.refresh))
+      store.close()
+    }
   }, [store])
 
   const now = useNow()
@@ -311,7 +314,9 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     const allDay = when.kind === "allDay"
     const reminders = allDay === o.allDay ? edit.reminders : adapt(edit.reminders, allDay)
     if (copying) return void add({ ...edit, when, reminders })
-    if ((await change(key, event, o.original, { ...edit, when, reminders })) === "outdated") toaster(t.stale)
+    const result = await change(key, event, o.original, { ...edit, when, reminders })
+    if (result === "outdated") toaster(t.stale)
+    if (result === "invalid") toaster(t.notMoved)
   }
 
   /** Returns whether the editor could be closed. */
@@ -551,6 +556,10 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const card = shownPreview.current
   const cardKey = card ? idOf(card) : ""
   const cardAnchor = useMemo(() => anchorTo(cardKey), [cardKey, preview === undefined])
+  const repeatsOf = (o: Occurrence, original: string) => {
+    const event = state.events.get(o.eventId)
+    return event?.rule ? describeRule(event.rule, dayOf(original), zoneOf(event.when)) : undefined
+  }
   const elsewhere = (o: Occurrence) => {
     const when = state.events.get(o.eventId)?.when
     if (o.allDay || when?.kind !== "timed" || when.tz === viewTz()) return
@@ -741,7 +750,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
             <EventCard
               event={card}
               elsewhere={elsewhere(card)}
-              repeats={card.original ? describeRule(state.events.get(card.eventId)?.rule ?? "", dayOf(card.original)) : undefined}
+              repeats={card.original ? repeatsOf(card, card.original) : undefined}
               calendar={state.calendars.get(card.calendarId)}
               onEdit={() => open(cardKey)}
               onDelete={() => {

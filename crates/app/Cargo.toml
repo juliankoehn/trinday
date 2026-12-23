@@ -7,4 +7,5 @@ publish = false
 [dependencies]
 domain = { path = "../domain" }
 serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync"] }
 uuid = { version = "1", features = ["serde"] }

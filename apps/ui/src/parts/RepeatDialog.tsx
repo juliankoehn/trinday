@@ -23,7 +23,7 @@ function Count({ label, value, disabled, onChange }: { label: string; value: num
   )
 }
 
-type Props = { open: boolean; rule: string | null; anchor: string; onClose: () => void; onDone: (rule: string) => void }
+type Props = { open: boolean; rule: string | null; anchor: string; /** The zone of the event's times. */ zone?: string; onClose: () => void; onDone: (rule: string) => void }
 
 export function RepeatDialog({ open, onClose, ...props }: Props) {
   return (
@@ -37,8 +37,8 @@ export function RepeatDialog({ open, onClose, ...props }: Props) {
   )
 }
 
-function Form({ rule, anchor, onDone }: Pick<Props, "rule" | "anchor" | "onDone">) {
-  const [repeat, setRepeat] = useState<Repeat>(() => (rule && parseRule(rule, anchor)) || { every: 1, unit: "WEEKLY", days: [weekdayOf(anchor)], end: { kind: "never" } })
+function Form({ rule, anchor, zone, onDone }: Omit<Props, "open" | "onClose">) {
+  const [repeat, setRepeat] = useState<Repeat>(() => (rule && parseRule(rule, anchor, zone)) || { every: 1, unit: "WEEKLY", days: [weekdayOf(anchor)], end: { kind: "never" } })
   const { every, unit, days, nth, end } = repeat
   const [day, setDay] = useState(end.kind === "date" ? end.day : addMonths(anchor, 3))
   const [count, setCount] = useState<number | null>(end.kind === "count" ? end.count : 10)

@@ -21,23 +21,23 @@ export function nthOf(day: string): Nth[] {
   return [...(n < 5 ? [{ n, day: weekdayOf(day) }] : []), ...(last ? [{ n: -1, day: weekdayOf(day) }] : [])]
 }
 
-/** The last day of the rule, or null when it has no end date. */
-function untilOf(value: string) {
+/** The last day of the rule on the clock of its zone, or null when it has no end date. */
+function untilOf(value: string, timeZone?: string) {
   const [, year, month, day, time] = value.match(/^(\d{4})(\d\d)(\d\d)(?:T(\d{6}))?/) ?? []
   if (!year) return null
   if (!time) return `${year}-${month}-${day}`
-  return new Intl.DateTimeFormat("sv").format(new Date(`${year}-${month}-${day}T${time.slice(0, 2)}:${time.slice(2, 4)}Z`))
+  return new Intl.DateTimeFormat("sv", { timeZone }).format(new Date(`${year}-${month}-${day}T${time.slice(0, 2)}:${time.slice(2, 4)}Z`))
 }
 
-/** `anchor` is a day of the series. Returns null for a rule the editor cannot show in full. */
-export function parseRule(rule: string, anchor: string): Repeat | null {
+/** `anchor` is a day of the series and `zone` the one its times are in, or else the user's. Returns null for a rule the editor cannot show in full. */
+export function parseRule(rule: string, anchor: string, zone?: string): Repeat | null {
   const { FREQ, INTERVAL, BYDAY, COUNT, UNTIL, WKST, ...rest } = Object.fromEntries(rule.split(";").map((part) => part.split("=")))
   if (!["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(FREQ) || Object.keys(rest).length) return null
   const repeat: Repeat = { every: Number(INTERVAL ?? 1), unit: FREQ as Unit, days: [weekdayOf(anchor)], end: { kind: "never" } }
   if (WKST && WKST !== "MO" && repeat.every > 1) return null
   if (COUNT) repeat.end = { kind: "count", count: Number(COUNT) }
   if (UNTIL) {
-    const day = untilOf(UNTIL)
+    const day = untilOf(UNTIL, zone)
     if (!day) return null
     repeat.end = { kind: "date", day }
   }
@@ -64,8 +64,8 @@ export function writeRule({ every, unit, days, nth, end }: Repeat, anchor: strin
 const nthName = ({ n, day }: Nth) => t.onNth(t.nth[n < 0 ? 4 : n - 1], weekdayName(day, "long"))
 export const monthlyName = (anchor: string, nth?: Nth) => t.every(1, "MONTHLY") + (nth ? nthName(nth) : t.onMonthday(Number(anchor.slice(8))))
 
-export function describeRule(rule: string, anchor: string) {
-  const repeat = parseRule(rule, anchor)
+export function describeRule(rule: string, anchor: string, zone?: string) {
+  const repeat = parseRule(rule, anchor, zone)
   if (!repeat) return t.ownRule
   const { every, unit, days, nth, end } = repeat
   const workdays = unit === "WEEKLY" && WEEKDAYS.slice(0, 5).every((day) => days.includes(day)) && days.length === 5

@@ -5,6 +5,7 @@ use std::future::Future;
 
 use domain::{Event, Text};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 /// Never carries content or the text of a lower-level error, so it may be logged.
@@ -141,14 +142,35 @@ pub trait Store: Send + Sync + 'static {
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
 }
 
+/// Tells about changes in one workspace, as they are saved.
+pub struct Watch {
+    workspace_id: Uuid,
+    changes: broadcast::Receiver<(Uuid, Uuid)>,
+}
+impl Watch {
+    /// The id of the next change set, or nil when some were missed. Ends with the service.
+    pub async fn next(&mut self) -> Option<Uuid> {
+        loop {
+            match self.changes.recv().await {
+                Ok((workspace, id)) if workspace == self.workspace_id => return Some(id),
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => return Some(Uuid::nil()),
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    }
+}
+
 pub struct Service<I, S> {
     identity: I,
     store: S,
+    /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
+    changes: broadcast::Sender<(Uuid, Uuid)>,
 }
 
 impl<I: Identity, S: Store> Service<I, S> {
     pub fn new(identity: I, store: S) -> Self {
-        Self { identity, store }
+        Self { identity, store, changes: broadcast::Sender::new(256) }
     }
 
     pub async fn session(&self, token: &str) -> Result<Session, Error> {
@@ -165,7 +187,17 @@ impl<I: Identity, S: Store> Service<I, S> {
     pub async fn apply(&self, token: &str, workspace_id: Uuid, changes: ChangeSet) -> Result<Snapshot, Error> {
         let access = self.authorize(token, workspace_id).await?;
         changes.validate()?;
-        self.store.apply(access, changes).await
+        let id = changes.id;
+        let saved = self.store.apply(access, changes).await?;
+        // Fails only when nobody is watching.
+        let _ = self.changes.send((access.workspace_id, id));
+        Ok(saved)
+    }
+
+    /// Checked once, so the caller has to end it after a while and let the user ask again.
+    pub async fn watch(&self, token: &str, workspace_id: Uuid) -> Result<Watch, Error> {
+        let access = self.authorize(token, workspace_id).await?;
+        Ok(Watch { workspace_id: access.workspace_id, changes: self.changes.subscribe() })
     }
 
     async fn authorize(&self, token: &str, workspace_id: Uuid) -> Result<Access, Error> {

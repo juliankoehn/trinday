@@ -37,6 +37,8 @@ export type State = Data & {
 
 const UNDO_STEPS = 50
 const MAX_RETRY_MS = 30_000
+/** The server tells everyone about a change, also the window that made it. */
+const REMEMBERED_IDS = 100
 const EMPTY: Data = { calendars: new Map(), events: new Map() }
 
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) => [item.id, item]))
@@ -177,6 +179,9 @@ export class Store {
   #busy = false
   #reload = false
   #staleId?: string
+  /** The latest requests of this window. */
+  #sent = new Set<string>()
+  #unwatch?: () => void
   /** Actions the server may have got since the last load. */
   #attempted = new Set<string>()
   #timer?: ReturnType<typeof setTimeout>
@@ -224,6 +229,11 @@ export class Store {
 
   /** Also picks up what another window changed. */
   refresh = () => this.#work(true)
+
+  close() {
+    this.#unwatch?.()
+    clearTimeout(this.#timer)
+  }
 
   /** Settles an issue: `mine` keeps or retries the user's action, `theirs` drops it. */
   resolve(id: string, choice: "mine" | "theirs") {
@@ -362,6 +372,10 @@ export class Store {
     this.#workspace = workspaceId
     this.#signedIn = true
     this.#reload = true
+    this.#unwatch?.()
+    this.#unwatch = this.#api.watch(workspaceId, (id) => {
+      if (!id || !this.#sent.has(id)) void this.refresh()
+    })
   }
 
   /** The first step that does not build on one with an issue. */
@@ -388,6 +402,8 @@ export class Store {
   async #send(step: Step) {
     let saved: Snapshot
     this.#attempted.add(step.action)
+    this.#sent.add(step.id)
+    if (this.#sent.size > REMEMBERED_IDS) this.#sent.delete(this.#sent.values().next().value!)
     try {
       saved = await this.#api.change(this.#workspace!, request(step))
     } catch (error) {

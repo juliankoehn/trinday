@@ -1,7 +1,7 @@
 mod schedule;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::{Client, Method};
@@ -17,6 +17,8 @@ struct Server {
     client: Client,
     url: String,
     token: String,
+    /// Counts the calls of `watch`; only the latest one goes on.
+    watching: AtomicU64,
 }
 
 #[derive(Serialize)]
@@ -43,6 +45,35 @@ async fn api(server: State<'_, Server>, method: String, path: String, body: Opti
     let status = response.status().as_u16();
     let body = response.text().await.map_err(|_| "connection lost")?;
     Ok(Reply { status, body })
+}
+
+/// Emits "live" with the data of every message the server sends, first an empty one. Returns when the connection ends.
+#[tauri::command]
+async fn watch(app: AppHandle, server: State<'_, Server>, path: String) -> Result<(), String> {
+    if !path.starts_with("/api/") {
+        return Err("not an API path".into());
+    }
+    let turn = server.watching.fetch_add(1, Ordering::Relaxed) + 1;
+    let request = server.client.get(format!("{}{path}", server.url)).bearer_auth(&server.token).timeout(Duration::from_secs(3600));
+    let mut response = request.send().await.map_err(|_| "server not reachable")?;
+    if response.status().as_u16() != 200 {
+        return Err("refused".into());
+    }
+    let _ = app.emit("live", "");
+    let mut text = Vec::new();
+    while let Some(part) = response.chunk().await.map_err(|_| "connection lost")? {
+        if server.watching.load(Ordering::Relaxed) != turn {
+            break;
+        }
+        text.extend_from_slice(&part);
+        while let Some(end) = text.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = text.drain(..=end).collect();
+            if let Some(data) = line.strip_prefix(b"data: ") {
+                let _ = app.emit("live", String::from_utf8_lossy(data).trim());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Words the user interface provides, so all texts live in one place.
@@ -150,18 +181,21 @@ fn main() {
     let server = Server {
         client: Client::builder()
             .timeout(Duration::from_secs(15))
+            // The server sends a sign of life every 20 seconds while the app watches for changes.
+            .read_timeout(Duration::from_secs(50))
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()
             .expect("failed to set up the connection"),
         url: std::env::var("CALENDAR_SERVER").unwrap_or_else(|_| "http://127.0.0.1:4870".into()),
         token: std::env::var("CALENDAR_DEV_TOKEN").expect("CALENDAR_DEV_TOKEN is not set, start with scripts/dev"),
+        watching: AtomicU64::new(0),
     };
     tauri::Builder::default()
         // Two instances would overwrite each other's waiting changes.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
         .manage(server)
-        .invoke_handler(tauri::generate_handler![api, background, join, plan, quit, tray])
+        .invoke_handler(tauri::generate_handler![api, background, join, plan, quit, tray, watch])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
         .setup(|app| {
             let schedule = Arc::new(Schedule::new(app.path().app_data_dir()?.join("reminded")));

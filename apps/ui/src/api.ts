@@ -25,6 +25,8 @@ export type Api = {
   session(): Promise<{ workspaceId: string }>
   snapshot(workspace: string): Promise<Snapshot>
   change(workspace: string, request: ChangeRequest): Promise<Snapshot>
+  /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
+  watch(workspace: string, onChange: (id?: string) => void): () => void
 }
 
 type Reply = { status: number; body: string }
@@ -48,8 +50,41 @@ async function call<T>(method: "GET" | "POST", path: string, body?: object): Pro
   throw new ApiError(FAILURES[reply.status] ?? "unavailable")
 }
 
+/** Passes on what the server sends, starting with an empty message, until the connection ends. */
+async function listen(path: string, signal: AbortSignal, onMessage: (data: string) => void): Promise<void> {
+  if (tauri) {
+    const stop = await tauri.event.listen("live", ({ payload }) => onMessage(payload))
+    signal.addEventListener("abort", stop)
+    return tauri.core.invoke<void>("watch", { path }).finally(stop)
+  }
+  const source = new EventSource(path)
+  await new Promise<void>((resolve) => {
+    source.onopen = () => onMessage("")
+    source.onmessage = ({ data }) => onMessage(data)
+    source.onerror = () => resolve()
+    signal.addEventListener("abort", () => resolve())
+  })
+  source.close()
+}
+
+function watch(workspace: string, onChange: (id?: string) => void) {
+  const stopped = new AbortController()
+  const { signal } = stopped
+  void (async () => {
+    for (let failures = 0; !signal.aborted; failures++) {
+      await listen(`/api/workspaces/${workspace}/live`, signal, (id) => {
+        failures = 0
+        if (!signal.aborted) onChange(id || undefined)
+      }).catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** failures, 30_000)))
+    }
+  })()
+  return () => stopped.abort()
+}
+
 export const api: Api = {
   session: () => call("GET", "/api/session"),
   snapshot: (workspace) => call("GET", `/api/workspaces/${workspace}/snapshot`),
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),
+  watch,
 }

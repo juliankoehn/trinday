@@ -16,6 +16,8 @@ pub enum Error {
     InvalidReminder,
     InvalidMark,
     UnknownOccurrence,
+    /// The rule names its days in a way that cannot follow a date to another day.
+    FixedDays,
     TooLong,
 }
 
@@ -28,6 +30,7 @@ impl fmt::Display for Error {
             Self::InvalidReminder => "invalid reminder",
             Self::InvalidMark => "invalid colour or task",
             Self::UnknownOccurrence => "no such date in the series",
+            Self::FixedDays => "the rule names fixed days",
             Self::TooLong => "content is too long",
         })
     }

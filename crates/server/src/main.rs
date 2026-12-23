@@ -1,4 +1,5 @@
 use std::env;
+use std::time::Duration;
 
 use app::Service;
 use server::{DevIdentity, router};
@@ -16,7 +17,12 @@ async fn main() -> Result<(), Failure> {
     // The development identity is only safe on this computer.
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 4870)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
-    axum::serve(listener, router(Service::new(identity, store))).with_graceful_shutdown(stop()).await?;
+    let serve = axum::serve(listener, router(Service::new(identity, store))).with_graceful_shutdown(stop());
+    tokio::select! {
+        done = serve => done?,
+        // Clients that watch for changes never hang up by themselves.
+        () = async { stop().await; tokio::time::sleep(Duration::from_secs(3)).await } => {}
+    }
     Ok(())
 }
 

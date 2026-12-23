@@ -70,6 +70,7 @@ version = "0.0.0"
 dependencies = [
  "domain",
  "serde",
+ "tokio",
  "uuid",
 ]
 
@@ -3855,6 +3856,7 @@ version = "0.0.0"
 dependencies = [
  "app",
  "axum",
+ "futures-util",
  "serde_json",
  "sqlx",
  "store-pg",

@@ -47,3 +47,10 @@ test("the core accepts everything the menu offers, and repeats it on the right d
   expect(dates("FREQ=MONTHLY;BYDAY=-1FR", "2027-03-01")).toEqual(["2026-12-25", "2027-01-29", "2027-02-26"])
   expect(dates("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU;COUNT=3", "2027-03-01")).toEqual(["2027-01-04", "2027-01-05", "2027-01-18"])
 })
+
+test("the last day is read on the clock of the event", () => {
+  // 20:00 on the 30th in New York, already the 31st here.
+  const rule = "FREQ=DAILY;UNTIL=20261231T010000Z"
+  expect(parseRule(rule, WED, "America/New_York")?.end).toEqual({ kind: "date", day: "2026-12-30" })
+  expect(parseRule(rule, WED)?.end).toEqual({ kind: "date", day: "2026-12-31" })
+})

@@ -29,7 +29,18 @@ export class FakeApi implements Api {
   loseAnswer = false
   refuse = false
   workspace = "ws"
+  loads = 0
   #seen = new Set<string>()
+  #watching = new Set<(id?: string) => void>()
+
+  watch(_: string, onChange: (id?: string) => void) {
+    this.#watching.add(onChange)
+    return () => void this.#watching.delete(onChange)
+  }
+  /** What the server tells everyone. */
+  announce(id?: string) {
+    for (const onChange of this.#watching) onChange(id)
+  }
 
   async session() {
     this.#check()
@@ -37,6 +48,7 @@ export class FakeApi implements Api {
   }
   async snapshot() {
     this.#check()
+    this.loads++
     return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()] })
   }
   async change(_: string, request: ChangeRequest) {
@@ -52,6 +64,7 @@ export class FakeApi implements Api {
       if (calendars.delete.some((c) => left(c.id))) throw new ApiError("stale")
       if (events.upsert.some((e) => !this.calendars.has(e.calendarId) && !calendars.upsert.some((c) => c.id === e.calendarId))) throw new ApiError("invalid")
       this.#seen.add(request.id)
+      this.announce(request.id)
       for (const c of calendars.upsert) this.calendars.set(c.id, { ...c, version: c.version + 1 })
       for (const e of events.delete) this.events.delete(e.id)
       for (const e of events.upsert) this.events.set(e.id, { ...e, version: e.version + 1 })
