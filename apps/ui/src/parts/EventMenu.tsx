@@ -29,7 +29,7 @@ export function EventMenu({ entries, color, onOpen, children, ...area }: Props) 
           ),
         )}
         {color && (
-          <MenuRadioGroup aria-label={t.color} value={color.value ?? "none"} onValueChange={(next) => color.onChange(next === "none" ? null : next)} className="mt-1 flex justify-between border-t border-line px-2.5 pt-2.5 pb-2">
+          <MenuRadioGroup aria-label={t.color} value={color.value ?? "none"} onValueChange={(next) => color.onChange(next === "none" ? null : next)} className="mt-1 flex justify-between gap-1.5 border-t border-line px-2.5 pt-2.5 pb-2">
             {["none", ...COLORS].map((name) => {
               const label = name === "none" ? t.calendarColor : t.colors[name as keyof typeof t.colors]
               return (
