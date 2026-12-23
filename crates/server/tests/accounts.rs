@@ -10,7 +10,7 @@ use common::*;
 use serde_json::{Value, json};
 use server::{DevIdentity, router};
 use store_pg::PgStore;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, Notify};
 use uuid::Uuid;
 
 /// A server works off what is due for all users, so these tests take turns.
@@ -97,6 +97,26 @@ impl World {
         let mut event = self.event(title).await;
         event[field] = json!(value);
         self.save(&event).await
+    }
+    async fn move_to(&self, title: &str, calendar: &str) {
+        let mut event = self.event(title).await;
+        event["calendarId"] = self.calendar(calendar).await["id"].clone();
+        assert_eq!(self.save(&event).await, 200);
+    }
+    /// Synchronises, and lets the user do something after the provider took a change and before the answer is here.
+    async fn sync_while(&self, act: impl Future<Output = ()>) {
+        let (reached, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        self.fake.data().hold = Some((reached.clone(), go.clone()));
+        let user = async {
+            reached.notified().await;
+            act.await;
+            go.notify_one();
+        };
+        let (done, ()) = tokio::join!(self.service.sync_due(), user);
+        done.unwrap();
+    }
+    async fn refused(&self) -> usize {
+        self.snapshot().await["connections"][0]["refused"].as_array().unwrap().len()
     }
     async fn new_event(&self, title: &str, calendar: &str) -> Value {
         json!({
@@ -227,6 +247,8 @@ async fn what_may_not_change_does_not() {
         assert_eq!(world.delete(&world.event(title).await).await, 422, "{title}");
         assert_eq!(world.edit(title, "color", "red").await, 200, "the colour is only here");
     }
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.refused().await, 0);
     assert_eq!(world.save(&world.new_event("x", "Schule").await).await, 422);
     let mut task = world.new_event("x", "Privat").await;
     task["task"] = json!({ "done": false, "planned": true, "due": null, "minutes": 30 });
@@ -392,6 +414,9 @@ async fn a_calendar_no_longer_shared_disappears() {
     world.sync().await;
     world.fake.data().calendars.retain(|c| c.name != "Familie");
     world.sync().await;
+    assert_eq!(world.titles().await, ["Arzt", "Zoo"], "one list without it can be a mistake");
+    world.sync().await;
+    world.sync().await;
     assert_eq!(world.titles().await, ["Arzt"]);
     assert_eq!(world.snapshot().await["calendars"].as_array().unwrap().len(), 3);
 }
@@ -420,4 +445,168 @@ async fn disconnecting_removes_everything_here_and_nothing_there() {
     }
     assert_eq!((world.titles().await.len(), world.snapshot().await["calendars"].as_array().unwrap().len()), (0, 1));
     assert_eq!(world.fake.data().items.len(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_move_that_is_taken_back_keeps_the_event() {
+    let world = World::connected().await;
+    world.move_to("Arzt", "Familie").await;
+    world.fake.data().fail = Some(("PUT", Fail::With(403)));
+    world.service.sync_due().await.unwrap();
+    let id = world.event("Arzt").await["id"].clone();
+    assert_eq!(world.command(json!({ "action": "discard", "event": id })).await, 200);
+    assert_eq!(world.event("Arzt").await["calendarId"], world.calendar("Privat").await["id"]);
+    world.sync().await;
+    assert_eq!((world.titles().await, world.refused().await), (vec!["Arzt".to_owned()], 0));
+    assert!(world.fake.data().with("SUMMARY:Arzt").0.starts_with(HOME));
+}
+
+#[tokio::test]
+async fn a_calendar_that_goes_gives_back_what_did_not_arrive() {
+    let world = World::connected().await;
+    world.move_to("Arzt", "Familie").await;
+    world.fake.data().calendars.retain(|c| c.name != "Familie");
+    for _ in 0..4 {
+        world.sync().await;
+    }
+    assert_eq!(world.event("Arzt").await["calendarId"], world.calendar("Privat").await["id"]);
+    assert!(world.fake.data().with("SUMMARY:Arzt").0.starts_with(HOME));
+}
+
+#[tokio::test]
+async fn what_the_user_does_while_a_change_is_sent_counts() {
+    let world = World::connected().await;
+    // Created and at once deleted.
+    world.save(&world.new_event("Neu", "Privat").await).await;
+    world.sync_while(async { assert_eq!(world.delete(&world.event("Neu").await).await, 200) }).await;
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+    // Created and at once moved.
+    world.save(&world.new_event("Neu", "Privat").await).await;
+    world.sync_while(world.move_to("Neu", "Familie")).await;
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Arzt", "Neu"]);
+    assert!(world.fake.data().with("SUMMARY:Neu").0.starts_with("/1/calendars/family/"));
+    // Changed and at once deleted.
+    world.edit("Arzt", "title", "Zahnarzt").await;
+    world.sync_while(async { assert_eq!(world.delete(&world.event("Zahnarzt").await).await, 200) }).await;
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Neu".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn a_new_event_whose_answer_got_lost_can_be_deleted() {
+    let world = World::connected().await;
+    world.save(&world.new_event("Neu", "Privat").await).await;
+    world.fake.data().fail = Some(("PUT", Fail::After));
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.delete(&world.event("Neu").await).await, 200);
+    world.sync().await;
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn an_answer_that_leaves_something_open_deletes_nothing() {
+    let world = World::connected().await;
+    let path = format!("{HOME}b.ics");
+    world.fake.data().put(&path, &event("B", "Bad", ""));
+    world.sync().await;
+    world.fake.data().unclear = Some(HOME.into());
+    for _ in 0..4 {
+        world.sync().await;
+    }
+    assert_eq!(world.titles().await, ["Arzt", "Bad"]);
+    {
+        let mut data = world.fake.data();
+        data.unclear = None;
+        data.broken = vec![path.clone()];
+        data.forgotten = 1000;
+        data.put("/1/calendars/family/z.ics", &event("Z", "Zoo", ""));
+    }
+    world.edit("Arzt", "title", "Zahnarzt").await;
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Bad", "Zahnarzt", "Zoo"], "one that cannot be read stops nothing else");
+    world.fake.data().with("SUMMARY:Zahnarzt");
+    {
+        let mut data = world.fake.data();
+        data.forgotten = 0;
+        data.put(&path, &event("B", "Schwimmbad", ""));
+    }
+    world.sync().await;
+    world.fake.data().broken.clear();
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Schwimmbad", "Zahnarzt", "Zoo"], "looked at again until it can be read");
+}
+
+#[tokio::test]
+async fn a_short_failure_is_no_refusal() {
+    let world = World::connected().await;
+    world.edit("Arzt", "title", "Zahnarzt").await;
+    world.fake.data().fail = Some(("PUT", Fail::With(500)));
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.refused().await, 0);
+    world.sync().await;
+    world.fake.data().with("SUMMARY:Zahnarzt");
+    world.delete(&world.event("Zahnarzt").await).await;
+    world.fake.data().fail = Some(("DELETE", Fail::With(500)));
+    world.service.sync_due().await.unwrap();
+    assert!(world.titles().await.is_empty());
+    world.sync().await;
+    assert!(world.titles().await.is_empty() && world.fake.data().items.is_empty());
+}
+
+#[tokio::test]
+async fn unsent_changes_in_a_calendar_that_became_read_only_are_reported() {
+    let world = World::connected().await;
+    for name in ["Eins", "Zwei"] {
+        world.fake.data().put(&format!("/1/calendars/family/{name}.ics"), &event(name, name, ""));
+    }
+    world.sync().await;
+    world.edit("Eins", "title", "Anders").await;
+    world.delete(&world.event("Zwei").await).await;
+    world.fake.data().calendars[1].writable = false;
+    world.sync().await;
+    assert_eq!((world.titles().await, world.refused().await), (vec!["Anders".to_owned(), "Arzt".into(), "Zwei".into()], 2));
+    let id = world.event("Anders").await["id"].clone();
+    assert_eq!(world.command(json!({ "action": "discard", "event": id })).await, 200);
+    assert_eq!((world.titles().await, world.refused().await), (vec!["Arzt".to_owned(), "Eins".into(), "Zwei".into()], 1));
+}
+
+#[tokio::test]
+async fn an_unsent_change_survives_what_the_app_cannot_read() {
+    let world = World::connected().await;
+    world.edit("Arzt", "notes", "wichtig").await;
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", "STATUS:CANCELLED\n"));
+    world.sync().await;
+    assert_eq!((world.event("Arzt").await["notes"].clone(), world.refused().await), (json!("wichtig"), 1));
+}
+
+#[tokio::test]
+async fn an_event_that_got_guests_meanwhile_is_not_deleted() {
+    let world = World::connected().await;
+    world.delete(&world.event("Arzt").await).await;
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", "LOCATION:Mitte\nATTENDEE:mailto:b@example.com\n"));
+    world.sync().await;
+    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
+}
+
+#[tokio::test]
+async fn an_account_is_synchronised_by_one_server_at_a_time() {
+    let world = World::connected().await;
+    world.fake.data().requests.clear();
+    sqlx::query("update sync_job set busy_until = now() + interval '1 minute'").execute(world.store.pool()).await.unwrap();
+    world.sync().await;
+    assert!(world.fake.data().requests.is_empty());
+    sqlx::query("update sync_job set busy_until = now()").execute(world.store.pool()).await.unwrap();
+    world.sync().await;
+    assert!(!world.fake.data().requests.is_empty());
+}
+
+#[tokio::test]
+async fn the_same_account_is_connected_once() {
+    let world = World::connected().await;
+    let body = json!({ "account": "ICH@Example.com", "password": "abcd-efgh", "tz": "Europe/Berlin" });
+    let (_, body) = send(&world.api, Some(&world.token), "POST", &format!("/api/workspaces/{}/connections", world.workspace), Some(body)).await;
+    assert_eq!(body["id"].as_str(), Some(world.connection.as_str()));
 }

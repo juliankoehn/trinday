@@ -215,3 +215,25 @@ fn nothing_locked_is_written() {
     event.details.title = "x".into();
     assert!(write(&event, Some(&raw), None, BERLIN, now()).is_err());
 }
+
+#[test]
+fn a_zone_that_is_only_described_keeps_its_summer() {
+    let zone = |standard: &str, summer: &str| {
+        format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VTIMEZONE\nTZID:Custom\nBEGIN:STANDARD\nDTSTART:16010101T000000\nRRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH={standard}\nTZOFFSETFROM:-0300\nTZOFFSETTO:-0400\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T000000\nRRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH={summer}\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0300\nEND:DAYLIGHT\nEND:VTIMEZONE\nBEGIN:VEVENT\nUID:z\nDTSTART;TZID=Custom:20261223T090000\nDTEND;TZID=Custom:20261223T100000\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+    };
+    for (text, expected) in [(zone("4", "9"), "America/Santiago"), (zone("11", "3"), "America/Halifax")] {
+        let domain::Reading::Event(event) = domain::read(&text, uuid::Uuid::nil(), uuid::Uuid::nil(), "Europe/Berlin") else { panic!("{expected}") };
+        assert!(matches!(&event.details.when, domain::When::Timed { tz, .. } if tz == expected), "{expected}: {:?}", event.details.when);
+    }
+}
+
+#[test]
+fn a_cancelled_date_brings_its_zone_along() {
+    let raw = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:w\nDTSTART;TZID=W. Europe Standard Time:20261223T090000\nDTEND;TZID=W. Europe Standard Time:20261223T100000\nRRULE:FREQ=DAILY;COUNT=5\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n";
+    let domain::Reading::Event(mut event) = domain::read(raw, uuid::Uuid::nil(), uuid::Uuid::nil(), "Europe/Berlin") else { panic!() };
+    event.exceptions.push(domain::Exception { original: "2026-12-24T09:00".into(), details: None });
+    let text = domain::write(&event, Some(raw), None, "Europe/Berlin", chrono::Utc::now()).unwrap();
+    assert!(text.contains("EXDATE;TZID=Europe/Berlin:20261224T090000") && text.contains("TZID:Europe/Berlin"), "{text}");
+}

@@ -17,6 +17,8 @@ pub struct Answer {
     pub data: Option<String>,
     pub user: Option<Url>,
     pub home: Option<Url>,
+    /// Said what kind of thing it is.
+    pub typed: bool,
     /// Holds events; lists of reminders look alike but do not.
     pub is_calendar: bool,
     pub name: String,
@@ -28,7 +30,8 @@ pub struct Answer {
 
 /// `url` is where the answer comes from.
 pub fn read(body: &str, url: &Url) -> Option<Vec<Answer>> {
-    let document = Document::parse(body).ok()?;
+    let body = legal(body);
+    let document = Document::parse(&body).ok()?;
     let root = document.root_element();
     if !root.has_tag_name((DAV, "multistatus")) {
         return None;
@@ -37,8 +40,14 @@ pub fn read(body: &str, url: &Url) -> Option<Vec<Answer>> {
 }
 
 pub fn marker(body: &str) -> Option<String> {
-    let document = Document::parse(body).ok()?;
+    let body = legal(body);
+    let document = Document::parse(&body).ok()?;
     text(child(document.root_element(), DAV, "sync-token")?)
+}
+
+/// Without the control characters that events can contain but XML cannot.
+fn legal(body: &str) -> String {
+    body.chars().filter(|c| !matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')).collect()
 }
 
 /// Servers may encode the same path in different ways.
@@ -88,6 +97,7 @@ fn response(node: Node, url: &Url) -> Option<Answer> {
                 (Some(DAV), "sync-token") => answer.marker = text(property),
                 (Some(APPLE), "calendar-color") => answer.color = text(property).map(|color| color.trim().to_owned()),
                 (Some(DAV), "resourcetype") => {
+                    answer.typed = true;
                     answer.is_calendar = has(CALDAV, "calendar");
                     answer.shared = has(CALENDAR_SERVER, "shared") || has(CALENDAR_SERVER, "shared-owner");
                 }
@@ -156,6 +166,7 @@ A&B]]></c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propsta
         assert_eq!((answers[0].etag.as_deref(), answers[0].data.as_deref()), (Some("\"x\""), Some("BEGIN:VCALENDAR\nA&B")));
         assert_eq!((answers[1].path.as_str(), answers[1].status), ("/1/calendars/home/c.ics", Some(404)));
         assert_eq!(marker(body).as_deref(), Some("next"));
+        assert_eq!(marker(&body.replace("next", "ne\u{b}xt")).as_deref(), Some("next"));
         assert!(read("<html/>", &at()).is_none() && read("", &at()).is_none());
     }
 }

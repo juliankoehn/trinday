@@ -138,6 +138,8 @@ impl Store for PgStore {
         for event in &changes.events.delete {
             delete_event(&mut tx, ws, event.id, event.version).await?;
         }
+        let gone: Vec<_> = changes.events.delete.iter().map(|event| event.id).collect();
+        sync::meant(&mut tx, ws, &gone, true).await?;
         for calendar in &changes.calendars.upsert {
             if calendar.version == 0 {
                 insert_calendar(&mut tx, ws, calendar).await?;
@@ -161,6 +163,8 @@ impl Store for PgStore {
         for event in &changes.events.upsert {
             write_event(&mut tx, ws, event).await?;
         }
+        let kept: Vec<_> = changes.events.upsert.iter().map(|event| event.id).collect();
+        sync::meant(&mut tx, ws, &kept, false).await?;
         for calendar in &changes.calendars.delete {
             // The user cannot have meant events that the request does not name.
             let unknown = sqlx::query("select 1 from event where workspace_id = $1 and calendar_id = $2 limit 1").bind(ws).bind(calendar.id);

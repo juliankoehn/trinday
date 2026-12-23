@@ -31,9 +31,14 @@ impl PgStore {
 }
 
 impl SyncStore for PgStore {
-    async fn connect(&self, access: Access, provider: &str, tz: &str, credential: &Credential) -> Result<Uuid, Error> {
+    async fn connect(&self, access: Access, provider: &str, tz: &str, credential: &Credential, home: &str) -> Result<Uuid, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
+        let renamed = sqlx::query(
+            "update connection set account = $4 where workspace_id = $1 and provider = $2 and home = $3
+             and not exists (select 1 from connection where workspace_id = $1 and provider = $2 and account = $4)",
+        );
+        renamed.bind(ws).bind(provider).bind(home).bind(credential.account.expose()).execute(&mut *tx).await.map_err(hide)?;
         let row = sqlx::query(
             "insert into connection (workspace_id, id, user_id, provider, account, tz) values ($1, $2, $3, $4, $5, $6)
              on conflict (workspace_id, provider, account) do update set user_id = excluded.user_id, home = null, state = case when connection.synced_at is null then 'new' else 'ready' end
@@ -106,31 +111,49 @@ impl SyncStore for PgStore {
             return Err(Error::NotFound);
         }
         let paths: Vec<_> = found.calendars.iter().map(|calendar| calendar.path.as_str()).collect();
-        let gone = sqlx::query("delete from calendar where workspace_id = $1 and connection_id = $2 and path <> all($3)").bind(ws).bind(connection).bind(&paths);
-        let mut changed = gone.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
+        let mut changed = false;
+        if found.complete {
+            let missing = sqlx::query("update calendar set missing = missing + 1 where workspace_id = $1 and connection_id = $2 and path <> all($3)").bind(ws).bind(connection).bind(&paths);
+            missing.execute(&mut *tx).await.map_err(hide)?;
+            let gone = sqlx::query("delete from calendar where workspace_id = $1 and connection_id = $2 and missing >= 3").bind(ws).bind(connection);
+            changed = gone.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
+        }
         for calendar in &found.calendars {
             let name: String = calendar.name.expose().chars().filter(|c| !c.is_control()).take(100).collect();
             let name = if name.trim().is_empty() { "Kalender" } else { name.trim() };
             // Name and colour are the user's from then on.
             let saved = sqlx::query(
                 "insert into calendar (workspace_id, id, name, color, visible, connection_id, path, read_only, shared) values ($1, $2, $3, $4, true, $5, $6, $7, $8)
-                 on conflict (workspace_id, connection_id, path) do update set read_only = excluded.read_only, shared = excluded.shared
-                 where (calendar.read_only, calendar.shared) is distinct from (excluded.read_only, excluded.shared)",
+                 on conflict (workspace_id, connection_id, path) do update set read_only = excluded.read_only, shared = excluded.shared, missing = 0
+                 where (calendar.read_only, calendar.shared, calendar.missing) is distinct from (excluded.read_only, excluded.shared, 0)",
             );
             let saved = saved.bind(ws).bind(Uuid::new_v4()).bind(name).bind(calendar.color.as_deref().map_or("blue", nearest_color)).bind(connection);
             let saved = saved.bind(&calendar.path).bind(!calendar.writable).bind(calendar.shared);
             changed |= saved.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
         }
-        let rows = sqlx::query("select id, path, marker, read_only from calendar where workspace_id = $1 and connection_id = $2 order by created_at, id");
+        let rows = sqlx::query("select id, path, marker, read_only from calendar where workspace_id = $1 and connection_id = $2 and missing = 0 order by created_at, id");
         let rows = rows.bind(ws).bind(connection).fetch_all(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)?;
         let link = |row: &PgRow| Link { calendar: row.get("id"), path: row.get("path"), marker: row.get("marker"), read_only: row.get("read_only") };
         Ok((rows.iter().map(link).collect(), changed))
     }
 
+    async fn lost(&self, access: Access) -> Result<Vec<(Uuid, String, Known)>, Error> {
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        let rows = sqlx::query(
+            "select c.id, n.tz, r.path, r.etag, r.raw, r.event_id from remote r
+             join calendar c on c.workspace_id = $1 and c.id = r.calendar_id join connection n on n.workspace_id = $1 and n.id = c.connection_id
+             where r.workspace_id = $1 and r.raw is not null and r.event_id is not null and not r.deleted
+               and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id)",
+        );
+        let known = |row: &PgRow| (row.get("id"), row.get("tz"), Known { remote: to_remote(row, row.get("path")), event: None });
+        Ok(rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(known).collect())
+    }
+
     async fn etags(&self, access: Access, calendar: Uuid) -> Result<HashMap<String, Option<String>>, Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let rows = sqlx::query("select path, etag from remote where workspace_id = $1 and calendar_id = $2").bind(access.workspace_id()).bind(calendar);
+        let rows = sqlx::query("select path, case when event_id is null then coalesce(etag, '') else etag end from remote where workspace_id = $1 and calendar_id = $2").bind(access.workspace_id()).bind(calendar);
         Ok(rows.fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect())
     }
 
@@ -148,6 +171,7 @@ impl SyncStore for PgStore {
         let mut changed = false;
         for Settled { path, write, remote, synced, unreadable } in settled {
             let mut version = synced;
+            let saved = matches!(write, Write::Save(_));
             match write {
                 Write::Nothing => {}
                 Write::Save(event) => {
@@ -167,7 +191,7 @@ impl SyncStore for PgStore {
             sqlx::query(
                 "insert into remote (workspace_id, calendar_id, path, etag, raw, event_id, version, unreadable) values ($1, $2, $3, $4, $5, $6, $7, $8)
                  on conflict (workspace_id, calendar_id, path) do update
-                 set etag = excluded.etag, raw = excluded.raw, event_id = excluded.event_id, version = excluded.version, unreadable = excluded.unreadable, refused = null",
+                 set etag = excluded.etag, raw = excluded.raw, event_id = excluded.event_id, version = excluded.version, unreadable = excluded.unreadable, refused = null, deleted = remote.deleted and not $9",
             )
             .bind(ws)
             .bind(calendar)
@@ -177,6 +201,7 @@ impl SyncStore for PgStore {
             .bind(event_id)
             .bind(version.unwrap_or(0))
             .bind(unreadable)
+            .bind(saved)
             .execute(&mut *tx)
             .await
             .map_err(hide)?;
@@ -196,11 +221,11 @@ impl SyncStore for PgStore {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         let changed = format!(
-            "select {EVENT}, c.id as calendar, c.path as calendar_path, r.path as remote_path, r.etag, r.raw, r.event_id,
+            "select {EVENT}, c.id as calendar, c.path as calendar_path, c.read_only, r.path as remote_path, r.etag, r.raw, r.event_id,
                (select o.raw from remote o where o.workspace_id = $1 and o.event_id = e.id and o.calendar_id <> c.id and o.raw is not null limit 1) as origin
              from calendar c join event e on e.workspace_id = c.workspace_id and e.calendar_id = c.id
              left join remote r on r.workspace_id = c.workspace_id and r.calendar_id = c.id and r.event_id = e.id
-             where c.workspace_id = $1 and c.connection_id = $2 and not c.read_only
+             where c.workspace_id = $1 and c.connection_id = $2 and c.missing = 0
                and (r.path is null or (r.version <> e.version and r.refused is distinct from e.version))
              order by (r.etag is null) desc, e.id"
         );
@@ -213,29 +238,35 @@ impl SyncStore for PgStore {
                 event: Some(to_event(&row).map_err(hide)?),
                 remote,
                 origin: row.get::<Option<&str>, _>("origin").map(Text::from),
+                read_only: row.get("read_only"),
             });
         }
         // Something moved to another account stays until it has arrived there.
-        let deleted = "select c.id as calendar, c.path as calendar_path, r.path as remote_path, r.etag, r.raw, r.event_id
+        let deleted = "select c.id as calendar, c.path as calendar_path, c.read_only, r.path as remote_path, r.etag, r.raw, r.event_id
              from remote r join calendar c on c.workspace_id = r.workspace_id and c.id = r.calendar_id
-             where c.workspace_id = $1 and c.connection_id = $2 and not c.read_only and r.event_id is not null and r.refused is distinct from -1
-               and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = c.id)
-               and not exists (
-                 select 1 from event e join calendar o on o.workspace_id = e.workspace_id and o.id = e.calendar_id and o.connection_id is not null
-                 where e.workspace_id = $1 and e.id = r.event_id
-                   and not exists (select 1 from remote n where n.workspace_id = $1 and n.calendar_id = o.id and n.event_id = e.id and n.etag is not null))";
+             left join event e on e.workspace_id = r.workspace_id and e.id = r.event_id
+             left join calendar o on o.workspace_id = e.workspace_id and o.id = e.calendar_id
+             where c.workspace_id = $1 and c.connection_id = $2 and c.missing = 0 and r.event_id is not null and r.refused is distinct from -1
+               and case when e.id is null then r.deleted else o.id <> c.id and (o.connection_id is null
+                 or exists (select 1 from remote n where n.workspace_id = $1 and n.calendar_id = o.id and n.event_id = e.id and n.etag is not null)) end";
         for row in sqlx::query(deleted).bind(ws).bind(connection).fetch_all(&mut *tx).await.map_err(hide)? {
             let remote = to_remote(&row, row.get("remote_path"));
-            out.push(Outgoing { calendar: row.get("calendar"), calendar_path: row.get("calendar_path"), event: None, remote: Some(remote), origin: None });
+            out.push(Outgoing { calendar: row.get("calendar"), calendar_path: row.get("calendar_path"), event: None, remote: Some(remote), origin: None, read_only: row.get("read_only") });
         }
         Ok(out)
     }
 
-    async fn reserve(&self, access: Access, calendar: Uuid, event: Uuid, path: &str) -> Result<(), Error> {
+    async fn reserve(&self, access: Access, calendar: Uuid, event: Uuid, path: &str) -> Result<bool, Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        // Whoever deletes the event waits for this note, and then finds it.
+        let here = sqlx::query("select 1 from event where workspace_id = $1 and id = $2 and calendar_id = $3 for share").bind(access.workspace_id()).bind(event).bind(calendar);
+        if here.fetch_optional(&mut *tx).await.map_err(hide)?.is_none() {
+            return Ok(false);
+        }
         let done = sqlx::query("insert into remote (workspace_id, calendar_id, path, event_id) values ($1, $2, $3, $4)").bind(access.workspace_id()).bind(calendar).bind(path).bind(event);
         done.execute(&mut *tx).await.map_err(hide)?;
-        tx.commit().await.map_err(hide)
+        tx.commit().await.map_err(hide)?;
+        Ok(true)
     }
 
     async fn refuse(&self, access: Access, calendar: Uuid, path: &str, version: Option<i64>) -> Result<(), Error> {
@@ -266,10 +297,20 @@ impl SyncStore for PgStore {
         Ok((calendar, known))
     }
 
-    async fn due(&self) -> Result<Vec<Job>, Error> {
-        let rows = sqlx::query("select workspace_id, user_id, connection_id, failures from sync_job where due_at <= now() order by due_at limit 20");
+    async fn due(&self, lease: Duration) -> Result<Vec<Job>, Error> {
+        let rows = sqlx::query(
+            "update sync_job j set busy_until = now() + make_interval(secs => $1)
+             from (select workspace_id, connection_id from sync_job where due_at <= now() and coalesce(busy_until <= now(), true) order by due_at limit 20 for update skip locked) d
+             where j.workspace_id = d.workspace_id and j.connection_id = d.connection_id returning j.workspace_id, j.user_id, j.connection_id, j.failures",
+        );
+        let rows = rows.bind(lease.as_secs_f64());
         let job = |row: &PgRow| Job { workspace: row.get(0), user: row.get(1), connection: row.get(2), failures: row.get(3) };
         Ok(rows.fetch_all(&self.pool).await.map_err(hide)?.iter().map(job).collect())
+    }
+
+    async fn release(&self, job: &Job) -> Result<(), Error> {
+        let done = sqlx::query("update sync_job set busy_until = null where workspace_id = $1 and connection_id = $2").bind(job.workspace).bind(job.connection);
+        done.execute(&self.pool).await.map(drop).map_err(hide)
     }
 
     async fn start(&self, job: &Job, next: Duration) -> Result<(), Error> {
@@ -285,10 +326,13 @@ impl SyncStore for PgStore {
             Outcome::Failed { pause } => ("unavailable", job.failures + 1, Some(pause)),
         };
         let due = sqlx::query(
-            "update sync_job set failures = $3, due_at = case when $4 then 'infinity' when $5::float8 is null then due_at else now() + make_interval(secs => $5) end where workspace_id = $1 and connection_id = $2",
+            "update sync_job set failures = $3, due_at = case when $4 then 'infinity' when $5::float8 is null then due_at else now() + make_interval(secs => $5) end where workspace_id = $1 and connection_id = $2 and not ($4 and due_at <= now())",
         );
         let due = due.bind(job.workspace).bind(job.connection).bind(failures).bind(state == "signIn").bind(pause.map(|pause| pause.as_secs_f64()));
-        due.execute(&mut *tx).await.map_err(hide)?;
+        // The user may have entered a new password meanwhile: then the refusal was about the old one.
+        if due.execute(&mut *tx).await.map_err(hide)?.rows_affected() == 0 {
+            return Ok(false);
+        }
         let old = sqlx::query("select state from connection where workspace_id = $1 and id = $2 for update").bind(job.workspace).bind(job.connection);
         let Some(old) = old.fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(false) };
         // A short outage is nobody's business.
@@ -313,6 +357,9 @@ impl SyncStore for PgStore {
              and j.failures = 0 and j.due_at > now() and j.due_at <> 'infinity' and c.synced_at < now() - make_interval(secs => $2)",
         );
         done.bind(access.workspace_id()).bind(idle.as_secs_f64()).execute(&mut *tx).await.map_err(hide)?;
+        // Also here, because nobody uses the credentials of a disconnected account any more.
+        let old = sqlx::query("delete from credential_access where workspace_id = $1 and at < now() - interval '90 days'").bind(access.workspace_id());
+        old.execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
     }
 
@@ -328,6 +375,12 @@ impl SyncStore for PgStore {
         due.execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
     }
+}
+
+/// Notes whether the user deleted the events, so that they have to go at the provider too.
+pub(crate) async fn meant(tx: &mut Tx, ws: Uuid, events: &[Uuid], deleted: bool) -> Result<(), Error> {
+    let note = sqlx::query("update remote set deleted = $3 where workspace_id = $1 and event_id = any($2) and deleted <> $3").bind(ws).bind(events).bind(deleted);
+    note.execute(&mut **tx).await.map(drop).map_err(hide)
 }
 
 /// Makes the accounts due whose events or calendars a change set touched.

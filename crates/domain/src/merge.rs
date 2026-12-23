@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use crate::event::{Event, Exception, Task};
+use crate::recur::Series;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Merged {
@@ -59,14 +60,49 @@ fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
     };
 
     let schedule = |e: &Event| (e.details.when.clone(), e.rule.clone());
-    if schedule(mine) == schedule(base) && schedule(theirs) == schedule(base) {
-        event.exceptions = exceptions(base, mine, theirs, &mut conflict);
+    let carried = match (schedule(mine) == schedule(base), schedule(theirs) == schedule(base)) {
+        (true, true) => Some((theirs, exceptions(base, mine, theirs, &mut conflict))),
+        (true, false) => carry(base, mine, theirs).map(|exceptions| (theirs, exceptions)),
+        (false, true) => carry(base, theirs, mine).map(|exceptions| (mine, exceptions)),
+        (false, false) => None,
+    };
+    if let Some((lead, exceptions)) = carried {
+        ((event.details.when, event.rule), event.exceptions) = (schedule(lead), exceptions);
     } else {
-        // Exceptions belong to the dates of one schedule, so they cannot move to another one.
         let series = |e: &Event| (schedule(e), e.exceptions.clone());
         ((event.details.when, event.rule), event.exceptions) = pick(&series(base), &series(mine), &series(theirs), &mut conflict);
     }
     Merged { event: Some(event), conflict }
+}
+
+/// The dates that `other` changed, brought to the new schedule of `lead`. Empty when one has no counterpart there.
+fn carry(base: &Event, other: &Event, lead: &Event) -> Option<Vec<Exception>> {
+    let find = |event: &Event, original: &str| event.exceptions.iter().find(|e| e.original == original).cloned();
+    let mut out = lead.exceptions.clone();
+    for before in &base.exceptions {
+        find(other, &before.original)?;
+    }
+    for changed in &other.exceptions {
+        let before = find(base, &changed.original);
+        if before.as_ref() == Some(changed) {
+            continue;
+        }
+        let when = &lead.details.when;
+        let day = base.details.when.parse_key(&changed.original).ok()?.date();
+        let start = day.and_time(when.start().time());
+        Series::new(when, lead.rule.as_deref()?).ok()?.find(start).ok()?;
+        if changed.details.as_ref().is_some_and(|own| std::mem::discriminant(&own.when) != std::mem::discriminant(when)) {
+            return None;
+        }
+        let original = when.key(start);
+        // Both changed this date.
+        if find(lead, &original).is_some() {
+            return None;
+        }
+        out.push(Exception { original, details: changed.details.clone() });
+    }
+    out.sort_by(|a, b| a.original.cmp(&b.original));
+    Some(out)
 }
 
 fn exceptions(base: &Event, mine: &Event, theirs: &Event, conflict: &mut bool) -> Vec<Exception> {

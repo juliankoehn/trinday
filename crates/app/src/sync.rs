@@ -22,7 +22,11 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// Clients give up on an answer after 15 seconds.
 const CONNECTING: Duration = Duration::from_secs(12);
 const ONE_SYNC: Duration = Duration::from_secs(5 * 60);
+/// Longer than one sync can take.
+const LEASE: Duration = Duration::from_secs(6 * 60);
 const CHUNK: usize = 50;
+/// So many failures in one sync are no longer about single events.
+const MOST_FAILURES: usize = 3;
 
 #[derive(Debug, Clone)]
 pub struct Credential {
@@ -55,6 +59,8 @@ pub struct Place {
 pub struct Found {
     pub home: String,
     pub calendars: Vec<Offered>,
+    /// Says something about everything there is, so what is missing is gone.
+    pub complete: bool,
 }
 
 pub struct Offered {
@@ -70,8 +76,8 @@ pub struct Offered {
 
 /// What changed since a marker.
 pub struct Listing {
-    /// Path and version.
-    pub items: Vec<(String, String)>,
+    /// Path and version. Without a version it is not clear what is there.
+    pub items: Vec<(String, Option<String>)>,
     pub gone: Vec<String>,
     pub marker: Option<String>,
     /// Lists everything there is, so what is missing is gone.
@@ -84,14 +90,21 @@ pub struct Resource {
     pub raw: Text,
 }
 
+pub enum Look {
+    Is(Resource),
+    Gone,
+    /// The provider could not say.
+    Unclear,
+}
+
 pub trait Provider: Send + Sync + 'static {
     /// A fixed name to save with the account.
     fn name(&self) -> &'static str;
     /// `home` from an earlier answer saves looking for it again.
     fn find(&self, credential: &Credential, home: Option<&str>) -> impl Future<Output = Result<Found, Fault>> + Send;
     fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> impl Future<Output = Result<Listing, Fault>> + Send;
-    /// In the order of `paths`. Empty where nothing is.
-    fn fetch(&self, place: &Place, calendar: &str, paths: &[String]) -> impl Future<Output = Result<Vec<Option<Resource>>, Fault>> + Send;
+    /// In the order of `paths`.
+    fn fetch(&self, place: &Place, calendar: &str, paths: &[String]) -> impl Future<Output = Result<Vec<Look>, Fault>> + Send;
     /// Without `etag` only if nothing is there yet.
     fn put(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
     fn delete(&self, place: &Place, path: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
@@ -182,6 +195,8 @@ pub struct Outgoing {
     pub remote: Option<Remote>,
     /// The text of the event in the calendar it comes from.
     pub origin: Option<Text>,
+    /// The calendar no longer accepts changes.
+    pub read_only: bool,
 }
 
 pub enum Write {
@@ -208,15 +223,20 @@ pub enum Outcome {
 }
 
 pub trait SyncStore: Send + Sync + 'static {
-    /// An account that is already connected keeps its calendars and gets the new credentials.
-    fn connect(&self, access: Access, provider: &str, tz: &str, credential: &Credential) -> impl Future<Output = Result<Uuid, Error>> + Send;
+    /// An account that is already connected, also under another name, keeps its calendars and gets the new credentials.
+    fn connect(&self, access: Access, provider: &str, tz: &str, credential: &Credential, home: &str) -> impl Future<Output = Result<Uuid, Error>> + Send;
     fn disconnect(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     /// Notes each access and what it is for.
     fn credential(&self, access: Access, connection: Uuid, purpose: &'static str) -> impl Future<Output = Result<Credential, Error>> + Send;
     /// Home and time zone.
     fn origin(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(Option<String>, String), Error>> + Send;
     /// Makes the calendars here the ones that the account has. Also tells whether that changed something.
+    /// A calendar goes only after several lists without it, because a list can be wrong.
     fn link(&self, access: Access, connection: Uuid, found: &Found) -> impl Future<Output = Result<(Vec<Link>, bool), Error>> + Send;
+
+    /// Events of the workspace that are missing here although nobody deleted them, like one that was on its way
+    /// to a calendar that is gone. With the calendar and time zone they come from.
+    fn lost(&self, access: Access) -> impl Future<Output = Result<Vec<(Uuid, String, Known)>, Error>> + Send;
 
     fn etags(&self, access: Access, calendar: Uuid) -> impl Future<Output = Result<HashMap<String, Option<String>>, Error>> + Send;
     fn known(&self, access: Access, calendar: Uuid, paths: &[String]) -> impl Future<Output = Result<Vec<Known>, Error>> + Send;
@@ -226,15 +246,17 @@ pub trait SyncStore: Send + Sync + 'static {
 
     /// New events first, then changed ones, then what has to go.
     fn outgoing(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<Vec<Outgoing>, Error>> + Send;
-    /// Notes where an event is about to be created.
-    fn reserve(&self, access: Access, calendar: Uuid, event: Uuid, path: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Notes where an event is about to be created. False when the user deleted or moved it meanwhile.
+    fn reserve(&self, access: Access, calendar: Uuid, event: Uuid, path: &str) -> impl Future<Output = Result<bool, Error>> + Send;
     /// Does not send this version of the event again. `None` stands for its deletion.
     fn refuse(&self, access: Access, calendar: Uuid, path: &str, version: Option<i64>) -> impl Future<Output = Result<(), Error>> + Send;
     fn synced(&self, access: Access, calendar: Uuid, path: &str, version: i64) -> impl Future<Output = Result<(), Error>> + Send;
     /// The refused event with its calendar.
     fn refused(&self, access: Access, connection: Uuid, event: Uuid) -> impl Future<Output = Result<(Uuid, Known), Error>> + Send;
 
-    fn due(&self) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
+    /// Takes over what is due. Until `release`, or for at most `lease`, no other server gets it.
+    fn due(&self, lease: Duration) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
+    fn release(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
     fn start(&self, job: &Job, next: Duration) -> impl Future<Output = Result<(), Error>> + Send;
     /// Tells whether clients see something new.
     fn finish(&self, job: &Job, outcome: Outcome) -> impl Future<Output = Result<bool, Error>> + Send;
@@ -306,21 +328,12 @@ struct Run<'a> {
     tz: &'a str,
 }
 
-/// Every account that is being synchronised, so none is twice at a time.
-type Running = Arc<Mutex<HashSet<Uuid>>>;
-struct Turn(Running, Uuid);
-impl Drop for Turn {
-    fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.1);
-    }
-}
-
 impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Checks the credentials at the provider before anything is saved. The events follow in the background.
     pub async fn connect(&self, token: &str, workspace_id: Uuid, request: Connect) -> Result<Uuid, Error> {
         let access = self.authorize(token, workspace_id).await?;
         let trimmed = |text: &Text| Text::from(text.expose().trim());
-        let credential = Credential { account: trimmed(&request.account), password: trimmed(&request.password) };
+        let credential = Credential { account: Text::from(trimmed(&request.account).expose().to_lowercase().as_str()), password: trimmed(&request.password) };
         let fits = |text: &Text, max| (1..=max).contains(&text.expose().len()) && !text.expose().chars().any(char::is_control);
         if !(fits(&credential.account, 254) && credential.account.expose().contains('@') && fits(&credential.password, 200) && domain::valid_zone(&request.tz)) {
             return Err(Error::Invalid);
@@ -330,7 +343,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Ok(Err(Fault::SignIn)) => return Err(Error::Refused),
             _ => return Err(Error::Provider),
         };
-        let id = self.store.connect(access, self.provider.name(), &request.tz, &credential).await?;
+        let id = self.store.connect(access, self.provider.name(), &request.tz, &credential, &found.home).await?;
         self.store.link(access, id, &found).await?;
         self.tell(workspace_id);
         self.wake.notify_one();
@@ -341,6 +354,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     pub async fn disconnect(&self, token: &str, workspace_id: Uuid, connection: Uuid) -> Result<(), Error> {
         let access = self.authorize(token, workspace_id).await?;
         self.store.disconnect(access, connection).await?;
+        self.restore(access).await?;
         self.tell(workspace_id);
         Ok(())
     }
@@ -353,6 +367,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 let (_, tz) = self.store.origin(access, connection).await?;
                 let (calendar, known) = self.store.refused(access, connection, event).await?;
                 self.store.settle(access, calendar, vec![discard(known, calendar, &tz)]).await?;
+                self.restore(access).await?;
             }
         }
         self.tell(workspace_id);
@@ -368,18 +383,13 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Runs as long as the server does.
     pub async fn sync_forever(self: Arc<Self>) {
-        let running = Running::default();
         loop {
-            match self.store.due().await {
+            match self.store.due(LEASE).await {
                 Ok(jobs) => {
                     for job in jobs {
-                        if !running.lock().unwrap_or_else(PoisonError::into_inner).insert(job.connection) {
-                            continue;
-                        }
-                        let (service, turn) = (self.clone(), Turn(running.clone(), job.connection));
+                        let service = self.clone();
                         tokio::spawn(async move {
                             service.run(&job).await;
-                            drop(turn);
                             // Something may have become due meanwhile.
                             service.wake.notify_one();
                         });
@@ -393,7 +403,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Synchronises everything that is due, one after the other.
     pub async fn sync_due(&self) -> Result<(), Error> {
-        for job in self.store.due().await? {
+        for job in self.store.due(LEASE).await? {
             self.run(&job).await;
         }
         Ok(())
@@ -402,6 +412,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     async fn run(&self, job: &Job) {
         if let Err(error) = self.try_run(job).await {
             tracing::warn!(%error, "the state of a sync could not be saved");
+        }
+        if let Err(error) = self.store.release(job).await {
+            tracing::warn!(%error, "an account could not be released");
         }
     }
 
@@ -448,12 +461,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         };
         let (links, linked) = self.store.link(access, connection, &found).await?;
         *changed |= linked;
+        *changed |= self.restore(access).await?;
         let place = Place { credential, home: found.home };
         let run = Run { access, place: &place, tz: &tz };
+        // One calendar or event that does not work must not stop the others.
+        let mut failures = Failures::default();
         for link in &links {
             let now = found.calendars.iter().find(|calendar| calendar.path == link.path).and_then(|calendar| calendar.marker.as_ref());
             if link.marker.is_none() || link.marker.as_ref() != now {
-                self.pull(&run, link, changed).await?;
+                failures.note(self.pull(&run, link, changed).await)?;
             }
         }
         // Sending can bring news that lead to something else to send.
@@ -463,10 +479,22 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 break;
             }
             for item in outgoing {
-                *changed |= self.push(&run, item).await?;
+                *changed |= failures.note(self.push(&run, item).await)?.unwrap_or(false);
+            }
+            if failures.first.is_some() {
+                break;
             }
         }
-        Ok(())
+        failures.first.map_or(Ok(()), |fault| Err(fault.into()))
+    }
+
+    /// Shows events again that are missing here without having been deleted.
+    async fn restore(&self, access: Access) -> Result<bool, Error> {
+        let mut changed = false;
+        for (calendar, tz, known) in self.store.lost(access).await? {
+            changed |= self.store.settle(access, calendar, vec![discard(known, calendar, &tz)]).await?;
+        }
+        Ok(changed)
     }
 
     async fn pull(&self, run: &Run<'_>, link: &Link, changed: &mut bool) -> Result<(), Problem> {
@@ -475,27 +503,54 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             listing => listing?,
         };
         let etags = self.store.etags(run.access, link.calendar).await?;
-        let mut gone = listing.gone;
+        // What changes while a long list is read can be in it twice.
+        let mut listed = HashSet::new();
+        let mut items: Vec<_> = listing.items.into_iter().rev().filter(|(path, _)| listed.insert(path.clone())).collect();
+        items.reverse();
+        let mut gone: Vec<_> = listing.gone.into_iter().filter(|path| !listed.contains(path)).collect();
         if listing.complete {
-            let present: HashSet<&String> = listing.items.iter().map(|(path, _)| path).collect();
-            gone.extend(etags.iter().filter(|(path, etag)| etag.is_some() && !present.contains(path)).map(|(path, _)| path.clone()));
+            gone.extend(etags.iter().filter(|(path, etag)| etag.is_some() && !listed.contains(*path)).map(|(path, _)| path.clone()));
         }
         let gone: Vec<_> = gone.into_iter().filter(|path| etags.contains_key(path)).map(News::Gone).collect();
         for chunk in gone.chunks(CHUNK) {
             *changed |= self.settle(run, link.calendar, chunk, None).await?;
         }
-        let new: Vec<String> = listing.items.into_iter().filter(|(path, etag)| etags.get(path).and_then(Option::as_ref) != Some(etag)).map(|(path, _)| path).collect();
+        let new: Vec<String> = items.into_iter().filter(|(path, etag)| etag.is_none() || etags.get(path).and_then(Option::as_ref) != etag.as_ref()).map(|(path, _)| path).collect();
+        let mut all = true;
         for paths in new.chunks(CHUNK) {
             let news = self.look(run, &link.path, paths).await?;
             *changed |= self.settle(run, link.calendar, &news, None).await?;
+            if news.len() == paths.len() {
+                continue;
+            }
+            all = false;
+            let clear: HashSet<_> = news.iter().map(News::path).collect();
+            let unclear = paths.iter().filter(|path| !clear.contains(path) && !etags.contains_key(*path)).map(|path| Settled {
+                path: path.clone(),
+                write: Write::Nothing,
+                remote: Some(Remote { path: path.clone(), etag: None, raw: None, event_id: None }),
+                synced: None,
+                unreadable: true,
+            });
+            self.store.settle(run.access, link.calendar, unclear.collect()).await?;
+        }
+        // With the old marker they are listed again the next time.
+        if !all {
+            return Ok(());
         }
         self.store.mark(run.access, link.calendar, listing.marker.as_deref()).await?;
         Ok(())
     }
 
+    /// Leaves out what the provider could not say anything about.
     async fn look(&self, run: &Run<'_>, calendar: &str, paths: &[String]) -> Result<Vec<News>, Problem> {
         let found = self.provider.fetch(run.place, calendar, paths).await?;
-        Ok(found.into_iter().zip(paths).map(|(found, path)| found.map_or_else(|| News::Gone(path.clone()), News::Is)).collect())
+        let news = found.into_iter().zip(paths).filter_map(|(found, path)| match found {
+            Look::Is(resource) => Some(News::Is(resource)),
+            Look::Gone => Some(News::Gone(path.clone())),
+            Look::Unclear => None,
+        });
+        Ok(news.collect())
     }
 
     /// `sent` is what the provider was just given.
@@ -517,13 +572,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let (access, calendar) = (run.access, item.calendar);
         let Some(event) = item.event else {
             let Some(remote) = item.remote else { return Ok(false) };
-            return self.push_deletion(run, calendar, &item.calendar_path, remote).await;
+            return self.push_deletion(run, calendar, &item.calendar_path, remote, item.read_only).await;
         };
         let (path, etag, raw) = match item.remote {
             Some(Remote { path, etag, raw, .. }) => (path, etag, raw),
             None => {
                 let path = format!("{}{}.ics", item.calendar_path, Uuid::new_v4());
-                self.store.reserve(access, calendar, event.id, &path).await?;
+                if !self.store.reserve(access, calendar, event.id, &path).await? {
+                    return Ok(false);
+                }
                 (path, None, None)
             }
         };
@@ -540,10 +597,14 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Ok(false);
         }
         let paths = [path];
+        if item.read_only {
+            self.store.refuse(access, calendar, &paths[0], Some(event.version)).await?;
+            return Ok(true);
+        }
         match self.provider.put(run.place, &paths[0], &text, etag.as_deref()).await {
             Ok(()) => {
                 let news = self.look(run, &item.calendar_path, &paths).await?;
-                if matches!(news[..], [News::Gone(_)]) {
+                if !matches!(news[..], [News::Is(_)]) {
                     return Err(Fault::Later(None).into());
                 }
                 // Providers may rewrite what they get, so this is what counts from now on.
@@ -566,9 +627,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
     }
 
-    async fn push_deletion(&self, run: &Run<'_>, calendar: Uuid, calendar_path: &str, remote: Remote) -> Result<bool, Problem> {
+    async fn push_deletion(&self, run: &Run<'_>, calendar: Uuid, calendar_path: &str, remote: Remote, read_only: bool) -> Result<bool, Problem> {
         let gone = |path: &str| Settled { path: path.to_owned(), write: Write::Nothing, remote: None, synced: None, unreadable: false };
-        match self.provider.delete(run.place, &remote.path, remote.etag.as_deref()).await {
+        let done = if read_only { Err(Fault::Refused) } else { self.provider.delete(run.place, &remote.path, remote.etag.as_deref()).await };
+        match done {
             Ok(()) | Err(Fault::Missing) => Ok(self.store.settle(run.access, calendar, vec![gone(&remote.path)]).await?),
             Err(Fault::Changed) => {
                 let news = self.look(run, calendar_path, &[remote.path]).await?;
@@ -577,8 +639,18 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Err(Fault::Refused) => {
                 let known = self.store.known(run.access, calendar, std::slice::from_ref(&remote.path)).await?.into_iter().next();
                 match known {
-                    // It is still there, so it is shown again.
-                    Some(known) if known.event.is_none() && known.remote.raw.is_some() => Ok(self.store.settle(run.access, calendar, vec![discard(known, calendar, run.tz)]).await?),
+                    // It is still there, so it is shown again, and next to the one that was moved away.
+                    Some(Known { remote: known, event }) if known.raw.is_some() => {
+                        let event_id = if event.is_some() { Some(Uuid::new_v4()) } else { known.event_id };
+                        let back = discard(Known { remote: Remote { event_id, ..known }, event: None }, calendar, run.tz);
+                        let shown = matches!(back.write, Write::Save(_));
+                        self.store.settle(run.access, calendar, vec![back]).await?;
+                        // The user should know why.
+                        if shown {
+                            self.store.refuse(run.access, calendar, &remote.path, Some(1)).await?;
+                        }
+                        Ok(true)
+                    }
                     _ => {
                         self.store.refuse(run.access, calendar, &remote.path, None).await?;
                         Ok(false)
@@ -586,6 +658,27 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 }
             }
             Err(fault) => Err(fault.into()),
+        }
+    }
+}
+
+/// What went wrong at the provider while the rest went on.
+#[derive(Default)]
+struct Failures {
+    first: Option<Fault>,
+    count: usize,
+}
+impl Failures {
+    /// Passes on what makes it pointless to go on.
+    fn note<T>(&mut self, result: Result<T, Problem>) -> Result<Option<T>, Problem> {
+        match result {
+            Ok(done) => Ok(Some(done)),
+            Err(Problem::Provider(fault)) if !matches!(fault, Fault::SignIn | Fault::Later(Some(_))) => {
+                self.first.get_or_insert(fault);
+                self.count += 1;
+                if self.count < MOST_FAILURES { Ok(None) } else { Err(fault.into()) }
+            }
+            Err(problem) => Err(problem),
         }
     }
 }
@@ -624,6 +717,8 @@ fn discard(known: Known, calendar: Uuid, tz: &str) -> Settled {
 /// Brings together what the provider has now and what the app has.
 /// Where both changed the same, the app's side counts, and a change counts more than a deletion.
 fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uuid, tz: &str) -> Option<Settled> {
+    // Something from here whose creation nobody confirmed yet.
+    let unconfirmed = known.as_ref().is_some_and(|known| known.remote.raw.is_none() && known.remote.event_id.is_some());
     let (remote, event) = known.map_or((None, None), |known| (Some(known.remote), known.event));
     let id = remote.as_ref().and_then(|remote| remote.event_id);
     let base = remote.as_ref().and_then(|remote| event_in(remote.raw.as_ref()?, id?, calendar, tz));
@@ -632,13 +727,13 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
         Some(event) if event.calendar_id != calendar => (None, true),
         event => (event, false),
     };
+    let unsent = mine.as_ref().is_some_and(|mine| base.as_ref().is_none_or(|base| !same_content(base, mine)));
     let delete = |mine: Option<Event>| mine.map_or(Write::Nothing, |mine| Write::Delete { id: mine.id, version: mine.version });
 
     let resource = match news {
         News::Gone(path) => {
             remote?;
             // What was changed here stays, and is created anew.
-            let unsent = mine.as_ref().is_some_and(|mine| base.as_ref().is_none_or(|base| !same_content(base, mine)));
             let write = if unsent { Write::Nothing } else { delete(mine) };
             return Some(Settled { path: path.clone(), write, remote: None, synced: None, unreadable: false });
         }
@@ -651,11 +746,14 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     let id = id.unwrap_or_else(Uuid::new_v4);
     let theirs = match read(resource.raw.expose(), id, calendar, tz) {
         Reading::Event(event) => *event,
+        // Cannot be sent, so the user decides what happens to it.
+        reading if unsent => return Some(Settled { unreadable: matches!(reading, Reading::Unreadable), ..settled(Write::Nothing, Some(id), None) }),
         reading => return Some(Settled { unreadable: matches!(reading, Reading::Unreadable), ..settled(delete(mine), None, None) }),
     };
     let Some(mine) = mine else {
         // Deleted here, and nothing new there: it still has to go.
-        if base.as_ref().is_some_and(|base| same_content(base, &theirs)) {
+        let base = sent.or(base.as_ref());
+        if unconfirmed || base.is_some_and(|base| same_content(base, &theirs) && base.locked == theirs.locked) {
             return Some(settled(Write::Nothing, Some(id), None));
         }
         let id = if moved { Uuid::new_v4() } else { id };

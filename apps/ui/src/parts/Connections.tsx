@@ -62,9 +62,9 @@ function describeSync({ state, syncedAt }: Connection) {
   return [state === "unavailable" && t.connectionStates.unavailable, last].filter(Boolean).join(" ")
 }
 
-type CardProps = { connection: Connection; state: State; store: Store; online: boolean; onDisconnect: () => void; onFailed: () => void }
+type CardProps = { connection: Connection; state: State; store: Store; online: boolean; onDisconnect: () => void; onFailed: () => void; onLate: () => void }
 
-function Card({ connection, state, store, online, onDisconnect, onFailed }: CardProps) {
+function Card({ connection, state, store, online, onDisconnect, onFailed, onLate }: CardProps) {
   const { id, account, refused, unreadable } = connection
   const [syncing, setSyncing] = useState(false)
   const stopped = useRef(false)
@@ -80,8 +80,9 @@ function Card({ connection, state, store, online, onDisconnect, onFailed }: Card
         await new Promise((resolve) => setTimeout(resolve, LOOK_MS))
         await store.refresh()
         const next = store.get().connections.find((other) => other.id === id)
-        if (!next || next.syncedAt !== connection.syncedAt || next.state !== connection.state) break
+        if (!next || next.syncedAt !== connection.syncedAt || next.state !== connection.state) return
       }
+      if (!stopped.current) onLate()
     } catch {
       onFailed()
     } finally {
@@ -134,7 +135,7 @@ export function Connections({ state, store, onMessage }: Props) {
   const { connections } = state
   return (
     <>
-      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => setLeaving(connection)} onFailed={failed} />)}
+      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => setLeaving(connection)} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
       <section aria-label={t.connectCloud} className="border-t border-line py-4 first:border-t-0">
         {adding || !connections.length ? (
           <>

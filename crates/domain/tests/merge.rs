@@ -79,7 +79,14 @@ fn a_cancelled_date_does_not_get_lost_when_the_series_moved() {
     let base = series();
     let theirs = moved(&base, "2026-12-21T11:00", "2026-12-21T12:00");
     let mine = cancel(&base, "2026-12-22T09:00");
-    assert!(merge(Some(&base), Some(&mine), Some(&theirs)).conflict);
+    for merged in [merge(Some(&base), Some(&mine), Some(&theirs)), merge(Some(&base), Some(&theirs), Some(&mine))] {
+        let event = merged.event.unwrap();
+        assert_eq!((merged.conflict, &event.details.when), (false, &theirs.details.when));
+        assert_eq!(event.exceptions, cancel(&base, "2026-12-22T11:00").exceptions);
+    }
+    // There is no such date any more.
+    let weekly = with(&base, |e| e.rule = Some("FREQ=WEEKLY;COUNT=5".into()));
+    assert!(merge(Some(&base), Some(&mine), Some(&weekly)).conflict);
     let renamed = with(&base, |e| e.details.title = "new".into());
     let merged = merge(Some(&base), Some(&renamed), Some(&theirs));
     assert!(!merged.conflict);

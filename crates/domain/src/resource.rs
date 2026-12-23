@@ -36,6 +36,11 @@ pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, floating: &str
     let Some(raw) = raw else { return single(event, uid.unwrap_or(&event.id.to_string()), now) };
     let mut calendar = parse(raw).ok_or(Error::InvalidTime)?;
     let base = Reader { calendar: &calendar, floating }.event(event.id, event.calendar_id)?.ok_or(Error::InvalidTime)?;
+    // Colours exist only here, also for what nobody may change.
+    let named = uid.is_none_or(|uid| calendar.parts("VEVENT").all(|date| date.value("UID") == Some(uid)));
+    if named && event.task.is_none() && same_content(&base, event) {
+        return Ok(raw.to_owned());
+    }
     if base.locked.is_some() || event.task.is_some() {
         return Err(Error::InvalidMark);
     }
@@ -419,11 +424,17 @@ impl Reader<'_> {
         }
         let offset = |kind| described.parts(kind).filter_map(|part| part.value("TZOFFSETTO")).last().and_then(seconds);
         let (standard, summer) = (offset("STANDARD").or(offset("DAYLIGHT"))?, offset("DAYLIGHT"));
+        // On which half of the earth winter begins at the end of the year.
+        let begins = described.parts("STANDARD").last().and_then(|part| {
+            let rule = part.value("RRULE").and_then(|rule| rule.split(';').find_map(|part| part.strip_prefix("BYMONTH=")?.parse::<u32>().ok()));
+            rule.or_else(|| part.value("DTSTART")?.get(4..6)?.parse().ok())
+        });
+        let summer = summer.unwrap_or(standard);
+        let wanted = if begins.is_none_or(|month| month > 6) { (standard, summer) } else { (summer, standard) };
         let same = |zone: &&str| {
             let Ok(tz) = zone.parse::<Tz>() else { return false };
             let at = |month| tz.offset_from_utc_datetime(&NaiveDate::from_ymd_opt(YEAR, month, 1).unwrap_or_default().and_time(NaiveTime::MIN)).fix().local_minus_utc();
-            let (january, july) = (at(1), at(7));
-            january.min(july) == standard.min(summer.unwrap_or(standard)) && january.max(july) == standard.max(summer.unwrap_or(standard))
+            (at(1), at(7)) == wanted
         };
         WINDOWS.iter().map(|(_, zone)| *zone).find(same).map(Into::into)
     }
@@ -619,7 +630,7 @@ fn add_zones(calendar: &mut Component, event: &Event, now: DateTime<Utc>) {
     text.add("BEGIN", "VCALENDAR");
     zones.write(&mut text, now);
     text.add("END", "VCALENDAR");
-    let used: BTreeSet<String> = calendar.parts("VEVENT").flat_map(|date| ["DTSTART", "DTEND", "RECURRENCE-ID"].map(|name| date.get(name))).flatten().filter_map(|p| p.param("TZID").map(str::to_owned)).collect();
+    let used: BTreeSet<String> = calendar.parts("VEVENT").flat_map(|date| ["DTSTART", "DTEND", "RECURRENCE-ID", "EXDATE"].into_iter().flat_map(|name| date.all(name))).filter_map(|p| p.param("TZID").map(str::to_owned)).collect();
     let known: BTreeSet<String> = calendar.parts("VTIMEZONE").filter_map(|zone| zone.value("TZID").map(str::to_owned)).collect();
     for item in parse(&text.0).into_iter().flat_map(|found| found.items) {
         let Item::Component(zone) = item else { continue };

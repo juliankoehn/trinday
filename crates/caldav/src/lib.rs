@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::time::Duration;
 
 use answer::Answer;
-use app::sync::{Credential, Fault, Found, Listing, Offered, Place, Provider, Resource};
+use app::sync::{Credential, Fault, Found, Listing, Look, Offered, Place, Provider, Resource};
 use domain::Text;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, IF_MATCH, IF_NONE_MATCH, LOCATION, RETRY_AFTER};
 use reqwest::{Client, Method, StatusCode, Url};
@@ -104,7 +104,7 @@ impl CalDav {
             }
             match status.as_u16() {
                 401 => return Err(Fault::SignIn),
-                429 | 502..=504 => {
+                408 | 423 | 425 | 429 | 500..=506 | 508..=599 => {
                     let seconds = answer.headers().get(RETRY_AFTER).and_then(|after| after.to_str().ok()?.trim().parse().ok());
                     return Err(Fault::Later(seconds.map(Duration::from_secs)));
                 }
@@ -126,7 +126,7 @@ impl CalDav {
     async fn ask(&self, credential: &Credential, url: Url, request: &Request<'_>) -> Result<(Url, Vec<Answer>), Fault> {
         let (url, status, _, body) = self.send(credential, url, request).await?;
         match status.as_u16() {
-            207 => answer::read(&body, &url).map(|answers| (url, answers)).ok_or(Fault::Later(None)),
+            207 => answer::read(&body, &url).map(|answers| (url, answers)).ok_or(Fault::Refused),
             404 | 410 => Err(Fault::Missing),
             _ => Err(Fault::Refused),
         }
@@ -144,6 +144,26 @@ impl CalDav {
             412 => Err(Fault::Changed),
             _ => Err(Fault::Refused),
         }
+    }
+
+    /// In the order of `paths`.
+    async fn multiget(&self, place: &Place, calendar: &str, paths: &[String]) -> Result<Vec<Look>, Fault> {
+        let mut body = String::from(r#"<c:calendar-multiget xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><prop><getetag/><c:calendar-data/></prop>"#);
+        for path in paths {
+            let _ = write!(body, "<href>{}</href>", escape(path));
+        }
+        body += "</c:calendar-multiget>";
+        let (_, mut answers) = self.ask(&place.credential, self.url(place, calendar)?, &report("1", body)).await?;
+        let found = paths.iter().map(|path| {
+            // One the answer leaves out must not count as deleted.
+            let Some(at) = answers.iter().position(|answer| answer::same_path(&answer.path, path)) else { return Look::Unclear };
+            match answers.swap_remove(at) {
+                Answer { etag: Some(etag), data: Some(data), .. } => Look::Is(Resource { path: path.clone(), etag, raw: Text::from(data.as_str()) }),
+                Answer { status: Some(404 | 410), .. } => Look::Gone,
+                _ => Look::Unclear,
+            }
+        });
+        Ok(found.collect())
     }
 }
 
@@ -163,6 +183,7 @@ impl Provider for CalDav {
             }
         };
         let (home, answers) = self.ask(credential, home, &propfind("1", FIND_CALENDARS)).await?;
+        let complete = !answers.is_empty() && answers.iter().all(|answer| answer.typed);
         let calendars = answers.into_iter().filter(|answer| answer.is_calendar).map(|answer| Offered {
             path: answer.path,
             name: answer.name.as_str().into(),
@@ -171,7 +192,7 @@ impl Provider for CalDav {
             shared: answer.shared,
             marker: answer.marker,
         });
-        Ok(Found { calendars: calendars.collect(), home: home.into() })
+        Ok(Found { calendars: calendars.collect(), home: home.into(), complete })
     }
 
     async fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> Result<Listing, Fault> {
@@ -195,8 +216,8 @@ impl Provider for CalDav {
                     Answer { status: Some(507), .. } => more = true,
                     Answer { status: Some(404 | 410), path, .. } => listing.gone.push(path),
                     // The calendar itself can be in the list.
-                    Answer { etag: Some(etag), path, .. } if !path.ends_with('/') => listing.items.push((path, etag)),
-                    _ => {}
+                    Answer { path, .. } if path.ends_with('/') => {}
+                    Answer { etag, path, .. } => listing.items.push((path, etag)),
                 }
             }
             let stuck = marker.is_none() || marker == listing.marker;
@@ -211,23 +232,22 @@ impl Provider for CalDav {
         Err(Fault::Later(None))
     }
 
-    async fn fetch(&self, place: &Place, calendar: &str, paths: &[String]) -> Result<Vec<Option<Resource>>, Fault> {
-        let mut body = String::from(r#"<c:calendar-multiget xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><prop><getetag/><c:calendar-data/></prop>"#);
-        for path in paths {
-            let _ = write!(body, "<href>{}</href>", escape(path));
-        }
-        body += "</c:calendar-multiget>";
-        let (_, mut answers) = self.ask(&place.credential, self.url(place, calendar)?, &report("1", body)).await?;
-        let found = paths.iter().map(|path| {
-            // One the answer leaves out must not count as deleted.
-            let at = answers.iter().position(|answer| answer::same_path(&answer.path, path)).ok_or(Fault::Later(None))?;
-            match answers.swap_remove(at) {
-                Answer { etag: Some(etag), data: Some(data), .. } => Ok(Some(Resource { path: path.clone(), etag, raw: Text::from(data.as_str()) })),
-                Answer { status: Some(404 | 410), .. } => Ok(None),
-                _ => Err(Fault::Later(None)),
+    async fn fetch(&self, place: &Place, calendar: &str, paths: &[String]) -> Result<Vec<Look>, Fault> {
+        match self.multiget(place, calendar, paths).await {
+            // One of them can spoil the answer for all.
+            Err(Fault::Refused) if paths.len() > 1 => {
+                let mut found = vec![];
+                for path in paths {
+                    found.push(match self.multiget(place, calendar, std::slice::from_ref(path)).await {
+                        Err(Fault::Refused) => Look::Unclear,
+                        one => one?.pop().unwrap_or(Look::Unclear),
+                    });
+                }
+                Ok(found)
             }
-        });
-        found.collect()
+            Err(Fault::Refused) => Ok(paths.iter().map(|_| Look::Unclear).collect()),
+            found => found,
+        }
     }
 
     async fn put(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> Result<(), Fault> {

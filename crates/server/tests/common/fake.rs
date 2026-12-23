@@ -8,6 +8,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
+use tokio::sync::Notify;
 
 pub struct Calendar {
     pub path: String,
@@ -39,6 +40,12 @@ pub struct Data {
     pub fail: Option<(&'static str, Fail)>,
     /// Entries per answer.
     pub page: usize,
+    /// Resources that only ever answer with an error.
+    pub broken: Vec<String>,
+    /// A calendar whose properties cannot be read at the moment.
+    pub unclear: Option<String>,
+    /// Holds back the answer to the next PUT: tells that it is done, then waits.
+    pub hold: Option<(Arc<Notify>, Arc<Notify>)>,
     pub requests: Vec<String>,
 }
 
@@ -103,24 +110,40 @@ fn found(path: &str, props: &str) -> String {
     format!("<response><href>{path}</href><propstat><prop>{props}</prop><status>HTTP/1.1 200 OK</status></propstat></response>")
 }
 
+fn failed(path: &str) -> String {
+    format!("<response><href>{path}</href><status>HTTP/1.1 500 Internal Server Error</status></response>")
+}
+
 async fn answer(State(fake): State<Fake>, request: Request) -> Response {
     let (method, path, headers) = (request.method().to_string(), request.uri().path().to_owned(), request.headers().clone());
     let body = String::from_utf8(to_bytes(request.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    let (done, hold) = take(&fake, &method, &path, &headers, &body);
+    if let Some((reached, go)) = hold {
+        reached.notify_one();
+        go.notified().await;
+    }
+    done
+}
+
+type Hold = Option<(Arc<Notify>, Arc<Notify>)>;
+
+fn take(fake: &Fake, method: &str, path: &str, headers: &HeaderMap, body: &str) -> (Response, Hold) {
     let mut data = fake.data();
     data.requests.push(format!("{method} {path}"));
     let wanted = base64::engine::general_purpose::STANDARD.encode(format!("ich@example.com:{}", data.password));
     if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some(&format!("Basic {wanted}")) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return (StatusCode::UNAUTHORIZED.into_response(), None);
     }
     let fail = data.fail.filter(|(on, _)| *on == method).map(|(_, fail)| fail);
     if fail.is_some() {
         data.fail = None;
     }
     if let Some(Fail::With(status)) = fail {
-        return StatusCode::from_u16(status).unwrap().into_response();
+        return (StatusCode::from_u16(status).unwrap().into_response(), None);
     }
-    let done = act(&mut data, &method, &path, &headers, &body);
-    if fail == Some(Fail::After) { StatusCode::BAD_GATEWAY.into_response() } else { done }
+    let done = act(&mut data, method, path, headers, body);
+    let hold = if method == "PUT" { data.hold.take() } else { None };
+    (if fail == Some(Fail::After) { StatusCode::BAD_GATEWAY.into_response() } else { done }, hold)
 }
 
 fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &str) -> Response {
@@ -135,6 +158,9 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
                 .calendars
                 .iter()
                 .map(|c| {
+                    if data.unclear.as_ref() == Some(&c.path) {
+                        return format!("<response><href>{}</href><propstat><prop><resourcetype/></prop><status>HTTP/1.1 500 Internal Server Error</status></propstat></response>", c.path);
+                    }
                     let shared = if c.shared { r#"<shared xmlns="http://calendarserver.org/ns/"/>"# } else { "" };
                     let write = if c.writable { "<privilege><write/></privilege>" } else { "" };
                     found(
@@ -164,6 +190,7 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
             let list: String = paths
                 .into_iter()
                 .filter_map(|p| match data.items.get(p) {
+                    Some(_) if data.broken.contains(p) => Some(failed(p)),
                     Some((version, _)) => Some(found(p, &format!("<getetag>{}</getetag>", etag(*version)))),
                     None if since.is_empty() => None,
                     None => Some(format!("<response><href>{p}</href><status>HTTP/1.1 404 Not Found</status></response>")),
@@ -176,6 +203,7 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
             let paths = body.split("<href>").skip(1).filter_map(|rest| rest.split('<').next());
             let list: String = paths
                 .map(|p| match data.items.get(p) {
+                    Some(_) if data.broken.iter().any(|broken| broken == p) => failed(p),
                     Some((version, raw)) => found(p, &format!("<getetag>{}</getetag><c:calendar-data>{}</c:calendar-data>", etag(*version), escape(raw))),
                     None => format!("<response><href>{p}</href><status>HTTP/1.1 404 Not Found</status></response>"),
                 })
