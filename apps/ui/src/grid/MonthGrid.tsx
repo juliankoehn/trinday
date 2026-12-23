@@ -3,6 +3,7 @@ import { type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { addDays, clock, dayOf } from "../dates"
 import { format, formatTime, t } from "../i18n"
 import { isBar, type Items } from "./item"
+import { labelOf } from "./label"
 import { layoutMonth, limitRows } from "./layout"
 import { monthGrid } from "./month-grid"
 
@@ -77,6 +78,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                     <div key={item.id} className="absolute px-0.5 pb-0.5" style={{ left: pct(first), width: pct(last - first + 1), top: HEAD + row * ROW, height: ROW }}>
                       <Parts.Event
                         value={`${item.id}#${week}`}
+                        aria-label={labelOf(item, from)}
                         data-key={item.id}
                         data-color={item.color}
                         data-past={item.end <= now ? "" : undefined}

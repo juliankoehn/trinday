@@ -16,10 +16,10 @@ import { Editor, endsBeforeStart } from "./parts/Editor"
 import { Icon } from "./parts/icons"
 import { Sidebar } from "./parts/Sidebar"
 import { nameOf } from "./rule"
-import { Store } from "./store"
+import { type Change, Store } from "./store"
 
 const NEW = "new"
-type EditorState = { key: string; eventId?: string; original: string | null; initial: Edit; edit: Edit; error?: string }
+type EditorState = { key: string; event?: CalendarEvent; original: string | null; initial: Edit; edit: Edit; error?: string }
 type Question = { title: string; scopes: Scope[]; answer: (scope?: Scope) => void }
 
 const find = (key: string) => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
@@ -38,6 +38,21 @@ function anchorTo(key: string) {
 
 const whenOf = (o: Occurrence): When => (o.allDay ? { kind: "allDay", start: o.start, end: o.end } : { kind: "timed", start: o.start, end: o.end, tz: viewTz() })
 const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, calendarId: o.calendarId, rule: event.rule, when: whenOf(o) })
+
+function sameEvent(a: CalendarEvent, b?: CalendarEvent) {
+  return b !== undefined && JSON.stringify({ ...a, version: 0 }) === JSON.stringify({ ...b, version: 0 })
+}
+
+/** Puts the user's edits on top of an event that changed elsewhere, or offers them as a new event when it is gone. */
+function rebase(current: EditorState, event?: CalendarEvent): EditorState {
+  const { initial, edit, original } = current
+  const day = dayOf(initial.when.start)
+  const o = event && expand([event], addDays(day, -400), addDays(day, 400)).occurrences.find((o) => o.original === original)
+  if (!o) return { key: NEW, original: null, initial, edit, error: t.gone }
+  const next = editOf(o, event)
+  const touched = Object.entries(edit).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(initial[name as keyof Edit]))
+  return { ...current, event, initial: next, edit: { ...next, ...Object.fromEntries(touched) }, error: t.changedElsewhere }
+}
 
 function describeTime({ start, end, allDay }: Occurrence) {
   const date = { weekday: "short", day: "numeric", month: "long" } as const
@@ -64,7 +79,10 @@ function useStored<T extends string>(name: string, fallback: T) {
 
 export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
   const [toaster] = useState(() => createToaster())
-  const [store] = useState(() => new Store(api, (kind) => toaster(kind === "stale" ? t.stale : t.refused), retryMs))
+  const [store] = useState(() => new Store(api, (kind) => {
+    toaster.dismiss()
+    toaster(kind === "stale" ? t.stale : t.refused)
+  }, retryMs))
   const state = useSyncExternalStore(store.subscribe, store.get)
   useEffect(() => {
     void store.refresh()
@@ -94,12 +112,12 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
   /** What is on screen: saved events, with the one being edited as it will look. */
   const draft = editor ?? pending
   const occurrences = useMemo(() => {
-    if (!draft) return saved.occurrences
+    if (!draft) return saved.occurrences.toSorted((a, b) => a.start.localeCompare(b.start))
     const { title, location, notes, calendarId, when } = draft.edit
     const [eventId, original] = draft.key === NEW ? [NEW, null] : [draft.key.split("|")[0], draft.key.split("|")[1] || null]
     const shown: Occurrence = { eventId, original, title: title || (draft.key === NEW ? t.newEventTitle : ""), location, notes, calendarId, start: when.start, end: when.end, allDay: when.kind === "allDay" }
     const valid = !endsBeforeStart(draft.edit)
-    return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])]
+    return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])].sort((a, b) => a.start.localeCompare(b.start))
   }, [saved, draft])
   const idOf = (o: Occurrence) => (o.eventId === NEW ? NEW : keyOf(o))
   const items = useMemo<Items>(
@@ -107,9 +125,11 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
     [occurrences, state.calendars, from],
   )
 
-  const undoable = (text: string) => {
+  /** The offer to undo always means the latest action, so the next one replaces it. */
+  const act = (change: Change, text?: string) => {
     toaster.dismiss()
-    toaster(text, { action: { label: t.undo, onAction: () => void store.undo() } })
+    store.run(change)
+    if (text) toaster(text, { action: { label: t.undo, onAction: () => void store.undo() } })
   }
   const ask = (title: string, scopes: Scope[]) =>
     new Promise<Scope | undefined>((resolve) =>
@@ -122,28 +142,28 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
         },
       }),
     )
-  const runEvents = (make: () => EventChanges, text: string) => {
+  const actEvents = (make: () => EventChanges, text: string) => {
     try {
-      store.run({ events: make() })
-      undoable(text)
-      return true
+      act({ events: make() }, text)
+      return "done"
     } catch {
-      return false
+      return "invalid"
     }
   }
 
-  async function change(key: string, eventId: string, original: string | null, edit: Edit) {
-    const event = store.get().events.get(eventId)
-    if (!event) return true
+  /** `event` is the version the edit was made on. */
+  async function change(key: string, event: CalendarEvent, original: string | null, edit: Edit) {
+    if (!sameEvent(event, store.get().events.get(event.id))) return "outdated"
     let scope: Scope | undefined = "all"
     if (event.rule) {
       setPending({ key, edit })
       scope = await ask(t.changeSeries, edit.rule === event.rule ? ["this", "following", "all"] : ["following", "all"])
       setPending(undefined)
     }
-    const latest = store.get().events.get(eventId)
-    if (!scope || !latest) return true
-    return runEvents(() => changeEvent(latest, original, scope, edit), t.changed)
+    if (!scope) return "cancelled"
+    const latest = store.get().events.get(event.id)
+    if (!latest || !sameEvent(event, latest)) return "outdated"
+    return actEvents(() => changeEvent(latest, original, scope, edit), t.changed)
   }
 
   async function remove(key: string) {
@@ -152,21 +172,25 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
     if (!event) return
     setEditor(undefined)
     const scope = event.rule ? await ask(t.deleteSeries, ["this", "following", "all"]) : "all"
-    if (scope) runEvents(() => removeEvent(event, o.original, scope), t.deleted)
+    if (scope && sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), t.deleted)
+    else if (scope) toaster(t.stale)
   }
 
-  const move = (key: string, when: When) => {
+  const move = async (key: string, when: When) => {
     const o = saved.occurrences.find((o) => keyOf(o) === key)
     const event = o && store.get().events.get(o.eventId)
-    if (event) void change(key, event.id, o.original, { ...editOf(o, event), when })
+    if (event && (await change(key, event, o.original, { ...editOf(o, event), when })) === "outdated") toaster(t.stale)
   }
 
   async function save(current: EditorState) {
-    const { key, eventId, original, initial, edit } = current
+    const { key, event, original, initial, edit } = current
     if (endsBeforeStart(edit)) return
     setEditor((now) => (now?.key === key ? undefined : now))
-    const done = !eventId ? runEvents(() => createEvent(edit), t.created) : JSON.stringify(edit) === JSON.stringify(initial) || (await change(key, eventId, original, edit))
-    if (!done) setEditor({ ...current, error: t.notSaved })
+    if (event && JSON.stringify(edit) === JSON.stringify(initial)) return
+    const result = event ? await change(key, event, original, edit) : actEvents(() => createEvent(edit), t.created)
+    if (result === "cancelled") setEditor(current)
+    if (result === "invalid") setEditor({ ...current, error: t.notSaved })
+    if (result === "outdated") setEditor(rebase(current, store.get().events.get(event!.id)))
   }
 
   function open(key: string) {
@@ -176,14 +200,14 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
     if (!event) return
     setPreview(undefined)
     const edit = editOf(o, event)
-    setEditor({ key, eventId: event.id, original: o.original, initial: edit, edit })
+    setEditor({ key, event, original: o.original, initial: edit, edit })
   }
 
   function create(when: When) {
     const home = calendars.find((calendar) => calendar.visible) ?? calendars[0]
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
-    if (!home.visible) store.run({ calendars: { upsert: [{ ...home, visible: true }] } })
+    if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
     const edit: Edit = { title: "", location: "", notes: "", rule: null, calendarId: home.id, when }
     setPreview(undefined)
     setEditor({ key: NEW, original: null, initial: edit, edit })
@@ -261,14 +285,11 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
 
   const saveCalendar = (calendar: Calendar) => {
     const known = state.calendars.get(calendar.id)
-    store.run({ calendars: { upsert: [calendar] } })
-    if (!known) undoable(t.calendarCreated)
-    else if (known.visible === calendar.visible) undoable(t.calendarChanged)
+    act({ calendars: { upsert: [calendar] } }, !known ? t.calendarCreated : known.visible === calendar.visible ? t.calendarChanged : undefined)
   }
   const deleteCalendar = (calendar: Calendar) => {
     const count = [...state.events.values()].filter((event) => event.calendarId === calendar.id).length
-    store.run({ calendars: { delete: [calendar.id] } })
-    undoable(t.calendarDeleted(count))
+    act({ calendars: { delete: [calendar.id] } }, t.calendarDeleted(count))
   }
 
   return (
@@ -313,14 +334,14 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
               from={from} weeks={days / 7} month={day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
               onMove={(key, by) => {
                 const item = items[key]
-                if (item) move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()))
+                if (item) void move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()))
               }}
               onCreate={(column) => create({ kind: "allDay", start: addDays(from, column), end: addDays(from, column + 1) })}
             />
           ) : (
             <TimeGrid
               from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
-              onMove={(item) => move(item.id, toWhen(item, from, viewTz()))}
+              onMove={(item) => void move(item.id, toWhen(item, from, viewTz()))}
               onCreate={(range) => create(toWhen(range, from, viewTz()))}
             />
           )}
@@ -331,7 +352,7 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
         <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-88 p-4">
           {shownEditor.current && (
             <Editor
-              key={shownEditor.current.key + shownEditor.current.initial.when.start}
+              key={shownEditor.current.key + JSON.stringify(shownEditor.current.initial)}
               edit={shownEditor.current.edit}
               isNew={shownEditor.current.key === NEW}
               calendars={calendars}

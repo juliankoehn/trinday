@@ -114,10 +114,10 @@ impl Until {
         }
     }
 
-    pub fn map(self, shift: impl Fn(NaiveDateTime) -> NaiveDateTime) -> Self {
+    /// A day is what the user chose, so only whole days move it.
+    pub fn map(self, days: TimeDelta, shift: impl Fn(NaiveDateTime) -> NaiveDateTime) -> Self {
         match self {
-            // The end of the day is what the user chose, so only whole days move it.
-            Self::Day(day) => Self::Day(shift(day.and_time(NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default())).date()),
+            Self::Day(day) => Self::Day(day + days),
             Self::Time(time) => Self::Time(shift(time)),
         }
     }
@@ -129,6 +129,16 @@ impl Until {
             (Self::Day(day), _) => day.format("%Y%m%d").to_string(),
         })
     }
+}
+
+/// The moments a timed event covers.
+pub(crate) fn span(when: &When) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>, Error> {
+    let When::Timed { start, end, .. } = when else { return Ok(None) };
+    let tz = when.zone()?.ok_or(Error::UnknownZone)?;
+    let first = to_utc(*start, tz);
+    // The hour lost in spring can swallow a short event; keep its length then.
+    let last = Some(to_utc(*end, tz)).filter(|last| *last > first).unwrap_or(first + when.length());
+    Ok(Some((first, last)))
 }
 
 /// All dates that touch the days from `from` up to, but not including, `to`.
@@ -175,11 +185,8 @@ fn show(
         When::AllDay { start, end } => {
             (start.and_time(NaiveTime::MIN), end.and_time(NaiveTime::MIN), (start.to_string(), end.to_string()), true)
         }
-        When::Timed { start, end, .. } => {
-            let tz = when.zone()?.ok_or(Error::UnknownZone)?;
-            let first = to_utc(*start, tz);
-            // The hour lost in spring can swallow a short event; keep its length then.
-            let last = Some(to_utc(*end, tz)).filter(|last| *last > first).unwrap_or(first + when.length());
+        When::Timed { .. } => {
+            let (first, last) = span(when)?.ok_or(Error::InvalidTime)?;
             let (start, end) = (to_local(first, view), to_local(last, view));
             (start, end, (format_minutes(&start), format_minutes(&end)), false)
         }

@@ -1,9 +1,9 @@
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, Exception, validate};
-use crate::recur::{Series, Until};
+use crate::recur::{Series, Until, span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,11 +128,17 @@ fn head(event: &Event, rule: &str, date: NaiveDateTime, index: u32, before: Opti
 }
 
 /// Makes every date look like the edited one. Texts the user did not touch stay as they are on changed dates.
-fn change_all(event: &Event, date: NaiveDateTime, edit: Edit) -> Result<Event, Error> {
+fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Event, Error> {
     let when = &event.details.when;
     let key = when.key(date);
     let changed = event.exceptions.iter().find(|e| e.original == key).and_then(|e| e.details.as_ref());
     let shown = changed.cloned().unwrap_or_else(|| Details { when: when.starting(date), ..event.details.clone() });
+
+    // A date inside the spring gap is shown an hour later; that alone is no change of time.
+    let shown_span = span(&shown.when)?;
+    if shown_span.is_some() && shown_span == span(&edit.details.when)? {
+        edit.details.when = shown.when.clone();
+    }
 
     let mut next = event.clone();
     next.calendar_id = edit.calendar_id;
@@ -155,24 +161,50 @@ fn change_all(event: &Event, date: NaiveDateTime, edit: Edit) -> Result<Event, E
     };
     let same_rule = event.rule.as_deref() == Some(&rule);
     let mut rule = rule;
+    let mut by_month = false;
     if edit.details.when != shown.when {
         let target = edit.details.when.start();
         let by_day = ["BYDAY", "BYMONTHDAY", "BYMONTH", "BYYEARDAY", "BYWEEKNO"].iter().any(|name| part(&rule, name).is_some());
+        by_month = !by_day && matches!(part(&rule, "FREQ"), Some("MONTHLY" | "YEARLY"));
         let shift = |time: NaiveDateTime| {
             if by_day { time.date().and_time(target.time()) } else { time + (target - date) }
         };
+        // Months differ in length, so such a series moves to the new day of the month and skips months without it.
+        let months = months_of(target) - months_of(date);
+        let moved = |time: NaiveDateTime, later: i32| {
+            if !by_month {
+                return Some(shift(time));
+            }
+            let index = months_of(time) + months + later;
+            let day = NaiveDate::from_ymd_opt(index.div_euclid(12), index.rem_euclid(12) as u32 + 1, target.day())?;
+            Some(day.and_time(target.time()))
+        };
+        let step = part(&rule, "INTERVAL").and_then(|n| n.parse::<i32>().ok()).unwrap_or(1)
+            * if part(&rule, "FREQ") == Some("YEARLY") { 12 } else { 1 };
+        let first = (0..100).find_map(|n| moved(when.start(), n * step)).ok_or(Error::InvalidRule)?;
+
         next.exceptions.retain(|e| e.original != key || e.details.is_none());
-        for exception in &mut next.exceptions {
-            exception.original = edit.details.when.key(shift(when.parse_key(&exception.original)?));
+        let mut kept = Vec::new();
+        for mut exception in std::mem::take(&mut next.exceptions) {
+            if let Some(start) = moved(when.parse_key(&exception.original)?, 0) {
+                exception.original = edit.details.when.key(start);
+                kept.push(exception);
+            }
         }
-        next.details.when = edit.details.when.starting(shift(when.start()));
+        next.exceptions = kept;
+        next.details.when = edit.details.when.starting(first);
+        let days = if by_day { TimeDelta::zero() } else { target.date() - date.date() };
         if let Some(until) = part(&rule, "UNTIL").filter(|_| same_rule) {
-            let until = Until::parse(until, when)?.map(shift).write(&next.details.when)?;
+            let until = Until::parse(until, when)?.map(days, shift).write(&next.details.when)?;
             rule = with_part(&rule, "UNTIL", &until);
         }
     }
     next.rule = Some(rule);
-    if same_rule { Ok(next) } else { from_first_date(next) }
+    if same_rule && !by_month { Ok(next) } else { from_first_date(next) }
+}
+
+fn months_of(time: NaiveDateTime) -> i32 {
+    time.year() * 12 + time.month0() as i32
 }
 
 /// Lets a series start on the first date its rule names and drops exceptions the rule no longer has.

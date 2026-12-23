@@ -35,8 +35,9 @@ function withStart(when: When, day: string, time: string): When {
   return { ...when, start, end: timeAt(day, minutesOf(start) + Math.max(0, length)) }
 }
 
-function toggleAllDay(when: When): When {
+function toggleAllDay(when: When, timed?: When): When {
   if (when.kind === "timed") return { kind: "allDay", start: dayOf(when.start), end: addDays(dayOf(when.end), when.end.endsWith("T00:00") && when.end > when.start ? 0 : 1) }
+  if (timed && dayOf(timed.start) === when.start && dayOf(timed.end) === lastDay(when)) return timed
   return { kind: "timed", start: `${when.start}T09:00`, end: `${lastDay(when)}T10:00`, tz: viewTz() }
 }
 
@@ -46,6 +47,8 @@ const label = "text-mute"
 export function Editor({ edit, isNew, calendars, error, onChange, onSave, onCancel, onDelete }: Props) {
   const { when } = edit
   const [custom] = useState(() => (nameOf(edit.rule) === "custom" ? edit.rule : null))
+  // Switching to all day and back brings the time back.
+  const [timed, setTimed] = useState<When>()
   const name = nameOf(edit.rule)
   const until = untilOf(edit.rule)
   const start = when.start
@@ -92,7 +95,10 @@ export function Editor({ edit, isNew, calendars, error, onChange, onSave, onCanc
         <span className={label}>{t.allDay}</span>
         <Switch
           checked={when.kind === "allDay"}
-          onCheckedChange={() => set({ when: toggleAllDay(when) })}
+          onCheckedChange={() => {
+            if (when.kind === "timed") setTimed(when)
+            set({ when: toggleAllDay(when, timed) })
+          }}
           className="flex h-5 w-8.5 items-center rounded-full bg-edge p-0.5 transition-colors data-checked:bg-ink"
         >
           <SwitchThumb className="size-4 rounded-full bg-white transition-transform data-checked:translate-x-3.5" />

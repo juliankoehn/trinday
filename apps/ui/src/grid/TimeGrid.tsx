@@ -1,8 +1,9 @@
 import { createParts } from "@ui-sdk/react/primitive"
 import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { addDays, clock, dayOf, minutesOf } from "../dates"
-import { format, formatTime, t } from "../i18n"
+import { addDays, dayOf, minutesOf } from "../dates"
+import { format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
+import { labelOf, time } from "./label"
 import { type Bar, layoutDays, limitRows, MIN_HEIGHT, type Piece } from "./layout"
 import { type Range, timeGrid } from "./time-grid"
 
@@ -10,17 +11,16 @@ const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "butto
 const ROW = 26
 const HOUR = 54
 const pct = (part: number, of: number) => `${(part / of) * 100}%`
-const time = (minutes: number) => formatTime(`2000-01-01T${clock(minutes)}`)
 
-type Shared = { columns: number; now: string; open?: string }
-const marks = (item: Item, { now, open }: Shared) => ({ "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined })
+type Shared = { from: string; columns: number; now: string; open?: string }
+const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined })
 
-const PieceCard = memo(function PieceCard({ id, item, day, from, to, lane, lanes, ...shared }: Omit<Piece, "key"> & { id: string } & Shared) {
+const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes, ...shared }: Omit<Piece, "key" | "from"> & { top: number } & { id: string } & Shared) {
   const rest = id !== item.id
-  const height = Math.max(to - from, MIN_HEIGHT)
+  const height = Math.max(to - top, MIN_HEIGHT)
   const low = height < 45
   return (
-    <div className="absolute p-px" style={{ left: pct(day + lane / lanes, shared.columns), width: pct(1 / lanes, shared.columns), top: pct(from, DAY), height: pct(height, DAY) }}>
+    <div className="absolute p-px" style={{ left: pct(day + lane / lanes, shared.columns), width: pct(1 / lanes, shared.columns), top: pct(top, DAY), height: pct(height, DAY) }}>
       <Parts.Event
         value={id}
         {...marks(item, shared)}
@@ -73,7 +73,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
   const today = dayOf(now)
   const days = Array.from({ length: columns }, (_, i) => addDays(from, i))
   const lines = days.map((day, i) => <i key={day} className="pointer-events-none absolute inset-y-0 border-l border-line" style={{ left: pct(i, columns) }} />)
-  const shared = { columns, now, open }
+  const shared = { from, columns, now, open }
   const nowMin = minutesOf(now)
   const todayColumn = days.indexOf(today)
 
@@ -96,7 +96,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
         if (moved) onMove(moved)
       }}
       onRangeSelect={onCreate}
-      describe={(item: Item) => `${item.title || t.untitled}, ${format(addDays(from, item.day), { weekday: "long", day: "numeric", month: "long" })}${item.days ? "" : `, ${time(item.startMin)}–${time(item.endMin)}`}`}
+      describe={(item: Item) => labelOf(item, from)}
       onClick={click}
       className="flex min-h-0 flex-1 flex-col"
     >
@@ -145,7 +145,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
             }}
           >
             {lines}
-            {pieces.map(({ key, ...piece }) => <PieceCard key={key} id={key} {...piece} {...shared} />)}
+            {pieces.map(({ key, from: top, ...piece }) => <PieceCard key={key} id={key} top={top} {...piece} {...shared} />)}
             {todayColumn >= 0 && (
               <i className="pointer-events-none absolute z-5 border-t-2 border-accent before:absolute before:-top-[5px] before:-left-1 before:size-2 before:rounded-full before:bg-accent" style={{ top: pct(nowMin, DAY), left: pct(todayColumn, columns), width: pct(1, columns) }} />
             )}

@@ -45,13 +45,14 @@ export const barDays = (item: Item) => item.days ?? Math.ceil(item.endMin / DAY)
 
 export function snapMove(item: Item, columns: number, dDays: number, dMin: number): Item {
   if (isBar(item)) return { ...item, day: clamp(item.day + dDays, 1 - barDays(item), columns - 1) }
-  const startMin = clamp(snap(item.startMin + dMin), 0, DAY - STEP)
-  return { ...item, day: clamp(item.day + dDays, 0, columns - 1), startMin, endMin: startMin + item.endMin - item.startMin }
+  const startMin = dMin ? clamp(snap(item.startMin + dMin), 0, DAY - STEP) : item.startMin
+  // An event from the evening before starts left of the first day.
+  return { ...item, day: clamp(item.day + dDays, Math.min(0, item.day), columns - 1), startMin, endMin: startMin + item.endMin - item.startMin }
 }
 
 export function snapResize(item: Item, dDays: number, dMin: number): Item {
   if (item.days) return { ...item, days: Math.max(1, item.days + dDays, 1 - item.day) }
-  if (isBar(item)) return item
+  if (isBar(item) || !dMin) return item
   return { ...item, endMin: clamp(snap(item.endMin + dMin), item.startMin + STEP, item.startMin + DAY - STEP) }
 }
 

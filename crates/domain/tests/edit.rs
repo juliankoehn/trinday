@@ -179,3 +179,33 @@ fn removing_the_last_date_removes_the_series() {
 fn a_rule_without_any_date_ends_quickly() {
     assert!(validate(&timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"))).is_err());
 }
+#[test]
+fn a_monthly_series_follows_the_day_it_was_dropped_on() {
+    let mut event = timed("2026-03-01T09:00", "2026-03-01T10:00", Some("FREQ=MONTHLY;COUNT=6"));
+    event.exceptions = vec![
+        Exception { original: "2026-05-01T09:00".into(), details: None },
+        Exception { original: "2026-06-01T09:00".into(), details: None },
+    ];
+    let changes = change(&event, Some("2026-04-01T09:00"), Scope::All, at(&event, "2026-03-31T09:00", "2026-03-31T10:00"), NEW).unwrap();
+    let next = &changes.upsert[0];
+    let starts: Vec<_> = expand(next, day("2026-01-01"), day("2027-12-31"), "Europe/Berlin").unwrap().into_iter().map(|o| o.start).collect();
+    assert_eq!(starts, ["2026-03-31T09:00", "2026-07-31T09:00", "2026-08-31T09:00", "2026-10-31T09:00", "2026-12-31T09:00"]);
+    assert_eq!(next.exceptions.len(), 1);
+}
+#[test]
+fn a_new_time_keeps_the_last_day_of_a_series() {
+    let late = timed("2026-12-28T21:00", "2026-12-28T22:00", Some("FREQ=DAILY;UNTIL=20261231"));
+    let changes = change(&late, Some("2026-12-29T21:00"), Scope::All, at(&late, "2026-12-29T08:00", "2026-12-29T09:00"), NEW).unwrap();
+    assert_eq!(starts(&changes).last().unwrap(), "2026-12-31T08:00");
+    let early = timed("2026-12-28T09:00", "2026-12-28T10:00", Some("FREQ=DAILY;UNTIL=20261231"));
+    let changes = change(&early, Some("2026-12-29T09:00"), Scope::All, at(&early, "2026-12-29T23:00", "2026-12-29T23:30"), NEW).unwrap();
+    assert_eq!(starts(&changes).last().unwrap(), "2026-12-31T23:00");
+}
+#[test]
+fn a_new_title_does_not_move_a_series_in_the_spring_gap() {
+    let event = timed("2026-03-27T02:30", "2026-03-27T03:00", Some("FREQ=DAILY;COUNT=5"));
+    let mut edit = at(&event, "2026-03-29T03:30", "2026-03-29T04:00");
+    edit.details.title = "Backup".into();
+    let changes = change(&event, Some("2026-03-29T02:30"), Scope::All, edit, NEW).unwrap();
+    assert_eq!(changes.upsert[0].details.when, event.details.when);
+}

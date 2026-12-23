@@ -1,7 +1,7 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Failure, type Snapshot } from "./api"
 import type { CalendarEvent } from "./core"
 
-/** One user action. Versions are added when it is sent, because an earlier action may still change them. */
+/** One user action. The versions inside do not count, see `Base`. */
 export type Change = {
   calendars?: { upsert?: Calendar[]; delete?: string[] }
   events?: { upsert?: CalendarEvent[]; delete?: string[] }
@@ -13,7 +13,10 @@ export type State = Data & {
   waiting: number
   canUndo: boolean
 }
-type Queued = { id: string; change: Change }
+/** The version of each calendar and event an action was made on. */
+type Base = Map<string, number>
+type Step = { change: Change; base: Base }
+type Queued = Step & { id: string }
 
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) => [item.id, item]))
 
@@ -54,8 +57,9 @@ export class Store {
   #workspace?: string
   #server: Data = { calendars: new Map(), events: new Map() }
   #queue: Queued[] = []
-  #undo: Change[] = []
+  #undo: Step[] = []
   #busy = false
+  #reload = false
   #timer?: ReturnType<typeof setTimeout>
   #listeners = new Set<() => void>()
   #state: State = { ...this.#server, status: "loading", waiting: 0, canUndo: false }
@@ -73,21 +77,30 @@ export class Store {
   }
 
   run(change: Change) {
-    this.#undo.push(inverse(this.#state, change))
-    this.#enqueue(change)
+    const undo = inverse(this.#state, change)
+    const base: Base = new Map()
+    for (const id of idsOf(undo)) base.set(id, this.#versionOf(id))
+    this.#undo.push({ change: undo, base: new Map(base) })
+    this.#enqueue({ change, base })
   }
 
   undo = () => {
-    const change = this.#undo.pop()
-    if (change) this.#enqueue(change)
-    return change !== undefined
+    const step = this.#undo.pop()
+    if (step) this.#enqueue(step)
+    return step !== undefined
   }
 
   /** Also picks up what another window changed. */
   refresh = () => this.#work(true)
 
-  #enqueue(change: Change) {
-    this.#queue.push({ id: crypto.randomUUID(), change })
+  /** Waiting actions on the same item share one version, and saving the first one moves them all on. */
+  #versionOf(id: string) {
+    for (const { base } of this.#queue) if (base.has(id)) return base.get(id)!
+    return (this.#server.events.get(id) ?? this.#server.calendars.get(id))?.version ?? 0
+  }
+
+  #enqueue(step: Step) {
+    this.#queue.push({ ...step, id: crypto.randomUUID() })
     this.#publish(this.#state.status)
     void this.#work(false)
   }
@@ -99,16 +112,19 @@ export class Store {
   }
 
   async #work(reload: boolean) {
+    this.#reload ||= reload
     if (this.#busy) return
     this.#busy = true
     clearTimeout(this.#timer)
     try {
       if (!this.#workspace) {
         this.#workspace = (await this.#api.session()).workspaceId
-        reload = true
+        this.#reload = true
       }
-      if (reload) await this.#load()
-      while (this.#queue.length) await this.#sendFirst()
+      while (this.#reload || this.#queue.length) {
+        if (this.#reload) await this.#load()
+        else await this.#sendFirst()
+      }
       this.#publish("ready")
     } catch {
       this.#publish("offline")
@@ -119,6 +135,7 @@ export class Store {
   }
 
   async #load() {
+    this.#reload = false
     const { calendars, events } = await this.#api.snapshot(this.#workspace!)
     this.#server = { calendars: byId(calendars), events: byId(events) }
     this.#publish("ready")
@@ -128,35 +145,36 @@ export class Store {
     const first = this.#queue[0]
     let saved: Snapshot
     try {
-      saved = await this.#api.change(this.#workspace!, this.#request(first))
+      saved = await this.#api.change(this.#workspace!, request(first))
     } catch (error) {
       const kind = error instanceof ApiError ? error.kind : "unavailable"
       if (kind === "unavailable" || kind === "unauthenticated") throw error
-      // It would fail again, so it leaves the queue and the user hears about it.
-      this.#queue.shift()
-      this.#undo = []
-      await this.#load()
+      // It would fail again, and so would everything that builds on it.
+      const independent = ({ base }: Step) => ![...base.keys()].some((id) => first.base.has(id))
+      this.#queue = this.#queue.slice(1).filter(independent)
+      this.#undo = this.#undo.filter(independent)
+      this.#reload = true
       this.#onRefused(kind)
       return
     }
     this.#queue.shift()
     this.#server = apply(apply(this.#server, first.change), { calendars: { upsert: saved.calendars }, events: { upsert: saved.events } })
+    for (const [id, version] of first.base) {
+      const next = (this.#server.events.get(id) ?? this.#server.calendars.get(id))?.version ?? 0
+      for (const { base } of [...this.#queue, ...this.#undo]) if (base.get(id) === version) base.set(id, next)
+    }
     this.#publish("ready")
   }
+}
 
-  #request({ id, change: { calendars, events } }: Queued): ChangeRequest {
-    const calendarVersion = (id: string) => this.#server.calendars.get(id)?.version ?? 0
-    const eventVersion = (id: string) => this.#server.events.get(id)?.version ?? 0
-    return {
-      id,
-      calendars: {
-        upsert: (calendars?.upsert ?? []).map((calendar) => ({ ...calendar, version: calendarVersion(calendar.id) })),
-        delete: (calendars?.delete ?? []).map((id) => ({ id, version: calendarVersion(id) })),
-      },
-      events: {
-        upsert: (events?.upsert ?? []).map((event) => ({ ...event, version: eventVersion(event.id) })),
-        delete: (events?.delete ?? []).map((id) => ({ id, version: eventVersion(id) })),
-      },
-    }
-  }
+function idsOf({ calendars, events }: Change) {
+  return [...(calendars?.upsert ?? []), ...(events?.upsert ?? [])].map((item) => item.id).concat(calendars?.delete ?? [], events?.delete ?? [])
+}
+
+function request({ id, change: { calendars, events }, base }: Queued): ChangeRequest {
+  const batch = <T extends { id: string; version: number }>(part?: { upsert?: T[]; delete?: string[] }) => ({
+    upsert: (part?.upsert ?? []).map((item) => ({ ...item, version: base.get(item.id) ?? 0 })),
+    delete: (part?.delete ?? []).map((id) => ({ id, version: base.get(id) ?? 0 })),
+  })
+  return { id, calendars: batch(calendars), events: batch(events) }
 }

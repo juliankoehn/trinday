@@ -109,3 +109,9 @@ test("a month moves events by days and weeks", async () => {
   expect(onMove.mock.calls).toEqual([["a", 8], ["a", -7]])
   month.unmount()
 })
+test("an event that began the evening before keeps its day", () => {
+  expect(snapMove(item({ day: -1, startMin: 1320, endMin: 1560 }), 7, 0, 15)).toMatchObject({ day: -1, startMin: 1335 })
+})
+test("changing the day keeps an odd time", () => {
+  expect(snapMove(item({ startMin: 550, endMin: 580 }), 7, 1, 0)).toMatchObject({ day: 3, startMin: 550, endMin: 580 })
+})

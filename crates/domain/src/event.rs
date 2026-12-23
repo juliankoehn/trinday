@@ -159,7 +159,8 @@ pub struct Details {
 
 impl Details {
     fn validate(&self) -> Result<(), Error> {
-        let fits = |text: &Text, max| text.0.chars().count() <= max;
+        // PostgreSQL cannot store NUL.
+        let fits = |text: &Text, max| text.0.chars().count() <= max && !text.0.contains('\0');
         if !(fits(&self.title, 1000) && fits(&self.location, 1000) && fits(&self.notes, 20_000)) {
             return Err(Error::TooLong);
         }
