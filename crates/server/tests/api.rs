@@ -103,14 +103,18 @@ async fn the_same_change_twice_applies_once() {
 }
 
 #[tokio::test]
-async fn deleting_a_calendar_takes_its_events_but_the_last_one_stays() {
+async fn deleting_a_calendar_needs_its_events_named_and_the_last_one_stays() {
     let (api, a, _) = api().await;
     let user = User::open(&api, &a).await;
     let second = json!({ "id": Uuid::new_v4(), "name": "Sport", "color": "green", "visible": true });
     let mut event = user.event("Klettern");
     event["calendarId"] = second["id"].clone();
-    assert_eq!(user.change(json!({ "calendars": { "upsert": [second] }, "events": { "upsert": [event] } })).await.0, 200);
-    assert_eq!(user.change(json!({ "calendars": { "delete": [{ "id": second["id"], "version": 1 }] } })).await.0, 200);
+    assert_eq!(user.change(json!({ "calendars": { "upsert": [&second] }, "events": { "upsert": [&event] } })).await.0, 200);
+    let delete = json!([{ "id": second["id"], "version": 1 }]);
+    // An event the request does not name was never seen by the user.
+    assert_eq!(user.change(json!({ "calendars": { "delete": delete } })).await.0, 409);
+    let named = json!([{ "id": event["id"], "version": 1 }]);
+    assert_eq!(user.change(json!({ "calendars": { "delete": delete }, "events": { "delete": named } })).await.0, 200);
     let left = user.snapshot().await;
     assert_eq!((left["calendars"].as_array().unwrap().len(), left["events"].as_array().unwrap().len()), (1, 0));
     assert_eq!(user.change(json!({ "calendars": { "delete": [{ "id": user.calendar, "version": 1 }] } })).await.0, 422);

@@ -53,3 +53,10 @@ pub fn remove(event: &str, original: Option<String>, scope: &str) -> Result<Stri
     let scope: Scope = read(&format!("\"{scope}\""))?;
     write(&crate::remove(&read::<Event>(event)?, original.as_deref(), scope)?)
 }
+
+/// Each side is an event or `null`.
+#[wasm_bindgen]
+pub fn merge(base: &str, mine: &str, theirs: &str) -> Result<String, JsError> {
+    let (base, mine, theirs): (Option<Event>, Option<Event>, Option<Event>) = (read(base)?, read(mine)?, read(theirs)?);
+    write(&crate::merge(base.as_ref(), mine.as_ref(), theirs.as_ref()))
+}

@@ -1,9 +1,24 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Failure } from "../src/api"
 import type { CalendarEvent } from "../src/core"
+import type { Disk, Saved } from "../src/disk"
 
 export const HOME = "00000000-0000-4000-8000-000000000001"
 /** The core only accepts UUIDs. */
 export const A = "00000000-0000-4000-8000-00000000000a"
+export const B = "00000000-0000-4000-8000-00000000000b"
+export const SPORT = "00000000-0000-4000-8000-000000000002"
+
+export class FakeDisk implements Disk {
+  saved?: Saved
+  broken = false
+  async load() {
+    return structuredClone(this.saved)
+  }
+  async save(saved: Saved) {
+    if (this.broken) throw new Error("full")
+    this.saved = structuredClone(saved)
+  }
+}
 
 /** Behaves like the server: checks versions, applies each request once. */
 export class FakeApi implements Api {
@@ -12,11 +27,13 @@ export class FakeApi implements Api {
   requests: ChangeRequest[] = []
   fail?: Failure
   loseAnswer = false
+  refuse = false
+  workspace = "ws"
   #seen = new Set<string>()
 
   async session() {
     this.#check()
-    return { workspaceId: "ws" }
+    return { workspaceId: this.workspace }
   }
   async snapshot() {
     this.#check()
@@ -25,11 +42,15 @@ export class FakeApi implements Api {
   async change(_: string, request: ChangeRequest) {
     this.#check()
     this.requests.push(request)
+    if (this.refuse) throw new ApiError("invalid")
     const { calendars, events } = request
     if (!this.#seen.has(request.id)) {
       const stale = (known: Map<string, { version: number }>, item: { id: string; version: number }) => (known.get(item.id)?.version ?? 0) !== item.version
       if ([...events.upsert, ...events.delete].some((e) => stale(this.events, e))) throw new ApiError("stale")
       if ([...calendars.upsert, ...calendars.delete].some((c) => stale(this.calendars, c))) throw new ApiError("stale")
+      const left = (id: string) => [...this.events.values()].some((e) => e.calendarId === id && !events.delete.some((gone) => gone.id === e.id))
+      if (calendars.delete.some((c) => left(c.id))) throw new ApiError("stale")
+      if (events.upsert.some((e) => !this.calendars.has(e.calendarId) && !calendars.upsert.some((c) => c.id === e.calendarId))) throw new ApiError("invalid")
       this.#seen.add(request.id)
       for (const c of calendars.upsert) this.calendars.set(c.id, { ...c, version: c.version + 1 })
       for (const e of events.delete) this.events.delete(e.id)

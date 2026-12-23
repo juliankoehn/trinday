@@ -5,14 +5,17 @@ import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useState } from "react"
 import type { Calendar } from "../api"
 import { type Edit, viewTz, type When } from "../core"
-import { addDays, addMonths, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
+import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
 import { locale, t } from "../i18n"
-import { nameOf, RULES, type RuleName, untilOf, withUntil } from "../rule"
+import { describeRule, follow, presets } from "../rule"
 import { Choice, Swatch } from "./Choice"
 import { Icon } from "./icons"
+import { RepeatDialog } from "./RepeatDialog"
 
 type Props = {
   edit: Edit
+  /** The date of the series being edited. */
+  original: string | null
   isNew: boolean
   calendars: Calendar[]
   error?: string
@@ -44,29 +47,25 @@ function toggleAllDay(when: When, timed?: When): When {
 const row = "grid grid-cols-[80px_1fr] items-center gap-2"
 const label = "text-mute"
 
-export function Editor({ edit, isNew, calendars, error, onChange, onSave, onCancel, onDelete }: Props) {
+export function Editor({ edit, original, isNew, calendars, error, onChange, onSave, onCancel, onDelete }: Props) {
   const { when } = edit
-  const [custom] = useState(() => (nameOf(edit.rule) === "custom" ? edit.rule : null))
+  const [repeating, setRepeating] = useState(false)
   // Switching to all day and back brings the time back.
   const [timed, setTimed] = useState<When>()
-  const name = nameOf(edit.rule)
-  const until = untilOf(edit.rule)
   const start = when.start
+  const anchor = dayOf(original ?? start)
+  const rules = [...new Set([...presets(anchor), ...(edit.rule ? [edit.rule] : [])])]
   const early = endsBeforeStart(edit)
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
+  const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(edit.rule, dayOf(start), day) : edit.rule })
   const setEnd = (day: string, time: string) => set({ when: when.kind === "allDay" ? { ...when, end: addDays(day, 1) } : { ...when, end: `${day}T${time}` } })
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!early) onSave()
   }
-  function setRule(next: RuleName) {
-    if (next === "custom") return set({ rule: custom })
-    const rule = RULES[next]
-    set({ rule: rule && withUntil(rule, until) })
-  }
-
   return (
+    <>
     <form onSubmit={submit} className="flex flex-col gap-2.5" data-editor="">
       <PopoverTitle className="sr-only">{isNew ? t.newEventTitle : t.event}</PopoverTitle>
       <input
@@ -80,8 +79,8 @@ export function Editor({ edit, isNew, calendars, error, onChange, onSave, onCanc
       <div role="group" aria-label={t.from} className={row}>
         <span className={label}>{t.from}</span>
         <span className="flex gap-1.5">
-          <DateInput aria-label={t.startDate} locale={locale} className="segments" value={dayOf(start)} onValueChange={(day) => day && set({ when: withStart(when, day, start.slice(11)) })} />
-          {when.kind === "timed" && <TimeInput aria-label={t.startTime} locale={locale} className="segments" value={start.slice(11)} onValueChange={(time) => time && set({ when: withStart(when, dayOf(start), time) })} />}
+          <DateInput aria-label={t.startDate} locale={locale} className="segments" value={dayOf(start)} onValueChange={(day) => day && setStart(day, start.slice(11))} />
+          {when.kind === "timed" && <TimeInput aria-label={t.startTime} locale={locale} className="segments" value={start.slice(11)} onValueChange={(time) => time && setStart(dayOf(start), time)} />}
         </span>
       </div>
       <div role="group" aria-label={t.to} className={row}>
@@ -108,25 +107,11 @@ export function Editor({ edit, isNew, calendars, error, onChange, onSave, onCanc
         <span className={label}>{t.repeat}</span>
         <Choice
           label={t.repeat}
-          value={name}
-          items={(Object.keys(t.rules) as RuleName[]).filter((rule) => rule !== "custom" || custom).map((rule) => ({ value: rule, label: t.rules[rule] }))}
-          onChange={(next) => setRule(next as RuleName)}
+          value={edit.rule ?? "never"}
+          items={[{ value: "never", label: t.noRepeat }, ...rules.map((rule) => ({ value: rule, label: describeRule(rule, anchor) })), { value: "custom", label: t.custom }]}
+          onChange={(next) => (next === "custom" ? setRepeating(true) : set({ rule: next === "never" ? null : next }))}
         />
       </div>
-      {edit.rule && !edit.rule.includes("COUNT=") && (
-        <div className={row}>
-          <span className={label}>{t.until}</span>
-          <span className="flex gap-1.5">
-            <Choice
-              label={t.ends}
-              value={until ? "date" : "never"}
-              items={[{ value: "never", label: t.never }, { value: "date", label: t.onDate }]}
-              onChange={(next) => set({ rule: withUntil(edit.rule!, next === "date" ? (until ?? addMonths(dayOf(start), 3)) : null) })}
-            />
-            {until && <DateInput aria-label={t.until} locale={locale} className="segments" value={until} onValueChange={(day) => day && set({ rule: withUntil(edit.rule!, day) })} />}
-          </span>
-        </div>
-      )}
       <div className={row}>
         <span className={label}>{t.calendar}</span>
         <Choice
@@ -155,5 +140,17 @@ export function Editor({ edit, isNew, calendars, error, onChange, onSave, onCanc
         <button type="submit" disabled={early} className="button primary">{isNew ? t.create : t.save}</button>
       </div>
     </form>
+    {/* Outside the form, or Enter in it would save the event. */}
+    <RepeatDialog
+      open={repeating}
+      rule={edit.rule}
+      anchor={anchor}
+      onClose={() => setRepeating(false)}
+      onDone={(rule) => {
+        setRepeating(false)
+        set({ rule })
+      }}
+    />
+    </>
   )
 }

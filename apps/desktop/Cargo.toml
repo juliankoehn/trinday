@@ -12,6 +12,7 @@ path = "src/main.rs"
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tauri = "2.13"
+tauri-plugin-single-instance = "2"
 
 [build-dependencies]
 tauri-build = "2.8"

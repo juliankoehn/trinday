@@ -1,5 +1,5 @@
 import { announce, bindDrag, type ChangeDetails, createChange, css, definePrimitive, dragThreshold, live, selects } from "@ui-sdk/core"
-import { DAY, isBar, type Item, type Items, snapMove, snapRange, snapResize, STEP } from "./item"
+import { convert, DAY, isBar, type Item, type Items, snapMove, snapRange, snapResize, STEP } from "./item"
 
 type Draft = { start: Item; next: Item; dayPx: number; minPx: number }
 type Mode = "move" | "resize"
@@ -18,7 +18,21 @@ export type TimeGridOptions = {
 const idOf = (key: string) => key.split("#")[0]
 const same = (a: Item, b: Item) => a.day === b.day && a.days === b.days && a.startMin === b.startMin && a.endMin === b.endMin
 
-function draftStyle({ start, next, dayPx, minPx }: Draft) {
+/** The drag turns an all-day event into a timed one or back. The event stays pale in its place and a ghost shows the target. */
+const converts = ({ start, next }: Draft) => (start.days === undefined) !== (next.days === undefined)
+
+function ghost(draft: Draft | undefined, bars: boolean, columns: number) {
+  if (!draft || !converts(draft) || (draft.next.days !== undefined) !== bars) return
+  const { day, days, startMin, endMin } = draft.next
+  const first = Math.max(0, day)
+  const width = bars ? Math.min(columns, day + days!) - first : 1
+  const place = { display: "block", left: `${(first / columns) * 100}%`, width: `${(width / columns) * 100}%` }
+  return css(bars ? place : { ...place, top: `${(startMin / DAY) * 100}%`, height: `${((endMin - startMin) / DAY) * 100}%` })
+}
+
+function draftStyle(draft: Draft) {
+  if (converts(draft)) return css({ opacity: "0.4" })
+  const { start, next, dayPx, minPx } = draft
   const x = (next.day - start.day) * dayPx
   if (isBar(start)) {
     const grow = ((next.days ?? 0) - (start.days ?? 0)) * dayPx
@@ -30,7 +44,9 @@ function draftStyle({ start, next, dayPx, minPx }: Draft) {
   })
 }
 
-function tailStyle({ start, next, dayPx, minPx }: Draft, columns: number) {
+function tailStyle(draft: Draft, columns: number) {
+  const { start, next, dayPx, minPx } = draft
+  if (converts(draft)) return undefined
   if (isBar(start) || next.endMin <= DAY || next.day === columns - 1) return undefined
   return css({ display: "block", left: `${(next.day + 1) * dayPx}px`, width: `${dayPx}px`, height: `${(next.endMin - DAY) * minPx}px` })
 }
@@ -87,7 +103,11 @@ export const timeGrid = definePrimitive({
             const dDays = Math.round((x - event.clientX) / dayPx)
             // Read again, so scrolling while dragging counts as movement.
             const dMin = (y - event.clientY + box.top - surface!.getBoundingClientRect().top) / minPx
-            const moved = mode === "move" ? snapMove(start, columns, dDays, dMin) : snapResize(start, dDays, dMin)
+            const edge = surface!.closest("[data-scroll]")?.getBoundingClientRect().top ?? -Infinity
+            const grid = surface!.getBoundingClientRect()
+            const at = { day: Math.floor((x - grid.left) / dayPx), minute: (y - grid.top) / minPx }
+            const converted = mode === "move" ? convert(start, columns, dDays, y < edge ? "bars" : "grid", at) : undefined
+            const moved = converted ?? (mode === "move" ? snapMove(start, columns, dDays, dMin) : snapResize(start, dDays, dMin))
             if (same(moved, next) && context.store.get().drafts[id]) return
             next = moved
             context.store.set({ drafts: { [id]: { start, next, dayPx, minPx } } })
@@ -144,6 +164,20 @@ export const timeGrid = definePrimitive({
         return { "data-color": draft?.next.color, style: draft && tailStyle(draft, state.columns) }
       }),
     }),
+    bar: slot({
+      attrs: () => ({ "aria-hidden": "true" }),
+      live: live(({ drafts, columns }) => {
+        const [draft] = Object.values(drafts)
+        return { "data-color": draft?.next.color, style: ghost(draft, true, columns) }
+      }),
+    }),
+    card: slot({
+      attrs: () => ({ "aria-hidden": "true" }),
+      live: live(({ drafts, columns }) => {
+        const [draft] = Object.values(drafts)
+        return { "data-color": draft?.next.color, style: ghost(draft, false, columns) }
+      }),
+    }),
     range: slot({
       attrs: () => ({ "aria-hidden": "true" }),
       live: live(({ range, columns }) => ({
@@ -165,7 +199,7 @@ export const timeGrid = definePrimitive({
         const rest = key !== idOf(key)
         return {
           "data-dragging": draft ? "" : undefined,
-          style: draft && (rest ? css({ visibility: "hidden" }) : draftStyle(draft)),
+          style: draft && (rest && !converts(draft) ? css({ visibility: "hidden" }) : draftStyle(draft)),
         }
       }),
       on: {

@@ -79,6 +79,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                       <Parts.Event
                         value={`${item.id}#${week}`}
                         aria-label={labelOf(item, from)}
+                        data-state={item.state}
                         data-key={item.id}
                         data-color={item.color}
                         data-past={item.end <= now ? "" : undefined}

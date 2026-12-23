@@ -7,13 +7,13 @@ import { labelOf, time } from "./label"
 import { type Bar, layoutDays, limitRows, MIN_HEIGHT, type Piece } from "./layout"
 import { type Range, timeGrid } from "./time-grid"
 
-const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div" })
+const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div", bar: "div", card: "div" })
 const ROW = 26
 const HOUR = 54
 const pct = (part: number, of: number) => `${(part / of) * 100}%`
 
 type Shared = { from: string; columns: number; now: string; open?: string }
-const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined })
+const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined, "data-state": item.state })
 
 const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes, ...shared }: Omit<Piece, "key" | "from"> & { top: number } & { id: string } & Shared) {
   const rest = id !== item.id
@@ -121,6 +121,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
         >
           {lines}
           {shown.map((bar) => <BarCard key={bar.item.id} {...bar} {...shared} />)}
+          <Parts.Bar className="pointer-events-none absolute top-px z-10 hidden h-6 rounded-[7px] bg-(--tint) shadow-xl outline-2 -outline-offset-2 outline-(--tone)" />
           {hidden.map((count, day) => count > 0 && (
             <button key={day} type="button" onClick={() => setExpanded(true)} className="absolute h-6 truncate rounded-[7px] px-2 text-left text-xs font-medium text-mute hover:bg-hover" style={{ left: pct(day, columns), width: pct(1, columns), top: 2 * ROW }}>
               {t.more(count)}
@@ -149,6 +150,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
             {todayColumn >= 0 && (
               <i className="pointer-events-none absolute z-5 border-t-2 border-accent before:absolute before:-top-[5px] before:-left-1 before:size-2 before:rounded-full before:bg-accent" style={{ top: pct(nowMin, DAY), left: pct(todayColumn, columns), width: pct(1, columns) }} />
             )}
+            <Parts.Card className="pointer-events-none absolute z-10 hidden rounded-[7px] bg-(--tint) shadow-xl outline-2 -outline-offset-2 outline-(--tone)" />
             <Parts.Range className="pointer-events-none absolute z-10 hidden rounded-[7px] border-2 border-ink/50 bg-ink/6" />
             <Parts.Tail className="pointer-events-none absolute top-0 z-10 hidden rounded-b-[7px] bg-(--tint) shadow-xl" />
           </Parts.Surface>

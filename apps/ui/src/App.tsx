@@ -5,43 +5,49 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Api, Calendar } from "./api"
+import type { Disk } from "./disk"
 import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, type Occurrence, removeEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
 import { type Items, keyOf, toItem, toWhen } from "./grid/item"
+import { describeTime } from "./grid/label"
 import { MonthGrid } from "./grid/MonthGrid"
 import { TimeGrid } from "./grid/TimeGrid"
-import { firstDay, format, formatTime, isoWeek, t } from "./i18n"
+import { firstDay, format, isoWeek, t } from "./i18n"
 import { Swatch } from "./parts/Choice"
 import { Editor, endsBeforeStart } from "./parts/Editor"
 import { Icon } from "./parts/icons"
+import { Issues } from "./parts/Issues"
 import { Sidebar } from "./parts/Sidebar"
-import { nameOf } from "./rule"
-import { type Change, Store } from "./store"
+import { describeRule } from "./rule"
+import { type Change, sameEvent, Store } from "./store"
 
 const NEW = "new"
 type EditorState = { key: string; event?: CalendarEvent; original: string | null; initial: Edit; edit: Edit; error?: string }
 type Question = { title: string; scopes: Scope[]; answer: (scope?: Scope) => void }
 
 const find = (key: string) => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
-/** Follows an event on screen and stays where it was when the event leaves the view. */
+/** Stays where it opened while the event below changes, and moves only when the grid scrolls. */
 function anchorTo(key: string) {
-  let last = new DOMRect(innerWidth / 2, innerHeight / 3, 0, 0)
+  let first: { box: DOMRect; scroller?: Element | null; top: number; size: string } | undefined
   return {
     getBoundingClientRect() {
-      const box = find(key)?.getBoundingClientRect()
-      // Beside a wide event there is no room, so the popup covers its empty part.
-      if (box) last = new DOMRect(box.x, box.y, Math.min(box.width, 320), box.height)
-      return last
+      const size = `${innerWidth}x${innerHeight}`
+      if (first?.size !== size) {
+        const el = find(key)
+        if (!el) return first?.box ?? new DOMRect(innerWidth / 2, innerHeight / 3, 0, 0)
+        const { x, y, width, height } = el.getBoundingClientRect()
+        const scroller = el.closest("[data-scroll]")
+        // Beside a wide event there is no room, so the popup covers its empty part.
+        first = { box: new DOMRect(x, y, Math.min(width, 320), height), scroller, top: scroller?.scrollTop ?? 0, size }
+      }
+      const { box, scroller, top } = first
+      return new DOMRect(box.x, box.y + top - (scroller?.scrollTop ?? 0), box.width, box.height)
     },
   }
 }
 
 const whenOf = (o: Occurrence): When => (o.allDay ? { kind: "allDay", start: o.start, end: o.end } : { kind: "timed", start: o.start, end: o.end, tz: viewTz() })
 const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, calendarId: o.calendarId, rule: event.rule, when: whenOf(o) })
-
-function sameEvent(a: CalendarEvent, b?: CalendarEvent) {
-  return b !== undefined && JSON.stringify({ ...a, version: 0 }) === JSON.stringify({ ...b, version: 0 })
-}
 
 /** Puts the user's edits on top of an event that changed elsewhere, or offers them as a new event when it is gone. */
 function rebase(current: EditorState, event?: CalendarEvent): EditorState {
@@ -52,14 +58,6 @@ function rebase(current: EditorState, event?: CalendarEvent): EditorState {
   const next = editOf(o, event)
   const touched = Object.entries(edit).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(initial[name as keyof Edit]))
   return { ...current, event, initial: next, edit: { ...next, ...Object.fromEntries(touched) }, error: t.changedElsewhere }
-}
-
-function describeTime({ start, end, allDay }: Occurrence) {
-  const date = { weekday: "short", day: "numeric", month: "long" } as const
-  const last = allDay ? addDays(end, -1) : dayOf(end)
-  const from = format(dayOf(start), date)
-  if (allDay) return last === start ? from : `${from} – ${format(last, date)}`
-  return last === dayOf(start) ? `${from}, ${formatTime(start)}–${formatTime(end)}` : `${from}, ${formatTime(start)} – ${format(last, date)}, ${formatTime(end)}`
 }
 
 function useNow() {
@@ -77,17 +75,15 @@ function useStored<T extends string>(name: string, fallback: T) {
   return [value, setValue] as const
 }
 
-export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
+export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: number }) {
   const [toaster] = useState(() => createToaster())
-  const [store] = useState(() => new Store(api, (kind) => {
-    toaster.dismiss()
-    toaster(kind === "stale" ? t.stale : t.refused)
-  }, retryMs))
+  const [store] = useState(() => new Store(api, disk, retryMs))
   const state = useSyncExternalStore(store.subscribe, store.get)
   useEffect(() => {
     void store.refresh()
-    window.addEventListener("focus", store.refresh)
-    return () => window.removeEventListener("focus", store.refresh)
+    const events = ["focus", "online"]
+    for (const name of events) window.addEventListener(name, store.refresh)
+    return () => events.forEach((name) => window.removeEventListener(name, store.refresh))
   }, [store])
 
   const now = useNow()
@@ -102,6 +98,9 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
   const [pending, setPending] = useState<{ key: string; edit: Edit }>()
   const [question, setQuestion] = useState<Question>()
   const [preview, setPreview] = useState<string>()
+  const [deciding, setDeciding] = useState(false)
+  /** Counts how often the editor opened, so each time finds its place anew. */
+  const [opened, setOpened] = useState(0)
 
   const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
   const saved = useMemo(() => {
@@ -119,10 +118,12 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
     const valid = !endsBeforeStart(draft.edit)
     return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])].sort((a, b) => a.start.localeCompare(b.start))
   }, [saved, draft])
+  const disputed = useMemo(() => new Set(state.issues.flatMap((step) => [...step.events.keys()])), [state.issues])
+  const stateOf = (id: string) => (disputed.has(id) ? "issue" : state.status === "offline" && state.waitingEvents.has(id) ? "waiting" : undefined)
   const idOf = (o: Occurrence) => (o.eventId === NEW ? NEW : keyOf(o))
   const items = useMemo<Items>(
-    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o) }])),
-    [occurrences, state.calendars, from],
+    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId) }])),
+    [occurrences, state, from],
   )
 
   /** The offer to undo always means the latest action, so the next one replaces it. */
@@ -200,6 +201,7 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
     if (!event) return
     setPreview(undefined)
     const edit = editOf(o, event)
+    setOpened((n) => n + 1)
     setEditor({ key, event, original: o.original, initial: edit, edit })
   }
 
@@ -210,6 +212,7 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
     const edit: Edit = { title: "", location: "", notes: "", rule: null, calendarId: home.id, when }
     setPreview(undefined)
+    setOpened((n) => n + 1)
     setEditor({ key: NEW, original: null, initial: edit, edit })
   }
   const createNow = () => {
@@ -269,7 +272,7 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
   const shownEditor = useRef<EditorState>(undefined)
   if (editor) shownEditor.current = editor
   const editorKey = shownEditor.current?.key ?? ""
-  const editorAnchor = useMemo(() => anchorTo(editorKey), [editorKey])
+  const editorAnchor = useMemo(() => anchorTo(editorKey), [editorKey, opened])
   const previewAnchor = useMemo(() => anchorTo(preview ?? ""), [preview])
   const previewed = preview ? occurrences.find((o) => idOf(o) === preview) : undefined
   const previewCalendar = previewed && state.calendars.get(previewed.calendarId)
@@ -325,8 +328,14 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
         </header>
         {(state.status === "offline" || saved.failed.length > 0) && (
           <p role="status" className="mx-3 mb-3 rounded-[7px] bg-side px-3 py-2">
-            {state.status === "offline" ? `${t.offline} ${state.waiting ? t.waiting(state.waiting) : ""}` : t.unreadable(saved.failed.length)}
+            {state.status === "offline" ? `${t.offline} ${!state.waiting ? "" : state.kept ? t.waiting(state.waiting) : t.notKept}` : t.unreadable(saved.failed.length)}
           </p>
+        )}
+        {state.issues.length > 0 && (
+          <div role="status" className="mx-3 mb-3 flex items-center gap-2 rounded-[7px] bg-side py-1 pr-1 pl-3">
+            <span className="flex-1">{t.issues(state.issues.length)}</span>
+            <button type="button" onClick={() => setDeciding(true)} className="button">{t.show}</button>
+          </div>
         )}
         <div className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}>
           {view === "month" ? (
@@ -354,6 +363,7 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
             <Editor
               key={shownEditor.current.key + JSON.stringify(shownEditor.current.initial)}
               edit={shownEditor.current.edit}
+              original={shownEditor.current.original}
               isNew={shownEditor.current.key === NEW}
               calendars={calendars}
               error={shownEditor.current.error}
@@ -373,12 +383,24 @@ export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
               <strong className="text-sm leading-snug font-semibold wrap-anywhere">{previewed.title || t.untitled}</strong>
               <span>{describeTime(previewed)}</span>
               {previewed.location && <span className="flex gap-2 wrap-anywhere"><Icon name="pin" />{previewed.location}</span>}
-              {previewed.original && <span className="flex gap-2 text-mute"><Icon name="repeat" />{t.rules[nameOf(state.events.get(previewed.eventId)?.rule ?? null)]}</span>}
+              {previewed.original && <span className="flex gap-2 text-mute"><Icon name="repeat" />{describeRule(state.events.get(previewed.eventId)?.rule ?? "", dayOf(previewed.original))}</span>}
               {previewCalendar && <span className="flex items-center gap-2 text-mute"><Swatch color={previewCalendar.color} />{previewCalendar.name}</span>}
             </div>
           )}
         </HoverCardContent>
       </HoverCard>
+
+      <Issues
+        open={deciding}
+        issue={state.issues[0]}
+        state={state}
+        onClose={() => setDeciding(false)}
+        onResolve={(id, choice) => {
+          if (state.issues.length === 1) setDeciding(false)
+          toaster.dismiss()
+          store.resolve(id, choice)
+        }}
+      />
 
       <AlertDialog open={question !== undefined} onOpenChange={(next) => !next && question?.answer()}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-ink/20" />

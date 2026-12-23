@@ -37,3 +37,8 @@ export const changeEvent = (event: CalendarEvent, original: string | null, scope
 
 export const removeEvent = (event: CalendarEvent, original: string | null, scope: Scope): EventChanges =>
   JSON.parse(wasm.remove(JSON.stringify(event), original, scope))
+
+type Side = CalendarEvent | null
+/** `event` is null when it is gone. In a conflict it holds the user's version of the fields both sides changed. */
+export const mergeEvent = (base: Side, mine: Side, theirs: Side): { event: Side; conflict: boolean } =>
+  JSON.parse(wasm.merge(JSON.stringify(base), JSON.stringify(mine), JSON.stringify(theirs)))

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use reqwest::{Client, Method};
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Forwards requests to the server and adds the token, so the web view never sees it.
 struct Server {
@@ -49,6 +49,13 @@ fn main() {
         token: std::env::var("CALENDAR_DEV_TOKEN").expect("CALENDAR_DEV_TOKEN is not set, start with scripts/dev"),
     };
     tauri::Builder::default()
+        // Two instances would overwrite each other's waiting changes.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(server)
         .invoke_handler(tauri::generate_handler![api])
         .run(tauri::generate_context!())

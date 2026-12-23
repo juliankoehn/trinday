@@ -49,6 +49,8 @@
   .popup { @apply z-20 rounded-xl border border-line bg-white text-ink shadow-pop transition-[opacity,scale] duration-100 motion-reduce:transition-none data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0; transform-origin: var(--transform-origin); }
   .event { @apply relative flex size-full touch-none cursor-grab overflow-hidden bg-(--tint) text-left text-xs leading-tight text-(--tone) select-none hover:shadow-md focus-visible:-outline-offset-2 focus-visible:outline-(--tone) data-dragging:z-10 data-dragging:cursor-grabbing data-dragging:shadow-xl motion-safe:data-dragging:transition-transform motion-safe:data-dragging:duration-75; }
   .event[data-past] { background: color-mix(in oklab, var(--tint) 55%, white); color: color-mix(in oklab, var(--tone) 84%, white); }
+  .event[data-state]::after, [data-key][data-state]::after { content: ""; @apply absolute top-1 right-1 size-1.75 rounded-full border-[1.5px] border-(--tone) bg-white; }
+  [data-key][data-state="issue"]::after { @apply border-accent bg-accent; }
   .event[data-open] { @apply shadow-md outline-2 -outline-offset-2 outline-(--tone); }
 }
 

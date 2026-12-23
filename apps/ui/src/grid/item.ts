@@ -17,6 +17,8 @@ export type Item = {
   /** Minutes from midnight of the start day, so above 1440 for an event that ends the next day. */
   endMin: number
   end: string
+  /** Set while the server does not have it yet. */
+  state?: "waiting" | "issue"
 }
 export type Items = Record<string, Item>
 
@@ -59,4 +61,15 @@ export function snapResize(item: Item, dDays: number, dMin: number): Item {
 export function snapRange(from: number, to: number) {
   const first = clamp(Math.floor(Math.min(from, to) / STEP) * STEP, 0, DAY - STEP)
   return { startMin: first, endMin: clamp(Math.ceil(Math.max(from, to) / STEP) * STEP, first + STEP, DAY) }
+}
+
+/** Turns an event into the kind of the area it is dragged over: all-day above the grid, timed inside. */
+export function convert(item: Item, columns: number, dDays: number, over: "bars" | "grid", at: { day: number; minute: number }): Item | undefined {
+  if (item.days && over === "grid") {
+    const startMin = clamp(snap(at.minute - 30), 0, DAY - 60)
+    return { ...item, days: undefined, day: clamp(at.day, 0, columns - 1), startMin, endMin: startMin + 60 }
+  }
+  if (!isBar(item) && over === "bars") {
+    return { ...item, days: Math.ceil(item.endMin / DAY) || 1, day: clamp(item.day + dDays, Math.min(0, item.day), columns - 1), startMin: 0, endMin: 0 }
+  }
 }

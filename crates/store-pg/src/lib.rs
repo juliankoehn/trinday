@@ -135,6 +135,13 @@ impl Store for PgStore {
         for event in &changes.events.upsert {
             write_event(&mut tx, ws, event).await?;
         }
+        for calendar in &changes.calendars.delete {
+            // The user cannot have meant events that the request does not name.
+            let unknown = sqlx::query("select 1 from event where workspace_id = $1 and calendar_id = $2 limit 1").bind(ws).bind(calendar.id);
+            if unknown.fetch_optional(&mut *tx).await.map_err(hide)?.is_some() {
+                return Err(Error::Stale);
+            }
+        }
         delete(&mut tx, "delete from calendar where workspace_id = $1 and id = $2 and version = $3", "select 1 from calendar where workspace_id = $1 and id = $2", ws, &changes.calendars.delete).await?;
         if !changes.calendars.delete.is_empty() {
             let left = sqlx::query("select 1 from calendar where workspace_id = $1 limit 1").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?;

@@ -1,6 +1,6 @@
 import { mount } from "@ui-sdk/core/testing"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { type Item, snapMove, snapRange, snapResize, toItem, toWhen } from "../src/grid/item"
+import { type Item, convert, snapMove, snapRange, snapResize, toItem, toWhen } from "../src/grid/item"
 import { layoutDays, layoutMonth, limitRows } from "../src/grid/layout"
 import { monthGrid } from "../src/grid/month-grid"
 import { timeGrid } from "../src/grid/time-grid"
@@ -114,4 +114,12 @@ test("an event that began the evening before keeps its day", () => {
 })
 test("changing the day keeps an odd time", () => {
   expect(snapMove(item({ startMin: 550, endMin: 580 }), 7, 1, 0)).toMatchObject({ day: 3, startMin: 550, endMin: 580 })
+})
+test("an all-day event dropped in the grid starts there and lasts an hour", () => {
+  expect(convert(item({ days: 2, startMin: 0, endMin: 0 }), 7, 1, "grid", { day: 4, minute: 637 })).toMatchObject({ day: 4, days: undefined, startMin: 600, endMin: 660 })
+  expect(convert(item({ days: 1 }), 7, 1, "bars", { day: 4, minute: 0 })).toBeUndefined()
+})
+test("a timed event dropped above the grid covers its days", () => {
+  expect(convert(item({ day: 2, startMin: 540, endMin: 600 }), 7, 1, "bars", { day: 3, minute: -9 })).toMatchObject({ day: 3, days: 1 })
+  expect(convert(item({ day: 2, startMin: 1320, endMin: 1560 }), 7, 0, "bars", { day: 2, minute: -9 })).toMatchObject({ day: 2, days: 2 })
 })

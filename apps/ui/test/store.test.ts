@@ -1,41 +1,41 @@
 import { beforeEach, expect, test, vi } from "vitest"
 import { Store } from "../src/store"
-import { event, FakeApi } from "./fake-api"
+import { A, B, event, FakeApi, FakeDisk, HOME, SPORT } from "./fake-api"
 
 let api: FakeApi
 let store: Store
-const refused = vi.fn()
+let disk: FakeDisk
 const settled = () => vi.waitFor(() => expect(store.get()).toMatchObject({ status: "ready", waiting: 0 }))
 
 beforeEach(async () => {
-  refused.mockClear()
+  disk = new FakeDisk()
   api = new FakeApi()
-  store = new Store(api, refused, 5)
+  store = new Store(api, disk, 5)
   await store.refresh()
 })
 
 test("an action shows at once and is saved", async () => {
-  store.run({ events: { upsert: [event("a")] } })
-  expect(store.get().events.has("a")).toBe(true)
+  store.run({ events: { upsert: [event(A)] } })
+  expect(store.get().events.has(A)).toBe(true)
   await settled()
-  expect(api.events.get("a")?.version).toBe(1)
+  expect(api.events.get(A)?.version).toBe(1)
 })
 
 test("quick edits of the same event do not get in each other's way", async () => {
-  for (const title of ["1", "2", "3"]) store.run({ events: { upsert: [event("a", { title })] } })
+  for (const title of ["1", "2", "3"]) store.run({ events: { upsert: [event(A, { title })] } })
   await settled()
-  expect(refused).not.toHaveBeenCalled()
-  expect(api.events.get("a")).toMatchObject({ title: "3", version: 3 })
+  expect(store.get().issues).toEqual([])
+  expect(api.events.get(A)).toMatchObject({ title: "3", version: 3 })
 })
 
 test("undo reverses creating, changing and deleting", async () => {
-  store.run({ events: { upsert: [event("a", { title: "old" })] } })
-  store.run({ events: { upsert: [event("a", { title: "new" })] } })
-  store.run({ events: { delete: ["a"] } })
+  store.run({ events: { upsert: [event(A, { title: "old" })] } })
+  store.run({ events: { upsert: [event(A, { title: "new" })] } })
+  store.run({ events: { delete: [A] } })
   store.undo()
-  expect(store.get().events.get("a")?.title).toBe("new")
+  expect(store.get().events.get(A)?.title).toBe("new")
   store.undo()
-  expect(store.get().events.get("a")?.title).toBe("old")
+  expect(store.get().events.get(A)?.title).toBe("old")
   store.undo()
   await settled()
   expect(api.events.size).toBe(0)
@@ -43,10 +43,10 @@ test("undo reverses creating, changing and deleting", async () => {
 })
 
 test("undo brings a deleted calendar back with its events", async () => {
-  store.run({ calendars: { upsert: [{ id: "sport", name: "Sport", color: "green", visible: true, version: 0 }] } })
-  store.run({ events: { upsert: [event("a", { calendarId: "sport" })] } })
+  store.run({ calendars: { upsert: [{ id: SPORT, name: "Sport", color: "green", visible: true, version: 0 }] } })
+  store.run({ events: { upsert: [event(A, { calendarId: SPORT })] } })
   await settled()
-  store.run({ calendars: { delete: ["sport"] } })
+  store.run({ calendars: { delete: [SPORT] } })
   expect(store.get().events.size).toBe(0)
   await settled()
   store.undo()
@@ -56,74 +56,175 @@ test("undo brings a deleted calendar back with its events", async () => {
 
 test("without a server nothing is lost and it is sent later", async () => {
   api.fail = "unavailable"
-  store.run({ events: { upsert: [event("a")] } })
+  store.run({ events: { upsert: [event(A)] } })
   await vi.waitFor(() => expect(store.get().status).toBe("offline"))
   expect(store.get()).toMatchObject({ waiting: 1 })
-  expect(store.get().events.has("a")).toBe(true)
+  expect(store.get().events.has(A)).toBe(true)
   api.fail = undefined
   await settled()
-  expect(api.events.has("a")).toBe(true)
+  expect(api.events.has(A)).toBe(true)
 })
 
 test("a lost answer does not apply an action twice", async () => {
   api.loseAnswer = true
-  store.run({ events: { upsert: [event("a")] } })
+  store.run({ events: { upsert: [event(A)] } })
   await settled()
-  expect(refused).not.toHaveBeenCalled()
-  expect(api.events.get("a")?.version).toBe(1)
+  expect(store.get().issues).toEqual([])
+  expect(api.events.get(A)?.version).toBe(1)
 })
 
-test("a change made elsewhere wins and the user hears about it", async () => {
-  store.run({ events: { upsert: [event("a")] } })
-  await settled()
-  api.events.set("a", event("a", { title: "elsewhere", version: 7 }))
-  store.run({ events: { upsert: [event("a", { title: "mine" })] } })
-  await settled()
-  expect(refused).toHaveBeenCalledWith("stale")
-  expect(store.get().events.get("a")?.title).toBe("elsewhere")
-})
+const title = (text: string) => ({ events: { upsert: [event(A, { ...store.get().events.get(A), title: text })] } })
+const theirs = (over: object) => api.events.set(A, { ...api.events.get(A)!, ...over, version: 9 })
+const idle = () => vi.waitFor(() => expect(store.get()).toMatchObject({ status: "ready", waiting: 0 }))
 
-const foreign = async () => {
-  store.run({ events: { upsert: [event("a", { title: "first" })] } })
-  await settled()
-  store.run({ events: { upsert: [event("a", { title: "mine" })] } })
-  await settled()
-  api.events.set("a", event("a", { title: "elsewhere", version: 9 }))
-}
-test("undo does not overwrite what another window changed since", async () => {
-  await foreign()
-  await store.refresh()
+test("different fields changed in two places both stay", async () => {
+  store.run(title("old"))
+  await idle()
+  theirs({ notes: "from elsewhere" })
+  store.run(title("mine"))
+  await idle()
+  expect(store.get().issues).toEqual([])
+  expect(api.events.get(A)).toMatchObject({ title: "mine", notes: "from elsewhere" })
   store.undo()
-  await settled()
-  expect(refused).toHaveBeenCalledWith("stale")
-  expect(api.events.get("a")?.title).toBe("elsewhere")
+  await idle()
+  expect(api.events.get(A)).toMatchObject({ title: "old", notes: "from elsewhere" })
 })
 
-test("edits that waited for the server do not overwrite newer ones", async () => {
-  await foreign()
+test.each([["mine", "mine 2"], ["theirs", "elsewhere"]] as const)("the same field asks once, and %s settles it", async (choice, expected) => {
+  store.run(title("old"))
+  await idle()
   api.fail = "unavailable"
-  store.run({ events: { upsert: [event("a", { title: "waiting 1" })] } })
-  store.run({ events: { upsert: [event("a", { title: "waiting 2" })] } })
-  await vi.waitFor(() => expect(store.get().status).toBe("offline"))
+  store.run(title("mine 1"))
+  store.run(title("mine 2"))
+  theirs({ title: "elsewhere" })
   api.fail = undefined
-  await settled()
-  expect(refused).toHaveBeenCalledTimes(1)
-  expect(api.events.get("a")?.title).toBe("elsewhere")
-  expect(store.get().events.get("a")?.title).toBe("elsewhere")
+  await store.refresh()
+  await vi.waitFor(() => expect(store.get().issues).toHaveLength(1))
+  expect(api.events.get(A)?.title).toBe("elsewhere")
+  expect(store.get().events.get(A)?.title).toBe("mine 2")
+  // Whatever does not depend on it goes on.
+  store.run({ events: { upsert: [event(B)] } })
+  await vi.waitFor(() => expect(api.events.has(B)).toBe(true))
+  store.resolve(store.get().issues[0].id, choice)
+  await idle()
+  expect(store.get().issues).toEqual([])
+  expect(api.events.get(A)?.title).toBe(expected)
+})
+
+test("undo does not take back what another window changed since", async () => {
+  store.run(title("old"))
+  store.run(title("mine"))
+  await idle()
+  theirs({ title: "elsewhere" })
+  await store.refresh()
+  expect(store.undo()).toBe(false)
+  expect(api.events.get(A)?.title).toBe("elsewhere")
+})
+
+test("an event changed here and deleted elsewhere can be kept", async () => {
+  store.run(title("old"))
+  await idle()
+  api.events.delete(A)
+  store.run(title("mine"))
+  await vi.waitFor(() => expect(store.get().issues).toHaveLength(1))
+  store.resolve(store.get().issues[0].id, "mine")
+  await idle()
+  expect(api.events.get(A)?.title).toBe("mine")
+})
+
+test("an event made for a calendar that is gone is offered in another one", async () => {
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "green", visible: true, version: 1 })
+  await store.refresh()
+  api.calendars.delete(SPORT)
+  store.run({ events: { upsert: [event(A, { calendarId: SPORT })] } })
+  await vi.waitFor(() => expect(store.get().issues).toHaveLength(1))
+  store.resolve(store.get().issues[0].id, "mine")
+  await idle()
+  expect(api.events.get(A)?.calendarId).toBe(HOME)
+})
+
+test("deleting a calendar asks when it holds an event nobody here has seen", async () => {
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "green", visible: true, version: 1 })
+  await store.refresh()
+  api.events.set(B, event(B, { calendarId: SPORT, version: 1 }))
+  store.run({ calendars: { delete: [SPORT] } })
+  await vi.waitFor(() => expect(store.get().issues).toHaveLength(1))
+  expect(api.events.has(B)).toBe(true)
+  store.resolve(store.get().issues[0].id, "mine")
+  await idle()
+  expect([api.calendars.has(SPORT), api.events.has(B)]).toEqual([false, false])
+})
+
+test("a refused action stays until the user drops it, with what builds on it", async () => {
+  api.refuse = true
+  store.run({ events: { upsert: [event(A)] } })
+  store.run(title("next"))
+  await vi.waitFor(() => expect(store.get().issues).toMatchObject([{ issue: "refused" }]))
+  expect(store.get().events.has(A)).toBe(true)
+  store.resolve(store.get().issues[0].id, "theirs")
+  await idle()
+  expect(store.get()).toMatchObject({ issues: [], waiting: 0 })
+  expect(store.get().events.has(A)).toBe(false)
+})
+
+test("everything survives a restart without a server", async () => {
+  store.run(title("saved"))
+  await idle()
+  api.fail = "unavailable"
+  store.run(title("offline"))
+  store.run({ events: { upsert: [event(B)] } })
+  await vi.waitFor(() => expect(disk.saved?.queue).toHaveLength(2))
+  const next = new Store(api, disk, 5)
+  void next.refresh()
+  await vi.waitFor(() => expect(next.get()).toMatchObject({ status: "offline", waiting: 2 }))
+  expect(next.get().events.get(A)?.title).toBe("offline")
+  api.fail = undefined
+  await vi.waitFor(() => expect(next.get()).toMatchObject({ status: "ready", waiting: 0 }))
+  expect(api.events.get(A)?.title).toBe("offline")
+  expect(api.events.has(B)).toBe(true)
+})
+
+test("a lost answer before a restart is not asked about", async () => {
+  api.loseAnswer = true
+  store.run({ events: { upsert: [event(A)] } })
+  await vi.waitFor(() => expect(api.events.has(A)).toBe(true))
+  const next = new Store(api, disk, 5)
+  await next.refresh()
+  expect(next.get()).toMatchObject({ waiting: 0, issues: [] })
+  expect(api.events.get(A)?.version).toBe(1)
+})
+
+test("saved data of another account is never sent", async () => {
+  api.fail = "unavailable"
+  store.run({ events: { upsert: [event(A)] } })
+  await vi.waitFor(() => expect(disk.saved?.queue).toHaveLength(1))
+  const other = new FakeApi()
+  other.workspace = "other"
+  const next = new Store(other, disk, 5)
+  await next.refresh()
+  expect(next.get().events.size).toBe(0)
+  expect(other.requests).toEqual([])
+})
+
+test("the app says when changes cannot be kept", async () => {
+  disk.broken = true
+  api.fail = "unavailable"
+  store.run({ events: { upsert: [event(A)] } })
+  await vi.waitFor(() => expect(store.get().kept).toBe(false))
 })
 
 test("an edit after a lost answer still counts as based on it", async () => {
   api.loseAnswer = true
-  store.run({ events: { upsert: [event("a", { title: "1" })] } })
-  store.run({ events: { upsert: [event("a", { title: "2" })] } })
+  store.run({ events: { upsert: [event(A, { title: "1" })] } })
+  store.run({ events: { upsert: [event(A, { title: "2" })] } })
   await settled()
-  expect(refused).not.toHaveBeenCalled()
-  expect(api.events.get("a")).toMatchObject({ title: "2", version: 2 })
+  expect(store.get().issues).toEqual([])
+  expect(api.events.get(A)).toMatchObject({ title: "2", version: 2 })
 })
 
 test("a refresh during a save happens afterwards", async () => {
-  store.run({ events: { upsert: [event("a")] } })
-  api.events.set("b", event("b", { version: 1 }))
+  store.run({ events: { upsert: [event(A)] } })
+  api.events.set(B, event(B, { version: 1 }))
   void store.refresh()
-  await vi.waitFor(() => expect(store.get().events.has("b")).toBe(true))
+  await vi.waitFor(() => expect(store.get().events.has(B)).toBe(true))
 })
