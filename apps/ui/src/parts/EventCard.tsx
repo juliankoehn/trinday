@@ -26,7 +26,7 @@ export function EventCard({ event, repeats, calendar, onEdit, onDelete }: Props)
       </div>
       <div className="flex flex-col gap-3.5 px-5 pt-1 pb-5">
         <div className="grid grid-cols-[1rem_1fr] gap-x-4">
-          <span data-color={calendar?.color ?? "gray"} className="mt-1.5 size-3.5 rounded-sm bg-(--tone)" />
+          <span data-color={event.color ?? calendar?.color ?? "gray"} className="mt-1.5 size-3.5 rounded-sm bg-(--tone)" />
           <div className="min-w-0">
             <h2 className="line-clamp-3 text-xl leading-snug font-medium wrap-anywhere">{event.title || t.untitled}</h2>
             <p className="mt-0.5">{describeTime(event)}</p>
@@ -42,6 +42,7 @@ export function EventCard({ event, repeats, calendar, onEdit, onDelete }: Props)
         {location && location !== meeting?.url && <Row icon="pin">{location}</Row>}
         {notes && notes !== meeting?.url && <Row icon="notes"><p className="max-h-32 overflow-y-auto whitespace-pre-wrap">{notes}</p></Row>}
         {reminders.length > 0 && <Row icon="bell">{reminders.map((minutes) => <p key={minutes}>{describeMinutes(minutes, event.allDay)}</p>)}</Row>}
+        {(event.free || event.private) && <Row icon={event.private ? "lock" : "clock"}>{[event.private && t.private, event.free && t.free].filter(Boolean).join(" · ")}</Row>}
         {calendar && <Row icon="calendar">{calendar.name}</Row>}
       </div>
     </>

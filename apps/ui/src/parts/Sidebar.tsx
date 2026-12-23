@@ -3,10 +3,9 @@ import { type FormEvent, useState } from "react"
 import type { Calendar } from "../api"
 import { t } from "../i18n"
 import { Swatch } from "./Choice"
+import { ColorPicker } from "./ColorPicker"
 import { Icon } from "./icons"
 import { MonthPicker } from "./MonthPicker"
-
-const COLORS = Object.keys(t.colors) as (keyof typeof t.colors)[]
 
 type FormProps = { calendar?: Calendar; canDelete?: boolean; onSave: (name: string, color: string) => void; onDelete?: () => void }
 
@@ -21,15 +20,7 @@ function CalendarForm({ calendar, canDelete, onSave, onDelete }: FormProps) {
     <form onSubmit={submit} className="flex w-56 flex-col gap-3">
       <PopoverTitle className="font-semibold">{calendar ? t.renameCalendar : t.newCalendar}</PopoverTitle>
       <input aria-label={t.name} placeholder={t.name} value={name} maxLength={100} onChange={(event) => setName(event.target.value)} className="field" />
-      <fieldset className="flex justify-between">
-        <legend className="sr-only">{t.color}</legend>
-        {COLORS.map((value) => (
-          <label key={value} title={t.colors[value]} data-color={value} className="grid size-6 cursor-pointer place-items-center rounded-full bg-(--tone) text-paper has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
-            <input type="radio" name="color" value={value} aria-label={t.colors[value]} checked={color === value} onChange={() => setColor(value)} className="sr-only" />
-            {color === value && <Icon name="check" />}
-          </label>
-        ))}
-      </fieldset>
+      <ColorPicker value={color} onChange={(next) => next && setColor(next)} />
       <div className="flex justify-end">
         {canDelete && (
           <button type="button" onClick={onDelete} className="button mr-auto -ml-2 px-2 text-danger"><Icon name="trash" /> {t.delete}</button>

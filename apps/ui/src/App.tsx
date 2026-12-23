@@ -9,12 +9,14 @@ import type { Api, Calendar } from "./api"
 import type { Disk } from "./disk"
 import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
-import { type Items, keyOf, toItem, toWhen } from "./grid/item"
+import { DAY, type Items, keyOf, toItem, toWhen } from "./grid/item"
 import { MonthGrid } from "./grid/MonthGrid"
+import { cellAt, keyAt, pointer } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
 import { Editor, endsBeforeStart } from "./parts/Editor"
 import { EventCard } from "./parts/EventCard"
+import { EventMenu, type MenuEntry } from "./parts/EventMenu"
 import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
@@ -53,7 +55,11 @@ function anchorTo(key: string) {
 }
 
 const whenOf = (o: Occurrence): When => (o.allDay ? { kind: "allDay", start: o.start, end: o.end } : { kind: "timed", start: o.start, end: o.end, tz: viewTz() })
-const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, calendarId: o.calendarId, rule: event.rule, when: whenOf(o) })
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, calendarId: o.calendarId, rule: event.rule, task: event.task, when: whenOf(o) })
+
+const occurrenceOf = ({ when, rule: _, task, ownZone: __, ...edit }: Edit): Occurrence => ({
+  ...edit, eventId: NEW, original: null, start: when.start, end: when.end, allDay: when.kind === "allDay", done: task ? task.done : null, meeting: meetingOf(edit.location, edit.notes),
+})
 
 /** Puts the user's edits on top of an event that changed elsewhere, or offers them as a new event when it is gone. */
 function rebase(current: EditorState, event?: CalendarEvent): EditorState {
@@ -135,9 +141,8 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const draft = editor ?? pending
   const occurrences = useMemo(() => {
     if (!draft) return saved.occurrences.toSorted((a, b) => a.start.localeCompare(b.start))
-    const { title, location, notes, reminders, calendarId, when } = draft.edit
     const [eventId, original] = draft.key === NEW ? [NEW, null] : [draft.key.split("|")[0], draft.key.split("|")[1] || null]
-    const shown: Occurrence = { eventId, original, title: title || (draft.key === NEW ? t.newEventTitle : ""), location, notes, reminders, meeting: meetingOf(location, notes), calendarId, start: when.start, end: when.end, allDay: when.kind === "allDay" }
+    const shown: Occurrence = { ...occurrenceOf(draft.edit), eventId, original, title: draft.edit.title || (draft.key === NEW ? t.newEventTitle : "") }
     const valid = !endsBeforeStart(draft.edit)
     return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])].sort((a, b) => a.start.localeCompare(b.start))
   }, [saved, draft])
@@ -200,13 +205,50 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     else if (scope) toaster(t.stale)
   }
 
-  const move = async (key: string, when: When) => {
+  const known = (key?: string) => {
     const o = saved.occurrences.find((o) => keyOf(o) === key)
     const event = o && store.get().events.get(o.eventId)
-    if (!event) return
-    const edit = editOf(o, event)
+    return event && { o, event }
+  }
+  /** Changes one thing about an event without opening it. */
+  async function mark(key: string, part: Partial<Edit>) {
+    const found = known(key)
+    if (found && (await change(key, found.event, found.o.original, { ...editOf(found.o, found.event), ...part })) === "outdated") toaster(t.stale)
+  }
+
+  /** A copy is a single event of its own, even when it comes from a series. */
+  const [clipboard, setClipboard] = useState<Edit>()
+  const copyOf = (key?: string): Edit | undefined => {
+    const found = known(key)
+    return found && { ...editOf(found.o, found.event), rule: null, ownZone: false }
+  }
+  function copy(key: string) {
+    setClipboard(copyOf(key))
+    toaster(t.copied)
+  }
+  const add = (edit: Edit, text = t.created) => actEvents(() => createEvent(edit), text)
+  const duplicate = (key: string) => {
+    const edit = copyOf(key)
+    if (edit) add(edit)
+  }
+  /** Puts the copy where the pointer is: the time counts among the hours, elsewhere only the day. */
+  function paste(at = cellAt(pointer.x, pointer.y)) {
+    if (!clipboard) return
+    const target = at ? addDays(from, at.day) : day
+    const { when } = clipboard
+    const o = { ...toItem({ ...occurrenceOf(clipboard), start: when.start, end: when.end }, "", target), day: 0 }
+    const startMin = at?.minute === undefined || o.days ? o.startMin : Math.floor(at.minute / 30) * 30
+    add({ ...clipboard, when: toWhen({ ...o, startMin, endMin: startMin + o.endMin - o.startMin }, target, viewTz()) })
+  }
+
+  const move = async (key: string, when: When, copying = false) => {
+    const found = known(key)
+    if (!found) return
+    const { o, event } = found
+    const edit = copying ? copyOf(key)! : editOf(o, event)
     const allDay = when.kind === "allDay"
     const reminders = allDay === o.allDay ? edit.reminders : adapt(edit.reminders, allDay)
+    if (copying) return void add({ ...edit, when, reminders })
     if ((await change(key, event, o.original, { ...edit, when, reminders })) === "outdated") toaster(t.stale)
   }
 
@@ -251,10 +293,14 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     // A new event must be visible, even if every calendar is hidden.
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
     const reminders = when.kind === "timed" && settings.remind !== null ? [settings.remind] : []
-    const edit: Edit = { title: "", location: "", notes: "", reminders, rule: null, calendarId: home.id, when }
+    const edit: Edit = { title: "", location: "", notes: "", reminders, color: null, free: false, private: false, rule: null, calendarId: home.id, when }
     setPreview(undefined)
     setOpened((n) => n + 1)
     setEditor({ key: NEW, original: null, initial: edit, edit })
+  }
+  const createAt = ({ day, minute }: { day: number; minute?: number }) => {
+    const startMin = Math.min(DAY - 60, Math.floor((minute ?? 0) / 30) * 30)
+    create(toWhen(minute === undefined ? { day, days: 1, startMin: 0, endMin: 0 } : { day, startMin, endMin: startMin + 60 }, from, viewTz()))
   }
   const createNow = () => {
     const at = day === today || (from <= today && today < addDays(from, days)) ? today : day
@@ -334,6 +380,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
       event.preventDefault()
       return command === "," ? go("settings") : setDialog("palette")
     }
+    const focused = target.closest<HTMLElement>("[data-key]")?.dataset.key
     if (event.defaultPrevented || editor || question || target.closest("input, textarea, [role=spinbutton], [role=dialog], [role=listbox], [role=grid]")) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault()
@@ -341,8 +388,14 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
       store.undo()
       return
     }
+    if (area === "calendar" && command && ["c", "v", "d"].includes(command)) {
+      // The event under the pointer counts too, so copying needs no click that would open it.
+      const key = focused ?? keyAt(pointer.x, pointer.y)
+      if (command === "v" ? !clipboard : !key || getSelection()?.toString()) return
+      event.preventDefault()
+      return command === "v" ? paste() : command === "c" ? copy(key!) : duplicate(key!)
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return
-    const focused = target.closest<HTMLElement>("[data-key]")?.dataset.key
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
     const actions: Record<string, () => void> = {
       n: inCalendar(createNow), j: joinRunning, g: () => go("calendar"),
@@ -407,6 +460,25 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   }, [editor, question])
 
   const control = t.controlKey
+  /** What the right click hit: an event or a place in the grid. */
+  const [hit, setHit] = useState<{ key?: string; cell?: ReturnType<typeof cellAt> }>({})
+  const target = known(hit.key)
+  const entries: MenuEntry[] = target
+    ? [
+        { id: "edit", label: t.edit, icon: "edit", run: () => open(hit.key!) },
+        ...(target.o.meeting ? [{ id: "join", label: t.join, icon: "video" as const, run: () => joinMeeting(target.o.meeting!.url) }] : []),
+        { id: "copy", label: t.copy, icon: "copy", keys: `${control} C`, run: () => copy(hit.key!) },
+        { id: "duplicate", label: t.duplicate, icon: "plus", keys: `${control} D`, run: () => duplicate(hit.key!) },
+        "line",
+        { id: "free", label: target.o.free ? t.makeBusy : t.makeFree, icon: "clock", run: () => void mark(hit.key!, { free: !target.o.free }) },
+        { id: "private", label: target.o.private ? t.makeNormal : t.makePrivate, icon: "lock", run: () => void mark(hit.key!, { private: !target.o.private }) },
+        "line",
+        { id: "delete", label: t.delete, icon: "trash", danger: true, keys: t.deleteKey, run: () => void remove(hit.key!) },
+      ]
+    : [
+        { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: () => (hit.cell ? createAt(hit.cell) : createNow()) },
+        ...(clipboard ? [{ id: "paste", label: t.paste, icon: "paste" as const, keys: `${control} V`, run: () => paste(hit.cell) }] : []),
+      ]
   const actions: Action[] = [
     { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: inCalendar(createNow) },
     ...(running ? [{ id: "join", label: t.joinNamed(running.title || t.untitled), icon: "video" as const, keys: "J", run: joinRunning }] : []),
@@ -472,24 +544,33 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           </SegmentedControl>
           <button type="button" onClick={createNow} className="button primary pl-2"><Icon name="plus" /> {t.newEvent}</button>
         </header>
-        <div className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}>
+        <EventMenu
+          entries={entries}
+          color={target && { value: target.o.color, onChange: (color) => void mark(hit.key!, { color }) }}
+          onOpen={(event) => {
+            calm()
+            const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
+            setHit({ key, cell: key ? undefined : cellAt(event.clientX, event.clientY) })
+          }}
+          className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}
+        >
           {view === "month" ? (
             <MonthGrid
               from={from} weeks={days / 7} month={day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
-              onMove={(key, by) => {
+              onMove={(key, by, copying) => {
                 const item = items[key]
-                if (item) void move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()))
+                if (item) void move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()), copying)
               }}
               onCreate={(column) => create({ kind: "allDay", start: addDays(from, column), end: addDays(from, column + 1) })}
             />
           ) : (
             <TimeGrid
               from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
-              onMove={(item) => void move(item.id, toWhen(item, from, viewTz()))}
+              onMove={(item, copying) => void move(item.id, toWhen(item, from, viewTz()), copying)}
               onCreate={(range) => create(toWhen(range, from, viewTz()))}
             />
           )}
-        </div>
+        </EventMenu>
       </main>}
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>

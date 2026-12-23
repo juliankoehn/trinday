@@ -6,7 +6,7 @@ import { monthGrid } from "../src/grid/month-grid"
 import { timeGrid } from "../src/grid/time-grid"
 
 const item = (over: Partial<Item>): Item => ({ id: "a", title: "A", color: "blue", day: 2, startMin: 600, endMin: 660, end: "", ...over })
-const occurrence = { eventId: "e", calendarId: "c", original: null, title: "T", location: "", notes: "", reminders: [], meeting: null }
+const occurrence = { eventId: "e", calendarId: "c", original: null, title: "T", location: "", notes: "", reminders: [], color: null, free: false, private: false, done: null, meeting: null }
 
 test("an occurrence survives the way to the grid and back", () => {
   const night = { ...occurrence, start: "2026-12-23T22:00", end: "2026-12-24T02:00", allDay: false }
@@ -106,7 +106,7 @@ test("a month moves events by days and weeks", async () => {
   point("pointerup", 160, 155)
   key("ArrowUp", el, { altKey: true })
   await month.settle()
-  expect(onMove.mock.calls).toEqual([["a", 8], ["a", -7]])
+  expect(onMove.mock.calls).toEqual([["a", 8, false], ["a", -7, false]])
   month.unmount()
 })
 test("an event that began the evening before keeps its day", () => {

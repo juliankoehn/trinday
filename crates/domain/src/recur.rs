@@ -23,6 +23,11 @@ pub struct Occurrence {
     pub location: Text,
     pub notes: Text,
     pub reminders: Vec<i32>,
+    pub color: Option<String>,
+    pub free: bool,
+    pub private: bool,
+    /// Set for a task.
+    pub done: Option<bool>,
     pub meeting: Option<Meeting>,
     pub start: String,
     pub end: String,
@@ -160,6 +165,9 @@ pub fn expand(event: &Event, from: NaiveDate, to: NaiveDate, view_tz: &str) -> R
 
 /// Visits every date that may touch the given days, and some around them.
 fn each(event: &Event, from: NaiveDate, to: NaiveDate, mut add: impl FnMut(Option<String>, &Details, &When) -> Result<(), Error>) -> Result<(), Error> {
+    if event.task.as_ref().is_some_and(|task| !task.planned) {
+        return Ok(());
+    }
     let details = &event.details;
     let Some(rule) = &event.rule else { return add(None, details, &details.when) };
     // Zones are at most 26 hours apart.
@@ -193,6 +201,9 @@ pub struct Reminder {
 /// All reminders from `from` up to, but not including, `to`, in the order they are due.
 pub fn reminders(event: &Event, from: DateTime<Utc>, to: DateTime<Utc>, view_tz: &str) -> Result<Vec<Reminder>, Error> {
     let view: Tz = view_tz.parse().map_err(|_| Error::UnknownZone)?;
+    if event.task.as_ref().is_some_and(|task| task.done) {
+        return Ok(vec![]);
+    }
     let all = || event.exceptions.iter().filter_map(|e| e.details.as_ref()).chain([&event.details]).flat_map(|d| &d.reminders);
     let (Some(least), Some(most)) = (all().min(), all().max()) else { return Ok(vec![]) };
     let day = |time: DateTime<Utc>, minutes: i32| (time + TimeDelta::minutes(minutes.into())).date_naive();
@@ -250,6 +261,10 @@ fn show(
         location: details.location.clone(),
         notes: details.notes.clone(),
         reminders: details.reminders.clone(),
+        color: details.color.clone(),
+        free: details.free,
+        private: details.private,
+        done: event.task.as_ref().map(|task| task.done),
         meeting: meeting(&details.location, &details.notes),
         start: labels.0,
         end: labels.1,

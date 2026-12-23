@@ -8,6 +8,7 @@ import { locale, t } from "../i18n"
 import { adapt, ALL_DAY, describeMinutes, MAX_REMINDERS, tidy, TIMED } from "../reminders"
 import { describeRule, follow, presets } from "../rule"
 import { Choice, Swatch } from "./Choice"
+import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
@@ -163,6 +164,17 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
           items={calendars.map((calendar) => ({ value: calendar.id, label: calendar.name, mark: <Swatch color={calendar.color} /> }))}
           onChange={(calendarId) => set({ calendarId })}
         />
+      </div>
+      <div className={`${row} min-h-7.5`}>
+        <span className={label}>{t.color}</span>
+        <ColorPicker canClear value={edit.color} onChange={(color) => set({ color })} />
+      </div>
+      <div className={row}>
+        <span className={label}>{t.showAs}</span>
+        <span className="flex gap-1.5">
+          <Choice label={t.showAs} value={edit.free ? "free" : "busy"} items={[{ value: "busy", label: t.busy }, { value: "free", label: t.free }]} onChange={(next) => set({ free: next === "free" })} />
+          <Choice label={t.visibility} value={edit.private ? "private" : "normal"} items={[{ value: "normal", label: t.normal }, { value: "private", label: t.private }]} onChange={(next) => set({ private: next === "private" })} />
+        </span>
       </div>
       <label className={row}>
         <span className={label}>{t.location}</span>

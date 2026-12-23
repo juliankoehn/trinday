@@ -5,7 +5,8 @@ import { format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
 import { labelOf, time } from "./label"
 import { type Bar, layoutDays, limitRows, MIN_HEIGHT, type Piece } from "./layout"
-import { isPlainClick } from "./press"
+import { isCopy, isPlainClick } from "./press"
+import { Marks } from "./Marks"
 import { type Range, timeGrid } from "./time-grid"
 
 const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div", bar: "div", card: "div" })
@@ -14,7 +15,7 @@ const HOUR = 54
 const pct = (part: number, of: number) => `${(part / of) * 100}%`
 
 type Shared = { from: string; columns: number; now: string; open?: string }
-const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined, "data-state": item.state })
+const marks = (item: Item, { from, now, open }: Shared) => ({ "aria-label": labelOf(item, from), "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined, "data-state": item.state, "data-free": item.free ? "" : undefined, "data-done": item.done ? "" : undefined })
 
 const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes, ...shared }: Omit<Piece, "key" | "from"> & { top: number } & { id: string } & Shared) {
   const rest = id !== item.id
@@ -27,7 +28,7 @@ const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes,
         {...marks(item, shared)}
         className={`event rounded-[7px] px-2 ${low ? "items-center gap-1.5" : "flex-col items-start py-1"} ${rest ? "rounded-t-none" : ""} ${item.endMin > DAY && !rest ? "rounded-b-none" : ""}`}
       >
-        <strong className="max-w-full truncate font-semibold">{item.title || t.untitled}</strong>
+        <strong className="max-w-full truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
         <span className="whitespace-nowrap">{lanes === 1 && !low ? `${time(item.startMin)}–${time(item.endMin)}` : time(item.startMin)}</span>
         {(rest || item.endMin <= DAY) && <span data-edge="" className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" />}
       </Parts.Event>
@@ -39,7 +40,7 @@ const BarCard = memo(function BarCard({ item, first, last, before, after, row, .
   return (
     <div className="absolute p-px" style={{ left: pct(first, shared.columns), width: pct(last - first + 1, shared.columns), top: row * ROW, height: ROW }}>
       <Parts.Event value={item.id} {...marks(item, shared)} className={`event items-center gap-1.5 px-2 ${before ? "" : "rounded-l-[7px]"} ${after ? "" : "rounded-r-[7px]"}`}>
-        <strong className="truncate font-semibold">{item.title || t.untitled}</strong>
+        <strong className="truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
         {item.days === undefined && <span className="shrink-0">{time(item.startMin)}</span>}
         {item.days !== undefined && !after && <span data-edge="" className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize" />}
       </Parts.Event>
@@ -53,7 +54,7 @@ type Props = {
   items: Items
   now: string
   open?: string
-  onMove: (item: Item) => void
+  onMove: (item: Item, copy: boolean) => void
   onOpen: (id: string) => void
   onCreate: (range: Range & { days?: number }) => void
   onDay: (day: string) => void
@@ -92,9 +93,9 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
     <Parts.Root
       events={items}
       columns={columns}
-      onEventsChange={(next: Items) => {
+      onEventsChange={(next: Items, { event }: { event?: Event }) => {
         const moved = Object.values(next).find((item) => item !== items[item.id])
-        if (moved) onMove(moved)
+        if (moved) onMove(moved, isCopy(event))
       }}
       onRangeSelect={onCreate}
       describe={(item: Item) => labelOf(item, from)}
@@ -113,6 +114,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
         <div
           role="group"
           aria-label={t.allDay}
+          data-cells={columns}
           className="relative"
           style={{ height: Math.max(1, barRows) * ROW + 6 }}
           onClick={(event) => {
@@ -140,6 +142,8 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
             {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{time(nowMin)}</span>}
           </div>
           <Parts.Surface
+            data-cells={columns}
+            data-hours=""
             className="hours relative flex-1"
             onClick={(event: MouseEvent<HTMLElement>) => {
               const at = place(event)

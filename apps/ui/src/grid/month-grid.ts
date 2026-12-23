@@ -1,9 +1,10 @@
 import { bindDrag, css, definePrimitive, dragThreshold, live, selects } from "@ui-sdk/core"
+import { isCopy } from "./press"
 
 export type MonthGridOptions = {
   weeks?: number
   /** An event was moved by whole days. */
-  onMove?: (id: string, days: number) => void
+  onMove?: (id: string, days: number, copy: boolean) => void
 }
 
 const idOf = (key: string) => key.split("#")[0]
@@ -37,9 +38,9 @@ export const monthGrid = definePrimitive({
             days = columns + weeks * 7
             context.store.set({ drafts: { [key]: { x: columns * width, y: weeks * height } } })
           },
-          onEnd: (_, canceled) => {
+          onEnd: (last, canceled) => {
             context.store.set({ drafts: {} })
-            if (!canceled && days) context.options().onMove?.(idOf(key), days)
+            if (!canceled && days) context.options().onMove?.(idOf(key), days, isCopy(last))
           },
         })
       },
@@ -47,7 +48,7 @@ export const monthGrid = definePrimitive({
         const days = { ArrowUp: -7, ArrowDown: 7, ArrowLeft: -1, ArrowRight: 1 }[event.key]
         if (!event.altKey || !days) return
         event.preventDefault()
-        context.options().onMove?.(idOf(key), days)
+        context.options().onMove?.(idOf(key), days, false)
       },
     }
   },

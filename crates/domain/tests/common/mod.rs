@@ -10,9 +10,10 @@ pub fn event(when: When, rule: Option<&str>) -> Event {
     Event {
         id: Uuid::from_u128(1),
         calendar_id: Uuid::from_u128(9),
-        details: Details { title: "Klettern".into(), location: "Halle".into(), notes: "".into(), reminders: vec![], when },
+        details: Details { title: "Klettern".into(), location: "Halle".into(), notes: "".into(), reminders: vec![], color: None, free: false, private: false, when },
         rule: rule.map(Into::into),
         exceptions: vec![],
+        task: None,
         version: 3,
     }
 }

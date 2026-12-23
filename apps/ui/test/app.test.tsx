@@ -193,7 +193,7 @@ test("a conflict shows both versions and the chosen one stays", async () => {
 test("moving a new event through several days keeps its weekdays", async () => {
   const onChange = vi.fn()
   const Harness = () => {
-    const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", reminders: [], calendarId: A, rule: "FREQ=WEEKLY;BYDAY=MO,WE", when: { kind: "allDay", start: "2026-12-23", end: "2026-12-24" } })
+    const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", reminders: [], color: null, free: false, private: false, calendarId: A, rule: "FREQ=WEEKLY;BYDAY=MO,WE", when: { kind: "allDay", start: "2026-12-23", end: "2026-12-24" } })
     onChange(edit.rule)
     return <Popover open><PopoverContent><Editor edit={edit} original={null} isNew calendars={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
   }
@@ -213,7 +213,7 @@ test("all day and back keeps the time of an event that ends at midnight", async 
   const when = { kind: "timed", start: "2026-12-23T22:00", end: "2026-12-24T00:00", tz: "Europe/Berlin" } as const
   const onChange = vi.fn()
   const Harness = () => {
-    const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", reminders: [], calendarId: A, rule: null, when })
+    const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", reminders: [], color: null, free: false, private: false, calendarId: A, rule: null, when })
     onChange(edit.when)
     return <Popover open><PopoverContent><Editor edit={edit} original={null} isNew calendars={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
   }

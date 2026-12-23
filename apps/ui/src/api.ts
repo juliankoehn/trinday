@@ -1,7 +1,14 @@
 import type { CalendarEvent } from "./core"
 import { tauri } from "./shell"
 
-export type Calendar = { id: string; name: string; color: string; visible: boolean; version: number }
+export type Calendar = {
+  id: string; name: string; color: string; visible: boolean; version: number
+  /** For new events in it; empty leaves it to the settings. The three are missing in calendars kept by an older version. */
+  reminders?: number[] | null
+  allDayReminders?: number[] | null
+  /** Numbers from 1 to 9 it can be shown with. */
+  sets?: number[]
+}
 export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[] }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }

@@ -17,6 +17,10 @@ export type Item = {
   /** Minutes from midnight of the start day, so above 1440 for an event that ends the next day. */
   endMin: number
   end: string
+  free?: boolean
+  private?: boolean
+  /** Set for a task. */
+  done?: boolean
   /** Set while the server does not have it yet. */
   state?: "waiting" | "issue"
 }
@@ -26,7 +30,7 @@ export const keyOf = (o: Pick<Occurrence, "eventId" | "original">) => `${o.event
 
 export function toItem(o: Occurrence, color: string, from: string): Item {
   const day = daysBetween(from, dayOf(o.start))
-  const base = { id: keyOf(o), title: o.title, color, day, end: o.end }
+  const base = { id: keyOf(o), title: o.title, color: o.color ?? color, day, end: o.end, free: o.free, private: o.private, done: o.done ?? undefined }
   if (o.allDay) return { ...base, days: daysBetween(o.start, o.end), startMin: 0, endMin: 0 }
   const startMin = minutesOf(o.start)
   return { ...base, startMin, endMin: daysBetween(dayOf(o.start), dayOf(o.end)) * DAY + minutesOf(o.end) }

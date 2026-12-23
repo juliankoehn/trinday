@@ -4,6 +4,8 @@ import { addDays, clock, dayOf } from "../dates"
 import { format, formatTime, t } from "../i18n"
 import { isBar, type Items } from "./item"
 import { labelOf } from "./label"
+import { Marks } from "./Marks"
+import { isPlainClick } from "./press"
 import { layoutMonth, limitRows } from "./layout"
 import { monthGrid } from "./month-grid"
 
@@ -20,7 +22,7 @@ type Props = {
   items: Items
   now: string
   open?: string
-  onMove: (id: string, days: number) => void
+  onMove: (id: string, days: number, copy: boolean) => void
   onOpen: (id: string) => void
   onCreate: (day: number) => void
   onDay: (day: string) => void
@@ -51,7 +53,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
         ))}
       </div>
       <div ref={frame} className="min-h-0 flex-1">
-        <Parts.Root weeks={weeks} onMove={onMove} onClick={click} className="flex h-full flex-col" role="region" aria-label={t.grid}>
+        <Parts.Root weeks={weeks} onMove={onMove} onClick={click} data-cells={7} data-weeks={weeks} className="flex h-full flex-col" role="region" aria-label={t.grid}>
           {layout.map((bars, week) => {
             const { shown, hidden } = limitRows(bars, rows, 7)
             return (
@@ -60,7 +62,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                   const day = addDays(from, week * 7 + column)
                   const name = format(day, { day: "numeric", month: "long" })
                   return (
-                    <div key={day} onClick={(event) => event.target === event.currentTarget && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
+                    <div key={day} onClick={(event) => event.target === event.currentTarget && isPlainClick(event) && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
                       <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(name)} aria-current={day === today ? "date" : undefined} className={`m-1 grid h-5.5 min-w-5.5 place-items-center rounded-full px-1 text-xs font-semibold ${day === today ? "bg-accent text-paper" : day.startsWith(month) ? "hover:bg-hover" : "font-normal text-mute hover:bg-hover"}`}>
                         {Number(day.slice(8))}
                       </button>
@@ -80,6 +82,8 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                         value={`${item.id}#${week}`}
                         aria-label={labelOf(item, from)}
                         data-state={item.state}
+                        data-free={item.free ? "" : undefined}
+                        data-done={item.done ? "" : undefined}
                         data-key={item.id}
                         data-color={item.color}
                         data-past={item.end <= now ? "" : undefined}
@@ -87,7 +91,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                         className={`event items-center gap-1.5 px-1.5 text-[11.5px] ${before ? "" : "rounded-l-[5px]"} ${after ? "" : "rounded-r-[5px]"} ${filled ? "" : "bg-paper! hover:bg-(--tint)! data-dragging:bg-(--tint)!"}`}
                       >
                         {!filled && <span className="size-1.5 shrink-0 rounded-full bg-(--tone)" />}
-                        <strong className="truncate font-semibold">{item.title || t.untitled}</strong>
+                        <strong className="truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
                         {item.days === undefined && !before && <span className="ml-auto shrink-0">{formatTime(`2000-01-01T${clock(item.startMin)}`)}</span>}
                       </Parts.Event>
                     </div>

@@ -14,6 +14,7 @@ pub enum Error {
     UnknownZone,
     InvalidRule,
     InvalidReminder,
+    InvalidMark,
     UnknownOccurrence,
     TooLong,
 }
@@ -25,6 +26,7 @@ impl fmt::Display for Error {
             Self::UnknownZone => "unknown time zone",
             Self::InvalidRule => "invalid recurrence rule",
             Self::InvalidReminder => "invalid reminder",
+            Self::InvalidMark => "invalid colour or task",
             Self::UnknownOccurrence => "no such date in the series",
             Self::TooLong => "content is too long",
         })
@@ -159,7 +161,23 @@ pub struct Details {
     /// Minutes before the start, or before midnight for an all-day event. Negative means after it.
     #[serde(default)]
     pub reminders: Vec<i32>,
+    /// Without one it looks like its calendar.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Takes no time from the user's day.
+    #[serde(default)]
+    pub free: bool,
+    /// Others may only see that the time is taken.
+    #[serde(default)]
+    pub private: bool,
     pub when: When,
+}
+
+pub fn valid_color(color: &str) -> bool {
+    (1..=20).contains(&color.len()) && color.bytes().all(|b| b.is_ascii_lowercase())
+}
+pub fn valid_reminders(reminders: &[i32]) -> bool {
+    reminders.len() <= 10 && reminders.iter().all(|minutes| (-1440..=40_320).contains(minutes))
 }
 
 impl Details {
@@ -169,8 +187,11 @@ impl Details {
         if !(fits(&self.title, 1000) && fits(&self.location, 1000) && fits(&self.notes, 20_000)) {
             return Err(Error::TooLong);
         }
-        if self.reminders.len() > 10 || !self.reminders.iter().all(|minutes| (-1440..=40_320).contains(minutes)) {
+        if !valid_reminders(&self.reminders) {
             return Err(Error::InvalidReminder);
+        }
+        if !self.color.as_deref().is_none_or(valid_color) {
+            return Err(Error::InvalidMark);
         }
         self.when.validate()
     }
@@ -184,6 +205,18 @@ pub struct Exception {
     pub details: Option<Details>,
 }
 
+/// Makes an event something to do. It never repeats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub done: bool,
+    /// Has a place on the calendar. Otherwise `when` means nothing yet.
+    pub planned: bool,
+    pub due: Option<NaiveDate>,
+    /// How long it will take.
+    pub minutes: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
@@ -194,6 +227,8 @@ pub struct Event {
     pub rule: Option<String>,
     #[serde(default)]
     pub exceptions: Vec<Exception>,
+    #[serde(default)]
+    pub task: Option<Task>,
     /// Counted by the server; 0 for an event it has not seen yet.
     #[serde(default)]
     pub version: i64,
@@ -201,6 +236,14 @@ pub struct Event {
 
 pub fn validate(event: &Event) -> Result<(), Error> {
     event.details.validate()?;
+    if let Some(task) = &event.task {
+        if event.rule.is_some() {
+            return Err(Error::InvalidRule);
+        }
+        if !(1..=1440).contains(&task.minutes) {
+            return Err(Error::InvalidMark);
+        }
+    }
     if event.exceptions.len() > 1000 {
         return Err(Error::TooLong);
     }

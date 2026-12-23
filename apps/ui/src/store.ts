@@ -42,10 +42,17 @@ const EMPTY: Data = { calendars: new Map(), events: new Map() }
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) => [item.id, item]))
 const result = <T>({ mine, merged }: ItemEdit<T>) => (merged === undefined ? mine : merged)
 
+/** Events kept by an older version lack the later fields. */
+const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, task: null, ...event, version: 0 })
 export function sameEvent(a?: CalendarEvent | null, b?: CalendarEvent | null) {
-  return a && b ? JSON.stringify({ ...a, version: 0 }) === JSON.stringify({ ...b, version: 0 }) : !a && !b
+  return a && b ? plainEvent(a) === plainEvent(b) : !a && !b
 }
-const sameCalendar = (a: Calendar | null, b: Calendar | null) => (a && b ? a.name === b.name && a.color === b.color && a.visible === b.visible : a === b)
+const OPTIONS = ["name", "color", "visible", "reminders", "allDayReminders", "sets"] as const
+const sameOption = (a: Calendar, b: Calendar, name: (typeof OPTIONS)[number]) => {
+  const plain = (value: unknown) => JSON.stringify(value === undefined ? (name === "sets" ? [] : null) : value)
+  return plain(a[name]) === plain(b[name])
+}
+const sameCalendar = (a: Calendar | null, b: Calendar | null) => (a && b ? OPTIONS.every((name) => sameOption(a, b, name)) : a === b)
 
 function toStep(data: Data, { calendars, events }: Change): Step {
   const edits = <T extends { id: string }>(known: ReadonlyMap<string, T>, upsert: T[] = [], gone: string[] = []): Edits<T> =>
@@ -85,8 +92,7 @@ function rebase(step: Step, data: Data): Step | undefined {
   for (const [id, { base, mine }] of step.calendars) {
     const theirs = data.calendars.get(id) ?? null
     if (base && mine && !theirs) continue
-    const pick = <K extends "name" | "color" | "visible">(name: K) => (theirs && base && mine![name] === base[name] ? theirs[name] : mine![name])
-    const next = mine && { ...mine, name: pick("name"), color: pick("color"), visible: pick("visible") }
+    const next = mine && { ...mine, ...Object.fromEntries(OPTIONS.flatMap((name) => (theirs && base && sameOption(mine, base, name) ? [[name, theirs[name]]] : []))) }
     if (!sameCalendar(next, theirs)) calendars.set(id, { base: theirs, mine: next })
   }
 

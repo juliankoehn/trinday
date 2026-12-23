@@ -2,7 +2,7 @@ use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::event::{Details, Error, Event, Exception, validate};
+use crate::event::{Details, Error, Event, Exception, Task, validate};
 use crate::recur::{Series, Until, span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +21,11 @@ pub struct Edit {
     pub details: Details,
     pub rule: Option<String>,
     pub calendar_id: Uuid,
+    #[serde(default)]
+    pub task: Option<Task>,
+    /// The user chose the zone of `when`. Otherwise it is only the one they look from, and the event keeps its own.
+    #[serde(default)]
+    pub own_zone: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,15 +43,17 @@ impl Changes {
 }
 
 pub fn create(edit: Edit, id: Uuid) -> Result<Changes, Error> {
-    let event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], version: 0 };
+    let event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, version: 0 };
     Changes::write(vec![from_first_date(event)?])
 }
 
 /// `original` names the date the user edited; without it a series is edited from its first date.
 pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edit, new_id: Uuid) -> Result<Changes, Error> {
-    edit.details.when = edit.details.when.in_zone_of(&event.details.when)?;
+    if event.rule.is_some() || !edit.own_zone {
+        edit.details.when = edit.details.when.in_zone_of(&event.details.when)?;
+    }
     let Some(rule) = &event.rule else {
-        let next = Event { calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, ..event.clone() };
+        let next = Event { calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, task: edit.task, ..event.clone() };
         return Changes::write(vec![from_first_date(next)?]);
     };
     let when = &event.details.when;
@@ -65,6 +72,7 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
                 details: edit.details,
                 rule: None,
                 exceptions: vec![],
+                task: None,
                 version: 0,
             };
             Changes::write(vec![with_exception(event, date, None), single])
@@ -127,6 +135,12 @@ fn head(event: &Event, rule: &str, date: NaiveDateTime, index: u32, before: Opti
     Ok(head)
 }
 
+fn replace<T: Clone + PartialEq>(old: &T, new: &T, target: &mut T) {
+    if old != new {
+        target.clone_from(new);
+    }
+}
+
 /// Makes every date look like the edited one. Texts the user did not touch stay as they are on changed dates.
 fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Event, Error> {
     let when = &event.details.when;
@@ -143,18 +157,14 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Even
     let mut next = event.clone();
     next.calendar_id = edit.calendar_id;
     let update = |details: &mut Details| {
-        for (old, new, target) in [
-            (&shown.title, &edit.details.title, &mut details.title),
-            (&shown.location, &edit.details.location, &mut details.location),
-            (&shown.notes, &edit.details.notes, &mut details.notes),
-        ] {
-            if old != new {
-                *target = new.clone();
-            }
-        }
-        if shown.reminders != edit.details.reminders {
-            details.reminders.clone_from(&edit.details.reminders);
-        }
+        let new = &edit.details;
+        replace(&shown.title, &new.title, &mut details.title);
+        replace(&shown.location, &new.location, &mut details.location);
+        replace(&shown.notes, &new.notes, &mut details.notes);
+        replace(&shown.reminders, &new.reminders, &mut details.reminders);
+        replace(&shown.color, &new.color, &mut details.color);
+        replace(&shown.free, &new.free, &mut details.free);
+        replace(&shown.private, &new.private, &mut details.private);
     };
     update(&mut next.details);
     next.exceptions.iter_mut().filter_map(|e| e.details.as_mut()).for_each(update);

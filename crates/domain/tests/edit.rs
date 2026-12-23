@@ -11,7 +11,7 @@ fn daily(count: u32) -> Event {
 fn at(event: &Event, start: &str, end: &str) -> Edit {
     let mut details = event.details.clone();
     details.when = When::timed(start, end, "Europe/Berlin").unwrap();
-    Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id }
+    Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id, task: None, own_zone: false }
 }
 fn starts(changes: &Changes) -> Vec<String> {
     let mut all: Vec<String> = changes.upsert.iter()

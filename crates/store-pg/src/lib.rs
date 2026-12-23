@@ -1,5 +1,5 @@
 use app::{Access, Calendar, ChangeSet, Error, Session, Snapshot, Store, Subject};
-use domain::{Details, Event, Exception, Text, When};
+use domain::{Details, Event, Exception, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
@@ -75,7 +75,7 @@ impl Store for PgStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(hide)?;
-                let first = Calendar { id: Uuid::new_v4(), name: "Persönlich".into(), color: "blue".into(), visible: true, version: 0 };
+                let first = Calendar { id: Uuid::new_v4(), name: "Persönlich".into(), color: "blue".into(), visible: true, reminders: None, all_day_reminders: None, sets: vec![], version: 0 };
                 insert_calendar(&mut tx, workspace_id, &first).await?;
                 tx.commit().await.map_err(hide)?;
                 return Ok(Session { user_id, workspace_id });
@@ -124,13 +124,16 @@ impl Store for PgStore {
                 insert_calendar(&mut tx, ws, calendar).await?;
                 continue;
             }
-            let done = sqlx::query("update calendar set name = $4, color = $5, visible = $6, version = version + 1 where workspace_id = $1 and id = $2 and version = $3")
+            let done = sqlx::query("update calendar set name = $4, color = $5, visible = $6, reminders = $7, all_day_reminders = $8, sets = $9, version = version + 1 where workspace_id = $1 and id = $2 and version = $3")
                 .bind(ws)
                 .bind(calendar.id)
                 .bind(calendar.version)
                 .bind(calendar.name.expose())
                 .bind(&calendar.color)
                 .bind(calendar.visible)
+                .bind(&calendar.reminders)
+                .bind(&calendar.all_day_reminders)
+                .bind(&calendar.sets)
                 .execute(&mut *tx)
                 .await
                 .map_err(hide)?;
@@ -173,12 +176,15 @@ async fn delete(tx: &mut Tx, delete: &'static str, exists: &'static str, ws: Uui
 }
 
 async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(), Error> {
-    sqlx::query("insert into calendar (workspace_id, id, name, color, visible) values ($1, $2, $3, $4, $5)")
+    sqlx::query("insert into calendar (workspace_id, id, name, color, visible, reminders, all_day_reminders, sets) values ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(ws)
         .bind(calendar.id)
         .bind(calendar.name.expose())
         .bind(&calendar.color)
         .bind(calendar.visible)
+        .bind(&calendar.reminders)
+        .bind(&calendar.all_day_reminders)
+        .bind(&calendar.sets)
         .execute(&mut **tx)
         .await
         .map(drop)
@@ -186,8 +192,8 @@ async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(
 }
 
 async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> {
-    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11)";
-    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11 where workspace_id = $1 and id = $2 and version = $3";
+    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)";
+    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15 where workspace_id = $1 and id = $2 and version = $3";
     let done = sqlx::query(if event.version == 0 { insert } else { update })
         .bind(ws)
         .bind(event.id)
@@ -200,6 +206,10 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
         .bind(&event.rule)
         .bind(Json(&event.exceptions))
         .bind(&event.details.reminders)
+        .bind(&event.details.color)
+        .bind(event.details.free)
+        .bind(event.details.private)
+        .bind(event.task.as_ref().map(Json))
         .execute(&mut **tx)
         .await
         .map_err(hide)?;
@@ -208,13 +218,13 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
 
 /// Everything in the workspace, or only the rows with the given ids.
 async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot, Error> {
-    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
+    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
         .await
         .map_err(hide)?;
-    let calendars = sqlx::query("select id, name, color, visible, version from calendar where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by created_at, id")
+    let calendars = sqlx::query("select id, name, color, visible, reminders, all_day_reminders, sets, version from calendar where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by created_at, id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
@@ -236,6 +246,9 @@ fn to_calendar(row: &PgRow) -> Result<Calendar, sqlx::Error> {
         name: text(row, "name")?,
         color: row.try_get("color")?,
         visible: row.try_get("visible")?,
+        reminders: row.try_get("reminders")?,
+        all_day_reminders: row.try_get("all_day_reminders")?,
+        sets: row.try_get("sets")?,
         version: row.try_get("version")?,
     })
 }
@@ -249,10 +262,14 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
             location: text(row, "location")?,
             notes: text(row, "notes")?,
             reminders: row.try_get("reminders")?,
+            color: row.try_get("color")?,
+            free: row.try_get("free")?,
+            private: row.try_get("private")?,
             when: row.try_get::<Json<When>, _>("time")?.0,
         },
         rule: row.try_get("rule")?,
         exceptions: row.try_get::<Json<Vec<Exception>>, _>("exceptions")?.0,
+        task: row.try_get::<Option<Json<Task>>, _>("task")?.map(|task| task.0),
         version: row.try_get("version")?,
     })
 }

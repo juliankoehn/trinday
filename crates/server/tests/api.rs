@@ -132,3 +132,26 @@ async fn invalid_input_is_refused() {
         assert_eq!(user.change(bad).await, (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "invalid" })));
     }
 }
+
+#[tokio::test]
+async fn marks_tasks_and_calendar_options_come_back_as_sent() {
+    let (api, a, _) = api().await;
+    let user = User::open(&api, &a).await;
+    let mut event = user.event("x");
+    for (name, value) in [("color", json!("red")), ("free", json!(true)), ("private", json!(true)), ("task", json!({ "done": false, "planned": true, "due": "2026-12-24", "minutes": 45 }))] {
+        event[name] = value;
+    }
+    let mut calendar = user.snapshot().await["calendars"][0].clone();
+    (calendar["reminders"], calendar["allDayReminders"], calendar["sets"]) = (json!([5]), json!([]), json!([1, 9]));
+    let sent = json!({ "calendars": { "upsert": [calendar] }, "events": { "upsert": [event] } });
+    assert_eq!(user.change(sent).await.0, 200);
+    let mut now = user.snapshot().await;
+    for name in ["color", "free", "private", "task"] {
+        assert_eq!(now["events"][0][name], event[name]);
+    }
+    for name in ["reminders", "allDayReminders", "sets"] {
+        assert_eq!(now["calendars"][0][name], calendar[name]);
+    }
+    now["calendars"][0]["sets"] = json!([10]);
+    assert_eq!(user.change(json!({ "calendars": { "upsert": [now["calendars"][0]] } })).await.0, 422);
+}

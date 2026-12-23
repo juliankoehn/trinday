@@ -53,6 +53,14 @@ pub struct Calendar {
     pub name: Text,
     pub color: String,
     pub visible: bool,
+    /// For new events here. `None` leaves it to the settings of the app.
+    #[serde(default)]
+    pub reminders: Option<Vec<i32>>,
+    #[serde(default)]
+    pub all_day_reminders: Option<Vec<i32>>,
+    /// Numbers from 1 to 9; the user shows all calendars of one number at once.
+    #[serde(default)]
+    pub sets: Vec<i16>,
     #[serde(default)]
     pub version: i64,
 }
@@ -98,7 +106,8 @@ impl ChangeSet {
     fn validate(&self) -> Result<(), Error> {
         let calendars = self.calendars.upsert.iter().all(|c| {
             let name = c.name.expose().trim().chars().count();
-            (1..=100).contains(&name) && (1..=20).contains(&c.color.len()) && c.color.bytes().all(|b| b.is_ascii_lowercase())
+            let reminders = [&c.reminders, &c.all_day_reminders].into_iter().flatten().all(|r| domain::valid_reminders(r));
+            (1..=100).contains(&name) && domain::valid_color(&c.color) && reminders && c.sets.len() <= 9 && c.sets.iter().all(|set| (1..=9).contains(set))
         });
         if calendars && self.events.upsert.iter().all(|event| domain::validate(event).is_ok()) { Ok(()) } else { Err(Error::Invalid) }
     }

@@ -81,6 +81,9 @@
   .event[data-past] { background: color-mix(in oklab, var(--tint) 55%, var(--color-paper)); color: color-mix(in oklab, var(--tone) 84%, var(--color-paper)); }
   .event[data-state]::after, [data-key][data-state]::after { content: ""; @apply absolute top-1 right-1 size-1.75 rounded-full border-[1.5px] border-(--tone) bg-paper; }
   [data-key][data-state="issue"]::after { @apply border-accent bg-accent; }
+  /* Free time stays open: only an outline. */
+  .event[data-free] { @apply border-[1.5px] border-(--tone)/45 bg-paper; }
+  .event[data-done] { @apply line-through opacity-65; }
   .event[data-open] { @apply shadow-md outline-2 -outline-offset-2 outline-(--tone); }
 }
 

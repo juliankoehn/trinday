@@ -51,6 +51,8 @@ const de = {
   notifications: "Benachrichtigungen", notificationsText: "Dieser Rechner zeigt Erinnerungen an.", background: "Im Hintergrund weiterlaufen", backgroundText: "Erinnert auch bei geschlossenem Fenster. Strg Q beendet die App.",
   previewSetting: "Vorschau", previewText: "Details zeigen, wenn die Maus auf einem Termin ruht.",
   openApp: "Kalender öffnen", quit: "Beenden", stillRunning: "Der Kalender läuft weiter und erinnert dich. Mit Strg Q beendest du ihn ganz.", notQuit: "Es gibt Änderungen, die sonst verloren gehen. Bitte lass die App offen.",
+  actions: "Aktionen", deleteKey: "Entf", calendarColor: "Farbe des Kalenders", showAs: "Anzeigen als", busy: "Belegt", free: "Frei", visibility: "Sichtbarkeit", normal: "Normal", private: "Privat", task: "Aufgabe", taskDone: "Erledigte Aufgabe",
+  edit: "Bearbeiten", duplicate: "Duplizieren", copy: "Kopieren", paste: "Einfügen", copied: "Termin kopiert", makeFree: "Als frei anzeigen", makeBusy: "Als belegt anzeigen", makePrivate: "Als privat markieren", makeNormal: "Nicht mehr privat",
   colors: { blue: "Blau", green: "Grün", orange: "Orange", purple: "Violett", red: "Rot", teal: "Türkis", pink: "Rosa", gray: "Grau" },
 }
 const en: typeof de = {
@@ -103,6 +105,8 @@ const en: typeof de = {
   notifications: "Notifications", notificationsText: "This computer shows reminders.", background: "Keep running in the background", backgroundText: "Reminds you while the window is closed. Ctrl Q quits the app.",
   previewSetting: "Preview", previewText: "Show details when the mouse rests on an event.",
   openApp: "Open calendar", quit: "Quit", stillRunning: "The calendar keeps running and reminds you. Ctrl Q quits it.", notQuit: "Some changes would be lost. Please keep the app open.",
+  actions: "Actions", deleteKey: "Del", calendarColor: "Colour of the calendar", showAs: "Show as", busy: "Busy", free: "Free", visibility: "Visibility", normal: "Normal", private: "Private", task: "Task", taskDone: "Done task",
+  edit: "Edit", duplicate: "Duplicate", copy: "Copy", paste: "Paste", copied: "Event copied", makeFree: "Show as free", makeBusy: "Show as busy", makePrivate: "Mark as private", makeNormal: "No longer private",
   colors: { blue: "Blue", green: "Green", orange: "Orange", purple: "Purple", red: "Red", teal: "Teal", pink: "Pink", gray: "Grey" },
 }
 

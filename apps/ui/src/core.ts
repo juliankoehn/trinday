@@ -5,9 +5,27 @@ import wasmUrl from "./core-pkg/domain_bg.wasm?url"
 export type When =
   | { kind: "timed"; start: string; end: string; tz: string }
   | { kind: "allDay"; start: string; end: string }
-export type Details = { title: string; location: string; notes: string; reminders: number[]; when: When }
-export type Edit = Details & { rule: string | null; calendarId: string }
-export type CalendarEvent = Edit & {
+export type Details = {
+  title: string
+  location: string
+  notes: string
+  reminders: number[]
+  /** `null` takes the colour of the calendar. */
+  color: string | null
+  free: boolean
+  private: boolean
+  when: When
+}
+/** `minutes` is how long it will take. Without `planned` it has no place on the calendar and its `when` means nothing. */
+export type Task = { done: boolean; planned: boolean; due: string | null; minutes: number }
+export type Edit = Details & {
+  rule: string | null
+  calendarId: string
+  task?: Task | null
+  /** The user chose the zone of `when`; otherwise the event keeps its own. */
+  ownZone?: boolean
+}
+export type CalendarEvent = Omit<Edit, "ownZone"> & {
   id: string
   exceptions: { original: string; details: Details | null }[]
   version: number
@@ -21,6 +39,8 @@ export type Occurrence = Omit<Details, "when"> & {
   start: string
   end: string
   allDay: boolean
+  /** Set for a task. */
+  done: boolean | null
   meeting: Meeting | null
 }
 /** `at` is the moment to remind, as ISO time in UTC. */
