@@ -1,0 +1,180 @@
+import { announce, bindDrag, type ChangeDetails, createChange, css, definePrimitive, dragThreshold, live, selects } from "@ui-sdk/core"
+import { DAY, isBar, type Item, type Items, snapMove, snapRange, snapResize, STEP } from "./item"
+
+type Draft = { start: Item; next: Item; dayPx: number; minPx: number }
+type Mode = "move" | "resize"
+export type Range = { day: number; startMin: number; endMin: number }
+
+export type TimeGridOptions = {
+  events?: Items
+  defaultEvents?: Items
+  onEventsChange?: (events: Items, details: ChangeDetails<"drag" | "move-key">) => void
+  onRangeSelect?: (range: Range) => void
+  /** What screen readers hear after an event moved. */
+  describe?: (item: Item) => string
+  columns?: number
+}
+
+const idOf = (key: string) => key.split("#")[0]
+const same = (a: Item, b: Item) => a.day === b.day && a.days === b.days && a.startMin === b.startMin && a.endMin === b.endMin
+
+function draftStyle({ start, next, dayPx, minPx }: Draft) {
+  const x = (next.day - start.day) * dayPx
+  if (isBar(start)) {
+    const grow = ((next.days ?? 0) - (start.days ?? 0)) * dayPx
+    return css({ transform: `translate(${x}px, 0)`, width: grow ? `calc(100% + ${grow}px)` : undefined })
+  }
+  return css({
+    transform: `translate(${x}px, ${(next.startMin - start.startMin) * minPx}px)`,
+    height: `${(Math.min(DAY, next.endMin) - next.startMin) * minPx}px`,
+  })
+}
+
+function tailStyle({ start, next, dayPx, minPx }: Draft, columns: number) {
+  if (isBar(start) || next.endMin <= DAY || next.day === columns - 1) return undefined
+  return css({ display: "block", left: `${(next.day + 1) * dayPx}px`, width: `${dayPx}px`, height: `${(next.endMin - DAY) * minPx}px` })
+}
+
+export const timeGrid = definePrimitive({
+  name: "time-grid",
+  options: {
+    events: "value",
+    defaultEvents: "value",
+    onEventsChange: "callback",
+    onRangeSelect: "callback",
+    describe: "callback",
+    columns: "number",
+  },
+  controlled: ["events"],
+  live: ["drafts", "range"],
+  state: (options: TimeGridOptions) => ({
+    events: options.events ?? options.defaultEvents ?? {},
+    drafts: {} as Record<string, Draft>,
+    range: undefined as Range | undefined,
+    columns: options.columns ?? 7,
+  }),
+  sync: (options) => ({ columns: options.columns ?? 7, ...(options.events === undefined ? {} : { events: options.events }) }),
+  api: (context) => {
+    const change = createChange(context)
+    let surface: HTMLElement | undefined
+    let stop: (() => void) | undefined
+    context.onDestroy(() => stop?.())
+
+    const commit = (next: Item, reason: "drag" | "move-key", event: Event) => {
+      const { events } = context.store.get()
+      if (!events[next.id] || same(events[next.id], next)) return
+      change("events", { ...events, [next.id]: next }, { reason, event })
+      const text = context.options().describe?.(next)
+      if (text) announce(text)
+    }
+
+    return {
+      attach: (el: HTMLElement) => {
+        surface = el
+      },
+      grab(event: PointerEvent, id: string, el: HTMLElement, mode: Mode) {
+        if (event.button !== 0 || !surface) return
+        stop?.()
+        const { events, columns } = context.store.get()
+        const start = events[id]
+        const box = surface.getBoundingClientRect()
+        const [dayPx, minPx] = [box.width / columns, box.height / DAY]
+        let next = start
+        stop = bindDrag(el, event, {
+          threshold: dragThreshold,
+          cancelOnEscape: true,
+          onMove: ({ x, y }) => {
+            const dDays = Math.round((x - event.clientX) / dayPx)
+            // Read again, so scrolling while dragging counts as movement.
+            const dMin = (y - event.clientY + box.top - surface!.getBoundingClientRect().top) / minPx
+            const moved = mode === "move" ? snapMove(start, columns, dDays, dMin) : snapResize(start, dDays, dMin)
+            if (same(moved, next) && context.store.get().drafts[id]) return
+            next = moved
+            context.store.set({ drafts: { [id]: { start, next, dayPx, minPx } } })
+          },
+          onEnd: (last, canceled) => {
+            context.store.set({ drafts: {} })
+            if (!canceled) commit(next, "drag", last)
+          },
+        })
+      },
+      select(event: PointerEvent, el: HTMLElement) {
+        if (event.button !== 0 || event.target !== el) return
+        stop?.()
+        const { columns } = context.store.get()
+        const minuteAt = (y: number) => {
+          const box = el.getBoundingClientRect()
+          return ((y - box.top) / box.height) * DAY
+        }
+        const box = el.getBoundingClientRect()
+        const day = Math.min(columns - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * columns)))
+        const from = minuteAt(event.clientY)
+        stop = bindDrag(el, event, {
+          threshold: dragThreshold,
+          cancelOnEscape: true,
+          onMove: ({ y }) => context.store.set({ range: { day, ...snapRange(from, minuteAt(y)) } }),
+          onEnd: (_, canceled) => {
+            const { range } = context.store.get()
+            context.store.set({ range: undefined })
+            if (!canceled && range) context.options().onRangeSelect?.(range)
+          },
+        })
+      },
+      keydown(event: KeyboardEvent, id: string) {
+        const by = { ArrowUp: [0, -STEP], ArrowDown: [0, STEP], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key]
+        if (!event.altKey || !by) return
+        event.preventDefault()
+        const { events, columns } = context.store.get()
+        const item = events[id]
+        commit(event.shiftKey ? snapResize(item, by[0], by[1]) : snapMove(item, columns, by[0], by[1]), "move-key", event)
+      },
+    }
+  },
+  slots: (slot) => ({
+    root: slot({}),
+    surface: slot({
+      bind: (el, { api }) => api.attach(el),
+      on: { pointerdown: (event, { el, api }) => api.select(event, el!) },
+    }),
+    /** The rest of a dragged event on the next day. */
+    tail: slot({
+      attrs: () => ({ "aria-hidden": "true" }),
+      live: live((state) => {
+        const [draft] = Object.values(state.drafts)
+        return { "data-color": draft?.next.color, style: draft && tailStyle(draft, state.columns) }
+      }),
+    }),
+    range: slot({
+      attrs: () => ({ "aria-hidden": "true" }),
+      live: live(({ range, columns }) => ({
+        style: range && css({
+          display: "block",
+          left: `${(range.day / columns) * 100}%`,
+          width: `${100 / columns}%`,
+          top: `${(range.startMin / DAY) * 100}%`,
+          height: `${((range.endMin - range.startMin) / DAY) * 100}%`,
+        }),
+      })),
+    }),
+    event: slot<{ value: string }>({
+      props: { value: "string" },
+      selects: selects({ events: ({ key }) => [idOf(key)], drafts: ({ key }) => [idOf(key)] }),
+      attrs: () => ({ type: "button" }),
+      live: live((state, { key }) => {
+        const draft = state.drafts[idOf(key)]
+        const rest = key !== idOf(key)
+        return {
+          "data-dragging": draft ? "" : undefined,
+          style: draft && (rest ? css({ visibility: "hidden" }) : draftStyle(draft)),
+        }
+      }),
+      on: {
+        pointerdown: (event, { el, api, key }) => {
+          const resize = (event.target as Element).closest("[data-edge]") !== null
+          api.grab(event, idOf(key), el!, resize ? "resize" : "move")
+        },
+        keydown: (event, { api, key }) => api.keydown(event, idOf(key)),
+      },
+    }),
+  }),
+})

@@ -1,0 +1,100 @@
+import { createParts } from "@ui-sdk/react/primitive"
+import { type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { addDays, clock, dayOf } from "../dates"
+import { format, formatTime, t } from "../i18n"
+import { isBar, type Items } from "./item"
+import { layoutMonth, limitRows } from "./layout"
+import { monthGrid } from "./month-grid"
+
+const Parts = createParts(monthGrid, { root: "div", event: "button" })
+const ROW = 22
+const HEAD = 30
+const pct = (part: number) => `${(part / 7) * 100}%`
+
+type Props = {
+  from: string
+  weeks: number
+  /** Like "2026-12"; other months are dimmed. */
+  month: string
+  items: Items
+  now: string
+  open?: string
+  onMove: (id: string, days: number) => void
+  onOpen: (id: string) => void
+  onCreate: (day: number) => void
+  onDay: (day: string) => void
+}
+
+export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen, onCreate, onDay }: Props) {
+  const layout = useMemo(() => layoutMonth(Object.values(items), weeks), [items, weeks])
+  const frame = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState(700)
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setHeight(entry.contentRect.height))
+    observer.observe(frame.current!)
+    return () => observer.disconnect()
+  }, [])
+  const rows = Math.max(1, Math.floor((height / weeks - HEAD - 2) / ROW))
+  const today = dayOf(now)
+
+  const click = (event: MouseEvent) => {
+    const id = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
+    if (id) onOpen(id)
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="grid grid-cols-7 border-b border-line">
+        {Array.from({ length: 7 }, (_, i) => (
+          <span key={i} className="px-2.5 pb-2 font-medium text-mute">{format(addDays(from, i), { weekday: "short" })}</span>
+        ))}
+      </div>
+      <div ref={frame} className="min-h-0 flex-1">
+        <Parts.Root weeks={weeks} onMove={onMove} onClick={click} className="flex h-full flex-col" role="region" aria-label={t.grid}>
+          {layout.map((bars, week) => {
+            const { shown, hidden } = limitRows(bars, rows, 7)
+            return (
+              <div key={week} className="relative grid flex-1 grid-cols-7">
+                {hidden.map((count, column) => {
+                  const day = addDays(from, week * 7 + column)
+                  const name = format(day, { day: "numeric", month: "long" })
+                  return (
+                    <div key={day} onDoubleClick={(event) => event.target === event.currentTarget && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
+                      <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(name)} aria-current={day === today ? "date" : undefined} className={`m-1 grid h-5.5 min-w-5.5 place-items-center rounded-full px-1 text-xs font-semibold ${day === today ? "bg-accent text-white" : day.startsWith(month) ? "hover:bg-hover" : "font-normal text-mute hover:bg-hover"}`}>
+                        {Number(day.slice(8))}
+                      </button>
+                      {count > 0 && (
+                        <button type="button" onClick={() => onDay(day)} aria-label={`${t.more(count)}, ${name}`} className="absolute truncate rounded-[5px] px-1.5 text-left text-[11.5px] font-medium text-mute hover:bg-hover" style={{ left: pct(column), width: pct(1), top: HEAD + (rows - 1) * ROW, height: ROW }}>
+                          {t.more(count)}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+                {shown.map(({ item, first, last, before, after, row }) => {
+                  const filled = isBar(item)
+                  return (
+                    <div key={item.id} className="absolute px-0.5 pb-0.5" style={{ left: pct(first), width: pct(last - first + 1), top: HEAD + row * ROW, height: ROW }}>
+                      <Parts.Event
+                        value={`${item.id}#${week}`}
+                        data-key={item.id}
+                        data-color={item.color}
+                        data-past={item.end <= now ? "" : undefined}
+                        data-open={open === item.id ? "" : undefined}
+                        className={`event items-center gap-1.5 px-1.5 text-[11.5px] ${before ? "" : "rounded-l-[5px]"} ${after ? "" : "rounded-r-[5px]"} ${filled ? "" : "bg-white! hover:bg-(--tint)! data-dragging:bg-(--tint)!"}`}
+                      >
+                        {!filled && <span className="size-1.5 shrink-0 rounded-full bg-(--tone)" />}
+                        <strong className="truncate font-semibold">{item.title || t.untitled}</strong>
+                        {item.days === undefined && !before && <span className="ml-auto shrink-0">{formatTime(`2000-01-01T${clock(item.startMin)}`)}</span>}
+                      </Parts.Event>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </Parts.Root>
+      </div>
+    </div>
+  )
+}

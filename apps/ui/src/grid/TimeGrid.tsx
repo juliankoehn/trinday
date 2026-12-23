@@ -1,0 +1,159 @@
+import { createParts } from "@ui-sdk/react/primitive"
+import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { addDays, clock, dayOf, minutesOf } from "../dates"
+import { format, formatTime, t } from "../i18n"
+import { DAY, type Item, type Items, snapRange } from "./item"
+import { type Bar, layoutDays, limitRows, MIN_HEIGHT, type Piece } from "./layout"
+import { type Range, timeGrid } from "./time-grid"
+
+const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div" })
+const ROW = 26
+const HOUR = 54
+const pct = (part: number, of: number) => `${(part / of) * 100}%`
+const time = (minutes: number) => formatTime(`2000-01-01T${clock(minutes)}`)
+
+type Shared = { columns: number; now: string; open?: string }
+const marks = (item: Item, { now, open }: Shared) => ({ "data-key": item.id, "data-color": item.color, "data-past": item.end <= now ? "" : undefined, "data-open": open === item.id ? "" : undefined })
+
+const PieceCard = memo(function PieceCard({ id, item, day, from, to, lane, lanes, ...shared }: Omit<Piece, "key"> & { id: string } & Shared) {
+  const rest = id !== item.id
+  const height = Math.max(to - from, MIN_HEIGHT)
+  const low = height < 45
+  return (
+    <div className="absolute p-px" style={{ left: pct(day + lane / lanes, shared.columns), width: pct(1 / lanes, shared.columns), top: pct(from, DAY), height: pct(height, DAY) }}>
+      <Parts.Event
+        value={id}
+        {...marks(item, shared)}
+        className={`event rounded-[7px] px-2 ${low ? "items-center gap-1.5" : "flex-col items-start py-1"} ${rest ? "rounded-t-none" : ""} ${item.endMin > DAY && !rest ? "rounded-b-none" : ""}`}
+      >
+        <strong className="max-w-full truncate font-semibold">{item.title || t.untitled}</strong>
+        <span className="whitespace-nowrap">{lanes === 1 && !low ? `${time(item.startMin)}–${time(item.endMin)}` : time(item.startMin)}</span>
+        {(rest || item.endMin <= DAY) && <span data-edge="" className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" />}
+      </Parts.Event>
+    </div>
+  )
+})
+
+const BarCard = memo(function BarCard({ item, first, last, before, after, row, ...shared }: Bar & Shared) {
+  return (
+    <div className="absolute p-px" style={{ left: pct(first, shared.columns), width: pct(last - first + 1, shared.columns), top: row * ROW, height: ROW }}>
+      <Parts.Event value={item.id} {...marks(item, shared)} className={`event items-center gap-1.5 px-2 ${before ? "" : "rounded-l-[7px]"} ${after ? "" : "rounded-r-[7px]"}`}>
+        <strong className="truncate font-semibold">{item.title || t.untitled}</strong>
+        {item.days === undefined && <span className="shrink-0">{time(item.startMin)}</span>}
+        {item.days !== undefined && !after && <span data-edge="" className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize" />}
+      </Parts.Event>
+    </div>
+  )
+})
+
+type Props = {
+  from: string
+  columns: number
+  items: Items
+  now: string
+  open?: string
+  onMove: (item: Item) => void
+  onOpen: (id: string) => void
+  onCreate: (range: Range & { days?: number }) => void
+  onDay: (day: string) => void
+}
+
+export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCreate, onDay }: Props) {
+  const { pieces, bars, rows } = useMemo(() => layoutDays(Object.values(items), columns), [items, columns])
+  const [expanded, setExpanded] = useState(false)
+  const collapsed = rows > 3 && !expanded
+  const { shown, hidden } = collapsed ? limitRows(bars, 3, columns) : { shown: bars, hidden: [] }
+  const barRows = collapsed ? 3 : rows
+
+  const scroller = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    scroller.current!.scrollTop = 7 * HOUR - 12
+  }, [])
+
+  const today = dayOf(now)
+  const days = Array.from({ length: columns }, (_, i) => addDays(from, i))
+  const lines = days.map((day, i) => <i key={day} className="pointer-events-none absolute inset-y-0 border-l border-line" style={{ left: pct(i, columns) }} />)
+  const shared = { columns, now, open }
+  const nowMin = minutesOf(now)
+  const todayColumn = days.indexOf(today)
+
+  const click = (event: MouseEvent) => {
+    const id = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
+    if (id) onOpen(id)
+  }
+  const place = (event: MouseEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return
+    const box = event.currentTarget.getBoundingClientRect()
+    return { day: Math.min(columns - 1, Math.floor(((event.clientX - box.left) / box.width) * columns)), minute: ((event.clientY - box.top) / box.height) * DAY }
+  }
+
+  return (
+    <Parts.Root
+      events={items}
+      columns={columns}
+      onEventsChange={(next: Items) => {
+        const moved = Object.values(next).find((item) => item !== items[item.id])
+        if (moved) onMove(moved)
+      }}
+      onRangeSelect={onCreate}
+      describe={(item: Item) => `${item.title || t.untitled}, ${format(addDays(from, item.day), { weekday: "long", day: "numeric", month: "long" })}${item.days ? "" : `, ${time(item.startMin)}–${time(item.endMin)}`}`}
+      onClick={click}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="border-b border-line pr-3 pl-13">
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
+          {days.map((day) => (
+            <button key={day} type="button" onClick={() => onDay(day)} aria-current={day === today ? "date" : undefined} aria-label={format(day, { weekday: "long", day: "numeric", month: "long" })} className="flex h-10 items-center gap-1.5 rounded-[7px] px-2.5 text-mute hover:bg-side">
+              <b className={day === today ? "grid size-6.5 place-items-center rounded-full bg-accent text-sm text-white" : "text-[15px] font-semibold text-ink"}>{Number(day.slice(8))}</b>
+              <span className={day === today ? "font-semibold text-ink" : ""}>{format(day, { weekday: columns === 1 ? "long" : "short" })}</span>
+            </button>
+          ))}
+        </div>
+        <div
+          role="group"
+          aria-label={t.allDay}
+          className="relative"
+          style={{ height: Math.max(1, barRows) * ROW + 6 }}
+          onDoubleClick={(event) => {
+            const at = place(event)
+            if (at) onCreate({ day: at.day, days: 1, startMin: 0, endMin: 0 })
+          }}
+        >
+          {lines}
+          {shown.map((bar) => <BarCard key={bar.item.id} {...bar} {...shared} />)}
+          {hidden.map((count, day) => count > 0 && (
+            <button key={day} type="button" onClick={() => setExpanded(true)} className="absolute h-6 truncate rounded-[7px] px-2 text-left text-xs font-medium text-mute hover:bg-hover" style={{ left: pct(day, columns), width: pct(1, columns), top: 2 * ROW }}>
+              {t.more(count)}
+            </button>
+          ))}
+          {rows > 3 && expanded && <button type="button" onClick={() => setExpanded(false)} className="absolute right-full bottom-1 mr-1.5 rounded px-1 text-[11.5px] text-mute hover:bg-hover">{t.less}</button>}
+        </div>
+      </div>
+      <div ref={scroller} data-scroll="" className="min-h-0 flex-1 overflow-y-scroll" tabIndex={0} role="region" aria-label={t.grid}>
+        <div className="flex h-[1296px]">
+          <div className="relative w-13 shrink-0 text-[11.5px] text-mute">
+            {Array.from({ length: 23 }, (_, i) => Math.abs((i + 1) * 60 - nowMin) > 18 || todayColumn < 0 ? (
+              <span key={i} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{time((i + 1) * 60)}</span>
+            ) : null)}
+            {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{time(nowMin)}</span>}
+          </div>
+          <Parts.Surface
+            className="hours relative flex-1"
+            onDoubleClick={(event: MouseEvent<HTMLElement>) => {
+              const at = place(event)
+              if (at) onCreate({ day: at.day, ...snapRange(Math.floor(at.minute / 30) * 30, Math.floor(at.minute / 30) * 30 + 60) })
+            }}
+          >
+            {lines}
+            {pieces.map(({ key, ...piece }) => <PieceCard key={key} id={key} {...piece} {...shared} />)}
+            {todayColumn >= 0 && (
+              <i className="pointer-events-none absolute z-5 border-t-2 border-accent before:absolute before:-top-[5px] before:-left-1 before:size-2 before:rounded-full before:bg-accent" style={{ top: pct(nowMin, DAY), left: pct(todayColumn, columns), width: pct(1, columns) }} />
+            )}
+            <Parts.Range className="pointer-events-none absolute z-10 hidden rounded-[7px] border-2 border-ink/50 bg-ink/6" />
+            <Parts.Tail className="pointer-events-none absolute top-0 z-10 hidden rounded-b-[7px] bg-(--tint) shadow-xl" />
+          </Parts.Surface>
+        </div>
+      </div>
+    </Parts.Root>
+  )
+}

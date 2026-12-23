@@ -7,3 +7,5 @@ dist/
 .limit.lock
 *.local
 spikes/desktop/gen/
+apps/ui/src/core-pkg/
+apps/desktop/gen/

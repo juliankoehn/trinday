@@ -927,6 +927,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3270,16 +3280,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
-name = "recur"
-version = "0.0.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "rrule",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3973,14 +3973,6 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 7.0.8",
-]
-
-[[package]]
-name = "spike-desktop"
-version = "0.0.0"
-dependencies = [
- "tauri",
- "tauri-build",
 ]
 
 [[package]]

@@ -1,0 +1,386 @@
+import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
+import { HoverCard, HoverCardContent } from "@ui-sdk/react/hover-card"
+import { Popover, PopoverContent } from "@ui-sdk/react/popover"
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
+import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
+import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import type { Api, Calendar } from "./api"
+import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, type Occurrence, removeEvent, type Scope, viewTz, type When } from "./core"
+import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
+import { type Items, keyOf, toItem, toWhen } from "./grid/item"
+import { MonthGrid } from "./grid/MonthGrid"
+import { TimeGrid } from "./grid/TimeGrid"
+import { firstDay, format, formatTime, isoWeek, t } from "./i18n"
+import { Swatch } from "./parts/Choice"
+import { Editor, endsBeforeStart } from "./parts/Editor"
+import { Icon } from "./parts/icons"
+import { Sidebar } from "./parts/Sidebar"
+import { nameOf } from "./rule"
+import { Store } from "./store"
+
+const NEW = "new"
+type EditorState = { key: string; eventId?: string; original: string | null; initial: Edit; edit: Edit; error?: string }
+type Question = { title: string; scopes: Scope[]; answer: (scope?: Scope) => void }
+
+const find = (key: string) => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+/** Follows an event on screen and stays where it was when the event leaves the view. */
+function anchorTo(key: string) {
+  let last = new DOMRect(innerWidth / 2, innerHeight / 3, 0, 0)
+  return {
+    getBoundingClientRect() {
+      const box = find(key)?.getBoundingClientRect()
+      // Beside a wide event there is no room, so the popup covers its empty part.
+      if (box) last = new DOMRect(box.x, box.y, Math.min(box.width, 320), box.height)
+      return last
+    },
+  }
+}
+
+const whenOf = (o: Occurrence): When => (o.allDay ? { kind: "allDay", start: o.start, end: o.end } : { kind: "timed", start: o.start, end: o.end, tz: viewTz() })
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, calendarId: o.calendarId, rule: event.rule, when: whenOf(o) })
+
+function describeTime({ start, end, allDay }: Occurrence) {
+  const date = { weekday: "short", day: "numeric", month: "long" } as const
+  const last = allDay ? addDays(end, -1) : dayOf(end)
+  const from = format(dayOf(start), date)
+  if (allDay) return last === start ? from : `${from} – ${format(last, date)}`
+  return last === dayOf(start) ? `${from}, ${formatTime(start)}–${formatTime(end)}` : `${from}, ${formatTime(start)} – ${format(last, date)}, ${formatTime(end)}`
+}
+
+function useNow() {
+  const [now, setNow] = useState(readNow)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(readNow()), 10_000)
+    return () => clearInterval(timer)
+  }, [])
+  return now
+}
+
+function useStored<T extends string>(name: string, fallback: T) {
+  const [value, setValue] = useState(() => (localStorage.getItem(name) as T | null) ?? fallback)
+  useEffect(() => localStorage.setItem(name, value), [name, value])
+  return [value, setValue] as const
+}
+
+export function App({ api, retryMs }: { api: Api; retryMs?: number }) {
+  const [toaster] = useState(() => createToaster())
+  const [store] = useState(() => new Store(api, (kind) => toaster(kind === "stale" ? t.stale : t.refused), retryMs))
+  const state = useSyncExternalStore(store.subscribe, store.get)
+  useEffect(() => {
+    void store.refresh()
+    window.addEventListener("focus", store.refresh)
+    return () => window.removeEventListener("focus", store.refresh)
+  }, [store])
+
+  const now = useNow()
+  const today = dayOf(now)
+  const [view, setView] = useStored<View>("view", "week")
+  const [sidebar, setSidebar] = useStored<"open" | "closed">("sidebar", "open")
+  const [day, setDay] = useState(today)
+  const range = useMemo(() => rangeOf(view, day, firstDay), [view, day])
+  const { from, days } = range
+
+  const [editor, setEditor] = useState<EditorState>()
+  const [pending, setPending] = useState<{ key: string; edit: Edit }>()
+  const [question, setQuestion] = useState<Question>()
+  const [preview, setPreview] = useState<string>()
+
+  const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
+  const saved = useMemo(() => {
+    const visible = [...state.events.values()].filter((event) => state.calendars.get(event.calendarId)?.visible)
+    return expand(visible, from, addDays(from, days))
+  }, [state.events, state.calendars, from, days])
+
+  /** What is on screen: saved events, with the one being edited as it will look. */
+  const draft = editor ?? pending
+  const occurrences = useMemo(() => {
+    if (!draft) return saved.occurrences
+    const { title, location, notes, calendarId, when } = draft.edit
+    const [eventId, original] = draft.key === NEW ? [NEW, null] : [draft.key.split("|")[0], draft.key.split("|")[1] || null]
+    const shown: Occurrence = { eventId, original, title: title || (draft.key === NEW ? t.newEventTitle : ""), location, notes, calendarId, start: when.start, end: when.end, allDay: when.kind === "allDay" }
+    const valid = !endsBeforeStart(draft.edit)
+    return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])]
+  }, [saved, draft])
+  const idOf = (o: Occurrence) => (o.eventId === NEW ? NEW : keyOf(o))
+  const items = useMemo<Items>(
+    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o) }])),
+    [occurrences, state.calendars, from],
+  )
+
+  const undoable = (text: string) => {
+    toaster.dismiss()
+    toaster(text, { action: { label: t.undo, onAction: () => void store.undo() } })
+  }
+  const ask = (title: string, scopes: Scope[]) =>
+    new Promise<Scope | undefined>((resolve) =>
+      setQuestion({
+        title,
+        scopes,
+        answer: (scope) => {
+          setQuestion(undefined)
+          resolve(scope)
+        },
+      }),
+    )
+  const runEvents = (make: () => EventChanges, text: string) => {
+    try {
+      store.run({ events: make() })
+      undoable(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function change(key: string, eventId: string, original: string | null, edit: Edit) {
+    const event = store.get().events.get(eventId)
+    if (!event) return true
+    let scope: Scope | undefined = "all"
+    if (event.rule) {
+      setPending({ key, edit })
+      scope = await ask(t.changeSeries, edit.rule === event.rule ? ["this", "following", "all"] : ["following", "all"])
+      setPending(undefined)
+    }
+    const latest = store.get().events.get(eventId)
+    if (!scope || !latest) return true
+    return runEvents(() => changeEvent(latest, original, scope, edit), t.changed)
+  }
+
+  async function remove(key: string) {
+    const o = saved.occurrences.find((o) => keyOf(o) === key)
+    const event = o && store.get().events.get(o.eventId)
+    if (!event) return
+    setEditor(undefined)
+    const scope = event.rule ? await ask(t.deleteSeries, ["this", "following", "all"]) : "all"
+    if (scope) runEvents(() => removeEvent(event, o.original, scope), t.deleted)
+  }
+
+  const move = (key: string, when: When) => {
+    const o = saved.occurrences.find((o) => keyOf(o) === key)
+    const event = o && store.get().events.get(o.eventId)
+    if (event) void change(key, event.id, o.original, { ...editOf(o, event), when })
+  }
+
+  async function save(current: EditorState) {
+    const { key, eventId, original, initial, edit } = current
+    if (endsBeforeStart(edit)) return
+    setEditor((now) => (now?.key === key ? undefined : now))
+    const done = !eventId ? runEvents(() => createEvent(edit), t.created) : JSON.stringify(edit) === JSON.stringify(initial) || (await change(key, eventId, original, edit))
+    if (!done) setEditor({ ...current, error: t.notSaved })
+  }
+
+  function open(key: string) {
+    if (editor?.key === key) return
+    const o = saved.occurrences.find((o) => keyOf(o) === key)
+    const event = o && store.get().events.get(o.eventId)
+    if (!event) return
+    setPreview(undefined)
+    const edit = editOf(o, event)
+    setEditor({ key, eventId: event.id, original: o.original, initial: edit, edit })
+  }
+
+  function create(when: When) {
+    const home = calendars.find((calendar) => calendar.visible) ?? calendars[0]
+    if (!home) return
+    // A new event must be visible, even if every calendar is hidden.
+    if (!home.visible) store.run({ calendars: { upsert: [{ ...home, visible: true }] } })
+    const edit: Edit = { title: "", location: "", notes: "", rule: null, calendarId: home.id, when }
+    setPreview(undefined)
+    setEditor({ key: NEW, original: null, initial: edit, edit })
+  }
+  const createNow = () => {
+    const at = day === today || (from <= today && today < addDays(from, days)) ? today : day
+    const start = at === today ? Math.min(1380, Math.ceil((minutesOf(now) + 1) / 30) * 30) : 540
+    if (at !== day) setDay(at)
+    create({ kind: "timed", start: timeAt(at, start), end: timeAt(at, start + 60), tz: viewTz() })
+  }
+
+  const step = (by: number) => setDay(view === "month" ? addMonths(day, by) : addDays(day, view === "week" ? by * 7 : by))
+  const showDay = (next: string) => {
+    setDay(next)
+    setView("day")
+  }
+
+  const keys = useRef<(event: KeyboardEvent) => void>(undefined)
+  keys.current = (event) => {
+    const target = event.target as Element
+    if (event.defaultPrevented || editor || question || target.closest("input, textarea, [role=spinbutton], [role=dialog], [role=listbox], [role=grid]")) return
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
+      event.preventDefault()
+      toaster.dismiss()
+      store.undo()
+      return
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    const focused = target.closest<HTMLElement>("[data-key]")?.dataset.key
+    if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
+    const actions: Record<string, () => void> = {
+      n: createNow, h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"),
+      ArrowLeft: () => step(-1), ArrowRight: () => step(1),
+    }
+    const action = actions[event.key]
+    if (!action) return
+    event.preventDefault()
+    action()
+  }
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keys.current?.(event)
+    window.addEventListener("keydown", listener)
+    return () => window.removeEventListener("keydown", listener)
+  }, [])
+
+  const hover = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const rest = (event: PointerEvent) => {
+    const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
+    clearTimeout(hover.current)
+    if (preview && preview !== key) setPreview(undefined)
+    if (key && !editor && !question && event.buttons === 0 && event.pointerType === "mouse") hover.current = setTimeout(() => setPreview(key), 600)
+  }
+  const calm = () => {
+    clearTimeout(hover.current)
+    setPreview(undefined)
+  }
+
+  // Stays filled while the popover fades out.
+  const shownEditor = useRef<EditorState>(undefined)
+  if (editor) shownEditor.current = editor
+  const editorKey = shownEditor.current?.key ?? ""
+  const editorAnchor = useMemo(() => anchorTo(editorKey), [editorKey])
+  const previewAnchor = useMemo(() => anchorTo(preview ?? ""), [preview])
+  const previewed = preview ? occurrences.find((o) => idOf(o) === preview) : undefined
+  const previewCalendar = previewed && state.calendars.get(previewed.calendarId)
+  const close = useCallback((next: boolean, reason: string, cancel: () => void) => {
+    if (next || !editor) return
+    // Looking something up in another window or changing the date must not end the edit.
+    if (reason === "window-blur" || reason === "anchor-hidden" || question) return cancel()
+    const untouched = JSON.stringify(editor.edit) === JSON.stringify(editor.initial)
+    if (reason === "escape-key" || untouched) return setEditor(undefined)
+    if (endsBeforeStart(editor.edit)) return cancel()
+    void save(editor)
+  }, [editor, question])
+
+  const saveCalendar = (calendar: Calendar) => {
+    const known = state.calendars.get(calendar.id)
+    store.run({ calendars: { upsert: [calendar] } })
+    if (!known) undoable(t.calendarCreated)
+    else if (known.visible === calendar.visible) undoable(t.calendarChanged)
+  }
+  const deleteCalendar = (calendar: Calendar) => {
+    const count = [...state.events.values()].filter((event) => event.calendarId === calendar.id).length
+    store.run({ calendars: { delete: [calendar.id] } })
+    undoable(t.calendarDeleted(count))
+  }
+
+  return (
+    <div className="flex h-full">
+      {sidebar === "open" && (
+        <Sidebar
+          day={day}
+          days={view === "month" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
+          calendars={calendars}
+          empty={state.status === "ready" && state.events.size === 0}
+          onDay={setDay}
+          onSave={saveCalendar}
+          onDelete={deleteCalendar}
+        />
+      )}
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center gap-2 px-3 py-3">
+          <button type="button" aria-label={t.sidebar} aria-expanded={sidebar === "open"} onClick={() => setSidebar(sidebar === "open" ? "closed" : "open")} className="icon-button"><Icon name="sidebar" /></button>
+          <h1 className="text-xl font-semibold tracking-tight whitespace-nowrap">
+            {format(day, { month: "long" })} <span className="font-normal text-mute">{day.slice(0, 4)}</span>
+          </h1>
+          {view !== "month" && <span className="ml-1 whitespace-nowrap text-mute">{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
+          <span className="flex-1" />
+          <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
+          <button type="button" onClick={() => setDay(today)} className="button">{t.today}</button>
+          <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
+          <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && setView(next as View)} className="mx-1 flex gap-0.5 rounded-[9px] bg-hover p-0.5">
+            {(["day", "week", "month"] as const).map((name) => (
+              <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-white data-checked:text-ink data-checked:shadow-sm">{t[name]}</SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <button type="button" onClick={createNow} className="button primary pl-2"><Icon name="plus" /> {t.newEvent}</button>
+        </header>
+        {(state.status === "offline" || saved.failed.length > 0) && (
+          <p role="status" className="mx-3 mb-3 rounded-[7px] bg-side px-3 py-2">
+            {state.status === "offline" ? `${t.offline} ${state.waiting ? t.waiting(state.waiting) : ""}` : t.unreadable(saved.failed.length)}
+          </p>
+        )}
+        <div className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}>
+          {view === "month" ? (
+            <MonthGrid
+              from={from} weeks={days / 7} month={day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
+              onMove={(key, by) => {
+                const item = items[key]
+                if (item) move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()))
+              }}
+              onCreate={(column) => create({ kind: "allDay", start: addDays(from, column), end: addDays(from, column + 1) })}
+            />
+          ) : (
+            <TimeGrid
+              from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
+              onMove={(item) => move(item.id, toWhen(item, from, viewTz()))}
+              onCreate={(range) => create(toWhen(range, from, viewTz()))}
+            />
+          )}
+        </div>
+      </main>
+
+      <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
+        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-88 p-4">
+          {shownEditor.current && (
+            <Editor
+              key={shownEditor.current.key + shownEditor.current.initial.when.start}
+              edit={shownEditor.current.edit}
+              isNew={shownEditor.current.key === NEW}
+              calendars={calendars}
+              error={shownEditor.current.error}
+              onChange={(edit) => editor && setEditor({ ...editor, edit, error: undefined })}
+              onSave={() => editor && void save(editor)}
+              onCancel={() => setEditor(undefined)}
+              onDelete={() => editor && void remove(editor.key)}
+            />
+          )}
+        </PopoverContent>
+      </Popover>
+
+      <HoverCard open={previewed !== undefined} onOpenChange={(next) => !next && setPreview(undefined)}>
+        <HoverCardContent anchor={previewAnchor} side="right" align="start" sideOffset={8} aria-hidden="true" className="popup pointer-events-none w-64 p-3">
+          {previewed && (
+            <div className="flex flex-col gap-1.5">
+              <strong className="text-sm leading-snug font-semibold wrap-anywhere">{previewed.title || t.untitled}</strong>
+              <span>{describeTime(previewed)}</span>
+              {previewed.location && <span className="flex gap-2 wrap-anywhere"><Icon name="pin" />{previewed.location}</span>}
+              {previewed.original && <span className="flex gap-2 text-mute"><Icon name="repeat" />{t.rules[nameOf(state.events.get(previewed.eventId)?.rule ?? null)]}</span>}
+              {previewCalendar && <span className="flex items-center gap-2 text-mute"><Swatch color={previewCalendar.color} />{previewCalendar.name}</span>}
+            </div>
+          )}
+        </HoverCardContent>
+      </HoverCard>
+
+      <AlertDialog open={question !== undefined} onOpenChange={(next) => !next && question?.answer()}>
+        <AlertDialogBackdrop className="fixed inset-0 z-30 bg-ink/20" />
+        <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-80 p-5">
+          <AlertDialogTitle className="text-[15px] font-semibold">{question?.title}</AlertDialogTitle>
+          <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.whichDates}</AlertDialogDescription>
+          <div className="flex flex-col gap-1.5">
+            {question?.scopes.map((scope) => (
+              <button key={scope} type="button" onClick={() => question.answer(scope)} className="button h-9 justify-center bg-side">{t.scope[scope]}</button>
+            ))}
+            <AlertDialogClose className="button h-9 justify-center">{t.cancel}</AlertDialogClose>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <ToastRegion toaster={toaster} className="fixed bottom-5 left-1/2 z-50 w-max -translate-x-1/2">
+        {() => (
+          <Toast className="flex w-max items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-white shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
+            <ToastTitle className="py-1.5 pr-2.5" />
+            <ToastAction className="h-7.5 rounded-[7px] px-2.5 font-semibold hover:bg-white/15 focus-visible:outline-white" />
+          </Toast>
+        )}
+      </ToastRegion>
+    </div>
+  )
+}

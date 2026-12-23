@@ -1,0 +1,67 @@
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Failure } from "../src/api"
+import type { CalendarEvent } from "../src/core"
+
+export const HOME = "00000000-0000-4000-8000-000000000001"
+/** The core only accepts UUIDs. */
+export const A = "00000000-0000-4000-8000-00000000000a"
+
+/** Behaves like the server: checks versions, applies each request once. */
+export class FakeApi implements Api {
+  calendars = new Map<string, Calendar>([[HOME, { id: HOME, name: "Persönlich", color: "blue", visible: true, version: 1 }]])
+  events = new Map<string, CalendarEvent>()
+  requests: ChangeRequest[] = []
+  fail?: Failure
+  loseAnswer = false
+  #seen = new Set<string>()
+
+  async session() {
+    this.#check()
+    return { workspaceId: "ws" }
+  }
+  async snapshot() {
+    this.#check()
+    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()] })
+  }
+  async change(_: string, request: ChangeRequest) {
+    this.#check()
+    this.requests.push(request)
+    const { calendars, events } = request
+    if (!this.#seen.has(request.id)) {
+      const stale = (known: Map<string, { version: number }>, item: { id: string; version: number }) => (known.get(item.id)?.version ?? 0) !== item.version
+      if ([...events.upsert, ...events.delete].some((e) => stale(this.events, e))) throw new ApiError("stale")
+      if ([...calendars.upsert, ...calendars.delete].some((c) => stale(this.calendars, c))) throw new ApiError("stale")
+      this.#seen.add(request.id)
+      for (const c of calendars.upsert) this.calendars.set(c.id, { ...c, version: c.version + 1 })
+      for (const e of events.delete) this.events.delete(e.id)
+      for (const e of events.upsert) this.events.set(e.id, { ...e, version: e.version + 1 })
+      for (const c of calendars.delete) {
+        this.calendars.delete(c.id)
+        for (const e of this.events.values()) if (e.calendarId === c.id) this.events.delete(e.id)
+      }
+    }
+    if (this.loseAnswer) {
+      this.loseAnswer = false
+      throw new ApiError("unavailable")
+    }
+    return structuredClone({
+      calendars: calendars.upsert.flatMap((c) => this.calendars.get(c.id) ?? []),
+      events: events.upsert.flatMap((e) => this.events.get(e.id) ?? []),
+    })
+  }
+  #check() {
+    if (this.fail) throw new ApiError(this.fail)
+  }
+}
+
+export const event = (id: string, over: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  id,
+  calendarId: HOME,
+  title: id,
+  location: "",
+  notes: "",
+  when: { kind: "timed", start: "2026-12-23T09:00", end: "2026-12-23T10:00", tz: "Europe/Berlin" },
+  rule: null,
+  exceptions: [],
+  version: 0,
+  ...over,
+})

@@ -1,0 +1,11 @@
+import "./app.css"
+import { createRoot } from "react-dom/client"
+import { App } from "./App"
+import { api } from "./api"
+import { loadCore } from "./core"
+import { locale, t } from "./i18n"
+
+document.documentElement.lang = locale
+document.title = t.title
+await loadCore()
+createRoot(document.getElementById("app")!).render(<App api={api} />)

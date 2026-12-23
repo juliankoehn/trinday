@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Build what changed, then run the database, the server and the desktop window. Closing the window stops everything.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+scripts/dev-setup
+server=
+stop() {
+  [ -z "$server" ] || kill "$server" 2>/dev/null || true
+  docker compose --env-file dev.local stop
+}
+trap stop EXIT
+scripts/build-core
+pnpm exec vite build --config apps/ui/vite.config.ts --logLevel warn
+scripts/limit cargo build -p server -p desktop
+set -a; . ./dev.local; set +a
+target/debug/server &
+server=$!
+target/debug/calendar

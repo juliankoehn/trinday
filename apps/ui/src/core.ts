@@ -1,0 +1,39 @@
+import init, * as wasm from "./core-pkg/domain.js"
+import wasmUrl from "./core-pkg/domain_bg.wasm?url"
+
+/** `end` is exclusive. */
+export type When =
+  | { kind: "timed"; start: string; end: string; tz: string }
+  | { kind: "allDay"; start: string; end: string }
+export type Details = { title: string; location: string; notes: string; when: When }
+export type Edit = Details & { rule: string | null; calendarId: string }
+export type CalendarEvent = Edit & {
+  id: string
+  exceptions: { original: string; details: Details | null }[]
+  version: number
+}
+export type Occurrence = Omit<Details, "when"> & {
+  eventId: string
+  calendarId: string
+  original: string | null
+  start: string
+  end: string
+  allDay: boolean
+}
+export type Scope = "this" | "following" | "all"
+export type EventChanges = { upsert: CalendarEvent[]; delete: string[] }
+
+export const viewTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
+export const loadCore = () => init({ module_or_path: wasmUrl })
+
+export function expand(events: CalendarEvent[], from: string, to: string) {
+  return JSON.parse(wasm.expand(JSON.stringify(events), from, to, viewTz())) as { occurrences: Occurrence[]; failed: string[] }
+}
+export const createEvent = (edit: Edit): EventChanges => JSON.parse(wasm.create(JSON.stringify(edit), crypto.randomUUID()))
+
+export const changeEvent = (event: CalendarEvent, original: string | null, scope: Scope, edit: Edit): EventChanges =>
+  JSON.parse(wasm.change(JSON.stringify(event), original, scope, JSON.stringify(edit), crypto.randomUUID()))
+
+export const removeEvent = (event: CalendarEvent, original: string | null, scope: Scope): EventChanges =>
+  JSON.parse(wasm.remove(JSON.stringify(event), original, scope))
