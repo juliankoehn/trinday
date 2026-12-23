@@ -1,4 +1,5 @@
 target/
+spikes/recur/pkg/
 node_modules/
 dist/
 .superpowers/
