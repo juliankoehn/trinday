@@ -6,7 +6,7 @@ import { describeTime } from "../grid/label"
 import { nameOfGuest } from "../guests"
 import { t } from "../i18n"
 import { describeMinutes } from "../reminders"
-import { joinMeeting } from "../shell"
+import { joinMeeting, placeOf, showOnMap } from "../shell"
 import { AnswerButtons, GuestList, summaryOf } from "./Guests"
 import { Icon, type IconName } from "./icons"
 
@@ -22,6 +22,7 @@ const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
 export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixed, onAnswer, onEdit, onDelete }: Props) {
   const { meeting, location, notes, reminders, guests, answer } = event
   const invitation = fixed === "invitation"
+  const place = placeOf(location)
   return (
     <>
       {fixed && !invitation ? <div className="h-4" /> : <div className="flex justify-end gap-0.5 px-2 pt-2">
@@ -44,7 +45,12 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
             <p className="mt-1.5 truncate text-mute">{meeting.url.replace(/^https:\/\//, "")}</p>
           </Row>
         )}
-        {location && location !== meeting?.url && <Row icon="pin">{location}</Row>}
+        {location && location !== meeting?.url && (
+          <Row icon="pin">
+            <p className="whitespace-pre-line">{location}</p>
+            {place && <button type="button" onClick={() => showOnMap(place)} className="mt-0.5 rounded-sm text-mute underline underline-offset-2 hover:text-ink">{t.showOnMap}</button>}
+          </Row>
+        )}
         {notes && notes !== meeting?.url && <Row icon="notes"><p className="max-h-32 overflow-y-auto whitespace-pre-wrap">{notes}</p></Row>}
         {(guests.length > 0 || organizer) && (
           <Row icon="people">

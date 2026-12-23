@@ -137,6 +137,17 @@ fn join(url: String) -> Result<(), String> {
     browse(&known.url)
 }
 
+/// Shows a place on a map in the browser. The address is built here, so nothing else can be opened.
+#[tauri::command]
+fn show_on_map(place: String) -> Result<(), String> {
+    browse(&map_of(&place))
+}
+
+fn map_of(place: &str) -> String {
+    let query: String = place.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("https://www.openstreetmap.org/search?query={query}")
+}
+
 fn browse(url: &str) -> Result<(), String> {
     let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|_| "no browser")?;
     std::thread::spawn(move || child.wait());
@@ -228,7 +239,7 @@ fn main() {
         .manage(export::Latest::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, export::export, export::show_export, join, plan, quit, tray, watch
+            api, background, export::export, export::show_export, join, plan, quit, show_on_map, tray, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
         .setup(|app| {
@@ -256,4 +267,12 @@ fn main() {
                 app.state::<Arc<Schedule>>().close();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_place_cannot_leave_the_search() {
+        assert_eq!(super::map_of("Zoo 1&x=#/ü"), "https://www.openstreetmap.org/search?query=Zoo%201%26x%3D%23%2F%C3%BC");
+    }
 }

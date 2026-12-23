@@ -54,6 +54,7 @@ describe("marks", () => {
     await pick(await card("Focus"), "Duplicate")
     await waitFor(() => expect(all().map((e) => e.title)).toEqual(["Focus", "Focus"]))
     await pick(screen.getAllByRole("button", { name: /^Focus/ })[0], "Delete")
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }))
     await waitFor(() => expect(all()).toHaveLength(1))
   })
 
@@ -294,6 +295,25 @@ describe("found in review", () => {
     await waitFor(() => expect(panel.getByRole("button", { name: /^Done/ })).toBeTruthy())
     await user.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(api.events.get(A)).toMatchObject({ notes: "ask Ana", color: "red", task: { done: true } }))
+  })
+
+  test("deleting a task asks, and cancel keeps what was typed", async () => {
+    api.events.set(A, event(A, { title: "Report", task: task(), when: whole, version: 1 }))
+    await start()
+    const panel = await list()
+    const remove = async (choice: string) => {
+      await user.click(await screen.findByRole("button", { name: "Delete" }))
+      const dialog = within(await screen.findByRole("alertdialog", { name: "Delete task?" }))
+      await user.click(dialog.getByRole("button", { name: choice }))
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    }
+    await user.click(panel.getByRole("button", { name: /^Report/ }))
+    await user.type(await screen.findByRole("textbox", { name: "Notes" }), "ask Ana")
+    await remove("Cancel")
+    await waitFor(() => expect(api.events.get(A)?.notes).toBe("ask Ana"))
+    await user.click(panel.getByRole("button", { name: /^Report/ }))
+    await remove("Delete")
+    await waitFor(() => expect(api.events.size).toBe(0))
   })
 
   test("a click outside saves the task and opens nothing", async () => {

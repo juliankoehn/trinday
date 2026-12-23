@@ -327,7 +327,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         },
       }),
     )
-  const askScope = (title: string, scopes: Scope[]) => ask({ title, text: t.whichDates, choices: scopes.map((value) => ({ value, label: t.scope[value] })) })
+  const askDeletion = async (title: string, text: string) => (await ask({ title, text, choices: [{ value: "delete", label: t.delete, primary: true }] })) === "delete"
+  /** Others lose it too, which is easy to forget. */
+  const sharedNote = (event: CalendarEvent) => (state.calendars.get(event.calendarId)?.shared ? ` ${t.deleteShared}` : "")
+  const askScope = (title: string, scopes: Scope[], more = "") => ask({ title, text: `${t.whichDates}${more}`, choices: scopes.map((value) => ({ value, label: t.scope[value] })) })
   /** Nothing reaches other people without the user knowing. */
   const askGuests = async (count: number, what: keyof typeof t.tellGuests, more = "") =>
     count === 0 || (await ask({ title: t.tellGuests[what](count), text: `${t.tellText}${more}`, choices: [{ value: "send", label: t.send[what], primary: true }] })) === "send"
@@ -374,16 +377,25 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const back = () => setEditor((now) => now ?? opened)
     setEditor(undefined)
     if (fixed) {
-      const agreed = await ask({ title: t.deleteInvitation, text: event.rule ? t.deleteInvitationSeriesText : t.deleteInvitationText, choices: [{ value: "delete", label: t.delete, primary: true }] })
-      if (!agreed) return back()
+      if (!(await askDeletion(t.deleteInvitation, event.rule ? t.deleteInvitationSeriesText : t.deleteInvitationText))) return back()
       if (!sameEvent(event, store.get().events.get(event.id))) return void toaster(t.stale)
       return act({ events: { delete: [event.id] } }, t.deleted, true)
     }
-    const scope = event.rule ? await askScope(t.deleteSeries, ["this", "following", "all"]) : "all"
     const count = invited(event)
-    if (!scope || !(await askGuests(count, "cancel"))) return back()
-    if (sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), t.deleted, count > 0)
+    const scope = event.rule ? await askScope(t.deleteSeries, ["this", "following", "all"], sharedNote(event)) : "all"
+    // Each deletion is confirmed once: by the choice of dates, by the word to the guests or here.
+    const agreed = scope && (event.rule || count ? await askGuests(count, "cancel") : await askDeletion(event.task ? t.deleteTask : t.deleteEvent, `${t.deleteText(event.title || t.untitled)}${sharedNote(event)}`))
+    if (!scope || !agreed) return back()
+    if (sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), event.task ? t.taskDeleted : t.deleted, count > 0)
     else toaster(t.stale)
+  }
+
+  /** Whether the user meant it. */
+  async function removeTask(task: CalendarEvent) {
+    if (!(await askDeletion(t.deleteTask, t.deleteText(task.title || t.untitled)))) return false
+    const latest = store.get().events.get(task.id)
+    if (latest) actEvents(() => removeEvent(latest, null, "all"), t.taskDeleted)
+    return true
   }
 
   async function respond(key: string, answer: Answer) {
@@ -821,8 +833,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const changed = calendars.filter((calendar) => calendar.visible !== inSet(calendar, set))
     if (changed.length) act({ calendars: { upsert: changed.map((calendar) => ({ ...calendar, visible: !calendar.visible })) } })
   }
-  const deleteCalendar = (calendar: Calendar) => {
-    const count = [...state.events.values()].filter((event) => event.calendarId === calendar.id).length
+  const deleteCalendar = async (calendar: Calendar) => {
+    const held = () => [...store.get().events.values()].filter((event) => event.calendarId === calendar.id).length
+    if (!(await askDeletion(t.deleteCalendar, t.deleteCalendarText(calendar.name, held())))) return
+    const count = held()
     act({ calendars: { delete: [calendar.id] } }, t.calendarDeleted(count))
   }
 
@@ -868,7 +882,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           onDay={setDay}
           onSet={showSet}
           onSave={saveCalendar}
-          onDelete={deleteCalendar}
+          onDelete={(calendar) => void deleteCalendar(calendar)}
           onConnections={(id) => {
             setIntegration(id)
             setSection("integrations")
@@ -951,7 +965,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         </EventMenu>
       </main>}
       {area === "calendar" && tasks === "open" && (
-        <Tasks events={visible} calendars={state.calendars} now={now} onAdd={addTask} open={openTask} onOpen={setOpenTask} onSave={(id, change) => saveTask(id, change, t.taskChanged)} onDone={setDone} onDelete={(task) => actEvents(() => removeEvent(task, null, "all"), t.taskDeleted)} onPlan={plan} onClose={() => setTasks("closed")} />
+        <Tasks events={visible} calendars={state.calendars} now={now} onAdd={addTask} open={openTask} onOpen={setOpenTask} onSave={(id, change) => saveTask(id, change, t.taskChanged)} onDone={setDone} onDelete={removeTask} onPlan={plan} onClose={() => setTasks("closed")} />
       )}
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>

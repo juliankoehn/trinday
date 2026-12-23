@@ -216,6 +216,7 @@ test("undo does not reach past something others know about", async () => {
   await open()
   ;(await card("Allein")).focus()
   await user.keyboard("{Delete}")
+  await answer("Delete")
   await waitFor(() => expect(api.events.size).toBe(1))
   ;(await card("Runde")).focus()
   await user.keyboard("{Delete}")

@@ -1,6 +1,6 @@
 import { PopoverTitle } from "@ui-sdk/react/popover"
 import { TimeInput } from "@ui-sdk/react/time-input"
-import { type FormEvent, useState } from "react"
+import { type FormEvent, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import type { Calendar, Connection } from "../api"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
@@ -19,7 +19,7 @@ import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
 import { nameOf as serviceName } from "../catalog"
-import { joinMeeting } from "../shell"
+import { joinMeeting, placeOf, showOnMap } from "../shell"
 import { cityOf, zoneOf } from "../zones"
 
 type Props = {
@@ -114,6 +114,8 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
   /** Nobody would write to the guests. */
   const unsent = edit.guests.length > 0 && !connection
   const meeting = meetingOf(edit.location, edit.notes)
+  const place = placeOf(edit.location)
+  const locationId = useId()
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
   const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day, zoneOf(when)) : edit.rule })
   const setRule = (rule: string | null) => {
@@ -228,10 +230,13 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           <Choice label={t.visibility} value={edit.private ? "private" : "normal"} items={[{ value: "normal", label: t.normal }, { value: "private", label: t.private }]} onChange={(next) => set({ private: next === "private" })} />
         </span>
       </div>
-      <label className={row}>
-        <span className={label}>{t.location}</span>
-        <input value={edit.location} maxLength={1000} onChange={(event) => set({ location: event.target.value })} className="field" />
-      </label>
+      <div className={row}>
+        <label htmlFor={locationId} className={label}>{t.location}</label>
+        <span className="flex gap-1.5">
+          <input id={locationId} value={edit.location} maxLength={1000} onChange={(event) => set({ location: event.target.value })} className="field" />
+          {place && <button type="button" aria-label={t.showOnMap} title={t.showOnMap} onClick={() => showOnMap(place)} className="icon-button"><Icon name="pin" /></button>}
+        </span>
+      </div>
       <label className={`${row} items-start`}>
         <span className={`${label} pt-1.5`}>{t.notes}</span>
         <textarea value={edit.notes} rows={3} maxLength={20_000} onChange={(event) => set({ notes: event.target.value })} className="field h-auto resize-none py-1.5" />

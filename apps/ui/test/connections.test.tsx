@@ -130,6 +130,17 @@ test("a change the provider refused can be tried again or dropped", async () => 
   expect(api.commands).toEqual([{ action: "discard", event: A }, { action: "sync" }])
 })
 
+test("deleting from a shared calendar says that others lose the event too", async () => {
+  link()
+  api.events.set(A, event(A, { title: "Fest", calendarId: FAMILY, when, version: 1 }))
+  show()
+  ;(await card("Fest")).focus()
+  await user.keyboard("{Delete}")
+  await screen.findByText(/“Fest” will be deleted.*disappears for the others too/)
+  await user.click(await button("Delete"))
+  await waitFor(() => expect(api.events.size).toBe(0))
+})
+
 test("a calendar of an account can be renamed but not deleted", async () => {
   link()
   show()

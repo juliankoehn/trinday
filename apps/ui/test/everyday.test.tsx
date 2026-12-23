@@ -238,6 +238,7 @@ describe("the card of an event", () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     rest(/^Two/)
     await user.click(await screen.findByRole("button", { name: "Delete" }))
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }))
     await waitFor(() => expect([...api.events.keys()]).toEqual([A]))
   })
 })

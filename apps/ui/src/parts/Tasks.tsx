@@ -74,7 +74,8 @@ type Props = {
   onOpen: (id?: string) => void
   onSave: (id: string, change: TaskChange) => void
   onDone: (event: TaskEvent, done: boolean) => void
-  onDelete: (event: TaskEvent) => void
+  /** Resolves to whether it was deleted. */
+  onDelete: (event: TaskEvent) => Promise<boolean>
   onPlan: (event: TaskEvent, slot: Slot) => void
   onClose: () => void
 }
@@ -147,9 +148,10 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
                     event={form?.opened.id === event.id ? form.draft : event} calendars={[...calendars.values()].filter(isOwn)} today={today}
                     onChange={(draft) => form && setForm({ ...form, draft })}
                     onSave={() => close(event.id, true)}
-                    onDelete={() => {
-                      close(event.id, false)
-                      onDelete(event)
+                    onDelete={async () => {
+                      onOpen(undefined)
+                      // Like any other way out of the form, this keeps what was typed.
+                      if (!(await onDelete(event))) close(event.id, true)
                     }}
                   />
                 </PopoverContent>

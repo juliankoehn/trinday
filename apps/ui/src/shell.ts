@@ -91,3 +91,16 @@ export function joinMeeting(url: string) {
   if (tauri) void tauri.core.invoke("join", { url }).catch(() => {})
   else window.open(url, "_blank", "noopener,noreferrer")
 }
+
+/** What a map can look for. iCloud puts the name of a place on the first line and its address below. */
+export function placeOf(location: string) {
+  if (/https?:\/\//i.test(location)) return undefined
+  const lines = location.split("\n").map((line) => line.trim()).filter(Boolean)
+  return (lines.length > 1 ? lines.slice(1) : lines).join(", ") || undefined
+}
+
+/** Only this click tells the map service about the place. The shell builds the address itself. */
+export function showOnMap(place: string) {
+  if (tauri) void tauri.core.invoke("show_on_map", { place }).catch(() => {})
+  else window.open(`https://www.openstreetmap.org/search?query=${encodeURIComponent(place)}`, "_blank", "noopener,noreferrer")
+}
