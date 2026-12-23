@@ -29,7 +29,7 @@ import { type Area, Rail } from "./parts/Rail"
 import { inSet, Sidebar } from "./parts/Sidebar"
 import { type TaskChange, Tasks } from "./parts/Tasks"
 import { type Quick, whenOfQuick } from "./quick"
-import { contactsOf, invited, publicPart } from "./guests"
+import { contactsOf, invited, publicPart, mergeGuests } from "./guests"
 import { exportFiles } from "./export"
 import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
@@ -93,7 +93,7 @@ function rebase(current: EditorState, event?: CalendarEvent): EditorState {
   const { id: _, version: __, exceptions: ___, ...details } = event
   const next: Edit = o ? editOf(o, event) : details
   const touched = Object.entries(edit).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(initial[name as keyof Edit]))
-  return { ...current, event, initial: next, edit: { ...next, ...Object.fromEntries(touched) }, error: t.changedElsewhere }
+  return { ...current, event, initial: next, edit: { ...next, ...Object.fromEntries(touched), guests: mergeGuests(initial.guests, edit.guests, next.guests) }, error: t.changedElsewhere }
 }
 
 function useNow() {
@@ -259,13 +259,19 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }, [visible, today, now])
 
   /** The next date of everything that waits for an answer. */
-  const invitations = useMemo(() => {
+  const unanswered = useMemo(() => {
     const open = [...state.events.values()].filter((event) => fixedOf(event) === "invitation")
     if (!open.length) return []
-    const next = new Map<string, Occurrence>()
-    for (const o of expand(open, today, addDays(today, 366)).occurrences.filter((o) => o.answer === "open").sort((a, b) => a.start.localeCompare(b.start))) if (!next.has(o.eventId)) next.set(o.eventId, o)
-    return [...next.values()]
+    const single = open.filter((event) => !event.rule).flatMap((event) => {
+      const day = dayOf(event.when.start)
+      return expand([event], addDays(day, -2), addDays(day, 3)).occurrences
+    })
+    return [...single, ...expand(open.filter((event) => event.rule), today, addDays(today, 366)).occurrences].filter((o) => o.answer === "open").sort((a, b) => a.start.localeCompare(b.start))
   }, [state.events, state.calendars, today])
+  const invitations = useMemo(() => {
+    const ahead = unanswered.filter((o) => o.end > now)
+    return ahead.filter((o, at) => ahead.findIndex((other) => other.eventId === o.eventId) === at)
+  }, [unanswered, now])
   const editorOpen = editor !== undefined
   const contacts = useMemo(() => (editorOpen ? contactsOf(state.events.values()) : []), [editorOpen, state.events])
 
@@ -288,9 +294,18 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   const places = useMemo(() => new Map(occurrences.map((o) => [idOf(o), o.location === o.meeting?.url ? t.services[o.meeting.service] : o.location])), [occurrences])
 
+  /** Others already know about the latest action. */
+  const told = useRef(false)
+  function undo() {
+    toaster.dismiss()
+    if (told.current) toaster(t.notUndoable)
+    else if (store.undo()) toaster(t.undone)
+    told.current = false
+  }
   /** The offer to undo always means the latest action, so the next one replaces it. */
   const act = (change: Change, text?: string, final = false) => {
     toaster.dismiss()
+    told.current = final
     const action = store.run(change, final)
     if (text) toaster(text, final ? undefined : { action: { label: t.undo, onAction: () => void (store.undo(action) || toaster(t.stale)) } })
   }
@@ -330,7 +345,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       scope = await askScope(t.changeSeries, edit.rule === event.rule ? ["this", "following", "all"] : ["following", "all"])
     }
     const before = known(key)
-    const count = scope && !(before && publicPart(editOf(before.o, before.event)) === publicPart(edit)) ? invited(event, edit) : 0
+    // Splitting a series invites everyone to the new part.
+    const count = scope && !(scope !== "following" && before && publicPart(editOf(before.o, before.event)) === publicPart(edit)) ? invited(event, edit) : 0
     if (count) setPending({ key, edit })
     const agreed = scope && (await askGuests(count, "change", scope === "following" ? ` ${t.tellFollowing}` : ""))
     setPending(undefined)
@@ -346,16 +362,18 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (!event) return
     const fixed = fixedOf(event)
     if (fixed && fixed !== "invitation") return void toaster(t.fixed[fixed])
+    const opened = editing.current
+    const back = () => setEditor((now) => now ?? opened)
     setEditor(undefined)
     if (fixed) {
       const agreed = await ask({ title: t.deleteInvitation, text: event.rule ? t.deleteInvitationSeriesText : t.deleteInvitationText, choices: [{ value: "delete", label: t.delete, primary: true }] })
-      if (!agreed) return
+      if (!agreed) return back()
       if (!sameEvent(event, store.get().events.get(event.id))) return void toaster(t.stale)
       return act({ events: { delete: [event.id] } }, t.deleted, true)
     }
     const scope = event.rule ? await askScope(t.deleteSeries, ["this", "following", "all"]) : "all"
     const count = invited(event)
-    if (!scope || !(await askGuests(count, "cancel"))) return
+    if (!scope || !(await askGuests(count, "cancel"))) return back()
     if (sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), t.deleted, count > 0)
     else toaster(t.stale)
   }
@@ -379,7 +397,11 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   async function mark(key: string, part: Partial<Edit>) {
     const found = known(key)
     // Colours exist only in this app. On a series they count for all of it.
-    if (found && part.color !== undefined && fixedOf(found.event)) return act({ events: { upsert: [{ ...found.event, color: part.color }] } }, t.changed)
+    if (found && part.color !== undefined && fixedOf(found.event)) {
+      const { color } = part
+      const exceptions = found.event.exceptions.map((one) => (one.details ? { ...one, details: { ...one.details, color } } : one))
+      return act({ events: { upsert: [{ ...found.event, color, exceptions }] } }, t.changed)
+    }
     if (found && (await change(key, found.event, found.o.original, { ...editOf(found.o, found.event), ...part })) === "outdated") toaster(t.stale)
   }
 
@@ -636,9 +658,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (event.defaultPrevented || editor || question || target.closest("input, textarea, [role=spinbutton], [role=dialog], [role=listbox], [role=grid], [role=menu]")) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault()
-      toaster.dismiss()
-      store.undo()
-      return
+      return undo()
     }
     if (area === "calendar" && command && ["c", "v", "d"].includes(command)) {
       // The event under the pointer counts too, so copying needs no click that would open it.
@@ -730,6 +750,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     // Looking something up in another window or changing the date must not end the edit.
     if (reason === "window-blur" || reason === "anchor-hidden" || question) return cancel()
     const untouched = JSON.stringify(editor.edit) === JSON.stringify(editor.initial)
+    const unread = document.querySelector<HTMLInputElement>("[data-commit]")?.value.trim()
+    if (reason !== "escape-key" && unread) return cancel()
     const homeless = editor.edit.guests.length > 0 && !state.calendars.get(editor.edit.calendarId)?.connection
     if (reason !== "escape-key" && !untouched && (endsBeforeStart(editor.edit) || homeless)) return cancel()
     if (reason === "escape-key" || untouched) setEditor(undefined)
@@ -775,7 +797,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     ...(["day", "week", "two", "month", "agenda"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", two: "X", month: "M", agenda: "A" }[name], run: inCalendar(() => setView(name)) })),
     { id: "days", label: `${t.view}: ${t.days(3)}`, icon: "calendar", keys: `${control} 3`, run: inCalendar(() => showDays(3)) },
     { id: "weekends", label: settings.weekends ? t.hideWeekends : t.showWeekends, icon: "calendar", run: inCalendar(() => setSettings({ weekends: !settings.weekends })) },
-    ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: () => void store.undo() }] : []),
+    ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: undo }] : []),
     { id: "tasks", label: t.toggleTasks, icon: "tasks", keys: "U", run: toggleTasks },
     { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => setSidebar(sidebar === "open" ? "closed" : "open")) },
     { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => go("settings") },

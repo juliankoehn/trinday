@@ -1,6 +1,7 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type SignInLeft, type Snapshot } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Disk } from "./disk"
+import { invited } from "./guests"
 
 /** One user action. */
 export type Change = {
@@ -159,6 +160,9 @@ const touches = (step: Step) => new Set([...step.calendars.keys(), ...step.event
 const writes = (step: Step) => [...step.calendars.keys(), ...step.events.keys()]
 
 const created = (step: Step) => [...step.calendars, ...step.events].filter(([, edit]) => !edit.base).map(([id]) => id)
+
+/** Guests invited elsewhere since would hear about it. */
+const hasGuests = (step: Step) => [...step.events.values()].some(({ base }) => base !== null && invited(base) > 0)
 
 /** Drops edits that were taken back before the server got them. Then nobody has to decide about them either. */
 function withoutUndone(queue: Step[], server: Data) {
@@ -382,7 +386,7 @@ export class Store {
     const undo: Step[] = []
     for (const step of this.#undo.toReversed()) {
       const next = rebase(step, draft)
-      if (!next || next.issue) continue
+      if (!next || next.issue || (!hasGuests(step) && hasGuests(next))) continue
       apply(draft, next)
       undo.unshift(next)
     }

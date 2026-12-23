@@ -1,10 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, test } from "vitest"
 import { App } from "../src/App"
 import type { CalendarEvent, Guest } from "../src/core"
 import { addDays, dayOf, now } from "../src/dates"
-import { contactsOf, readGuests } from "../src/guests"
+import { contactsOf, mergeGuests, readGuests } from "../src/guests"
 import { A, B, CLOUD, event, FakeApi, HOME } from "./fake-api"
 
 const WORK = "00000000-0000-4000-8000-0000000000f2"
@@ -107,7 +107,8 @@ test("own calendars cannot invite, and say why", async () => {
 })
 
 test("an invitation waits in the sidebar until it is answered", async () => {
-  invitation()
+  const tomorrow = addDays(today, 1)
+  invitation({ when: { ...when, start: `${tomorrow}T09:00`, end: `${tomorrow}T10:00` } })
   await open()
   const list = await screen.findByRole("region", { name: "Invitations" })
   await user.click(within(list).getByRole("button", { name: /Einladung/ }))
@@ -136,4 +137,93 @@ test("deleting an invitation says that it declines", async () => {
   await screen.findByText(/the organizer learns that you are not coming/)
   await answer("Delete")
   await waitFor(() => expect(api.events.size).toBe(0))
+})
+
+test("commas in quoted names do not split, and a host needs a dot", () => {
+  expect(readGuests('"Meyer, Kim" <kim@example.com>, lou@exa')).toEqual({ found: [{ email: "kim@example.com", name: "Meyer, Kim" }], rest: "lou@exa" })
+})
+
+test("own changes to the list keep answers and people from elsewhere", () => {
+  const [lou, sam, kim] = ["lou@example.com", "sam@example.com", "kim@example.com"].map((email) => guest(email))
+  const yes = { ...lou, answer: "accepted" as const }
+  expect(mergeGuests([lou], [lou, sam], [yes, kim])).toEqual([yes, kim, sam])
+  expect(mergeGuests([lou, sam], [{ ...lou, optional: true }], [yes, sam])).toEqual([{ ...yes, optional: true }])
+})
+
+test("splitting a series asks, also when only the colour changes", async () => {
+  const start = addDays(today, -7)
+  put({ rule: "FREQ=WEEKLY", when: { ...when, start: `${start}T09:00`, end: `${start}T10:00` }, guests: [guest("lou@example.com")] })
+  await open("Runde")
+  await user.click(await screen.findByRole("radio", { name: "Red" }))
+  await user.click(await button("Save"))
+  await answer("This and all following")
+  await screen.findByText("Notify 1 guest?")
+  await answer("Cancel")
+  expect(api.requests).toHaveLength(0)
+})
+
+test("a click beside the editor keeps text that is no address", async () => {
+  put({})
+  await open("Runde")
+  await user.type(await field(), "lou")
+  await user.click(screen.getByRole("heading", { level: 1 }))
+  await screen.findByText(/is not an email address/)
+  expect(((await field()) as HTMLInputElement).value).toBe("lou")
+  expect(api.requests).toHaveLength(0)
+})
+
+test("leaving the window does not finish a typed address", async () => {
+  put({})
+  await open("Runde")
+  const input = await field()
+  await user.type(input, "lou@example.co")
+  fireEvent.blur(input)
+  expect((input as HTMLInputElement).value).toBe("lou@example.co")
+})
+
+test("not deleting after all brings the edits back", async () => {
+  put({ guests: [guest("lou@example.com")] })
+  await open("Runde")
+  await user.type(await screen.findByRole("textbox", { name: "Location" }), "Büro")
+  await user.click(await button("Delete"))
+  await answer("Cancel")
+  expect(((await screen.findByRole("textbox", { name: "Location" })) as HTMLInputElement).value).toBe("Büro")
+})
+
+test("the colour of a series also counts for a date answered on its own", async () => {
+  const { exceptions: _, id: __, calendarId: ___, rule: ____, task: _____, locked: ______, organizer: _______, version: ________, ...details } = event(A, { title: "Einladung", when, answer: "declined" })
+  invitation({ rule: "FREQ=WEEKLY", exceptions: [{ original: `${today}T09:00`, details }] })
+  await open()
+  await user.pointer({ keys: "[MouseRight]", target: await card("Einladung") })
+  await user.click(await screen.findByRole("menuitemradio", { name: "Red" }))
+  await waitFor(() => expect(api.events.get(A)).toMatchObject({ color: "red", exceptions: [{ details: { color: "red" } }] }))
+})
+
+test("only invitations that are not over wait, however far ahead", async () => {
+  const past = addDays(today, -1)
+  const far = addDays(today, 500)
+  invitation({ title: "Vorbei", when: { ...when, start: `${past}T09:00`, end: `${past}T10:00` } })
+  invitation({ title: "Fern", when: { ...when, start: `${far}T09:00`, end: `${far}T10:00` } }, B)
+  await open()
+  const list = await screen.findByRole("region", { name: "Invitations" })
+  within(list).getByRole("button", { name: /Fern/ })
+  expect(within(list).queryByRole("button", { name: /Vorbei/ })).toBeNull()
+})
+
+test("undo does not reach past something others know about", async () => {
+  put({ guests: [guest("lou@example.com")] })
+  api.events.set(B, event(B, { title: "Allein", when: { ...when, start: `${today}T12:00`, end: `${today}T13:00` }, version: 1 }))
+  await open()
+  ;(await card("Allein")).focus()
+  await user.keyboard("{Delete}")
+  await waitFor(() => expect(api.events.size).toBe(1))
+  ;(await card("Runde")).focus()
+  await user.keyboard("{Delete}")
+  await answer("Delete and cancel")
+  await waitFor(() => expect(api.events.size).toBe(0))
+  await user.keyboard("{Control>}z{/Control}")
+  await screen.findByText(/cannot be undone because/)
+  expect(api.events.size).toBe(0)
+  await user.keyboard("{Control>}z{/Control}")
+  await waitFor(() => expect(api.events.size).toBe(1))
 })

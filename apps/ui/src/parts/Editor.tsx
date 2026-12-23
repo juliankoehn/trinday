@@ -1,6 +1,7 @@
 import { PopoverTitle } from "@ui-sdk/react/popover"
 import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useState } from "react"
+import { flushSync } from "react-dom"
 import type { Calendar, Connection } from "../api"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
 import type { Contact } from "../guests"
@@ -212,7 +213,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
             <GuestField guests={edit.guests} account={connection?.account} contacts={contacts} text={guestText} onText={(text) => {
               setGuestText(text)
               setNoAddress(false)
-            }} onChange={(guests) => set({ guests })} />
+            }} onChange={(guests) => set({ guests })} onStuck={() => setNoAddress(true)} />
           ) : <span className="px-2 py-1.5 text-mute">{connections.length ? t.guestsNeedCalendar : t.guestsNeedConnection}</span>}
         </div>
       )}
@@ -244,7 +245,8 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           </button>
         )}
         <button type="button" onClick={onCancel} className="button">{t.cancel}</button>
-        <button type="submit" disabled={early || unsent} className="button primary">{isNew ? t.create : t.save}</button>
+        {/* Leaving a field can add a row, so the button must not move between press and release. */}
+        <button type="submit" onMouseDown={(event) => event.preventDefault()} onClick={(event) => flushSync(() => event.currentTarget.focus())} disabled={early || unsent} className="button primary">{isNew ? t.create : t.save}</button>
       </div>
     </form>
     {/* Outside the form, or Enter in it would save the event. */}

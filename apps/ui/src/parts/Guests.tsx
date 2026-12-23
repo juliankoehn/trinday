@@ -42,17 +42,22 @@ type Props = {
   text: string
   onText: (text: string) => void
   onChange: (guests: Guest[]) => void
+  /** The user is done typing, but some of it is no address. */
+  onStuck: () => void
 }
 
-export function GuestField({ guests, account, contacts, text, onText, onChange }: Props) {
+export function GuestField({ guests, account, contacts, text, onText, onChange, onStuck }: Props) {
   const [open, setOpen] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
   const taken = new Set([account?.toLowerCase(), ...guests.map((guest) => guest.email)])
   function add(text: string) {
     const { found, rest } = readGuests(text)
     const fresh = new Map(found.filter(({ email }) => !taken.has(email)).map((one) => [one.email, one]))
     if (fresh.size) onChange([...guests, ...[...fresh.values()].map(({ email, name }) => ({ email, name: name || (contacts.find((known) => known.email === email)?.name ?? ""), optional: false, answer: "open" as const }))])
     onText(rest)
+    return rest
   }
+  const finish = (text: string) => void (add(text) && onStuck())
   const matching = (text: string) => {
     const typed = text.trim().toLowerCase()
     return typed ? contacts.filter(({ email, name }) => !taken.has(email) && `${name} ${email}`.toLowerCase().includes(typed)) : []
@@ -73,14 +78,14 @@ export function GuestField({ guests, account, contacts, text, onText, onChange }
         open={open}
         onOpenChange={(next, details) => (next && !matching(latest.current).length ? details.cancel() : setOpen(next))}
         value={text}
-        onValueChange={(next, { reason }) => (reason === "item-press" || /[,;]\s*$/.test(next) ? add(next) : type(next))}
+        onValueChange={(next, { reason }) => (reason === "item-press" || (/[,;]\s*$/.test(next) && next.split('"').length % 2) ? add(next) : type(next))}
         onSubmit={(value, { event }) => {
           if (!value.trim() || !event) return
           event.preventDefault()
-          add(value)
+          finish(value)
         }}
       >
-        <AutocompleteInput aria-label={t.addGuest} placeholder={t.addGuest} autoComplete="off" spellCheck={false} data-commit="" onBlur={() => add(text)} className="field" />
+        <AutocompleteInput ref={input} aria-label={t.addGuest} placeholder={t.addGuest} autoComplete="off" spellCheck={false} data-commit="" onBlur={(event) => event.currentTarget !== document.activeElement && finish(text)} className="field" />
           <AutocompleteContent className="popup z-30 max-h-56 w-(--anchor-width) overflow-y-auto p-1">
             <AutocompleteList aria-label={t.guests}>
               {matches.map((one) => (
@@ -102,7 +107,10 @@ export function GuestField({ guests, account, contacts, text, onText, onChange }
                 type="button" aria-label={t.attendance(nameOfGuest(guest), guest.optional)} title={t.switchAttendance(guest.optional)}
                 onClick={() => onChange(guests.map((other) => (other === guest ? { ...guest, optional: !guest.optional } : other)))} className="button h-6.5 px-1.5 font-normal text-mute"
               >{guest.optional ? t.optional : t.required}</button>
-              <button type="button" aria-label={t.removeGuest(nameOfGuest(guest))} title={t.removeGuest(nameOfGuest(guest))} onClick={() => onChange(guests.filter((other) => other !== guest))} className="icon-button size-6.5"><Icon name="close" /></button>
+              <button type="button" aria-label={t.removeGuest(nameOfGuest(guest))} title={t.removeGuest(nameOfGuest(guest))} onClick={() => {
+                input.current?.focus()
+                onChange(guests.filter((other) => other !== guest))
+              }} className="icon-button size-6.5"><Icon name="close" /></button>
             </li>
           ))}
         </ul>
