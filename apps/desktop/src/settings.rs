@@ -17,6 +17,9 @@ const BUILT: Option<Built> = match (option_env!("TRINDAY_SERVER"), option_env!("
 /// The entry in the system keyring. The installed app and the one in development do not share a sign-in.
 pub const KEYRING: &str = if BUILT.is_some() { "com.trinday.desktop" } else { "calendar" };
 
+/// The icon of notifications. Only the package brings its own.
+pub const ICON: &str = if BUILT.is_some() { "trinday" } else { "x-office-calendar" };
+
 pub fn setting(name: &str) -> Result<String, String> {
     match (&BUILT, name) {
         (Some(built), "CALENDAR_SERVER") => Ok(built.server.into()),
