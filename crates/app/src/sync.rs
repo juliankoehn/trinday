@@ -358,6 +358,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if !(fits(&credential.account, 254) && fits(&credential.password, 200) && domain::valid_zone(&request.tz)) {
             return Err(Error::Invalid);
         }
+        // Otherwise anyone could try out passwords of others from here.
+        self.attempts.take(access.user_id())?;
         let found = match timeout(CONNECTING, self.provider.find(&credential, None)).await {
             Ok(Ok(found)) => found,
             Ok(Err(Fault::SignIn)) => return Err(Error::Refused),

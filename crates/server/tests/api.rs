@@ -196,3 +196,24 @@ async fn a_watcher_hears_of_saved_changes_in_its_workspace_and_nothing_else() {
     }
     assert_eq!(ids(response.into_body(), 2).await, [one.to_string(), two.to_string()]);
 }
+
+#[tokio::test]
+async fn health_needs_no_sign_in_and_tells_nothing() {
+    let (api, ..) = api().await;
+    assert_eq!(send(&api, None, "GET", "/health", None).await, (StatusCode::OK, json!({ "ok": true })));
+}
+
+#[tokio::test]
+async fn passwords_cannot_be_tried_out_endlessly() {
+    let (api, a, b) = api().await;
+    let (one, other) = (User::open(&api, &a).await, User::open(&api, &b).await);
+    let account = json!({ "provider": "icloud", "account": "a@example.com", "password": "x", "tz": "UTC" });
+    let connect = |user: &User| (user.token.to_owned(), format!("/api/workspaces/{}/connections", user.workspace));
+    let (token, path) = connect(&one);
+    for _ in 0..10 {
+        assert_eq!(send(&api, Some(&token), "POST", &path, Some(account.clone())).await.0, 502);
+    }
+    assert_eq!(send(&api, Some(&token), "POST", &path, Some(account.clone())).await, (StatusCode::TOO_MANY_REQUESTS, json!({ "error": "tooMany" })));
+    let (token, path) = connect(&other);
+    assert_eq!(send(&api, Some(&token), "POST", &path, Some(account)).await.0, 502);
+}

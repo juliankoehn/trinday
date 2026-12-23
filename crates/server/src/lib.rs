@@ -98,6 +98,7 @@ pub fn router<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>
     Endpoint::ALL
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
+        .route("/health", get(health::<I, S, P>))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))
         .with_state(service)
@@ -129,6 +130,7 @@ impl IntoResponse for Failure {
             Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
             Error::Refused => (StatusCode::FORBIDDEN, "refused"),
             Error::Left => (StatusCode::LOCKED, "left"),
+            Error::TooMany => (StatusCode::TOO_MANY_REQUESTS, "tooMany"),
             Error::Provider => (StatusCode::BAD_GATEWAY, "provider"),
             Error::Identity => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Error::Storage(what) => {
@@ -147,6 +149,12 @@ fn token(headers: &HeaderMap) -> Result<&str, Error> {
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
         .ok_or(Error::Unauthenticated)
+}
+
+/// For the update script, and for whoever watches the server. Says nothing about anyone.
+async fn health<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>) -> Reply<serde_json::Value> {
+    service.ready().await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

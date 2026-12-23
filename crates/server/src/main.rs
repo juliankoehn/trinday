@@ -24,6 +24,8 @@ async fn main() -> Result<(), Failure> {
             }
             run(identity, store).await
         }
+        // Its fixed token must never open a server that others can reach.
+        Err(_) if !cfg!(debug_assertions) => Err("CALENDAR_ISSUER is not set".into()),
         Err(_) => {
             tracing::warn!("no sign-in service is set, only the development token works");
             run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store).await
@@ -71,5 +73,9 @@ fn icloud() -> Result<Site, &'static str> {
 }
 
 async fn stop() {
-    let _ = tokio::signal::ctrl_c().await;
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut terminate) => tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {} },
+        Err(_) => drop(tokio::signal::ctrl_c().await),
+    }
 }

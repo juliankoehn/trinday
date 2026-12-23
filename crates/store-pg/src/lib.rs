@@ -24,7 +24,8 @@ impl PgStore {
     pub async fn connect(url: &str, master: MasterKey) -> Result<Self, Error> {
         let options: PgConnectOptions = url.parse().map_err(|_| Error::Storage("bad database address"))?;
         let pool = PgPoolOptions::new().max_connections(8).connect_with(options.disable_statement_logging()).await.map_err(hide)?;
-        sqlx::migrate!().run(&pool).await.map_err(|_| Error::Storage("migration failed"))?;
+        // After an update went wrong the previous version has to start again, although it does not know the newest migration.
+        sqlx::migrate!().set_ignore_missing(true).run(&pool).await.map_err(|_| Error::Storage("migration failed"))?;
         Ok(Self { pool, master })
     }
 
@@ -58,6 +59,11 @@ fn hide(error: sqlx::Error) -> Error {
 }
 
 impl Store for PgStore {
+    async fn ready(&self) -> Result<(), Error> {
+        sqlx::query("select 1").execute(&self.pool).await.map_err(hide)?;
+        Ok(())
+    }
+
     async fn open_session(&self, Login { subject, issued_at }: &Login, client_knows: Option<Uuid>) -> Result<Session, Error> {
         let (user_id, workspace_id) = (Uuid::new_v4(), Uuid::new_v4());
         let known = "select id from app_user where issuer = $1 and subject = $2";

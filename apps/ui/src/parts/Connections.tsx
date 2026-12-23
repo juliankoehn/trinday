@@ -43,7 +43,7 @@ function SignInForm({ provider, known, disabled, onConnect }: FormProps) {
       if (!known) setAccount("")
     } catch (reason) {
       const kind = reason instanceof ApiError ? reason.kind : "unavailable"
-      setError(kind === "refused" ? texts.refused : kind === "provider" ? (own ? t.serverAway : t.providerAway) : kind === "invalid" ? (own ? t.serverInvalid : t.notSaved) : t.connectFailed)
+      setError(kind === "refused" ? texts.refused : kind === "provider" ? (own ? t.serverAway : t.providerAway) : kind === "invalid" ? (own ? t.serverInvalid : t.notSaved) : kind === "tooMany" ? t.tooManyTries : t.connectFailed)
     } finally {
       setBusy(false)
     }

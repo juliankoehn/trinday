@@ -38,7 +38,7 @@ type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }
 
 /** `unavailable` and `provider` may work later; every other kind will fail again. `erased`: the account was deleted. The last two are about connected accounts. `left`: copies are still at the provider. */
-export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid" | "left"
+export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid" | "left" | "tooMany"
 export class ApiError extends Error {
   constructor(readonly kind: Failure) {
     super(kind)
@@ -77,7 +77,7 @@ async function send(method: Method, path: string, body?: string): Promise<Reply>
   return { status: response.status, body: await response.text() }
 }
 
-const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 423: "left", 502: "provider" }
+const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 423: "left", 429: "tooMany", 502: "provider" }
 
 async function call<T>(method: Method, path: string, body?: object): Promise<T> {
   let reply: Reply
@@ -87,7 +87,8 @@ async function call<T>(method: Method, path: string, body?: object): Promise<T> 
     throw new ApiError("unavailable")
   }
   if (reply.status === 200) return JSON.parse(reply.body)
-  // This makes the device drop everything, so an answer of some proxy must not count.
+  // While the server restarts a proxy answers in its place. That must neither refuse a waiting change nor drop everything.
+  if (reply.status !== 413 && !reply.body.startsWith('{"error":')) throw new ApiError("unavailable")
   if (reply.status === 410 && reply.body.includes('"erased"')) throw new ApiError("erased")
   throw new ApiError(FAILURES[reply.status] ?? "unavailable")
 }

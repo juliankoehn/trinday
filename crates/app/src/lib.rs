@@ -1,5 +1,6 @@
 //! Use cases and the one permission check. Identity and storage are traits.
 
+mod attempts;
 pub mod mirror;
 pub mod sync;
 
@@ -32,6 +33,8 @@ pub enum Error {
     Provider,
     /// Copies of events are still at the provider.
     Left,
+    /// Too many attempts in a short time.
+    TooMany,
     Storage(&'static str),
 }
 
@@ -47,6 +50,7 @@ impl fmt::Display for Error {
             Self::Refused => f.write_str("credentials refused"),
             Self::Provider => f.write_str("the calendar provider could not be reached"),
             Self::Left => f.write_str("copies are still at the calendar provider"),
+            Self::TooMany => f.write_str("too many attempts"),
             Self::Storage(what) => write!(f, "storage: {what}"),
         }
     }
@@ -188,6 +192,8 @@ pub trait Identity: Send + Sync + 'static {
 }
 
 pub trait Store: sync::SyncStore + mirror::MirrorStore {
+    /// Whether it answers right now.
+    fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
     /// Fails with `Erased` for a login from before a deletion, and while the sign-in still has to go. Also when the
     /// client `known` a workspace of the deleted account: its login is renewed by itself and is no new sign-up.
@@ -229,6 +235,7 @@ pub struct Service<I, S, P> {
     store: S,
     provider: P,
     open: sync::Open,
+    attempts: attempts::Attempts,
     /// Calls when an account may have become due.
     wake: Notify,
     /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
@@ -241,7 +248,11 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+    }
+
+    pub async fn ready(&self) -> Result<(), Error> {
+        self.store.ready().await
     }
 
     /// `known` is the workspace the client already has something of.
