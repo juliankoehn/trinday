@@ -219,6 +219,12 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     const at = day === today || (from <= today && today < addDays(from, days)) ? today : day
     const start = at === today ? Math.min(1380, Math.ceil((minutesOf(now) + 1) / 30) * 30) : 540
     if (at !== day) setDay(at)
+    const scroller = document.querySelector("[data-scroll]")
+    // The hours are 54 pixels high. Only an early or late event needs scrolling.
+    if (scroller) {
+      const top = start * 0.9
+      if (top < scroller.scrollTop || top + 54 > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top - 54
+    }
     create({ kind: "timed", start: timeAt(at, start), end: timeAt(at, start + 60), tz: viewTz() })
   }
 
@@ -315,7 +321,16 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
             {format(day, { month: "long" })} <span className="font-normal text-mute">{day.slice(0, 4)}</span>
           </h1>
           {view !== "month" && <span className="ml-1 whitespace-nowrap text-mute">{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
-          <span className="flex-1" />
+          {/* In the header, so the grid never moves when the connection comes and goes. */}
+          <div role="status" className="ml-2 flex min-w-0 flex-1 items-center gap-1.5">
+            {state.status === "offline" && (
+              <span className={`truncate rounded-[7px] px-2.5 py-1.5 ${state.kept || !state.waiting ? "bg-side text-mute" : "text-danger"}`}>
+                {!state.waiting ? t.offline : state.kept ? `${t.offline} · ${t.waiting(state.waiting)}` : t.notKept}
+              </span>
+            )}
+            {state.issues.length > 0 && <button type="button" onClick={() => setDeciding(true)} className="button min-w-0 bg-side text-accent"><span className="truncate">{t.issues(state.issues.length)}</span></button>}
+            {saved.failed.length > 0 && <span className="truncate text-mute">{t.unreadable(saved.failed.length)}</span>}
+          </div>
           <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
           <button type="button" onClick={() => setDay(today)} className="button">{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
@@ -326,17 +341,6 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
           </SegmentedControl>
           <button type="button" onClick={createNow} className="button primary pl-2"><Icon name="plus" /> {t.newEvent}</button>
         </header>
-        {(state.status === "offline" || saved.failed.length > 0) && (
-          <p role="status" className="mx-3 mb-3 rounded-[7px] bg-side px-3 py-2">
-            {state.status === "offline" ? `${t.offline} ${!state.waiting ? "" : state.kept ? t.waiting(state.waiting) : t.notKept}` : t.unreadable(saved.failed.length)}
-          </p>
-        )}
-        {state.issues.length > 0 && (
-          <div role="status" className="mx-3 mb-3 flex items-center gap-2 rounded-[7px] bg-side py-1 pr-1 pl-3">
-            <span className="flex-1">{t.issues(state.issues.length)}</span>
-            <button type="button" onClick={() => setDeciding(true)} className="button">{t.show}</button>
-          </div>
-        )}
         <div className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}>
           {view === "month" ? (
             <MonthGrid
@@ -358,7 +362,7 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
       </main>
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
-        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-88 p-4">
+        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-96 p-4">
           {shownEditor.current && (
             <Editor
               key={shownEditor.current.key + JSON.stringify(shownEditor.current.initial)}

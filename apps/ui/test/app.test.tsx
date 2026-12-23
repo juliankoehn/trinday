@@ -59,7 +59,7 @@ test("without a server the app says so, keeps the input and sends it later", asy
   api.fail = "unavailable"
   await user.keyboard("n")
   await user.type(await screen.findByRole("textbox", { name: "Title" }), "Train{Enter}")
-  expect((await screen.findAllByText(/No connection to the server/)).length).toBeGreaterThan(0)
+  expect((await screen.findAllByText(/^Offline/)).length).toBeGreaterThan(0)
   expect(await card("Train")).toBeTruthy()
   api.fail = undefined
   await waitFor(() => expect(api.events.size).toBe(1))
@@ -177,11 +177,11 @@ test("a conflict shows both versions and the chosen one stays", async () => {
   await user.click(await card("Dentist"))
   await user.type(await screen.findByRole("textbox", { name: "Title" }), " 2")
   await user.click(screen.getByRole("button", { name: "Save" }))
-  await user.click(await screen.findByRole("button", { name: "Show" }))
+  await user.click(await screen.findByRole("button", { name: /^1 change needs you/ }))
   const dialog = within(await screen.findByRole("dialog", { name: "Changed here and elsewhere" }))
   expect(dialog.getByText("Dentist 2")).toBeTruthy()
   expect(dialog.getByText("Dr. Meyer")).toBeTruthy()
   await user.click(dialog.getByRole("button", { name: "Keep mine" }))
   await waitFor(() => expect(api.events.get(A)?.title).toBe("Dentist 2"))
-  await waitFor(() => expect(screen.queryByText(/needs your decision/)).toBeNull())
+  await waitFor(() => expect(screen.queryByText(/^1 change needs you/)).toBeNull())
 })
