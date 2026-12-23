@@ -33,7 +33,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
     let before = owner.snapshot().await;
 
     for endpoint in Endpoint::ALL {
-        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar);
+        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar).replace("{calendar}", &owner.calendar);
         let attempts = match endpoint {
             Endpoint::Session => {
                 let (_, own) = send(&api, Some(&b), "GET", &path, None).await;
@@ -43,6 +43,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             Endpoint::Account => vec![("DELETE", None)],
             Endpoint::Connections => vec![("POST", Some(json!({ "account": "a@example.com", "password": "x", "tz": "UTC" })))],
             Endpoint::Connection => vec![("DELETE", None), ("POST", Some(json!({ "action": "sync" })))],
+            Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
             Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
             Endpoint::Changes => vec![
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } }))),
@@ -55,7 +56,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
         }
         let method = match endpoint {
-            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection => "POST",
+            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror => "POST",
             Endpoint::Account => "DELETE",
             _ => "GET",
         };

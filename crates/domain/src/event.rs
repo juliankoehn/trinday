@@ -63,7 +63,7 @@ impl fmt::Debug for Text {
 }
 
 /// `end` is exclusive.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum When {
     Timed {
@@ -82,6 +82,16 @@ pub enum When {
 impl When {
     pub fn timed(start: &str, end: &str, tz: &str) -> Result<Self, Error> {
         Ok(Self::Timed { start: parse_minutes(start)?, end: parse_minutes(end)?, tz: tz.to_owned() })
+    }
+
+    /// Whether it is over. All-day events count until midnight in UTC.
+    pub fn ended(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        let last = crate::recur::span(self).ok().flatten().map_or_else(|| (self.start() + self.length()).and_utc(), |(_, end)| end);
+        last <= now
+    }
+
+    pub fn sort_key(&self) -> (NaiveDateTime, TimeDelta) {
+        (self.start(), self.length())
     }
 
     /// Start as wall-clock time. All-day events start at midnight.
@@ -242,6 +252,8 @@ pub enum Lock {
     Guests,
     /// It holds more than the app can show, so saving could lose something.
     Format,
+    /// It only stands for the time of events in other calendars, and the server keeps it right.
+    Copy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

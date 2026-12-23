@@ -7,7 +7,7 @@ use chrono_tz::{OffsetComponents, OffsetName, Tz};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::event::{Details, Error, Event, When};
+use crate::event::{Lock, Details, Error, Event, When};
 use crate::guests::{Answer, Guest, Owner, Person};
 use crate::recur::{Series, Until, to_utc};
 
@@ -149,6 +149,9 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>,
     let quiet = event.task.as_ref().is_some_and(|task| task.done).then(|| Details { reminders: vec![], ..details.clone() });
     let details = quiet.as_ref().unwrap_or(details);
     let people = |out: &mut Lines, details: &Details| -> Result<(), Error> {
+        if event.locked == Some(Lock::Copy) {
+            out.add(COPY, "1");
+        }
         for (name, params, value) in invite(details, event.organizer.as_ref(), owner)? {
             out.add(&format!("{name}{params}"), &value);
         }
@@ -223,6 +226,9 @@ fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more:
     out.add("END", "VEVENT");
     Ok(())
 }
+
+/// Marks a copy at the provider, so nobody copies it again.
+pub(crate) const COPY: &str = "X-JK-COPY";
 
 /// Name, parameters and value of each line about people.
 type Line = (&'static str, String, String);

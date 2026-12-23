@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::guests::{Answer, Guest};
 use crate::meeting::{Meeting, meeting};
-use crate::event::{Details, Error, Event, Text, When, format_minutes, parse_minutes};
+use crate::event::{Details, Error, Event, Lock, Text, When, format_minutes, parse_minutes};
 
 const ICAL: &str = "%Y%m%dT%H%M%S";
 
@@ -164,6 +164,23 @@ pub fn expand(event: &Event, from: NaiveDate, to: NaiveDate, view_tz: &str) -> R
         Ok(())
     })?;
     found.sort_by(|a, b| a.start.cmp(&b.start));
+    Ok(found)
+}
+
+/// When the event takes time from the user between two moments, without saying what it is.
+pub fn busy(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<When>, Error> {
+    let mut found = Vec::new();
+    if event.locked == Some(Lock::Copy) {
+        return Ok(found);
+    }
+    each(event, from.date_naive(), until.date_naive() + TimeDelta::days(1), |_, details, when| {
+        let (start, end) = span(when)?.unwrap_or_else(|| (when.start().and_utc(), (when.start() + when.length()).and_utc()));
+        let away = details.free || matches!(details.answer, Some(Answer::Open | Answer::Declined));
+        if !away && start < end && end > from && start < until {
+            found.push(when.clone());
+        }
+        Ok(())
+    })?;
     Ok(found)
 }
 

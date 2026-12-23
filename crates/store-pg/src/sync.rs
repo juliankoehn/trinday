@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::vault::{Key, new_key, open, seal};
 use crate::{PgStore, Tx, delete_event, hide, text, to_event, write_event};
 
-const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.version";
+pub(crate) const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.version";
 
 impl PgStore {
     /// The key of the user, made when it is needed first.
@@ -419,7 +419,7 @@ pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>
     let rows = sqlx::query(
         "select n.id, n.provider, n.account, n.state, extract(epoch from n.synced_at)::bigint as synced_at,
            array(select e.id from calendar c join remote r on r.workspace_id = $1 and r.calendar_id = c.id join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = c.id
-                 where c.workspace_id = $1 and c.connection_id = n.id and r.refused = e.version order by e.id) as refused,
+                 where c.workspace_id = $1 and c.connection_id = n.id and r.refused = e.version and e.locked is distinct from 'copy' order by e.id) as refused,
            (select count(*) from calendar c join remote r on r.workspace_id = $1 and r.calendar_id = c.id where c.workspace_id = $1 and c.connection_id = n.id and r.unreadable) as unreadable
          from connection n where n.workspace_id = $1 order by n.created_at, n.id",
     );

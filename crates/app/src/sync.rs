@@ -352,11 +352,16 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         Ok(id)
     }
 
-    /// Removes the credentials and everything that came from the account. Nothing changes at the provider.
-    pub async fn disconnect(&self, token: &str, workspace_id: Uuid, connection: Uuid) -> Result<(), Error> {
+    /// Removes the credentials and everything that came from the account. At the provider only the copies go.
+    /// Fails with `Left` when some are still there, unless `anyway`.
+    pub async fn disconnect(&self, token: &str, workspace_id: Uuid, connection: Uuid, anyway: bool) -> Result<(), Error> {
         let access = self.authorize(token, workspace_id).await?;
+        if !anyway && !self.withdraw(access, connection, CONNECTING).await? {
+            return Err(Error::Left);
+        }
         self.store.disconnect(access, connection).await?;
         self.restore(access).await?;
+        self.reflect(access).await?;
         self.tell(workspace_id);
         Ok(())
     }
@@ -378,7 +383,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     /// Lets clients load the new state.
-    fn tell(&self, workspace: Uuid) {
+    pub(crate) fn tell(&self, workspace: Uuid) {
         // Fails only when nobody is watching.
         let _ = self.changes.send((workspace, Uuid::nil()));
     }
@@ -386,6 +391,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Runs as long as the server does.
     pub async fn sync_forever(self: Arc<Self>) {
         loop {
+            if let Err(error) = self.reflect_due().await {
+                tracing::warn!(%error, "copies could not be renewed");
+            }
             match self.store.due(LEASE).await {
                 Ok(jobs) => {
                     for job in jobs {
@@ -450,6 +458,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         changed |= self.store.finish(job, outcome).await?;
         if changed {
             self.tell(job.workspace);
+            self.reflect(access).await?;
         }
         Ok(())
     }
@@ -489,6 +498,31 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
         }
         failures.first.map_or(Ok(()), |fault| Err(fault.into()))
+    }
+
+    /// Removes all copies from an account, also at the provider. Tells whether none is left there.
+    pub(crate) async fn withdraw(&self, access: Access, connection: Uuid, most: Duration) -> Result<bool, Error> {
+        self.store.unmirror(access, connection).await?;
+        self.reflect(access).await?;
+        if self.store.leaving(access, connection).await? == 0 {
+            return Ok(true);
+        }
+        if let Ok(Err(Problem::Here(error))) = timeout(most, self.send_deletions(access, connection)).await {
+            return Err(error);
+        }
+        Ok(self.store.leaving(access, connection).await? == 0)
+    }
+
+    async fn send_deletions(&self, access: Access, connection: Uuid) -> Result<(), Problem> {
+        let credential = self.store.credential(access, connection, "disconnect").await?;
+        let (home, owner) = self.store.origin(access, connection).await?;
+        let home = self.provider.find(&credential, home.as_deref()).await?.home;
+        let place = Place { credential, home };
+        let run = Run { access, place: &place, owner: &owner };
+        for item in self.store.outgoing(access, connection).await?.into_iter().filter(|item| item.event.is_none()) {
+            self.push(&run, item).await?;
+        }
+        Ok(())
     }
 
     /// Shows events again that are missing here without having been deleted.
@@ -730,6 +764,13 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
         Some(event) if event.calendar_id != calendar => (None, true),
         event => (event, false),
     };
+    // Nobody but the server decides about a copy. Providers may rewrite what they were just given.
+    if let (News::Is(resource), Some(mine)) = (news, mine.as_ref().filter(|mine| mine.locked == Some(Lock::Copy))) {
+        let theirs = event_in(&resource.raw, mine.id, calendar, owner);
+        let same = sent.is_some_and(|sent| sent.version == mine.version) || theirs.is_some_and(|theirs| theirs.locked == mine.locked && same_content(&theirs, mine));
+        let remote = Remote { path: resource.path.clone(), etag: Some(resource.etag.clone()), raw: Some(resource.raw.clone()), event_id: Some(mine.id) };
+        return Some(Settled { path: resource.path.clone(), write: Write::Nothing, remote: Some(remote), synced: same.then_some(mine.version), unreadable: false });
+    }
     // What someone else arranged goes when they call it off, whatever the user answered.
     let unsent = mine.as_ref().is_some_and(|mine| mine.locked.is_none() && base.as_ref().is_none_or(|base| !same_content(base, mine)));
     let delete = |mine: Option<Event>| mine.map_or(Write::Nothing, |mine| Write::Delete { id: mine.id, version: mine.version });
@@ -757,7 +798,7 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     let Some(mine) = mine else {
         // Deleted here, and nothing new there: it still has to go.
         let base = sent.or(base.as_ref());
-        if unconfirmed || base.is_some_and(|base| same_content(&without_answers(base), &without_answers(&theirs)) && base.locked == theirs.locked) {
+        if unconfirmed || base.is_some_and(|base| base.locked == Some(Lock::Copy)) || base.is_some_and(|base| same_content(&without_answers(base), &without_answers(&theirs)) && base.locked == theirs.locked) {
             return Some(settled(Write::Nothing, Some(id), None));
         }
         let id = if moved { Uuid::new_v4() } else { id };

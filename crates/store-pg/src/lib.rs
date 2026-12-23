@@ -1,3 +1,4 @@
+mod mirror;
 mod sync;
 mod vault;
 
@@ -116,8 +117,10 @@ impl Store for PgStore {
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let snapshot = read(&mut tx, access.workspace_id(), None).await?;
-        Ok(Snapshot { connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
+        let mut snapshot = read(&mut tx, access.workspace_id(), None).await?;
+        // The user sees the events they stand for.
+        snapshot.events.retain(|event| event.locked != Some(Lock::Copy));
+        Ok(Snapshot { mirrors: mirror::mirrors(&mut tx, access.workspace_id()).await?, connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
     }
 
     async fn apply(&self, access: Access, mut changes: ChangeSet) -> Result<Snapshot, Error> {
@@ -166,6 +169,9 @@ impl Store for PgStore {
         let kept: Vec<_> = changes.events.upsert.iter().map(|event| event.id).collect();
         sync::meant(&mut tx, ws, &kept, false).await?;
         for calendar in &changes.calendars.delete {
+            // Nobody sees the copies in it.
+            let copies = sqlx::query("delete from event where workspace_id = $1 and calendar_id = $2 and locked = 'copy'").bind(ws).bind(calendar.id);
+            copies.execute(&mut *tx).await.map_err(hide)?;
             // The user cannot have meant events that the request does not name.
             let unknown = sqlx::query("select 1 from event where workspace_id = $1 and calendar_id = $2 limit 1").bind(ws).bind(calendar.id);
             if unknown.fetch_optional(&mut *tx).await.map_err(hide)?.is_some() {
@@ -323,6 +329,7 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
             Lock::Invitation => "invitation",
             Lock::Guests => "guests",
             Lock::Format => "format",
+            Lock::Copy => "copy",
         }))
         .bind(Json(&event.details.guests))
         .bind(event.details.answer.map(|answer| match answer {
@@ -356,6 +363,7 @@ async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot,
         calendars: calendars.iter().map(to_calendar).collect::<Result<_, _>>().map_err(hide)?,
         events: events.iter().map(to_event).collect::<Result<_, _>>().map_err(hide)?,
         connections: vec![],
+        mirrors: vec![],
     })
 }
 
@@ -406,6 +414,7 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
         locked: row.try_get::<Option<&str>, _>("locked")?.map(|lock| match lock {
             "invitation" => Lock::Invitation,
             "guests" => Lock::Guests,
+            "copy" => Lock::Copy,
             _ => Lock::Format,
         }),
         organizer: row.try_get::<Option<Json<Person>>, _>("organizer")?.map(|person| person.0),

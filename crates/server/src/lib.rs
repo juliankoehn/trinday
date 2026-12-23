@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use app::mirror::Sources;
 use app::sync::{Command, Connect, Provider};
 use app::{ChangeSet, Error, Identity, Login, Service, Store, Subject};
 use axum::extract::rejection::JsonRejection;
@@ -60,10 +61,11 @@ pub enum Endpoint {
     Account,
     Connections,
     Connection,
+    Mirror,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 7] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection];
+    pub const ALL: [Self; 8] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -74,6 +76,7 @@ impl Endpoint {
             Self::Account => "/api/workspaces/{workspace}/account",
             Self::Connections => "/api/workspaces/{workspace}/connections",
             Self::Connection => "/api/workspaces/{workspace}/connections/{connection}",
+            Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
         }
     }
 
@@ -86,6 +89,7 @@ impl Endpoint {
             Self::Account => delete(erase::<I, S, P>),
             Self::Connections => post(connect::<I, S, P>),
             Self::Connection => post(command::<I, S, P>).delete(disconnect::<I, S, P>),
+            Self::Mirror => post(mirror::<I, S, P>),
         }
     }
 }
@@ -124,6 +128,7 @@ impl IntoResponse for Failure {
             Error::Stale => (StatusCode::CONFLICT, "stale"),
             Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
             Error::Refused => (StatusCode::FORBIDDEN, "refused"),
+            Error::Left => (StatusCode::LOCKED, "left"),
             Error::Provider => (StatusCode::BAD_GATEWAY, "provider"),
             Error::Identity => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Error::Storage(what) => {
@@ -212,9 +217,29 @@ async fn command<I: Identity, S: Store, P: Provider>(
 async fn disconnect<I: Identity, S: Store, P: Provider>(
     State(service): State<Arc<Service<I, S, P>>>,
     Path((workspace, connection)): Path<(Uuid, Uuid)>,
+    Query(leaving): Query<Leaving>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
-    service.disconnect(token(&headers)?, workspace, connection).await?;
+    service.disconnect(token(&headers)?, workspace, connection, leaving.anyway).await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Leaving {
+    /// Also when copies stay at the provider.
+    #[serde(default)]
+    anyway: bool,
+}
+
+async fn mirror<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path((workspace, calendar)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    body: Result<Json<Sources>, JsonRejection>,
+) -> Reply<serde_json::Value> {
+    let token = token(&headers)?;
+    let Json(Sources { sources }) = body.map_err(|_| Error::Invalid)?;
+    service.mirror(token, workspace, calendar, &sources).await?;
     Ok(Json(json!({})))
 }
 

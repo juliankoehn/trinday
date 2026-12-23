@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, Exception, Lock, Text, When, validate};
 use crate::guests::{Answer, Guest, Owner, Person, only_answers, plain_name, regular, valid_email};
-use crate::ical::{DAY, Lines, TIME, Zones, attendee, escape, host, is_utc, moment, partstat, role, series, single, stamp, trigger};
+use crate::ical::{COPY, DAY, Lines, TIME, Zones, attendee, escape, host, is_utc, moment, partstat, role, series, single, stamp, trigger};
 use crate::recur::{Series, Until, to_local, to_utc};
 
 pub enum Reading {
@@ -33,6 +33,16 @@ pub fn read(text: &str, id: Uuid, calendar_id: Uuid, owner: &Owner) -> Reading {
 /// Without `uid` it keeps the one it has.
 pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, owner: &Owner, now: DateTime<Utc>) -> Result<String, Error> {
     validate(event)?;
+    if event.locked == Some(Lock::Copy) {
+        // Whatever became of it there, it is written as it should be.
+        let known = raw.and_then(parse);
+        let name = known.as_ref().and_then(|known| known.parts("VEVENT").next()?.value("UID"));
+        let base = known.as_ref().and_then(|calendar| Reader { calendar, owner }.event(event.id, event.calendar_id).ok()?);
+        return match (raw, base) {
+            (Some(raw), Some(base)) if uid.is_none() && base.locked == event.locked && same_content(&base, event) => Ok(raw.to_owned()),
+            _ => single(event, uid.or(name).unwrap_or(&event.id.to_string()), owner, now),
+        };
+    }
     let Some(raw) = raw else { return single(event, uid.unwrap_or(&event.id.to_string()), owner, now) };
     let mut calendar = parse(raw).ok_or(Error::InvalidTime)?;
     let base = Reader { calendar: &calendar, owner }.event(event.id, event.calendar_id)?.ok_or(Error::InvalidTime)?;
@@ -287,8 +297,7 @@ impl Component {
     fn set_text(&mut self, name: &str, text: &str) {
         if text.is_empty() { self.remove(name) } else { self.set(name, "", &escape(text)) }
     }
-    /// Says that this is a newer version.
-    /// Servers tell guests about a new revision, so private changes are none.
+    /// Says that this is a newer version. Servers tell guests about a new revision, so private changes are none.
     fn touch(&mut self, now: DateTime<Utc>, revision: bool) {
         if revision {
             let sequence = self.value("SEQUENCE").and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(0);
@@ -382,6 +391,9 @@ impl Reader<'_> {
         let exceptions = exceptions.into_iter().map(|(original, details)| Exception { original, details }).collect();
         if masters.len() > 1 {
             locked = Some(Lock::Format);
+        }
+        if master.get(COPY).is_some() {
+            locked = Some(Lock::Copy);
         }
         let organizer = master.get("ORGANIZER").filter(|organizer| !organizer.is_of(self.owner) && matches!(locked, Some(Lock::Invitation | Lock::Guests)));
         let organizer = organizer.map(|organizer| Person { email: Text::from(organizer.mail().unwrap_or_default().as_str()), name: organizer.name() });

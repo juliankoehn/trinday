@@ -18,4 +18,4 @@ pub use ical::{Ical, ical};
 pub use meeting::{Meeting, Service, meeting};
 pub use merge::{Merged, merge};
 pub use resource::{Reading, read, same_content, with_local, write};
-pub use recur::{Occurrence, convert, Reminder, expand, reminders};
+pub use recur::{Occurrence, busy, convert, Reminder, expand, reminders};

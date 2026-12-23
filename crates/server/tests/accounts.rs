@@ -794,3 +794,188 @@ async fn a_deleted_series_stays_deleted_when_a_guest_answers_one_date() {
     world.sync().await;
     assert!(!world.titles().await.contains(&"Runde".to_owned()));
 }
+
+/// A day that is still ahead, whenever the tests run.
+fn ahead(days: i64) -> String {
+    (chrono::Utc::now() + chrono::TimeDelta::days(days)).format("%Y-%m-%d").to_string()
+}
+
+impl World {
+    /// An own calendar next to the connected ones, with one event in three days.
+    async fn with_private_event(&self) -> Value {
+        let mut event = self.new_event("Therapie", "Persönlich").await;
+        event["location"] = json!("Geheimweg 1");
+        event["when"] = json!({ "kind": "timed", "start": format!("{}T09:00", ahead(3)), "end": format!("{}T10:00", ahead(3)), "tz": "Europe/Berlin" });
+        assert_eq!(self.save(&event).await, 200);
+        self.event("Therapie").await
+    }
+    async fn mirror(&self, target: &str, sources: &[&str]) -> u16 {
+        let mut ids = vec![];
+        for source in sources {
+            ids.push(self.calendar(source).await["id"].clone());
+        }
+        let path = format!("/api/workspaces/{}/mirrors/{}", self.workspace, self.calendar(target).await["id"].as_str().unwrap());
+        send(&self.api, Some(&self.token), "POST", &path, Some(json!({ "sources": ids }))).await.0.as_u16()
+    }
+    /// The copies at the provider.
+    fn copies(&self) -> Vec<(String, String)> {
+        let data = self.fake.data();
+        let mut found: Vec<_> = data.items.iter().filter(|(_, (_, raw))| raw.contains("X-JK-COPY")).map(|(path, (_, raw))| (path.clone(), raw.clone())).collect();
+        found.sort();
+        found
+    }
+    async fn leave(&self, query: &str) -> u16 {
+        send(&self.api, Some(&self.token), "DELETE", &format!("/api/workspaces/{}/connections/{}{query}", self.workspace, self.connection), None).await.0.as_u16()
+    }
+    fn puts(&self) -> usize {
+        self.fake.data().requests.iter().filter(|request| request.starts_with("PUT")).count()
+    }
+}
+
+#[tokio::test]
+async fn others_see_only_that_the_time_is_taken() {
+    let world = World::connected().await;
+    let mut event = world.with_private_event().await;
+    let titles = world.titles().await;
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    let copies = world.copies();
+    assert_eq!(copies.len(), 1);
+    let (path, raw) = &copies[0];
+    assert!(raw.contains("SUMMARY:Belegt") && raw.contains("CLASS:PRIVATE") && raw.contains(&format!("{}T090000", ahead(3).replace('-', ""))), "{raw}");
+    assert!(!raw.contains("Therapie") && !raw.contains("Geheim") && !raw.contains("VALARM"));
+    assert_eq!(world.titles().await, titles, "clients do not see copies");
+    assert_eq!(world.snapshot().await["mirrors"][0]["sources"], json!([world.calendar("Persönlich").await["id"]]));
+
+    // What nobody sees is not sent.
+    let before = world.puts();
+    event["title"] = json!("Zahnarzt");
+    assert_eq!(world.save(&event).await, 200);
+    world.sync().await;
+    assert_eq!(world.puts(), before);
+
+    // A new time moves the copy.
+    let mut event = world.event("Zahnarzt").await;
+    event["when"]["start"] = json!(format!("{}T08:00", ahead(4)));
+    event["when"]["end"] = json!(format!("{}T09:00", ahead(4)));
+    assert_eq!(world.save(&event).await, 200);
+    world.service.sync_due().await.unwrap();
+    let moved = world.copies();
+    assert_eq!((moved.len(), &moved[0].0), (1, path));
+    assert!(moved[0].1.contains(&format!("{}T080000", ahead(4).replace('-', ""))));
+
+    assert_eq!(world.delete(&world.event("Zahnarzt").await).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn copies_come_back_as_they_were() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    let (path, raw) = world.copies().remove(0);
+    world.fake.data().put(&path, &raw.replace("Belegt", "Kaffee"));
+    world.sync().await;
+    assert!(world.copies()[0].1.contains("SUMMARY:Belegt"));
+    let before = world.puts();
+    world.sync().await;
+    assert_eq!(world.puts(), before, "once is enough");
+
+    world.fake.data().remove(&path);
+    world.sync().await;
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.copies().len(), 1);
+}
+
+#[tokio::test]
+async fn copies_in_both_directions_do_not_multiply() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    assert_eq!(world.mirror("Privat", &["Persönlich", "Familie"]).await, 200);
+    assert_eq!(world.mirror("Familie", &["Privat"]).await, 200);
+    assert_eq!(world.mirror("Persönlich", &["Privat", "Familie"]).await, 200);
+    for _ in 0..3 {
+        world.sync().await;
+    }
+    assert_eq!(world.copies().len(), 1);
+    // An installation elsewhere made this one.
+    let foreign = event("F", "Belegt", "X-JK-COPY:1\n").replace("20261223", &ahead(5).replace('-', ""));
+    world.fake.data().put("/1/calendars/family/f.ics", &foreign);
+    world.sync().await;
+    world.sync().await;
+    assert_eq!(world.copies().len(), 2);
+    assert!(!world.titles().await.contains(&"Belegt".to_owned()));
+}
+
+#[tokio::test]
+async fn a_series_is_copied_date_by_date() {
+    let world = World::connected().await;
+    let mut event = world.with_private_event().await;
+    event["rule"] = json!("FREQ=WEEKLY;COUNT=5");
+    assert_eq!(world.save(&event).await, 200);
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    let copies = world.copies();
+    assert!(copies.len() == 5 && copies.iter().all(|(_, raw)| !raw.contains("RRULE")));
+}
+
+#[tokio::test]
+async fn nothing_stays_behind_when_copying_ends() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.mirror("Privat", &[]).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies().is_empty());
+    assert_eq!(world.snapshot().await["mirrors"], json!([]));
+
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    // The provider does not answer, so the user decides.
+    world.fake.data().fail = Some(("DELETE", Fail::With(503)));
+    assert_eq!(world.leave("").await, 423);
+    assert_eq!(world.copies().len(), 1);
+    world.fake.data().fail = None;
+    assert_eq!(world.leave("").await, 200);
+    assert!(world.copies().is_empty());
+    assert_eq!(world.titles().await, ["Therapie"]);
+}
+
+#[tokio::test]
+async fn an_account_can_go_although_copies_stay() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    world.fake.data().fail = Some(("DELETE", Fail::With(503)));
+    assert_eq!(world.leave("?anyway=true").await, 200);
+    assert_eq!(world.snapshot().await["connections"], json!([]));
+}
+
+#[tokio::test]
+async fn deleting_the_app_account_takes_the_copies_along() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    assert_eq!(send(&world.api, Some(&world.token), "DELETE", &format!("/api/workspaces/{}/account", world.workspace), None).await.0, 200);
+    assert!(world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn not_every_calendar_can_be_copied_to() {
+    let world = World::connected().await;
+    assert_eq!(world.mirror("Schule", &["Persönlich"]).await, 422);
+    assert_eq!(world.mirror("Privat", &["Privat"]).await, 422);
+    // An own calendar with copies in it can be deleted like any other.
+    let id = Uuid::new_v4();
+    world.change(json!({ "calendars": { "upsert": [{ "id": id, "name": "Arbeit", "color": "red", "visible": true }] } })).await;
+    world.with_private_event().await;
+    assert_eq!(world.mirror("Arbeit", &["Persönlich"]).await, 200);
+    let work = world.calendar("Arbeit").await;
+    assert_eq!(world.change(json!({ "calendars": { "delete": [{ "id": id, "version": work["version"] }] } })).await, 200);
+    assert_eq!(world.snapshot().await["mirrors"], json!([]));
+}
