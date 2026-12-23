@@ -20,12 +20,13 @@ beforeEach(() => {
   api = new FakeApi()
   disk = new FakeDisk()
   accounts = {
-    current: vi.fn<Accounts["current"]>(async () => (api.fail === "unauthenticated" ? null : { id: "a", email: "a@example.com", kept: true })),
+    current: vi.fn<Accounts["current"]>(async () => (api.fail === "unauthenticated" ? null : { id: "a", name: "Ada Lovelace", email: "a@example.com", kept: true })),
+    picture: vi.fn<Accounts["picture"]>(async () => null),
     signIn: vi.fn<Accounts["signIn"]>(
       () =>
         new Promise((resolve, reject) => {
           browser = {
-            finish: (account = { id: "a", email: "a@example.com", kept: true }) => {
+            finish: (account = { id: "a", name: "Ada Lovelace", email: "a@example.com", kept: true }) => {
               api.fail = undefined
               resolve(account)
             },
@@ -211,4 +212,31 @@ test("nobody is reminded of events of another account", async () => {
   await new Promise((resolve) => setTimeout(resolve, 60))
   expect(screen.getByRole("button", { name: "Discard and continue" })).toBeTruthy()
   expect(screen.queryByText("Known")).toBeNull()
+})
+
+test("the account sits at the bottom of the bar and leads to its settings and to signing out", async () => {
+  show()
+  const trigger = await button("Account: Ada Lovelace")
+  expect(trigger.textContent).toBe("AL")
+  await user.click(trigger)
+  const menu = await screen.findByRole("menu")
+  within(menu).getByText("a@example.com")
+  await user.click(within(menu).getByRole("menuitem", { name: "Settings" }))
+  expect((await button("Account")).getAttribute("aria-current")).toBeTruthy()
+  await user.click(trigger)
+  await user.click(await screen.findByRole("menuitem", { name: "Sign out" }))
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sign out" }))
+  await button("Sign in")
+  expect(accounts.signOut).toHaveBeenCalledOnce()
+})
+
+test("after the session ended, the account menu offers to sign in", async () => {
+  api.events.set(A, event(A, { title: "Known", when, version: 1 }))
+  show()
+  await button("Account: Ada Lovelace")
+  api.fail = "unauthenticated"
+  window.dispatchEvent(new Event("focus"))
+  await user.click(await button("Account: Signed out"))
+  await user.click(await screen.findByRole("menuitem", { name: "Sign in" }))
+  await waitFor(() => expect(accounts.signIn).toHaveBeenCalledOnce())
 })

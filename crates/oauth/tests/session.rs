@@ -52,7 +52,7 @@ async fn token(State(fake): State<Fake>, Form(form): Form<HashMap<String, String
         calls.len()
     };
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let id = format!("x.{}.x", URL_SAFE_NO_PAD.encode(json!({ "sub": "auth0|1", "email": "a@example.com" }).to_string()));
+    let id = format!("x.{}.x", URL_SAFE_NO_PAD.encode(json!({ "sub": "auth0|1", "name": "Ada Lovelace", "email": "a@example.com" }).to_string()));
     let fresh = json!({ "access_token": format!("access-{n}"), "refresh_token": format!("refresh-{n}"), "id_token": id, "expires_in": 3600 });
     let (status, body) = fake.answers.lock().unwrap().pop_front().unwrap_or((200, fresh));
     (StatusCode::from_u16(status).unwrap(), Json(body))
@@ -77,7 +77,7 @@ fn pages() -> Pages {
 }
 fn come_back(url: &str) {
     let query: HashMap<_, _> = Url::parse(url).unwrap().query_pairs().into_owned().collect();
-    assert_eq!((query["audience"].as_str(), query["scope"].as_str()), ("https://calendar", "openid email offline_access"));
+    assert_eq!((query["audience"].as_str(), query["scope"].as_str()), ("https://calendar", "openid profile email offline_access"));
     let url = format!("{}?code=abc&state={}", query["redirect_uri"], query["state"]);
     tokio::spawn(async move { reqwest::get(url).await.unwrap() });
 }
@@ -103,7 +103,8 @@ async fn a_sign_in_survives_a_restart() {
     assert!(!vault.0.lock().unwrap().as_ref().unwrap().contains("access-1"), "the access token stays in memory");
 
     let session = Session::new(again, vault.clone());
-    assert_eq!(session.account().await.unwrap().email.as_deref(), Some("a@example.com"));
+    let account = session.account().await.unwrap();
+    assert_eq!((account.name.as_deref(), account.email.as_deref()), (Some("Ada Lovelace"), Some("a@example.com")));
     assert_eq!(session.token().await.unwrap().expose(), "access-2");
     assert_eq!(fake.refreshes(), ["refresh-1"]);
     assert!(vault.0.lock().unwrap().as_ref().unwrap().contains("refresh-2"), "the new refresh token replaces the old one");

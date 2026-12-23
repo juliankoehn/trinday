@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 domain = { path = "../../crates/domain" }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+base64 = "0.22"
 notify-rust = "4.19"
 oauth = { path = "../../crates/oauth" }
 reqwest = { version = "0.13", default-features = false }

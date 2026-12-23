@@ -225,7 +225,7 @@ fn main() {
         .manage(server)
         .manage(auth)
         .invoke_handler(tauri::generate_handler![
-            account::account, account::cancel_sign_in, account::sign_in, account::sign_out,
+            account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
             api, background, join, plan, quit, tray, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })

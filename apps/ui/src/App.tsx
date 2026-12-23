@@ -32,7 +32,7 @@ import { describeRule } from "./rule"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
-import { AccountSettings, OtherAccount, SignIn, SignInButton, useSignIn } from "./parts/Account"
+import { AccountMenu, AccountSettings, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
 import { cityOf, inView, inZone, zoneOf } from "./zones"
 import { type Change, sameEvent, type State, Store } from "./store"
 
@@ -168,6 +168,9 @@ function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: 
   const loaded = state.status !== "loading" || state.calendars.size > 0
   /** Pages shown instead of the calendar. */
   const [leaving, setLeaving] = useState(false)
+  const [askSignOut, setAskSignOut] = useState(false)
+  const signedOut = state.status === "signedOut"
+  const user = useUser(shell?.account, signedOut)
   const gate = leaving ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined
   const away = state.status === "offline" || state.status === "signedOut"
   const signIn = useSignIn(shell?.account, (account) => {
@@ -670,8 +673,19 @@ function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: 
 
   return (
     <div className="flex h-full">
-      <Rail area={area} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")} />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings accounts={shell.account} signedOut={state.status === "signedOut"} signIn={signIn} unsent={state.waiting + state.issues.length} onSignOut={signOut} />} section={section} onSection={setSection} onChange={setSettings} />}
+      <Rail area={area} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")}>
+        {shell?.account && (
+          <AccountMenu
+            user={user} signedOut={signedOut} onSignIn={signIn?.start} onSignOut={() => setAskSignOut(true)}
+            onSettings={() => {
+              setSection("account")
+              go("settings")
+            }}
+          />
+        )}
+      </Rail>
+      <SignOutDialog open={askSignOut} unsent={state.waiting + state.issues.length} onOpenChange={setAskSignOut} onSignOut={() => void signOut()} />
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} onSignOut={() => setAskSignOut(true)} />} section={section} onSection={setSection} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}

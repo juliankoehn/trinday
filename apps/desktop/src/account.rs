@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use keyring::Entry;
 use oauth::{Account, Pages, Provider, Secret, Session, SignInError, TokenError, Vault, VaultError};
 use tauri::{AppHandle, State};
@@ -70,6 +71,35 @@ impl Auth {
 pub async fn account(auth: State<'_, Auth>) -> Result<Option<Account>, ()> {
     let Auth::Session(session) = &*auth else { return Ok(None) };
     Ok(session.account().await)
+}
+
+/// The picture as a data URL, so the web view itself never contacts anyone. Only Google's comes from a service the
+/// user already chose; Auth0 names Gravatar for everyone else.
+#[tauri::command]
+pub async fn picture(auth: State<'_, Auth>) -> Result<Option<String>, ()> {
+    const LIMIT: usize = 512 * 1024;
+    let Auth::Session(session) = &*auth else { return Ok(None) };
+    let load = async {
+        let url = reqwest::Url::parse(&session.account().await?.picture?).ok()?;
+        if url.scheme() != "https" || !url.host_str()?.ends_with(".googleusercontent.com") {
+            return None;
+        }
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().ok()?;
+        let mut response = client.get(url).send().await.ok()?.error_for_status().ok()?;
+        let kind = response.headers().get("content-type")?.to_str().ok()?.to_owned();
+        if !["image/jpeg", "image/png", "image/webp"].contains(&kind.as_str()) {
+            return None;
+        }
+        let mut image = Vec::new();
+        while let Some(part) = response.chunk().await.ok()? {
+            image.extend_from_slice(&part);
+            if image.len() > LIMIT {
+                return None;
+            }
+        }
+        Some(format!("data:{kind};base64,{}", STANDARD.encode(image)))
+    };
+    Ok(load.await)
 }
 
 /// Fails with a word the user interface knows.

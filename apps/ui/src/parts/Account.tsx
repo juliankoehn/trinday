@@ -1,4 +1,6 @@
-import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@ui-sdk/react/alert-dialog"
+import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
+import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar"
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { t } from "../i18n"
 import type { Account, Accounts, SignInFailure } from "../shell"
@@ -67,40 +69,91 @@ export const SignInButton = ({ signIn }: { signIn: SignInState }) => (
   </>
 )
 
-export function AccountSettings({ accounts, signedOut, signIn, unsent, onSignOut }: { accounts: Accounts; signedOut: boolean; signIn?: SignInState; unsent: number; onSignOut: () => Promise<void> }) {
-  const [account, setAccount] = useState<Account | null>(null)
-  const [busy, setBusy] = useState(false)
+export type User = Account & { picture?: string }
+
+/** Who is signed in, or was when `signedOut`. */
+export function useUser(accounts: Accounts | undefined, signedOut: boolean) {
+  const [user, setUser] = useState<User>()
   useEffect(() => {
     let current = true
-    void accounts.current().then((found) => current && setAccount(found), () => {})
+    if (!accounts || signedOut) return
+    void (async () => {
+      const account = await accounts.current().catch(() => null)
+      if (!current) return
+      setUser(account ?? undefined)
+      const picture = account && (await accounts.picture().catch(() => null))
+      if (current && picture) setUser({ ...account, picture })
+    })()
     return () => void (current = false)
   }, [accounts, signedOut])
-  const leave = () => {
-    setBusy(true)
-    void onSignOut().finally(() => setBusy(false))
-  }
+  return user
+}
+
+const initialsOf = ({ name, email }: Account) => {
+  const words = (name || email || "").split(/\s+/).filter(Boolean)
+  return [words[0], words.length > 1 && words.at(-1)].map((word) => (word ? [...word][0].toLocaleUpperCase() : "")).join("")
+}
+
+export const UserPicture = ({ user, className }: { user?: User; className: string }) => (
+  <Avatar className={`relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-hover font-semibold text-ink ${className}`}>
+    {user?.picture && <AvatarImage src={user.picture} alt="" className="absolute inset-0 size-full object-cover" />}
+    <AvatarFallback aria-hidden="true">{(user && initialsOf(user)) || <Icon name="user" />}</AvatarFallback>
+  </Avatar>
+)
+
+type MenuProps = { user?: User; signedOut: boolean; onSettings: () => void; onSignIn?: () => void; onSignOut: () => void }
+
+export function AccountMenu({ user, signedOut, onSettings, onSignIn, onSignOut }: MenuProps) {
+  const title = signedOut ? t.signedOut : user?.name || user?.email || t.noEmail
+  const text = signedOut || user?.name ? user?.email : undefined
+  const item = "flex h-8 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 outline-0 data-highlighted:bg-hover"
   return (
-    <>
-      {signedOut ? (
-        <Row title={t.signedOut}>{signIn && <SignInButton signIn={signIn} />}</Row>
-      ) : (
-        <Row title={account?.email ? t.signedInAs : t.noEmail} text={account?.email ?? undefined}>{null}</Row>
-      )}
-      <Row title={t.signOut} text={t.signOutText}>
-        <AlertDialog>
-          <AlertDialogTrigger disabled={busy} className="button bg-side"><Icon name="quit" />{t.signOut}</AlertDialogTrigger>
-          <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-          <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-88 p-5">
-            <AlertDialogTitle className="text-[15px] font-semibold">{t.signOut}</AlertDialogTitle>
-            <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.signOutText}</AlertDialogDescription>
-            {unsent > 0 && <p className="-mt-2 mb-4 text-danger">{t.signOutUnsent(unsent)}</p>}
-            <div className="flex justify-end gap-1.5">
-              <AlertDialogClose className="button">{t.cancel}</AlertDialogClose>
-              <AlertDialogClose onClick={leave} className="button primary">{t.signOut}</AlertDialogClose>
-            </div>
-          </AlertDialogContent>
-        </AlertDialog>
-      </Row>
-    </>
+    <Menu onAction={(id) => void setTimeout({ settings: onSettings, signIn: onSignIn, signOut: onSignOut }[id] ?? (() => {}))}>
+      <MenuTrigger aria-label={t.account(title)} title={title} className="relative mt-1 grid size-10 place-items-center rounded-full hover:bg-hover data-open:bg-hover">
+        <UserPicture user={user} className="size-7.5 text-xs" />
+        {signedOut && <span className="absolute right-0.5 bottom-0.5 size-2.5 rounded-full border-2 border-side bg-danger" />}
+      </MenuTrigger>
+      <MenuContent side="right" align="end" sideOffset={10} collisionPadding={12} aria-label={t.account(title)} className="popup z-30 w-64 p-1 outline-0">
+        <div className="flex items-center gap-3 px-2.5 pt-2 pb-2.5">
+          <UserPicture user={user} className="size-9" />
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{title}</p>
+            {text && <p className="truncate text-mute">{text}</p>}
+          </div>
+        </div>
+        <MenuSeparator className="mx-2 my-1 h-px bg-line" />
+        <MenuItem value="settings" className={item}><Icon name="settings" />{t.settings}</MenuItem>
+        {signedOut && onSignIn && <MenuItem value="signIn" className={item}><Icon name="user" />{t.signIn}</MenuItem>}
+        <MenuItem value="signOut" className={item}><Icon name="quit" />{t.signOut}</MenuItem>
+      </MenuContent>
+    </Menu>
   )
 }
+
+export const SignOutDialog = ({ open, unsent, onOpenChange, onSignOut }: { open: boolean; unsent: number; onOpenChange: (open: boolean) => void; onSignOut: () => void }) => (
+  <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
+    <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-88 p-5">
+      <AlertDialogTitle className="text-[15px] font-semibold">{t.signOut}</AlertDialogTitle>
+      <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.signOutText}</AlertDialogDescription>
+      {unsent > 0 && <p className="-mt-2 mb-4 text-danger">{t.signOutUnsent(unsent)}</p>}
+      <div className="flex justify-end gap-1.5">
+        <AlertDialogClose className="button">{t.cancel}</AlertDialogClose>
+        <AlertDialogClose onClick={onSignOut} className="button primary">{t.signOut}</AlertDialogClose>
+      </div>
+    </AlertDialogContent>
+  </AlertDialog>
+)
+
+export const AccountSettings = ({ user, signedOut, signIn, onSignOut }: { user?: User; signedOut: boolean; signIn?: SignInState; onSignOut: () => void }) => (
+  <>
+    {signedOut ? (
+      <Row title={t.signedOut}>{signIn && <SignInButton signIn={signIn} />}</Row>
+    ) : (
+      <Row title={user?.name || (user?.email ? t.signedInAs : t.noEmail)} text={user?.email ?? undefined}><UserPicture user={user} className="size-9" /></Row>
+    )}
+    <Row title={t.signOut} text={t.signOutText}>
+      <button type="button" onClick={onSignOut} className="button bg-side"><Icon name="quit" />{t.signOut}</button>
+    </Row>
+  </>
+)

@@ -35,11 +35,15 @@ pub trait Vault: Send + Sync + 'static {
     fn clear(&self) -> Result<(), VaultError>;
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Account {
     /// What the provider calls the user. Tells accounts apart, and is no secret.
     pub id: Option<String>,
+    pub name: Option<String>,
     pub email: Option<String>,
+    /// An address at the provider, for whoever loads it.
+    #[serde(skip)]
+    pub picture: Option<String>,
     /// The vault took the sign-in, so it survives a restart.
     pub kept: bool,
 }
@@ -56,12 +60,11 @@ impl fmt::Display for TokenError {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Saved {
     refresh: Secret,
-    #[serde(default)]
-    id: Option<String>,
-    email: Option<String>,
+    #[serde(flatten)]
+    claims: Claims,
 }
 
 struct Access {
@@ -137,7 +140,7 @@ impl<V: Vault> Session<V> {
             *state = State { loaded: true, stored: state.stored, ..State::default() };
             self.take(&mut state, tokens).await;
         }
-        Ok(account_of(&state).unwrap_or(Account { id: None, email: None, kept: false }))
+        Ok(account_of(&state).unwrap_or_default())
     }
 
     async fn read_again(&self) -> bool {
@@ -224,12 +227,12 @@ impl<V: Vault> Session<V> {
         state.access = Some(Access { token: tokens.access.clone(), until: Instant::now() + lifetime.saturating_sub(MARGIN) });
         let old = state.saved.take();
         let claims = tokens.id.as_ref().and_then(claims_of).unwrap_or_default();
-        let id = claims.sub.or(old.as_ref().and_then(|old| old.id.clone()));
-        let email = claims.email.or(old.as_ref().and_then(|old| old.email.clone()));
+        let known = old.as_ref().map(|old| old.claims.clone()).unwrap_or_default();
+        let claims = Claims { sub: claims.sub.or(known.sub), name: claims.name.or(known.name), email: claims.email.or(known.email), picture: claims.picture.or(known.picture) };
         let refresh = tokens.refresh.or(old.as_ref().map(|old| old.refresh.clone()));
         let Some(refresh) = refresh else { return tokens.access };
-        let changed = !state.kept || old.is_none_or(|old| old.refresh != refresh || old.email != email || old.id != id);
-        let saved = Saved { refresh, id, email };
+        let saved = Saved { refresh, claims };
+        let changed = !state.kept || old.is_none_or(|old| old != saved);
         if changed {
             let text = Secret::new(serde_json::to_string(&saved).expect("plain text"));
             state.kept = self.blocking(move |vault| vault.save(&text)).await.is_ok();
@@ -263,7 +266,7 @@ impl<V: Vault> Session<V> {
             token_url: endpoints.token_endpoint,
             client_id: self.provider.client_id.clone(),
             client_secret: None,
-            scopes: ["openid", "email", "offline_access"].map(Into::into).into(),
+            scopes: ["openid", "profile", "email", "offline_access"].map(Into::into).into(),
             // The browser may still know someone from before. The user decides who signs in.
             extra: vec![("audience".into(), self.provider.audience.clone()), ("prompt".into(), "login".into())],
             ports: self.provider.ports.clone(),
@@ -302,13 +305,18 @@ pub fn is_safe(url: &str) -> bool {
 
 fn account_of(state: &State) -> Option<Account> {
     let saved = state.saved.as_ref().filter(|_| !state.ended)?;
-    Some(Account { id: saved.id.clone(), email: saved.email.clone(), kept: state.kept })
+    let Claims { sub: id, name, email, picture } = saved.claims.clone();
+    Some(Account { id, name, email, picture, kept: state.kept })
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Claims {
+    /// Saved as `id` by an earlier version.
+    #[serde(alias = "id")]
     sub: Option<String>,
+    name: Option<String>,
     email: Option<String>,
+    picture: Option<String>,
 }
 
 /// The token came straight from the provider, so its signature needs no check.

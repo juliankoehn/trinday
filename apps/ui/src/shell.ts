@@ -5,10 +5,12 @@ import { dayOf } from "./dates"
 import { keyOf } from "./grid/item"
 
 /** `kept` is false when the sign-in ends with the app. */
-export type Account = { id: string | null; email: string | null; kept: boolean }
+export type Account = { id: string | null; name: string | null; email: string | null; kept: boolean }
 export type SignInFailure = "cancelled" | "denied" | "timeout" | "unavailable" | "failed"
 export type Accounts = {
   current(): Promise<Account | null>
+  /** A data URL. */
+  picture(): Promise<string | null>
   /** Waits for the browser. Rejects with a `SignInFailure`. */
   signIn(): Promise<Account>
   cancel(): void
@@ -59,6 +61,7 @@ export function desktop(): Shell | undefined {
     quit: () => run("quit"),
     account: {
       current: () => tauri.core.invoke<Account | null>("account"),
+      picture: () => tauri.core.invoke<string | null>("picture"),
       signIn: () => tauri.core.invoke<Account>("sign_in", { pages: { title: t.title, done: t.signInDone, cancelled: t.signInCancelled } }),
       cancel: () => run("cancel_sign_in"),
       signOut: () => tauri.core.invoke<void>("sign_out"),
