@@ -3,22 +3,23 @@ import { HoverCard, HoverCardContent } from "@ui-sdk/react/hover-card"
 import { Popover, PopoverContent } from "@ui-sdk/react/popover"
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
+import { flushSync } from "react-dom"
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Api, Calendar } from "./api"
 import type { Disk } from "./disk"
 import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View } from "./dates"
 import { type Items, keyOf, toItem, toWhen } from "./grid/item"
-import { describeTime } from "./grid/label"
 import { MonthGrid } from "./grid/MonthGrid"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
-import { Swatch } from "./parts/Choice"
 import { Editor, endsBeforeStart } from "./parts/Editor"
+import { EventCard } from "./parts/EventCard"
 import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
-import { Preferences } from "./parts/Preferences"
+import { Preferences, type Section } from "./parts/Preferences"
+import { type Area, Rail } from "./parts/Rail"
 import { Sidebar } from "./parts/Sidebar"
 import { adapt } from "./reminders"
 import { describeRule } from "./rule"
@@ -105,7 +106,9 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const [question, setQuestion] = useState<Question>()
   const [preview, setPreview] = useState<string>()
   const [deciding, setDeciding] = useState(false)
-  const [dialog, setDialog] = useState<"palette" | "settings">()
+  const [dialog, setDialog] = useState<"palette">()
+  const [area, setArea] = useState<Area>("calendar")
+  const [section, setSection] = useState<Section>("general")
   /** Counts how often the editor opened, so each time finds its place anew. */
   const [opened, setOpened] = useState(0)
 
@@ -278,6 +281,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     const calendar = store.get().calendars.get(event.calendarId)
     if (calendar && !calendar.visible) act({ calendars: { upsert: [{ ...calendar, visible: true }] } })
     setDialog(undefined)
+    setArea("calendar")
     setDay(dayOf(o.start))
     setWanted(key)
   }
@@ -289,7 +293,25 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     setWanted(undefined)
     find(wanted)?.scrollIntoView({ block: "center" })
     open(wanted)
-  }, [wanted, saved])
+  }, [wanted, saved, area])
+
+  const go = (next: Area) => {
+    calm()
+    setArea(next)
+  }
+  /** Runs something that needs the calendar on screen. */
+  const inCalendar = (run: () => void) => () => {
+    if (area !== "calendar") flushSync(() => go("calendar"))
+    run()
+  }
+
+  // Typing a date passes through others, so the calendar waits for the typing to end.
+  const editedDay = editor && dayOf(editor.edit.when.start)
+  useEffect(() => {
+    if (!editedDay || editedDay < "1900" || (editedDay >= from && editedDay < addDays(from, days))) return
+    const timer = setTimeout(() => setDay(editedDay), 500)
+    return () => clearTimeout(timer)
+  }, [editedDay, from, days])
 
   const joinRunning = () => (running?.meeting ? joinMeeting(running.meeting.url) : void toaster(t.noMeeting))
   const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit())
@@ -310,7 +332,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     }
     if (command && ["k", "f", ","].includes(command) && !editor && !question && !deciding) {
       event.preventDefault()
-      return setDialog(command === "," ? "settings" : "palette")
+      return command === "," ? go("settings") : setDialog("palette")
     }
     if (event.defaultPrevented || editor || question || target.closest("input, textarea, [role=spinbutton], [role=dialog], [role=listbox], [role=grid]")) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
@@ -323,8 +345,14 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     const focused = target.closest<HTMLElement>("[data-key]")?.dataset.key
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
     const actions: Record<string, () => void> = {
-      n: createNow, j: joinRunning, h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"),
-      ArrowLeft: () => step(-1), ArrowRight: () => step(1),
+      n: inCalendar(createNow), j: joinRunning, g: () => go("calendar"),
+      "?": () => {
+        setSection("keys")
+        go("settings")
+      },
+      ...(area === "calendar"
+        ? { h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
+        : { Escape: () => go("calendar") }),
     }
     const action = actions[event.key]
     if (!action) return
@@ -338,13 +366,19 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   }, [])
 
   const hover = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const later = (key: string | undefined, delay: number) => {
+    clearTimeout(hover.current)
+    hover.current = setTimeout(() => setPreview(key), delay)
+  }
   const rest = (event: PointerEvent) => {
     const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
     clearTimeout(hover.current)
-    if (preview && preview !== key) setPreview(undefined)
-    if (key && settings.preview && !editor && !question && event.buttons === 0 && event.pointerType === "mouse") hover.current = setTimeout(() => setPreview(key), 600)
+    if (!settings.preview || editor || question || event.buttons !== 0 || event.pointerType !== "mouse" || key === preview) return
+    // An open card moves on to the next event. The short wait lets the pointer cross a gap or another event on its way to the card.
+    if (key) later(key, preview ? 120 : 500)
+    else if (preview) later(undefined, 250)
   }
-  const calm = () => {
+  function calm() {
     clearTimeout(hover.current)
     setPreview(undefined)
   }
@@ -354,9 +388,12 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   if (editor) shownEditor.current = editor
   const editorKey = shownEditor.current?.key ?? ""
   const editorAnchor = useMemo(() => anchorTo(editorKey), [editorKey, opened])
-  const previewAnchor = useMemo(() => anchorTo(preview ?? ""), [preview])
   const previewed = preview ? occurrences.find((o) => idOf(o) === preview) : undefined
-  const previewCalendar = previewed && state.calendars.get(previewed.calendarId)
+  const shownPreview = useRef<Occurrence>(undefined)
+  if (previewed) shownPreview.current = previewed
+  const card = shownPreview.current
+  const cardKey = card ? idOf(card) : ""
+  const cardAnchor = useMemo(() => anchorTo(cardKey), [cardKey, preview === undefined])
   const close = useCallback((next: boolean, reason: string, cancel: () => void) => {
     if (next || !editor) return
     // Looking something up in another window or changing the date must not end the edit.
@@ -371,13 +408,13 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
 
   const control = t.controlKey
   const actions: Action[] = [
-    { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: createNow },
+    { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: inCalendar(createNow) },
     ...(running ? [{ id: "join", label: t.joinNamed(running.title || t.untitled), icon: "video" as const, keys: "J", run: joinRunning }] : []),
-    { id: "today", label: t.today, icon: "calendar", keys: "H", run: () => setDay(today) },
-    ...(["day", "week", "month"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", month: "M" }[name], run: () => setView(name) })),
+    { id: "today", label: t.today, icon: "calendar", keys: "H", run: inCalendar(() => setDay(today)) },
+    ...(["day", "week", "month"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", month: "M" }[name], run: inCalendar(() => setView(name)) })),
     ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: () => void store.undo() }] : []),
-    { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: () => setSidebar(sidebar === "open" ? "closed" : "open") },
-    { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => setDialog("settings") },
+    { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => setSidebar(sidebar === "open" ? "closed" : "open")) },
+    { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => go("settings") },
     ...(shell ? [{ id: "quit", label: t.quit, icon: "quit" as const, keys: `${control} Q`, run: quit }] : []),
   ]
 
@@ -392,7 +429,9 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
 
   return (
     <div className="flex h-full">
-      {sidebar === "open" && (
+      <Rail area={area} onArea={go} onSearch={() => setDialog("palette")} />
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} section={section} onSection={setSection} onChange={setSettings} />}
+      {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
           days={view === "month" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
@@ -403,7 +442,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           onDelete={deleteCalendar}
         />
       )}
-      <main className="flex min-w-0 flex-1 flex-col">
+      {area === "calendar" && <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-2 px-3 py-3">
           <button type="button" aria-label={t.sidebar} aria-expanded={sidebar === "open"} onClick={() => setSidebar(sidebar === "open" ? "closed" : "open")} className="icon-button"><Icon name="sidebar" /></button>
           <h1 className="text-xl font-semibold tracking-tight whitespace-nowrap">
@@ -423,8 +462,6 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           {running?.meeting && (
             <button type="button" onClick={joinRunning} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 bg-side"><Icon name="video" /><span className="truncate">{t.joinNamed(running.title || t.untitled)}</span></button>
           )}
-          <button type="button" aria-label={t.palette} title={`${t.palette} (${control} K)`} onClick={() => setDialog("palette")} className="icon-button"><Icon name="search" /></button>
-          <button type="button" aria-label={t.settings} title={`${t.settings} (${control} ,)`} onClick={() => setDialog("settings")} className="icon-button"><Icon name="settings" /></button>
           <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
           <button type="button" onClick={() => setDay(today)} className="button">{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
@@ -453,7 +490,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
             />
           )}
         </div>
-      </main>
+      </main>}
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
         <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-96 p-4">
@@ -475,22 +512,26 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
       </Popover>
 
       <HoverCard open={previewed !== undefined} onOpenChange={(next) => !next && setPreview(undefined)}>
-        <HoverCardContent anchor={previewAnchor} side="right" align="start" sideOffset={8} aria-hidden="true" className="popup pointer-events-none w-64 p-3">
-          {previewed && (
-            <div className="flex flex-col gap-1.5">
-              <strong className="text-sm leading-snug font-semibold wrap-anywhere">{previewed.title || t.untitled}</strong>
-              <span>{describeTime(previewed)}</span>
-              {previewed.location && <span className="flex gap-2 wrap-anywhere"><Icon name="pin" />{previewed.location}</span>}
-              {previewed.meeting && <span className="flex gap-2"><Icon name="video" />{t.services[previewed.meeting.service]}</span>}
-              {previewed.original && <span className="flex gap-2 text-mute"><Icon name="repeat" />{describeRule(state.events.get(previewed.eventId)?.rule ?? "", dayOf(previewed.original))}</span>}
-              {previewCalendar && <span className="flex items-center gap-2 text-mute"><Swatch color={previewCalendar.color} />{previewCalendar.name}</span>}
-            </div>
+        <HoverCardContent
+          anchor={cardAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} aria-label={t.previewSetting}
+          onPointerEnter={() => clearTimeout(hover.current)} onPointerLeave={() => later(undefined, 250)} className="popup w-100"
+        >
+          {card && (
+            <EventCard
+              event={card}
+              repeats={card.original ? describeRule(state.events.get(card.eventId)?.rule ?? "", dayOf(card.original)) : undefined}
+              calendar={state.calendars.get(card.calendarId)}
+              onEdit={() => open(cardKey)}
+              onDelete={() => {
+                calm()
+                void remove(cardKey)
+              }}
+            />
           )}
         </HoverCardContent>
       </HoverCard>
 
       <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} />
-      <Preferences open={dialog === "settings"} settings={settings} hasShell={shell !== undefined} onChange={setSettings} onClose={() => setDialog(undefined)} />
 
       <Issues
         open={deciding}

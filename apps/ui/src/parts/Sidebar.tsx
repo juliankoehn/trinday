@@ -1,10 +1,10 @@
-import { Calendar as MiniMonth, CalendarDay, CalendarGrid, CalendarHeading, CalendarNext, CalendarPrevious, CalendarWeekday, CalendarWeekdays, CalendarWeeks } from "@ui-sdk/react/calendar"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover"
-import { type FormEvent, useEffect, useState } from "react"
+import { type FormEvent, useState } from "react"
 import type { Calendar } from "../api"
-import { firstDay, locale, t } from "../i18n"
+import { t } from "../i18n"
 import { Swatch } from "./Choice"
 import { Icon } from "./icons"
+import { MonthPicker } from "./MonthPicker"
 
 const COLORS = Object.keys(t.colors) as (keyof typeof t.colors)[]
 
@@ -51,8 +51,6 @@ type Props = {
 }
 
 export function Sidebar({ day, days, calendars, empty, onDay, onSave, onDelete }: Props) {
-  const [month, setMonth] = useState(day.slice(0, 7))
-  useEffect(() => setMonth(day.slice(0, 7)), [day])
   const [open, setOpen] = useState<string>()
   const popup = (id: string) => ({ open: open === id, onOpenChange: (next: boolean) => setOpen(next ? id : undefined) })
   const save = (calendar: Calendar) => {
@@ -62,25 +60,7 @@ export function Sidebar({ day, days, calendars, empty, onDay, onSave, onDelete }
 
   return (
     <aside aria-label={t.sidebar} className="flex w-59 shrink-0 flex-col gap-6 overflow-auto border-r border-line bg-side px-3.5 py-3">
-      <MiniMonth value={day} onValueChange={(value) => value && onDay(value as string)} month={month} onMonthChange={setMonth} locale={locale} weekStartsOn={firstDay % 7}>
-        <div className="mb-1.5 flex h-7.5 items-center">
-          <CalendarHeading className="flex-1 pl-1.5 font-semibold" />
-          <CalendarPrevious aria-label={t.previousMonth} className="icon-button"><Icon name="left" /></CalendarPrevious>
-          <CalendarNext aria-label={t.nextMonth} className="icon-button"><Icon name="right" /></CalendarNext>
-        </div>
-        <CalendarGrid className="w-full table-fixed border-collapse text-center text-xs">
-          <CalendarWeekdays>{(index) => <CalendarWeekday index={index} className="pb-1 font-medium text-mute" />}</CalendarWeekdays>
-          <CalendarWeeks>
-            {(cell) => (
-              <CalendarDay value={cell.date} data-shown={days.includes(cell.date) ? "" : undefined} className="group/day cursor-pointer rounded-full p-0 data-outside:text-mute">
-                <span className="mx-auto grid size-6.5 place-items-center rounded-full group-hover/day:bg-hover group-data-shown/day:bg-hover group-data-today/day:bg-accent group-data-today/day:font-bold group-data-today/day:text-on-accent">
-                  {Number(cell.date.slice(8))}
-                </span>
-              </CalendarDay>
-            )}
-          </CalendarWeeks>
-        </CalendarGrid>
-      </MiniMonth>
+      <MonthPicker day={day} days={days} onDay={onDay} />
 
       <section aria-label={t.calendars}>
         <div className="mb-1 flex items-center">

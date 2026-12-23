@@ -1,11 +1,11 @@
-import { DateInput } from "@ui-sdk/react/date-input"
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog"
 import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/react/number-input"
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio"
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle"
 import { useState } from "react"
 import { addMonths } from "../dates"
-import { firstDay, locale, t } from "../i18n"
+import { firstDay, t } from "../i18n"
+import { DateField } from "./DateField"
 import { type End, monthlyName, nthOf, parseRule, type Repeat, type Unit, WEEKDAYS, type Weekday, weekdayName, weekdayOf, writeRule } from "../rule"
 import { Choice } from "./Choice"
 
@@ -87,7 +87,7 @@ function Form({ rule, anchor, onDone }: Pick<Props, "rule" | "anchor" | "onDone"
               </Radio>
               {t.endKinds[kind]}
             </label>
-            {kind === "date" && <DateInput aria-label={t.endDay} locale={locale} className="segments data-disabled:opacity-45" disabled={end.kind !== "date"} value={day} onValueChange={(next) => next && setDay(next)} />}
+            {kind === "date" && <DateField label={t.endDay} disabled={end.kind !== "date"} value={day} onChange={setDay} />}
             {kind === "count" && <><Count label={t.count} value={count} disabled={end.kind !== "count"} onChange={setCount} /> <span className="text-mute">{t.dates}</span></>}
           </div>
         ))}

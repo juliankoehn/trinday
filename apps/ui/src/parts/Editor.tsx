@@ -1,4 +1,3 @@
-import { DateInput } from "@ui-sdk/react/date-input"
 import { PopoverTitle } from "@ui-sdk/react/popover"
 import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useState } from "react"
@@ -9,6 +8,7 @@ import { locale, t } from "../i18n"
 import { adapt, ALL_DAY, describeMinutes, MAX_REMINDERS, tidy, TIMED } from "../reminders"
 import { describeRule, follow, presets } from "../rule"
 import { Choice, Swatch } from "./Choice"
+import { DateField } from "./DateField"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { Toggle } from "./Toggle"
@@ -122,14 +122,14 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
       <div role="group" aria-label={t.from} className={row}>
         <span className={label}>{t.from}</span>
         <span className="flex gap-1.5">
-          <DateInput aria-label={t.startDate} locale={locale} className="segments" value={dayOf(start)} onValueChange={(day) => day && setStart(day, start.slice(11))} />
+          <DateField label={t.startDate} value={dayOf(start)} onChange={(day) => setStart(day, start.slice(11))} />
           {when.kind === "timed" && <TimeInput aria-label={t.startTime} locale={locale} className="segments" value={start.slice(11)} onValueChange={(time) => time && setStart(dayOf(start), time)} />}
         </span>
       </div>
       <div role="group" aria-label={t.to} className={row}>
         <span className={label}>{t.to}</span>
         <span className="flex gap-1.5">
-          <DateInput aria-label={t.endDate} locale={locale} className="segments" value={lastDay(when)} onValueChange={(day) => day && setEnd(day, when.end.slice(11))} />
+          <DateField label={t.endDate} value={lastDay(when)} onChange={(day) => setEnd(day, when.end.slice(11))} />
           {when.kind === "timed" && <TimeInput aria-label={t.endTime} locale={locale} className="segments" value={when.end.slice(11)} onValueChange={(time) => time && setEnd(dayOf(when.end), time)} />}
         </span>
       </div>

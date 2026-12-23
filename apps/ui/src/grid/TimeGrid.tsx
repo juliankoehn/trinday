@@ -5,6 +5,7 @@ import { format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
 import { labelOf, time } from "./label"
 import { type Bar, layoutDays, limitRows, MIN_HEIGHT, type Piece } from "./layout"
+import { isPlainClick } from "./press"
 import { type Range, timeGrid } from "./time-grid"
 
 const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div", bar: "div", card: "div" })
@@ -82,7 +83,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
     if (id) onOpen(id)
   }
   const place = (event: MouseEvent<HTMLElement>) => {
-    if (event.target !== event.currentTarget) return
+    if (event.target !== event.currentTarget || !isPlainClick(event)) return
     const box = event.currentTarget.getBoundingClientRect()
     return { day: Math.min(columns - 1, Math.floor(((event.clientX - box.left) / box.width) * columns)), minute: ((event.clientY - box.top) / box.height) * DAY }
   }
@@ -114,7 +115,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
           aria-label={t.allDay}
           className="relative"
           style={{ height: Math.max(1, barRows) * ROW + 6 }}
-          onDoubleClick={(event) => {
+          onClick={(event) => {
             const at = place(event)
             if (at) onCreate({ day: at.day, days: 1, startMin: 0, endMin: 0 })
           }}
@@ -140,7 +141,7 @@ export function TimeGrid({ from, columns, items, now, open, onMove, onOpen, onCr
           </div>
           <Parts.Surface
             className="hours relative flex-1"
-            onDoubleClick={(event: MouseEvent<HTMLElement>) => {
+            onClick={(event: MouseEvent<HTMLElement>) => {
               const at = place(event)
               if (at) onCreate({ day: at.day, ...snapRange(Math.floor(at.minute / 30) * 30, Math.floor(at.minute / 30) * 30 + 60) })
             }}

@@ -75,6 +75,7 @@
   .primary { @apply bg-ink text-paper hover:bg-ink/88; }
   .field { @apply flex h-7.5 w-full min-w-0 items-center rounded-[7px] border border-transparent bg-side px-2 hover:bg-hover focus-visible:border-ink focus-visible:bg-paper focus-visible:outline-0; }
   .segments { @apply flex h-7.5 items-center rounded-[7px] bg-side px-1.5 whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover; }
+  .date-field { @apply flex h-7.5 items-center rounded-[7px] bg-side whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover has-data-disabled:opacity-45; }
   .popup { @apply z-20 rounded-xl border border-line bg-paper text-ink shadow-pop transition-[opacity,scale] duration-100 motion-reduce:transition-none data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0; transform-origin: var(--transform-origin); }
   .event { @apply relative flex size-full touch-none cursor-grab overflow-hidden bg-(--tint) text-left text-xs leading-tight text-(--tone) select-none hover:shadow-md focus-visible:-outline-offset-2 focus-visible:outline-(--tone) data-dragging:z-10 data-dragging:cursor-grabbing data-dragging:shadow-xl motion-safe:data-dragging:transition-transform motion-safe:data-dragging:duration-75; }
   .event[data-past] { background: color-mix(in oklab, var(--tint) 55%, var(--color-paper)); color: color-mix(in oklab, var(--tone) 84%, var(--color-paper)); }

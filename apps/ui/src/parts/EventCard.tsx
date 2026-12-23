@@ -1,0 +1,49 @@
+import type { ReactNode } from "react"
+import type { Calendar } from "../api"
+import type { Occurrence } from "../core"
+import { describeTime } from "../grid/label"
+import { t } from "../i18n"
+import { describeMinutes } from "../reminders"
+import { joinMeeting } from "../shell"
+import { Icon, type IconName } from "./icons"
+
+type Props = { event: Occurrence; repeats?: string; calendar?: Calendar; onEdit: () => void; onDelete: () => void }
+
+const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
+  <div className="grid grid-cols-[1rem_1fr] gap-x-4">
+    <span className="pt-px text-mute">{icon && <Icon name={icon} />}</span>
+    <div className="min-w-0 wrap-anywhere">{children}</div>
+  </div>
+)
+
+export function EventCard({ event, repeats, calendar, onEdit, onDelete }: Props) {
+  const { meeting, location, notes, reminders } = event
+  return (
+    <>
+      <div className="flex justify-end gap-0.5 px-2 pt-2">
+        <button type="button" aria-label={t.event} title={t.event} onClick={onEdit} className="icon-button"><Icon name="edit" /></button>
+        <button type="button" aria-label={t.delete} title={t.delete} onClick={onDelete} className="icon-button"><Icon name="trash" /></button>
+      </div>
+      <div className="flex flex-col gap-3.5 px-5 pt-1 pb-5">
+        <div className="grid grid-cols-[1rem_1fr] gap-x-4">
+          <span data-color={calendar?.color ?? "gray"} className="mt-1.5 size-3.5 rounded-sm bg-(--tone)" />
+          <div className="min-w-0">
+            <h2 className="line-clamp-3 text-xl leading-snug font-medium wrap-anywhere">{event.title || t.untitled}</h2>
+            <p className="mt-0.5">{describeTime(event)}</p>
+            {repeats && <p className="text-mute">{repeats}</p>}
+          </div>
+        </div>
+        {meeting && (
+          <Row icon="video">
+            <button type="button" onClick={() => joinMeeting(meeting.url)} className="button primary -mt-1.5">{t.joinWith(t.services[meeting.service])}</button>
+            <p className="mt-1.5 truncate text-mute">{meeting.url.replace(/^https:\/\//, "")}</p>
+          </Row>
+        )}
+        {location && location !== meeting?.url && <Row icon="pin">{location}</Row>}
+        {notes && notes !== meeting?.url && <Row icon="notes"><p className="max-h-32 overflow-y-auto whitespace-pre-wrap">{notes}</p></Row>}
+        {reminders.length > 0 && <Row icon="bell">{reminders.map((minutes) => <p key={minutes}>{describeMinutes(minutes, event.allDay)}</p>)}</Row>}
+        {calendar && <Row icon="calendar">{calendar.name}</Row>}
+      </div>
+    </>
+  )
+}

@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { App } from "../src/App"
 import type { Reminder } from "../src/core"
-import { addDays, dayOf, now, timeAt } from "../src/dates"
+import { addDays, addMonths, dayOf, now, timeAt } from "../src/dates"
 import { adapt, describeMinutes, tidy } from "../src/reminders"
 import { search } from "../src/search"
 import { describeReminder, type Shell } from "../src/shell"
@@ -48,10 +48,9 @@ describe("reminders", () => {
     await user.type(await screen.findByRole("textbox", { name: "Title" }), "One{Enter}")
     await waitFor(() => expect([...api.events.values()].map((e) => e.reminders)).toEqual([[10]]))
     await user.keyboard("{Control>},{/Control}")
-    await screen.findByRole("dialog", { name: "Settings" })
+    await user.click(await screen.findByRole("button", { name: "Events" }))
     await choose("Reminder for new events", "30 min before")
-    await user.click(screen.getByRole("button", { name: "Close" }))
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    await user.click(within(screen.getByRole("navigation", { name: "Areas" })).getByRole("button", { name: "Calendar" }))
     await user.keyboard("n")
     await user.type(await screen.findByRole("textbox", { name: "Title" }), "Two{Enter}")
     await waitFor(() => expect([...api.events.values()].find((e) => e.title === "Two")?.reminders).toEqual([30]))
@@ -193,5 +192,113 @@ describe("settings", () => {
     expect(shell.background).toHaveBeenLastCalledWith(false)
     await user.keyboard("{Control>}q{/Control}")
     expect(shell.quit).toHaveBeenCalledOnce()
+  })
+})
+
+describe("the card of an event", () => {
+  const rest = (name: RegExp | HTMLElement) => fireEvent.pointerOver(name instanceof RegExp ? screen.getByRole("button", { name }) : name, { pointerType: "mouse", buttons: 0 })
+  const card = () => screen.queryByRole("heading", { level: 2, name: /^(One|Two)$/ })?.textContent
+  const two = async () => {
+    api.events.set(A, event(A, { title: "One", notes: "Bring cake", location: "Room 1", when: at(today, "09:00", "10:00"), reminders: [10], version: 1 }))
+    api.events.set(B, event(B, { title: "Two", when: at(today, "10:00", "11:00"), version: 1 }))
+    await start()
+  }
+  test("stays open and filled while the pointer moves on to the next event", async () => {
+    await two()
+    rest(/^One/)
+    await waitFor(() => expect(card()).toBe("One"))
+    for (const text of ["Room 1", "Bring cake", "10 min before"]) expect(screen.getByText(text)).toBeTruthy()
+    rest(/^Two/)
+    const seen = new Set<string | undefined>()
+    await waitFor(() => {
+      seen.add(card())
+      expect(card()).toBe("Two")
+    }, { interval: 5 })
+    expect([...seen]).toEqual(["One", "Two"])
+  })
+  test("closes on empty space, but not on the way into the card", async () => {
+    await two()
+    rest(/^One/)
+    await waitFor(() => expect(card()).toBe("One"))
+    rest(screen.getByRole("main"))
+    rest(document.querySelector<HTMLElement>("[data-scroll]")!)
+    fireEvent.pointerEnter(document.querySelector("[data-slot=hover-card-content]")!)
+    fireEvent.pointerOver(document.querySelector("[data-slot=hover-card-content]")!)
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    expect(card()).toBe("One")
+    rest(document.querySelector<HTMLElement>("[data-scroll]")!)
+    await waitFor(() => expect(card()).toBeUndefined())
+  })
+  test("edits and deletes the event", async () => {
+    await two()
+    rest(/^One/)
+    await user.click(await screen.findByRole("button", { name: "Edit event" }))
+    expect(((await screen.findByRole("textbox", { name: "Title" })) as HTMLInputElement).value).toBe("One")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    rest(/^Two/)
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+    await waitFor(() => expect([...api.events.keys()]).toEqual([A]))
+  })
+})
+
+describe("areas", () => {
+  test("the rail leads to the settings and back, and N works from there", async () => {
+    await start()
+    const areas = within(screen.getByRole("navigation", { name: "Areas" }))
+    await user.click(areas.getByRole("button", { name: "Settings" }))
+    expect(screen.queryByRole("button", { name: "Persönlich" })).toBeNull()
+    await user.click(areas.getByRole("button", { name: "Calendar" }))
+    expect(screen.getByRole("button", { name: "Persönlich" })).toBeTruthy()
+    await user.keyboard("?")
+    expect(screen.getByRole("heading", { name: "Keyboard shortcuts" })).toBeTruthy()
+    ;(document.activeElement as HTMLElement).blur()
+    await user.keyboard("n")
+    expect(await screen.findByRole("textbox", { name: "Title" })).toBeTruthy()
+  })
+})
+
+describe("creating with the mouse", () => {
+  const press = (el: Element, from: number, to = from) => {
+    fireEvent.pointerDown(el, { button: 0, clientX: 10, clientY: from })
+    fireEvent.pointerUp(el, { button: 0, clientX: 10, clientY: to })
+    fireEvent.click(el, { clientX: 10, clientY: to })
+  }
+  const surface = () => document.querySelector("[data-slot=time-grid-surface]")!
+  test("one click opens an hour, the click that closes it does not open another", async () => {
+    await start()
+    surface().getBoundingClientRect = () => new DOMRect(0, 0, 700, 1440)
+    press(surface(), 610)
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Lunch")
+    press(surface(), 900)
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull()
+    await waitFor(() => expect([...api.events.values()].map(({ when }) => [when.start.slice(11), when.end.slice(11)])).toEqual([["10:00", "11:00"]]))
+  })
+  test("a date is typed or picked from a month", async () => {
+    await start()
+    await user.keyboard("n")
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Trip")
+    await user.click(screen.getByRole("button", { name: "Pick start date" }))
+    const target = `${today.slice(0, 7)}-15`
+    const long = new Date(`${target}T00:00Z`).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+    await user.click(within(await screen.findByRole("dialog", { name: "Start date" })).getByRole("gridcell", { name: new RegExp(long) }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Start date" })).toBeNull())
+    await user.click(screen.getByRole("button", { name: "Create" }))
+    await waitFor(() => expect([...api.events.values()][0]?.when.start.slice(0, 10)).toBe(target))
+  })
+  test("the calendar follows a new event to another week", async () => {
+    await start()
+    await user.keyboard("n")
+    await user.click(await screen.findByRole("button", { name: "Pick start date" }))
+    const picker = within(await screen.findByRole("dialog", { name: "Start date" }))
+    await user.click(picker.getByRole("button", { name: "Next month" }))
+    const target = `${addMonths(today, 1).slice(0, 7)}-15`
+    const long = new Date(`${target}T00:00Z`).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+    await user.click(picker.getByRole("gridcell", { name: new RegExp(long) }))
+    await waitFor(() => expect(screen.getByRole("button", { name: /^New event/ })).toBeTruthy(), { timeout: 2000 })
+    expect(screen.getByRole("textbox", { name: "Title" })).toBeTruthy()
   })
 })

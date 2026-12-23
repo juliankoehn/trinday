@@ -60,7 +60,7 @@ export function MonthGrid({ from, weeks, month, items, now, open, onMove, onOpen
                   const day = addDays(from, week * 7 + column)
                   const name = format(day, { day: "numeric", month: "long" })
                   return (
-                    <div key={day} onDoubleClick={(event) => event.target === event.currentTarget && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
+                    <div key={day} onClick={(event) => event.target === event.currentTarget && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
                       <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(name)} aria-current={day === today ? "date" : undefined} className={`m-1 grid h-5.5 min-w-5.5 place-items-center rounded-full px-1 text-xs font-semibold ${day === today ? "bg-accent text-paper" : day.startsWith(month) ? "hover:bg-hover" : "font-normal text-mute hover:bg-hover"}`}>
                         {Number(day.slice(8))}
                       </button>
