@@ -1,25 +1,28 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
+mod auth0;
 mod oidc;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use app::{ChangeSet, Error, Identity, Service, Store, Subject};
+use app::{ChangeSet, Error, Identity, Login, Service, Store, Subject};
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{MethodRouter, get, post};
+use axum::routing::{MethodRouter, delete, get, post};
 use axum::{Json, Router};
 use futures_util::{Stream, stream};
+use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
+pub use auth0::Auth0;
 pub use oidc::OidcIdentity;
 
 /// Fixed tokens for development and tests. Must never listen beyond this computer.
@@ -32,8 +35,17 @@ impl DevIdentity {
     }
 }
 impl Identity for DevIdentity {
-    async fn verify(&self, token: &str) -> Result<Subject, Error> {
-        self.0.get(token).cloned().ok_or(Error::Unauthenticated)
+    async fn verify(&self, token: &str) -> Result<Login, Error> {
+        let subject = self.0.get(token).cloned().ok_or(Error::Unauthenticated)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        // These tokens are never issued anew, so each use counts as a new sign-in.
+        Ok(Login { subject, issued_at: now.as_secs() as i64 + 1 })
+    }
+    fn deletes(&self) -> bool {
+        false
+    }
+    async fn delete(&self, _: &Subject) -> Result<(), Error> {
+        Err(Error::Identity)
     }
 }
 
@@ -44,10 +56,11 @@ pub enum Endpoint {
     Snapshot,
     Changes,
     Live,
+    Account,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 4] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live];
+    pub const ALL: [Self; 5] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -55,6 +68,7 @@ impl Endpoint {
             Self::Snapshot => "/api/workspaces/{workspace}/snapshot",
             Self::Changes => "/api/workspaces/{workspace}/changes",
             Self::Live => "/api/workspaces/{workspace}/live",
+            Self::Account => "/api/workspaces/{workspace}/account",
         }
     }
 
@@ -64,17 +78,18 @@ impl Endpoint {
             Self::Snapshot => get(snapshot::<I, S>),
             Self::Changes => post(changes::<I, S>),
             Self::Live => get(live::<I, S>),
+            Self::Account => delete(erase::<I, S>),
         }
     }
 }
 
-pub fn router<I: Identity, S: Store>(service: Service<I, S>) -> Router {
+pub fn router<I: Identity, S: Store>(service: Arc<Service<I, S>>) -> Router {
     Endpoint::ALL
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))
-        .with_state(Arc::new(service))
+        .with_state(service)
 }
 
 /// Logs the route pattern, never the address or a body.
@@ -97,6 +112,7 @@ impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let (status, name) = match self.0 {
             Error::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+            Error::Erased => (StatusCode::GONE, "erased"),
             Error::NotFound => (StatusCode::NOT_FOUND, "notFound"),
             Error::Stale => (StatusCode::CONFLICT, "stale"),
             Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
@@ -119,8 +135,25 @@ fn token(headers: &HeaderMap) -> Result<&str, Error> {
         .ok_or(Error::Unauthenticated)
 }
 
-async fn session<I: Identity, S: Store>(State(service): State<Arc<Service<I, S>>>, headers: HeaderMap) -> Reply<app::Session> {
-    Ok(Json(service.session(token(&headers)?).await?))
+#[derive(Deserialize)]
+struct Known {
+    workspace: Option<Uuid>,
+}
+
+async fn session<I: Identity, S: Store>(
+    State(service): State<Arc<Service<I, S>>>,
+    Query(known): Query<Known>,
+    headers: HeaderMap,
+) -> Reply<app::Session> {
+    Ok(Json(service.session(token(&headers)?, known.workspace).await?))
+}
+
+async fn erase<I: Identity, S: Store>(
+    State(service): State<Arc<Service<I, S>>>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+) -> Reply<serde_json::Value> {
+    Ok(Json(json!({ "signIn": service.erase(token(&headers)?, workspace).await? })))
 }
 
 async fn snapshot<I: Identity, S: Store>(

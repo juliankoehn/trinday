@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+use std::sync::Arc;
+
 use app::Service;
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -25,7 +27,7 @@ pub async fn api() -> (Router, String, String) {
     let (a, b) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     let store = PgStore::connect(&database()).await.unwrap();
     let identity = DevIdentity::new([(a.clone(), a.clone()), (b.clone(), b.clone())]);
-    (router(Service::new(identity, store)), a, b)
+    (router(Arc::new(Service::new(identity, store))), a, b)
 }
 
 pub async fn send(api: &Router, token: Option<&str>, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {

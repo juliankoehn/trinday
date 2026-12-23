@@ -13,27 +13,34 @@ export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[] }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }
 
-/** `unavailable` may work later; every other kind will fail again. */
-export type Failure = "unavailable" | "unauthenticated" | "notFound" | "stale" | "invalid"
+/** `unavailable` may work later; every other kind will fail again. `erased`: the account was deleted. */
+export type Failure = "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid"
 export class ApiError extends Error {
   constructor(readonly kind: Failure) {
     super(kind)
   }
 }
 
+/** What became of the sign-in at the provider when the account was deleted. */
+export type SignInLeft = "deleted" | "pending" | "kept"
+
 export type Api = {
   /** Who is signed in, known without the server. Nothing where that cannot be told. */
   account?(): Promise<string | null>
-  session(): Promise<{ workspaceId: string }>
+  /** `known` is the workspace this device has something of. */
+  session(known?: string): Promise<{ workspaceId: string }>
   snapshot(workspace: string): Promise<Snapshot>
   change(workspace: string, request: ChangeRequest): Promise<Snapshot>
+  /** Deletes the account with everything in it. */
+  erase(workspace: string): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
   watch(workspace: string, onChange: (id?: string) => void): () => void
 }
 
+type Method = "GET" | "POST" | "DELETE"
 type Reply = { status: number; body: string }
 
-async function send(method: "GET" | "POST", path: string, body?: string): Promise<Reply> {
+async function send(method: Method, path: string, body?: string): Promise<Reply> {
   if (tauri) return tauri.core.invoke("api", { method, path, body })
   const response = await fetch(path, { method, body, headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000) })
   return { status: response.status, body: await response.text() }
@@ -41,7 +48,7 @@ async function send(method: "GET" | "POST", path: string, body?: string): Promis
 
 const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid" }
 
-async function call<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
+async function call<T>(method: Method, path: string, body?: object): Promise<T> {
   let reply: Reply
   try {
     reply = await send(method, path, body && JSON.stringify(body))
@@ -49,6 +56,8 @@ async function call<T>(method: "GET" | "POST", path: string, body?: object): Pro
     throw new ApiError("unavailable")
   }
   if (reply.status === 200) return JSON.parse(reply.body)
+  // This makes the device drop everything, so an answer of some proxy must not count.
+  if (reply.status === 410 && reply.body.includes('"erased"')) throw new ApiError("erased")
   throw new ApiError(FAILURES[reply.status] ?? "unavailable")
 }
 
@@ -106,8 +115,9 @@ function watch(workspace: string, onChange: (id?: string) => void) {
 
 export const api: Api = {
   account: tauri && (async () => (await tauri!.core.invoke<{ id: string | null } | null>("account"))?.id ?? null),
-  session: () => call("GET", "/api/session"),
+  session: (known) => call("GET", `/api/session${known ? `?workspace=${known}` : ""}`),
   snapshot: (workspace) => call("GET", `/api/workspaces/${workspace}/snapshot`),
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),
+  erase: (workspace) => call("DELETE", `/api/workspaces/${workspace}/account`),
   watch,
 }

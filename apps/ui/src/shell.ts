@@ -14,8 +14,11 @@ export type Accounts = {
   /** Waits for the browser. Rejects with a `SignInFailure`. */
   signIn(): Promise<Account>
   cancel(): void
-  signOut(): Promise<void>
+  /** With `gone` it always works, because the account does not exist any more. */
+  signOut(gone?: boolean): Promise<void>
 }
+
+export type ExportFile = { name: string; text: string }
 
 /** What only the desktop window can do. */
 export type Shell = {
@@ -23,6 +26,12 @@ export type Shell = {
   background(on: boolean): void
   quit(): void
   account?: Accounts
+  exports?: {
+    /** Writes a new folder among the user's downloads. */
+    save(folder: string, files: ExportFile[]): Promise<void>
+    /** Opens the latest one. */
+    show(): void
+  }
   /** Calls back with the key of an event whose notification was clicked. */
   onShow(listener: (key: string) => void): () => void
 }
@@ -64,7 +73,11 @@ export function desktop(): Shell | undefined {
       picture: () => tauri.core.invoke<string | null>("picture"),
       signIn: () => tauri.core.invoke<Account>("sign_in", { pages: { title: t.title, done: t.signInDone, cancelled: t.signInCancelled } }),
       cancel: () => run("cancel_sign_in"),
-      signOut: () => tauri.core.invoke<void>("sign_out"),
+      signOut: (gone = false) => tauri.core.invoke<void>("sign_out", { gone }),
+    },
+    exports: {
+      save: (folder, files) => tauri.core.invoke<void>("export", { folder, files }),
+      show: () => run("show_export"),
     },
     onShow(listener) {
       const listening = tauri.event.listen("show-event", ({ payload }) => listener(payload))

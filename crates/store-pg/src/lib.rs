@@ -1,4 +1,4 @@
-use app::{Access, Calendar, ChangeSet, Error, Session, Snapshot, Store, Subject};
+use app::{Access, Calendar, ChangeSet, Error, Login, Session, Snapshot, Store, Subject};
 use domain::{Details, Event, Exception, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
@@ -49,11 +49,18 @@ fn hide(error: sqlx::Error) -> Error {
 }
 
 impl Store for PgStore {
-    async fn open_session(&self, subject: &Subject) -> Result<Session, Error> {
+    async fn open_session(&self, Login { subject, issued_at }: &Login, client_knows: Option<Uuid>) -> Result<Session, Error> {
         let (user_id, workspace_id) = (Uuid::new_v4(), Uuid::new_v4());
         let known = "select id from app_user where issuer = $1 and subject = $2";
-        let found = sqlx::query(known).bind(&subject.issuer).bind(&subject.subject).fetch_optional(&self.pool).await.map_err(hide)?;
-        if found.is_none() {
+        let state = sqlx::query(
+            "select exists (select 1 from app_user where issuer = $1 and subject = $2), (select pending or erased_at >= to_timestamp($3::float8) from erasure where issuer = $1 and subject = $2)",
+        );
+        let state = state.bind(&subject.issuer).bind(&subject.subject).bind(*issued_at as f64).fetch_one(&self.pool).await.map_err(hide)?;
+        let (exists, erased): (bool, Option<bool>) = (state.get(0), state.get(1));
+        if erased == Some(true) || (!exists && erased.is_some() && client_knows.is_some()) {
+            return Err(Error::Erased);
+        }
+        if !exists {
             let mut tx = self.begin(user_id, workspace_id).await?;
             let created = sqlx::query("insert into app_user (id, issuer, subject) values ($1, $2, $3) on conflict do nothing")
                 .bind(user_id)
@@ -157,6 +164,42 @@ impl Store for PgStore {
         let result = read(&mut tx, ws, Some(ids)).await?;
         tx.commit().await.map_err(hide)?;
         Ok(result)
+    }
+
+    async fn erase(&self, access: Access, subject: &Subject, pending: bool) -> Result<(), Error> {
+        let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        // Every table with content hangs on the workspace. So far each user has exactly one, alone.
+        sqlx::query("delete from workspace where id = $1").bind(access.workspace_id()).execute(&mut *tx).await.map_err(hide)?;
+        sqlx::query("delete from app_user where id = $1").bind(access.user_id()).execute(&mut *tx).await.map_err(hide)?;
+        sqlx::query("insert into erasure (issuer, subject, pending) values ($1, $2, $3) on conflict (issuer, subject) do update set erased_at = now(), pending = excluded.pending")
+            .bind(&subject.issuer)
+            .bind(&subject.subject)
+            .bind(pending)
+            .execute(&mut *tx)
+            .await
+            .map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn pending_erasures(&self) -> Result<Vec<Subject>, Error> {
+        let rows = sqlx::query("select issuer, subject from erasure where pending order by erased_at").fetch_all(&self.pool).await.map_err(hide)?;
+        Ok(rows.iter().map(|row| Subject { issuer: row.get(0), subject: row.get(1) }).collect())
+    }
+
+    async fn is_pending(&self, subject: &Subject) -> Result<bool, Error> {
+        let found = sqlx::query("select 1 from erasure where issuer = $1 and subject = $2 and pending").bind(&subject.issuer).bind(&subject.subject);
+        Ok(found.fetch_optional(&self.pool).await.map_err(hide)?.is_some())
+    }
+
+    async fn finish_erasure(&self, subject: &Subject) -> Result<(), Error> {
+        // A token issued until now belongs to the sign-in that is gone.
+        let done = sqlx::query("update erasure set pending = false, erased_at = now() where issuer = $1 and subject = $2 and pending");
+        done.bind(&subject.issuer).bind(&subject.subject).execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
+    async fn forget_erasures(&self) -> Result<(), Error> {
+        let old = sqlx::query("delete from erasure where not pending and erased_at < now() - interval '30 days'");
+        old.execute(&self.pool).await.map(drop).map_err(hide)
     }
 }
 

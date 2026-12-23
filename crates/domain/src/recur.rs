@@ -117,7 +117,7 @@ impl Until {
         }))
     }
 
-    fn last(&self) -> NaiveDateTime {
+    pub fn last(&self) -> NaiveDateTime {
         match self {
             Self::Day(day) => day.and_time(NaiveTime::MIN) + TimeDelta::seconds(86_399),
             Self::Time(time) => *time,

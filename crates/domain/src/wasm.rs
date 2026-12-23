@@ -82,3 +82,10 @@ pub fn merge(base: &str, mine: &str, theirs: &str) -> Result<String, JsError> {
 pub fn convert(time: &str, from: &str, to: &str) -> Result<String, JsError> {
     crate::convert(time, from, to).map_err(|error| JsError::new(&error.to_string()))
 }
+
+/// `now` is milliseconds since 1970.
+#[wasm_bindgen]
+pub fn ical(name: &str, events: &str, now: f64) -> Result<String, JsError> {
+    let now = DateTime::<Utc>::from_timestamp_millis(now as i64).ok_or_else(|| JsError::new("invalid time"))?;
+    write(&crate::ical(name, &read::<Vec<Event>>(events)?, now))
+}

@@ -1,4 +1,5 @@
 mod account;
+mod export;
 mod schedule;
 
 use std::sync::Arc;
@@ -224,9 +225,10 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
         .manage(server)
         .manage(auth)
+        .manage(export::Latest::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, join, plan, quit, tray, watch
+            api, background, export::export, export::show_export, join, plan, quit, tray, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
         .setup(|app| {

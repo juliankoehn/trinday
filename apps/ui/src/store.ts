@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Snapshot } from "./api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type SignInLeft, type Snapshot } from "./api"
 import { type CalendarEvent, mergeEvent } from "./core"
 import type { Disk } from "./disk"
 
@@ -24,8 +24,8 @@ export type Step = {
   issue?: "conflict" | "refused"
 }
 export type State = Data & {
-  /** `signedOut`: what is on the device stays usable. `otherAccount`: someone else signed in while actions still wait. */
-  status: "loading" | "ready" | "offline" | "signedOut" | "otherAccount"
+  /** `signedOut`: what is on the device stays usable. `otherAccount`: someone else signed in while actions still wait. `erased`: the account is gone, so this copy has to go. */
+  status: "loading" | "ready" | "offline" | "signedOut" | "otherAccount" | "erased"
   /** Actions the server has not confirmed yet, without those in `issues`. */
   waiting: number
   /** Events those actions touch. */
@@ -189,6 +189,8 @@ export class Store {
   #undo: Step[] = []
   #busy = false
   #reload = false
+  /** The server did not know the workspace, so the session is checked once more. */
+  #lost = false
   #staleId?: string
   /** The latest requests of this window. */
   #sent = new Set<string>()
@@ -264,6 +266,19 @@ export class Store {
     this.#unwatch?.()
     this.#unwatch = undefined
     clearTimeout(this.#timer)
+  }
+
+  /** Deletes the account on the server. If that fails, everything goes on as before. */
+  async erase(): Promise<SignInLeft> {
+    this.close()
+    try {
+      return (await this.#api.erase(this.#workspace!)).signIn
+    } catch (error) {
+      // It worked before, only the answer was lost.
+      if (error instanceof ApiError && error.kind === "erased") return "deleted"
+      void this.refresh()
+      throw error
+    }
   }
 
   /** Removes everything from this device. The store is of no use afterwards. */
@@ -421,6 +436,10 @@ export class Store {
         this.#endSession()
         return this.#publish("signedOut")
       }
+      if (error instanceof ApiError && error.kind === "erased") {
+        this.#endSession()
+        return this.#publish("erased")
+      }
       // Others may have changed something meanwhile, whoever starts the next attempt.
       this.#reload = true
       this.#publish("offline")
@@ -449,7 +468,7 @@ export class Store {
       else this.#foreign = false
     }
     if (this.#state.status === "loading") this.#publish("loading")
-    const { workspaceId } = await this.#api.session()
+    const { workspaceId } = await this.#api.session(this.#workspace)
     if (session !== this.#session) return
     if (this.#workspace && this.#workspace !== workspaceId) this.#leave()
     this.#foreign = false
@@ -471,7 +490,16 @@ export class Store {
 
   async #load() {
     this.#reload = false
-    const { calendars, events } = await this.#api.snapshot(this.#workspace!)
+    let loaded: Snapshot
+    try {
+      loaded = await this.#api.snapshot(this.#workspace!)
+    } catch (error) {
+      if (!(error instanceof ApiError && error.kind === "notFound") || this.#lost) throw error
+      this.#lost = true
+      return this.#endSession()
+    }
+    this.#lost = false
+    const { calendars, events } = loaded
     this.#server = { calendars: byId(calendars), events: byId(events) }
     this.#attempted.clear()
     this.#queue = withoutUndone(this.#queue, this.#server)
@@ -489,7 +517,7 @@ export class Store {
       saved = await this.#api.change(this.#workspace!, request(step))
     } catch (error) {
       const kind = error instanceof ApiError ? error.kind : "unavailable"
-      if (kind === "unavailable" || kind === "unauthenticated") throw error
+      if (kind === "unavailable" || kind === "unauthenticated" || kind === "erased") throw error
       // Loading the new state merges it. If that did not help, the user has to decide.
       if (kind === "stale" && this.#staleId !== step.id) this.#staleId = step.id
       else this.#queue = this.#queue.map((other) => (other.id === step.id ? { ...other, issue: "refused" } : other))

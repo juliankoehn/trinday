@@ -3,13 +3,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app::{Error, Identity, Subject};
+use app::{Error, Identity, Login, Subject};
 use jsonwebtoken::jwk::{Jwk, JwkSet, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::Client;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::{Mutex, RwLock};
+
+use crate::Auth0;
 
 /// Unknown key ids come from anyone, so they may not cause more requests than this.
 const PAUSE: Duration = Duration::from_secs(30);
@@ -20,6 +22,7 @@ pub struct OidcIdentity {
     issuer: String,
     validation: Validation,
     keys: Arc<Keys>,
+    accounts: Option<Auth0>,
 }
 
 struct Keys {
@@ -34,6 +37,7 @@ struct Keys {
 #[derive(Deserialize)]
 struct Claims {
     sub: String,
+    iat: i64,
 }
 #[derive(Deserialize)]
 struct Discovery {
@@ -55,7 +59,12 @@ impl OidcIdentity {
         let client = Client::builder().timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build();
         let client = client.map_err(|_| "no connection possible")?;
         let keys = Keys { issuer: issuer.clone(), client, known: RwLock::default(), asked: Mutex::default() };
-        Ok(Self { issuer, validation, keys: Arc::new(keys) })
+        Ok(Self { issuer, validation, keys: Arc::new(keys), accounts: None })
+    }
+
+    /// With this the sign-in goes too when someone deletes their account.
+    pub fn deleting_with(self, accounts: Auth0) -> Self {
+        Self { accounts: Some(accounts), ..self }
     }
 }
 
@@ -118,13 +127,22 @@ impl Keys {
 }
 
 impl Identity for OidcIdentity {
-    async fn verify(&self, token: &str) -> Result<Subject, Error> {
+    async fn verify(&self, token: &str) -> Result<Login, Error> {
         let header = decode_header(token).map_err(|_| Error::Unauthenticated)?;
         if header.alg != Algorithm::RS256 {
             return Err(Error::Unauthenticated);
         }
         let key = self.keys.key(&header.kid.ok_or(Error::Unauthenticated)?).await?;
-        let subject = decode::<Claims>(token, &key, &self.validation).map_err(|_| Error::Unauthenticated)?.claims.sub;
-        if subject.is_empty() { Err(Error::Unauthenticated) } else { Ok(Subject { issuer: self.issuer.clone(), subject }) }
+        let Claims { sub: subject, iat: issued_at } = decode(token, &key, &self.validation).map_err(|_| Error::Unauthenticated)?.claims;
+        if subject.is_empty() { Err(Error::Unauthenticated) } else { Ok(Login { subject: Subject { issuer: self.issuer.clone(), subject }, issued_at }) }
+    }
+
+    fn deletes(&self) -> bool {
+        self.accounts.is_some()
+    }
+
+    async fn delete(&self, subject: &Subject) -> Result<(), Error> {
+        let accounts = self.accounts.as_ref().filter(|_| subject.issuer == self.issuer).ok_or(Error::Identity)?;
+        accounts.delete(&subject.subject).await
     }
 }

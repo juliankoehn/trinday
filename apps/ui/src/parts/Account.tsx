@@ -53,7 +53,10 @@ const Page = ({ title, text, signIn, children }: { title: string; text: string; 
   </main>
 )
 
-export const SignIn = ({ signIn }: { signIn?: SignInState }) => <Page title={signIn ? t.title : t.signedOut} text={signIn ? t.signInText : ""} signIn={signIn} />
+/** `notice` says why the user is here again. */
+export const SignIn = ({ signIn, notice }: { signIn?: SignInState; notice?: string }) => <Page title={signIn ? t.title : t.signedOut} text={notice ?? (signIn ? t.signInText : "")} signIn={signIn} />
+
+export const Deleting = () => <Page title={t.deletingAccount} text="" />
 
 export const OtherAccount = ({ count, signIn, onDiscard }: { count: number; signIn?: SignInState; onDiscard: () => void }) => (
   <Page title={t.otherAccount} text={t.otherAccountText(count)} signIn={signIn}>
@@ -145,7 +148,31 @@ export const SignOutDialog = ({ open, unsent, onOpenChange, onSignOut }: { open:
   </AlertDialog>
 )
 
-export const AccountSettings = ({ user, signedOut, signIn, onSignOut }: { user?: User; signedOut: boolean; signIn?: SignInState; onSignOut: () => void }) => (
+type DeleteProps = { open: boolean; calendars: number; events: number; onOpenChange: (open: boolean) => void; onExport?: () => Promise<string>; onDelete: () => void }
+
+export function DeleteAccountDialog({ open, calendars, events, onOpenChange, onExport, onDelete }: DeleteProps) {
+  const [result, setResult] = useState<string>()
+  useEffect(() => setResult(undefined), [open])
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
+      <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 p-5">
+        <AlertDialogTitle className="text-[15px] font-semibold">{t.deleteAccount}</AlertDialogTitle>
+        <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.deleteAccountWarning(calendars, events)}</AlertDialogDescription>
+        <p role="status" className="text-mute not-empty:mb-4">{result}</p>
+        <div className="flex gap-1.5">
+          {onExport && <button type="button" onClick={() => void onExport().then(setResult)} className="button mr-auto bg-side">{t.exportNow}</button>}
+          <AlertDialogClose className="button ml-auto">{t.cancel}</AlertDialogClose>
+          <AlertDialogClose onClick={onDelete} className="button text-danger">{t.deleteForever}</AlertDialogClose>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+type SettingsProps = { user?: User; signedOut: boolean; signIn?: SignInState; online: boolean; onExport?: () => void; onSignOut: () => void; onDelete: () => void }
+
+export const AccountSettings = ({ user, signedOut, signIn, online, onExport, onSignOut, onDelete }: SettingsProps) => (
   <>
     {signedOut ? (
       <Row title={t.signedOut}>{signIn && <SignInButton signIn={signIn} />}</Row>
@@ -154,6 +181,14 @@ export const AccountSettings = ({ user, signedOut, signIn, onSignOut }: { user?:
     )}
     <Row title={t.signOut} text={t.signOutText}>
       <button type="button" onClick={onSignOut} className="button bg-side"><Icon name="quit" />{t.signOut}</button>
+    </Row>
+    {onExport && (
+      <Row title={t.exportData} text={t.exportText}>
+        <button type="button" onClick={onExport} className="button shrink-0 bg-side">{t.exportNow}</button>
+      </Row>
+    )}
+    <Row title={t.deleteAccount} text={online ? t.deleteAccountText : t.deleteAccountOffline}>
+      <button type="button" disabled={!online} onClick={onDelete} className="button shrink-0 bg-side text-danger">{t.deleteAccount}</button>
     </Row>
   </>
 )

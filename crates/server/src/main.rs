@@ -1,8 +1,9 @@
 use std::env;
+use std::sync::Arc;
 use std::time::Duration;
 
 use app::{Identity, Service};
-use server::{DevIdentity, OidcIdentity, router};
+use server::{Auth0, DevIdentity, OidcIdentity, router};
 use store_pg::PgStore;
 
 type Failure = Box<dyn std::error::Error>;
@@ -14,7 +15,14 @@ async fn main() -> Result<(), Failure> {
 
     let store = PgStore::connect(&read("DATABASE_URL")?).await?;
     match env::var("CALENDAR_ISSUER") {
-        Ok(issuer) => run(OidcIdentity::new(issuer, &read("CALENDAR_AUDIENCE")?)?, store).await,
+        Ok(issuer) => {
+            let mut identity = OidcIdentity::new(issuer.clone(), &read("CALENDAR_AUDIENCE")?)?;
+            match (env::var("CALENDAR_AUTH0_CLIENT_ID"), env::var("CALENDAR_AUTH0_CLIENT_SECRET")) {
+                (Ok(id), Ok(secret)) => identity = identity.deleting_with(Auth0::new(&env::var("CALENDAR_AUTH0_TENANT").unwrap_or(issuer), id, secret)?),
+                _ => tracing::warn!("without access to Auth0 the sign-in stays when someone deletes their account"),
+            }
+            run(identity, store).await
+        }
         Err(_) => {
             tracing::warn!("no sign-in service is set, only the development token works");
             run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store).await
@@ -26,7 +34,20 @@ async fn run(identity: impl Identity, store: PgStore) -> Result<(), Failure> {
     // The development identity is only safe on this computer.
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 4870)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
-    let serve = axum::serve(listener, router(Service::new(identity, store))).with_graceful_shutdown(stop());
+    let service = Arc::new(Service::new(identity, store));
+    let tidying = service.clone();
+    tokio::spawn(async move {
+        let mut hourly = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            hourly.tick().await;
+            match tidying.tidy().await {
+                Ok(0) => {}
+                Ok(left) => tracing::warn!(left, "sign-ins of deleted accounts could not be removed yet"),
+                Err(error) => tracing::warn!(%error, "tidying failed"),
+            }
+        }
+    });
+    let serve = axum::serve(listener, router(service)).with_graceful_shutdown(stop());
     tokio::select! {
         done = serve => done?,
         // Clients that watch for changes never hang up by themselves.

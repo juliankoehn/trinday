@@ -76,7 +76,9 @@ async fn a_token_of_the_provider_names_its_user() {
     let provider = Provider::start().await;
     let identity = provider.identity();
     for _ in 0..3 {
-        let subject = identity.verify(&provider.token(|_| {})).await.unwrap();
+        let login = identity.verify(&provider.token(|c| c["iat"] = json!(now() - 5))).await.unwrap();
+        assert!((now() as i64 - 8..=now() as i64 - 4).contains(&login.issued_at));
+        let subject = login.subject;
         assert_eq!((subject.issuer.as_str(), subject.subject.as_str()), (provider.issuer.as_str(), "auth0|1"));
     }
     assert_eq!(provider.requests.load(Ordering::Relaxed), 1, "the keys are kept");
@@ -91,7 +93,7 @@ async fn every_other_token_is_refused() {
     refused(&identity, &provider.token(|c| c["aud"] = json!("client-id")), "an id token, or one for another server").await;
     refused(&identity, &provider.token(|c| c["iss"] = json!("https://evil.example/")), "another issuer").await;
     refused(&identity, &provider.token(|c| c["sub"] = json!("")), "nobody").await;
-    for name in ["exp", "aud", "iss", "sub"] {
+    for name in ["exp", "aud", "iss", "sub", "iat"] {
         refused(&identity, &provider.token(|c| drop(c.as_object_mut().unwrap().remove(name))), name).await;
     }
     refused(&identity, &stranger.token(|c| c["iss"] = json!(provider.issuer)), "signed by someone else").await;
@@ -101,7 +103,7 @@ async fn every_other_token_is_refused() {
     refused(&identity, &provider.sign(json!({ "alg": "RS256" }), &claims), "no key id").await;
     let good = provider.token(|_| {});
     let parts: Vec<_> = good.split('.').collect();
-    let changed = encode(&json!({ "iss": provider.issuer, "aud": AUDIENCE, "sub": "auth0|2", "exp": now() + 3600 }));
+    let changed = encode(&json!({ "iss": provider.issuer, "aud": AUDIENCE, "sub": "auth0|2", "iat": now(), "exp": now() + 3600 }));
     refused(&identity, &format!("{}.{changed}.{}", parts[0], parts[2]), "changed afterwards").await;
     for text in ["", "x", "a.b.c", "developer"] {
         refused(&identity, text, "no token").await;

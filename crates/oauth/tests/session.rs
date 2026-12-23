@@ -173,6 +173,8 @@ async fn a_kept_sign_in_that_cannot_be_removed_stays() {
     *vault.1.lock().unwrap() = true;
     assert!(session.sign_out().await.is_err());
     assert!(session.token().await.is_ok());
+    session.drop_account().await;
+    assert_eq!(session.token().await.unwrap_err(), TokenError::SignedOut, "a deleted account is left in any case");
 }
 
 #[tokio::test]

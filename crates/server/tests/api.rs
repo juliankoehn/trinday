@@ -40,6 +40,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
                 assert_ne!(own["workspaceId"], json!(owner.workspace));
                 vec![]
             }
+            Endpoint::Account => vec![("DELETE", None)],
             Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
             Endpoint::Changes => vec![
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } }))),
@@ -50,7 +51,11 @@ async fn nobody_reaches_the_workspace_of_another_user() {
         for (method, body) in attempts {
             assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
         }
-        let method = if matches!(endpoint, Endpoint::Changes) { "POST" } else { "GET" };
+        let method = match endpoint {
+            Endpoint::Changes => "POST",
+            Endpoint::Account => "DELETE",
+            _ => "GET",
+        };
         assert_eq!(send(&api, None, method, &path, None).await.0, 401);
         assert_eq!(send(&api, Some("wrong"), method, &path, Some(json!({ "id": Uuid::new_v4() }))).await.0, 401);
     }

@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest"
 import { App } from "../src/App"
 import { dayOf, now } from "../src/dates"
 import type { Account, Accounts, Shell } from "../src/shell"
-import { A, B, event, FakeApi, FakeDisk } from "./fake-api"
+import { A, B, event, FakeApi, FakeDisk, SPORT } from "./fake-api"
 
 const today = dayOf(now())
 const when = { kind: "timed" as const, start: `${today}T09:00`, end: `${today}T10:00`, tz: "Europe/Berlin" }
@@ -14,6 +14,7 @@ let disk: FakeDisk
 let browser: { finish: (account?: Account) => void; fail: (reason: string) => void }
 let accounts: { [K in keyof Accounts]: ReturnType<typeof vi.fn<Accounts[K]>> }
 let shell: Shell
+let exports: { save: ReturnType<typeof vi.fn<NonNullable<Shell["exports"]>["save"]>>; show: ReturnType<typeof vi.fn<() => void>> }
 
 beforeEach(() => {
   localStorage.clear()
@@ -37,7 +38,8 @@ beforeEach(() => {
     cancel: vi.fn<Accounts["cancel"]>(() => browser.fail("cancelled")),
     signOut: vi.fn<Accounts["signOut"]>(async () => void (api.fail = "unauthenticated")),
   }
-  shell = { plan: vi.fn(), background: vi.fn(), quit: vi.fn(), onShow: () => () => {}, account: accounts }
+  exports = { save: vi.fn(async () => {}), show: vi.fn() }
+  shell = { plan: vi.fn(), background: vi.fn(), quit: vi.fn(), onShow: () => () => {}, account: accounts, exports }
 })
 const show = () => render(<App api={api} disk={disk} retryMs={20} shell={shell} />)
 const button = (name: string) => screen.findByRole("button", { name })
@@ -239,4 +241,138 @@ test("after the session ended, the account menu offers to sign in", async () => 
   await user.click(await button("Account: Signed out"))
   await user.click(await screen.findByRole("menuitem", { name: "Sign in" }))
   await waitFor(() => expect(accounts.signIn).toHaveBeenCalledOnce())
+})
+
+const openDelete = async () => {
+  await settings()
+  await user.click(await button("Delete account"))
+  return within(await screen.findByRole("alertdialog"))
+}
+
+test("deleting the account asks first, then leaves nothing on the device", async () => {
+  api.events.set(A, event(A, { title: "Known", when, version: 1 }))
+  show()
+  await screen.findByText("Known")
+  let dialog = await openDelete()
+  expect(dialog.getByText(/^One calendar and one entry will be deleted/)).toBeTruthy()
+  await user.click(dialog.getByRole("button", { name: "Cancel" }))
+  expect(api.erased).toBe(false)
+  await user.click(await button("Delete account"))
+  dialog = within(await screen.findByRole("alertdialog"))
+  await user.click(dialog.getByRole("button", { name: "Delete forever" }))
+  await screen.findByText("Your account is deleted.")
+  await button("Sign in")
+  expect(api.erased).toBe(true)
+  expect(accounts.signOut).toHaveBeenCalled()
+  expect(shell.plan).toHaveBeenLastCalledWith([])
+  expect(disk.saved).toBeUndefined()
+})
+
+test("the user learns when their login still exists", async () => {
+  api.signInLeft = "kept"
+  show()
+  await button("Persönlich")
+  await user.click((await openDelete()).getByRole("button", { name: "Delete forever" }))
+  await screen.findByText(/login at the sign-in service still exists/)
+})
+
+test("when deleting fails, everything stays and goes on", async () => {
+  api.events.set(A, event(A, { title: "Known", when, version: 1 }))
+  show()
+  await screen.findByText("Known")
+  const dialog = await openDelete()
+  api.fail = "unavailable"
+  await user.click(dialog.getByRole("button", { name: "Delete forever" }))
+  await screen.findByText(/could not be deleted/)
+  expect(accounts.signOut).not.toHaveBeenCalled()
+  expect(disk.saved?.events.size).toBe(1)
+  // Without a connection it is not offered.
+  await waitFor(() => expect((screen.getByRole("button", { name: "Delete account" }) as HTMLButtonElement).disabled).toBe(true))
+  api.fail = undefined
+  await waitFor(() => expect((screen.getByRole("button", { name: "Delete account" }) as HTMLButtonElement).disabled).toBe(false))
+})
+
+test("a lost answer still counts as deleted", async () => {
+  show()
+  await button("Persönlich")
+  const dialog = await openDelete()
+  api.fail = "erased"
+  await user.click(dialog.getByRole("button", { name: "Delete forever" }))
+  await screen.findByText("Your account is deleted.")
+})
+
+test("an account deleted elsewhere disappears from this device", async () => {
+  api.events.set(A, event(A, { title: "Known", when, version: 1 }))
+  show()
+  await screen.findByText("Known")
+  api.fail = "erased"
+  api.announce()
+  await screen.findByText("This account was deleted.")
+  expect(screen.queryByText("Known")).toBeNull()
+  expect(accounts.signOut).toHaveBeenCalled()
+  expect(disk.saved).toBeUndefined()
+})
+
+test("the export holds every calendar and everything that waits, and opens its folder", async () => {
+  api.calendars.set(SPORT, { id: SPORT, name: "persönlich", color: "red", visible: false, version: 1 })
+  api.events.set(A, event(A, { title: "Known", when, version: 1 }))
+  api.events.set(B, event(B, { title: "Hidden", when, calendarId: SPORT, version: 1 }))
+  show()
+  await screen.findByText("Known")
+  api.fail = "unavailable"
+  await user.keyboard("n")
+  await user.type(await screen.findByRole("textbox", { name: "Title" }), "Waiting{Enter}")
+  await settings()
+  await user.click(await button("Export"))
+  await user.click(await button("Open folder"))
+  expect(exports.show).toHaveBeenCalled()
+  const [folder, files] = exports.save.mock.calls[0]
+  expect(folder).toBe(`Calendar ${today}`)
+  expect(files.map((file) => file.name)).toEqual(["Persönlich.ics", "persönlich (2).ics", "calendar.json"])
+  expect(files[0].text).toContain("SUMMARY:Known")
+  expect(files[0].text).toContain("SUMMARY:Waiting")
+  expect(files[1].text).toContain("SUMMARY:Hidden")
+  const all = JSON.parse(files[2].text)
+  expect(all.account).toEqual({ name: "Ada Lovelace", email: "a@example.com" })
+  expect([all.calendars.length, all.events.length]).toEqual([2, 3])
+})
+
+test("a failed export says so, also while deleting", async () => {
+  exports.save.mockRejectedValue("not saved")
+  show()
+  await button("Persönlich")
+  const dialog = await openDelete()
+  await user.click(dialog.getByRole("button", { name: "Export" }))
+  await dialog.findByText("The export could not be saved.")
+})
+
+test("an account made anew elsewhere replaces the old copy", async () => {
+  api.events.set(A, event(A, { title: "Old", when, version: 1 }))
+  show()
+  await screen.findByText("Old")
+  api.workspace = "new"
+  api.events.clear()
+  api.events.set(B, event(B, { title: "New", when, version: 1 }))
+  api.announce()
+  await screen.findByText("New")
+  expect(api.known).toBe("ws")
+  expect(screen.queryByText("Old")).toBeNull()
+  await waitFor(() => expect(disk.saved?.workspace).toBe("new"))
+})
+
+test("without anything loaded there is nothing to export", async () => {
+  api.fail = "unavailable"
+  show()
+  await settings()
+  await button("Sign out")
+  expect(screen.queryByRole("button", { name: "Export" })).toBeNull()
+})
+
+test("keys of the calendar do nothing behind the question", async () => {
+  show()
+  await button("Persönlich")
+  await openDelete()
+  await user.keyboard("n{Control>}k{/Control}")
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull()
+  expect(screen.queryByRole("dialog")).toBeNull()
 })

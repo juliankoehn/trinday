@@ -183,11 +183,20 @@ impl<V: Vault> Session<V> {
 
     /// Fails only when the token could not be removed from this computer. Then the user is still signed in.
     pub async fn sign_out(self: &Arc<Self>) -> Result<(), VaultError> {
+        self.leave(false).await
+    }
+
+    /// Signs out in any case, because the account is gone. A token left in the vault is revoked and worth nothing.
+    pub async fn drop_account(self: &Arc<Self>) {
+        let _ = self.leave(true).await;
+    }
+
+    async fn leave(self: &Arc<Self>, anyway: bool) -> Result<(), VaultError> {
         self.cancel();
         let mut state = self.state.lock().await;
         self.load(&mut state).await;
         let cleared = self.blocking(|vault| vault.clear()).await;
-        if state.stored {
+        if state.stored && !anyway {
             cleared?;
         }
         let saved = state.saved.take();

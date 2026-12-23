@@ -125,7 +125,11 @@ pub fn cancel_sign_in(auth: State<'_, Auth>) {
 }
 
 #[tauri::command]
-pub async fn sign_out(auth: State<'_, Auth>) -> Result<(), &'static str> {
+pub async fn sign_out(auth: State<'_, Auth>, gone: bool) -> Result<(), &'static str> {
     let Auth::Session(session) = &*auth else { return Err("failed") };
+    if gone {
+        session.drop_account().await;
+        return Ok(());
+    }
     session.sign_out().await.map_err(|_| "failed")
 }

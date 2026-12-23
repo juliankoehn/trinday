@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Failure } from "../src/api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Failure, type SignInLeft } from "../src/api"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -50,12 +50,26 @@ export class FakeApi implements Api {
     for (const onChange of this.#watching) onChange(id)
   }
 
-  async session() {
+  erased = false
+  signInLeft: SignInLeft = "deleted"
+  async erase() {
+    this.#check()
+    this.erased = true
+    this.calendars.clear()
+    this.events.clear()
+    return { signIn: this.signInLeft }
+  }
+
+  /** What the device said it knows. */
+  known?: string
+  async session(known?: string) {
+    this.known = known
     this.#check()
     return { workspaceId: this.workspace }
   }
-  async snapshot() {
+  async snapshot(workspace: string) {
     this.#check()
+    if (workspace !== this.workspace) throw new ApiError("notFound")
     this.loads++
     return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()] })
   }

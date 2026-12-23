@@ -58,6 +58,9 @@ export function expand(events: CalendarEvent[], from: string, to: string, tz = v
 export const remindersOf = (events: CalendarEvent[], from: number, to: number): Reminder[] => JSON.parse(wasm.reminders(JSON.stringify(events), from, to, viewTz()))
 export const meetingOf = (location: string, notes: string): Meeting | null => JSON.parse(wasm.meeting(location, notes))
 
+/** A calendar as an iCalendar file, and the ids of events it could not include. */
+export const icalOf = (name: string, events: CalendarEvent[], now: number): { text: string; failed: string[] } => JSON.parse(wasm.ical(name, JSON.stringify(events), now))
+
 /** The same moment on the clock of another zone. */
 export const convertTime = (time: string, from: string, to: string): string => wasm.convert(time, from, to)
 

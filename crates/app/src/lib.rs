@@ -5,6 +5,7 @@ use std::future::Future;
 
 use domain::{Event, Text};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
 use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
@@ -12,6 +13,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Unauthenticated,
+    /// The account was deleted after this sign-in.
+    Erased,
     /// Nobody can tell right now who asks.
     Identity,
     /// Also the answer for data of others, so nobody learns that it exists.
@@ -26,6 +29,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unauthenticated => f.write_str("not signed in"),
+            Self::Erased => f.write_str("account deleted"),
             Self::Identity => f.write_str("the sign-in service could not be reached"),
             Self::NotFound => f.write_str("not found"),
             Self::Stale => f.write_str("changed by someone else"),
@@ -41,6 +45,24 @@ impl std::error::Error for Error {}
 pub struct Subject {
     pub issuer: String,
     pub subject: String,
+}
+
+#[derive(Clone)]
+pub struct Login {
+    pub subject: Subject,
+    /// When the provider issued the proof, in seconds since 1970.
+    pub issued_at: i64,
+}
+
+/// What became of the sign-in at the provider when the account was deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SignIn {
+    Deleted,
+    /// The provider could not be reached. The server tries again.
+    Pending,
+    /// This server may not delete it.
+    Kept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -134,15 +156,28 @@ impl Access {
 }
 
 pub trait Identity: Send + Sync + 'static {
-    fn verify(&self, token: &str) -> impl Future<Output = Result<Subject, Error>> + Send;
+    fn verify(&self, token: &str) -> impl Future<Output = Result<Login, Error>> + Send;
+    /// Whether `delete` can work at all.
+    fn deletes(&self) -> bool;
+    /// Removes the sign-in at the provider. Someone already gone counts as removed.
+    fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
 pub trait Store: Send + Sync + 'static {
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
-    fn open_session(&self, subject: &Subject) -> impl Future<Output = Result<Session, Error>> + Send;
+    /// Fails with `Erased` for a login from before a deletion, and while the sign-in still has to go. Also when the
+    /// client `known` a workspace of the deleted account: its login is renewed by itself and is no new sign-up.
+    fn open_session(&self, login: &Login, known: Option<Uuid>) -> impl Future<Output = Result<Session, Error>> + Send;
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
+    /// Removes the user with everything they own and remembers when. `pending`: the sign-in still has to go.
+    fn erase(&self, access: Access, subject: &Subject, pending: bool) -> impl Future<Output = Result<(), Error>> + Send;
+    fn pending_erasures(&self) -> impl Future<Output = Result<Vec<Subject>, Error>> + Send;
+    fn is_pending(&self, subject: &Subject) -> impl Future<Output = Result<bool, Error>> + Send;
+    fn finish_erasure(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Forgets finished erasures once no backup can bring the data back.
+    fn forget_erasures(&self) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
 /// Tells about changes in one workspace, as they are saved.
@@ -169,16 +204,62 @@ pub struct Service<I, S> {
     store: S,
     /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
     changes: broadcast::Sender<(Uuid, Uuid)>,
+    /// Held while a sign-in is removed, so nobody removes the one of someone who signed up again meanwhile.
+    finishing: Mutex<()>,
 }
 
 impl<I: Identity, S: Store> Service<I, S> {
     pub fn new(identity: I, store: S) -> Self {
-        Self { identity, store, changes: broadcast::Sender::new(256) }
+        Self { identity, store, changes: broadcast::Sender::new(256), finishing: Mutex::default() }
     }
 
-    pub async fn session(&self, token: &str) -> Result<Session, Error> {
-        let subject = self.identity.verify(token).await?;
-        self.store.open_session(&subject).await
+    /// `known` is the workspace the client already has something of.
+    pub async fn session(&self, token: &str, known: Option<Uuid>) -> Result<Session, Error> {
+        let login = self.identity.verify(token).await?;
+        self.store.open_session(&login, known).await
+    }
+
+    /// Deletes the account of whoever asks. The data goes first and at once; the sign-in follows.
+    /// The client names the workspace it shows, so an old window cannot delete a newer account.
+    pub async fn erase(&self, token: &str, workspace_id: Uuid) -> Result<SignIn, Error> {
+        let access = self.authorize(token, workspace_id).await?;
+        let subject = self.identity.verify(token).await?.subject;
+        let deletes = self.identity.deletes();
+        let mut done = self.store.erase(access, &subject, deletes).await;
+        for _ in 0..3 {
+            // A change was saved at the same moment.
+            if done != Err(Error::Stale) {
+                break;
+            }
+            done = self.store.erase(access, &subject, deletes).await;
+        }
+        done?;
+        // Other windows ask again and learn that the account is gone.
+        let _ = self.changes.send((workspace_id, Uuid::nil()));
+        if !deletes {
+            return Ok(SignIn::Kept);
+        }
+        // From here on the account is gone, whatever else fails.
+        Ok(if self.finish(&subject).await.is_ok() { SignIn::Deleted } else { SignIn::Pending })
+    }
+
+    async fn finish(&self, subject: &Subject) -> Result<(), Error> {
+        let _turn = self.finishing.lock().await;
+        if !self.store.is_pending(subject).await? {
+            return Ok(());
+        }
+        self.identity.delete(subject).await?;
+        self.store.finish_erasure(subject).await
+    }
+
+    /// To be called now and then. Returns how many sign-ins still have to go.
+    pub async fn tidy(&self) -> Result<usize, Error> {
+        let mut left = 0;
+        for subject in self.store.pending_erasures().await? {
+            left += usize::from(!self.identity.deletes() || self.finish(&subject).await.is_err());
+        }
+        self.store.forget_erasures().await?;
+        Ok(left)
     }
 
     pub async fn snapshot(&self, token: &str, workspace_id: Uuid) -> Result<Snapshot, Error> {
@@ -204,7 +285,7 @@ impl<I: Identity, S: Store> Service<I, S> {
     }
 
     async fn authorize(&self, token: &str, workspace_id: Uuid) -> Result<Access, Error> {
-        let user_id = self.session(token).await?.user_id;
+        let user_id = self.session(token, Some(workspace_id)).await?.user_id;
         if self.store.is_member(user_id, workspace_id).await? { Ok(Access { user_id, workspace_id }) } else { Err(Error::NotFound) }
     }
 }

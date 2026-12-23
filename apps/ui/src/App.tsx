@@ -3,8 +3,8 @@ import { HoverCard, HoverCardContent } from "@ui-sdk/react/hover-card"
 import { Popover, PopoverContent } from "@ui-sdk/react/popover"
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
-import { flushSync } from "react-dom"
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { flushSync } from "react-dom"
 import type { Api, Calendar } from "./api"
 import type { Disk } from "./disk"
 import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
@@ -27,12 +27,13 @@ import { type Area, Rail } from "./parts/Rail"
 import { inSet, Sidebar } from "./parts/Sidebar"
 import { type TaskChange, Tasks } from "./parts/Tasks"
 import { type Quick, whenOfQuick } from "./quick"
+import { exportFiles } from "./export"
 import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
-import { AccountMenu, AccountSettings, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
+import { AccountMenu, AccountSettings, DeleteAccountDialog, Deleting, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
 import { cityOf, inView, inZone, zoneOf } from "./zones"
 import { type Change, sameEvent, type State, Store } from "./store"
 
@@ -110,11 +111,13 @@ type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell }
 
 /** Signing out starts anew, so nothing of the account stays on screen. */
 export function App(props: AppProps) {
-  const [run, setRun] = useState(0)
-  return <Session key={run} {...props} onSignedOut={() => setRun(run + 1)} />
+  const [{ run, notice }, setRun] = useState<{ run: number; notice?: string }>({ run: 0 })
+  return <Session key={run} {...props} notice={notice} onSignedOut={(notice) => setRun({ run: run + 1, notice })} />
 }
 
-function Session({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSignedOut: () => void }) {
+type Leaving = { notice?: string; onSignedOut: (notice?: string) => void }
+
+function Session({ api, disk, retryMs, shell, ...leaving }: AppProps & Leaving) {
   const [store] = useState(() => new Store(api, disk, retryMs))
   const state = useSyncExternalStore(store.subscribe, store.get)
   useEffect(() => {
@@ -127,10 +130,10 @@ function Session({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSign
     }
   }, [store])
   // An open editor or a copied event of someone else must not end up in this account.
-  return <Calendars key={state.owner} store={store} state={state} shell={shell} onSignedOut={onSignedOut} />
+  return <Calendars key={state.owner} store={store} state={state} shell={shell} {...leaving} />
 }
 
-function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: State; shell?: Shell; onSignedOut: () => void }) {
+function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store; state: State; shell?: Shell } & Leaving) {
   const [settings, setSettings] = useSettings()
   const [toaster] = useState(() => createToaster())
 
@@ -167,28 +170,70 @@ function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: 
 
   const loaded = state.status !== "loading" || state.calendars.size > 0
   /** Pages shown instead of the calendar. */
-  const [leaving, setLeaving] = useState(false)
+  const [leaving, setLeaving] = useState<"leaving" | "deleting">()
+  const [askDelete, setAskDelete] = useState(false)
   const [askSignOut, setAskSignOut] = useState(false)
   const signedOut = state.status === "signedOut"
   const user = useUser(shell?.account, signedOut)
-  const gate = leaving ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined
+  const gate = leaving ?? (state.status === "erased" ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined)
   const away = state.status === "offline" || state.status === "signedOut"
   const signIn = useSignIn(shell?.account, (account) => {
     if (!account.kept) toaster(t.signInNotKept)
     void store.signedIn()
   })
+  /** The page has to be back before it can show a message. */
+  const stay = (why: string) => {
+    flushSync(() => setLeaving(undefined))
+    toaster(why)
+  }
   const signOut = async () => {
-    setLeaving(true)
+    setLeaving("leaving")
     try {
       await shell!.account!.signOut()
     } catch {
-      setLeaving(false)
-      return void toaster(t.signOutFailed)
+      return stay(t.signOutFailed)
     }
-    shell!.plan([])
+    await clear()
+  }
+  const clear = async (notice?: string) => {
+    shell?.plan([])
     // If this fails, the disk does it before its next load.
     await store.forget().catch(() => {})
-    onSignedOut()
+    onSignedOut(notice)
+  }
+  const deleteAccount = async () => {
+    setLeaving("deleting")
+    try {
+      const left = await store.erase()
+      // The account is gone, so what the keyring still holds is worth nothing.
+      await shell?.account?.signOut(true).catch(() => {})
+      await clear(t.accountGone[left])
+    } catch {
+      stay(t.deleteAccountFailed)
+    }
+  }
+  const erased = state.status === "erased" && !leaving
+  useEffect(() => {
+    if (!erased) return
+    setLeaving("leaving")
+    void (async () => {
+      await shell?.account?.signOut(true).catch(() => {})
+      await clear(t.accountGone.elsewhere)
+    })()
+  }, [erased])
+  /** Says how it went. */
+  const saveExport = async () => {
+    try {
+      const { files, failed } = exportFiles(state, user, new Date())
+      await shell!.exports!.save(t.exportFolder(today), files)
+      return { saved: true, text: t.exported(failed) }
+    } catch {
+      return { saved: false, text: t.exportFailed }
+    }
+  }
+  const exportData = async () => {
+    const { saved, text } = await saveExport()
+    toaster(text, saved ? { action: { label: t.openFolder, onAction: () => shell!.exports!.show() } } : undefined)
   }
   const hour = now.slice(0, 13)
   useEffect(() => shell?.background(settings.background), [shell, settings.background])
@@ -517,7 +562,7 @@ function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: 
       event.preventDefault()
       return quit()
     }
-    if (gate) return
+    if (gate || askSignOut || askDelete) return
     if (command && ["k", "f", ","].includes(command) && !editor && !question && !deciding) {
       event.preventDefault()
       return command === "," ? go("settings") : setDialog("palette")
@@ -668,8 +713,9 @@ function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: 
   }
 
   if (gate === "leaving") return <main className="h-full bg-side" />
+  if (gate === "deleting") return <Deleting />
   if (gate === "other") return <OtherAccount count={state.waiting + state.issues.length} signIn={signIn} onDiscard={() => store.discard()} />
-  if (gate) return <SignIn signIn={signIn} />
+  if (gate) return <SignIn signIn={signIn} notice={notice} />
 
   return (
     <div className="flex h-full">
@@ -685,7 +731,11 @@ function Calendars({ store, state, shell, onSignedOut }: { store: Store; state: 
         )}
       </Rail>
       <SignOutDialog open={askSignOut} unsent={state.waiting + state.issues.length} onOpenChange={setAskSignOut} onSignOut={() => void signOut()} />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} onSignOut={() => setAskSignOut(true)} />} section={section} onSection={setSection} onChange={setSettings} />}
+      <DeleteAccountDialog
+        open={askDelete} calendars={state.calendars.size} events={state.events.size} onOpenChange={setAskDelete}
+        onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
+      />
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} section={section} onSection={setSection} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
