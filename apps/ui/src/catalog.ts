@@ -88,16 +88,72 @@ export const CATALOG: Integration[] = [
       features: ["Create, change and delete events", "Sign in directly at Microsoft, without a password in the app", "A Teams link when you create an event"],
     },
   }),
-  entry("nextcloud", "Nextcloud", "Nextcloud", "calendars", false, {
+  entry("nextcloud", "Nextcloud", "Nextcloud", "calendars", true, {
     de: {
       summary: "Kalender auf deinem eigenen Server.",
-      description: "Verbindet die Kalender deiner Nextcloud über den offenen Standard CalDAV.",
-      features: ["Termine anlegen, ändern und löschen", "Eigene Serveradresse", "Geteilte Kalender"],
+      description: "Zeigt die Kalender deiner Nextcloud hier an und gleicht Änderungen in beide Richtungen ab.",
+      steps: [
+        "Öffne in deiner Nextcloud die Einstellungen und dort „Sicherheit“.",
+        "Erstell unten auf der Seite ein neues App-Passwort, zum Beispiel mit dem Namen „Kalender“.",
+        "Gib es hier zusammen mit der Adresse deiner Nextcloud und dem angezeigten Benutzernamen ein.",
+      ],
+      features: ["Termine anlegen, ändern, verschieben und löschen", "Geteilte Kalender, bei Schreibrecht auch zum Ändern", "Teilnehmer einladen, wenn deine Nextcloud E-Mails verschickt"],
+      access: [
+        "Die App liest und ändert deine Kalender. Dateien, Kontakte und Nachrichten nutzt sie nicht.",
+        "Das Passwort liegt verschlüsselt auf dem Server. Du kannst es in deiner Nextcloud jederzeit widerrufen.",
+        "Deine Nextcloud muss aus dem Internet über https erreichbar sein.",
+        "Trennst du das Konto, verschwinden Passwort und Termine hier. In deiner Nextcloud bleibt alles erhalten.",
+      ],
     },
     en: {
       summary: "Calendars on your own server.",
-      description: "Connects the calendars of your Nextcloud through the open standard CalDAV.",
-      features: ["Create, change and delete events", "Your own server address", "Shared calendars"],
+      description: "Shows the calendars of your Nextcloud here and keeps changes the same on both sides.",
+      steps: [
+        "Open the settings of your Nextcloud and there “Security”.",
+        "Create a new app password at the bottom of the page, for example with the name “Calendar”.",
+        "Enter it here together with the address of your Nextcloud and the user name shown there.",
+      ],
+      features: ["Create, change, move and delete events", "Shared calendars, with changes where you may write", "Invite guests, if your Nextcloud sends emails"],
+      access: [
+        "The app reads and changes your calendars. It does not use files, contacts or messages.",
+        "The password is stored encrypted on the server. You can revoke it in your Nextcloud at any time.",
+        "Your Nextcloud has to be reachable from the internet with https.",
+        "When you disconnect the account, password and events disappear here. Everything stays in your Nextcloud.",
+      ],
+    },
+  }),
+  entry("caldav", "CalDAV", "IETF", "calendars", true, {
+    de: {
+      summary: "Jeder andere Kalenderserver mit offenem Standard.",
+      description: "Verbindet Kalender von Anbietern und eigenen Servern, die den offenen Standard CalDAV sprechen, zum Beispiel Fastmail, mailbox.org, Baïkal oder Radicale.",
+      steps: [
+        "Such in der Hilfe deines Anbieters nach der CalDAV-Adresse.",
+        "Erstell ein App-Passwort, falls dein Anbieter das anbietet. Sonst nimm dein normales Passwort.",
+        "Gib hier Adresse, Benutzername und Passwort ein.",
+      ],
+      features: ["Termine anlegen, ändern, verschieben und löschen", "Geteilte Kalender, bei Schreibrecht auch zum Ändern"],
+      access: [
+        "Die App liest und ändert die Kalender deines Kontos.",
+        "Das Passwort liegt verschlüsselt auf dem Server und geht nur an die Adresse, die du eingibst.",
+        "Der Server muss aus dem Internet über https erreichbar sein.",
+        "Trennst du das Konto, verschwinden Passwort und Termine hier. Beim Anbieter bleibt alles erhalten.",
+      ],
+    },
+    en: {
+      summary: "Any other calendar server with the open standard.",
+      description: "Connects calendars of providers and own servers that speak the open standard CalDAV, for example Fastmail, mailbox.org, Baïkal or Radicale.",
+      steps: [
+        "Look for the CalDAV address in the help of your provider.",
+        "Create an app password if your provider offers that. Otherwise use your usual password.",
+        "Enter address, user name and password here.",
+      ],
+      features: ["Create, change, move and delete events", "Shared calendars, with changes where you may write"],
+      access: [
+        "The app reads and changes the calendars of your account.",
+        "The password is stored encrypted on the server and only goes to the address you enter.",
+        "The server has to be reachable from the internet with https.",
+        "When you disconnect the account, password and events disappear here. Everything stays at the provider.",
+      ],
     },
   }),
   entry("googleMeet", "Google Meet", "Google", "meetings", false, {

@@ -17,6 +17,8 @@ export type Calendar = {
 /** An account at another provider. */
 export type Connection = {
   id: string; provider: string; account: string
+  /** Its address, for providers that everyone can run. */
+  server?: string
   state: "new" | "ready" | "signIn" | "unavailable"
   /** Seconds since 1970. */
   syncedAt: number | null
@@ -25,6 +27,8 @@ export type Connection = {
   /** How many events the app cannot show. */
   unreadable: number
 }
+/** How to reach an account. Only providers that everyone can run have a `server`. */
+export type Login = { provider: string; server?: string; account: string; password: string }
 /** The events of `sources` show up as busy in `target`, and nothing else about them. */
 export type Mirror = { target: string; sources: string[]; /** How many copies the provider did not accept. */ refused: number }
 export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string }
@@ -52,7 +56,7 @@ export type Api = {
   snapshot(workspace: string): Promise<Snapshot>
   change(workspace: string, request: ChangeRequest): Promise<Snapshot>
   /** Connects a calendar account, or gives one that is connected new credentials. */
-  connect(workspace: string, account: { account: string; password: string; tz: string }): Promise<unknown>
+  connect(workspace: string, login: Login & { tz: string }): Promise<unknown>
   command(workspace: string, connection: string, command: ConnectionCommand): Promise<unknown>
   /** Removes its calendars here, not at the provider. Only copies go there too; `anyway` accepts that some stay. */
   disconnect(workspace: string, connection: string, anyway: boolean): Promise<unknown>

@@ -97,7 +97,7 @@ export function Integrations({ state, store, open, onOpen, onMessage }: Props) {
   if (!integration) return <Overview connections={state.connections} last={last.current} onOpen={onOpen} />
   return (
     <Detail key={integration.id} integration={integration} connections={state.connections} onBack={() => onOpen(undefined)}>
-      {integration.id === "icloud" ? <Connections state={state} store={store} guide={<Steps items={integration.steps} />} onMessage={onMessage} /> : undefined}
+      {integration.available ? <Connections provider={integration.id} state={state} store={store} guide={<Steps items={integration.steps} />} onMessage={onMessage} /> : undefined}
     </Detail>
   )
 }

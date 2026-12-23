@@ -67,6 +67,31 @@ test("integrations have a page each, and planned ones offer nothing to connect",
   await screen.findByRole("heading", { name: "Video calls" })
 })
 
+test("a server of the user is connected by its address, next to other accounts", async () => {
+  link()
+  show()
+  await accounts()
+  await user.click(await button(/^Nextcloud/))
+  expect(screen.queryByText("a@example.com")).toBeNull()
+  await user.type(screen.getByLabelText("User name"), "Kim")
+  await user.type(screen.getByLabelText(/App password/), "geheim")
+  expect((await button("Connect") as HTMLButtonElement).disabled).toBe(true)
+  await user.type(screen.getByLabelText("Server address"), "cloud.example.org")
+  api.fail = "invalid"
+  await user.click(await button("Connect"))
+  await screen.findByText(/^This address does not work/)
+  api.fail = undefined
+  await user.click(await button("Connect"))
+  await screen.findByRole("region", { name: "Nextcloud, Kim" })
+  expect(api.connections.map(({ provider, server, account }) => [provider, server, account])).toEqual([["icloud", undefined, "a@example.com"], ["nextcloud", "cloud.example.org", "Kim"]])
+  api.connections[1].state = "signIn"
+  api.announce()
+  await user.type(await screen.findByLabelText(/App password/), "neu")
+  await user.click(await button("Sign in"))
+  await waitFor(() => expect(api.connections[1].state).toBe("ready"))
+  expect(api.connections).toHaveLength(2)
+})
+
 test("a refused password asks for a new one, for the same account", async () => {
   link()
   api.connections[0].state = "signIn"

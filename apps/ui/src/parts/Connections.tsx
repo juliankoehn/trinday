@@ -1,6 +1,6 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
-import { ApiError, type Connection } from "../api"
+import { ApiError, type Connection, type Login } from "../api"
 import { viewTz } from "../core"
 import { dayOf, now } from "../dates"
 import { format, formatTime, t } from "../i18n"
@@ -11,44 +11,63 @@ import { nameOf } from "../catalog"
 const LOOKS = 6
 const LOOK_MS = 1500
 
-/** The app password goes to the server and is not kept here. */
-function SignInForm({ account: known, disabled, onConnect }: { account?: string; disabled: boolean; onConnect: (account: string, password: string) => Promise<void> }) {
-  const [account, setAccount] = useState(known ?? "")
+/** What the form of a provider asks for and says. */
+const FORMS: Record<string, { account: string; password: string; hint: string; refused: string }> = {
+  icloud: { account: t.appleAccount, password: t.appPassword, hint: t.appPasswordText, refused: t.connectRefused },
+  nextcloud: { account: t.userName, password: t.nextcloudPassword, hint: t.passwordStored, refused: t.signInRefused },
+  caldav: { account: t.userName, password: t.password, hint: t.passwordStored, refused: t.signInRefused },
+}
+
+type FormProps = { provider: string; /** An account that needs a new password. */ known?: Connection; disabled: boolean; onConnect: (login: Login) => Promise<void> }
+
+/** The password goes to the server and is not kept here. */
+function SignInForm({ provider, known, disabled, onConnect }: FormProps) {
+  const [server, setServer] = useState(known?.server ?? "")
+  const [account, setAccount] = useState(known?.account ?? "")
   const [password, setPassword] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const id = useId()
+  const texts = FORMS[provider]
+  const own = provider !== "icloud"
+  const ready = Boolean(account.trim() && password.trim() && (!own || server.trim()))
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy || !account.trim() || !password.trim()) return
+    if (busy || !ready) return
     setBusy(true)
     setError(undefined)
     try {
-      await onConnect(account.trim(), password.trim())
+      await onConnect({ provider, account: account.trim(), password: password.trim(), ...(own && { server: server.trim() }) })
       setPassword("")
       if (!known) setAccount("")
     } catch (reason) {
       const kind = reason instanceof ApiError ? reason.kind : "unavailable"
-      setError(kind === "refused" ? t.connectRefused : kind === "provider" ? t.providerAway : kind === "invalid" ? t.notSaved : t.connectFailed)
+      setError(kind === "refused" ? texts.refused : kind === "provider" ? (own ? t.serverAway : t.providerAway) : kind === "invalid" ? (own ? t.serverInvalid : t.notSaved) : t.connectFailed)
     } finally {
       setBusy(false)
     }
   }
   return (
     <form onSubmit={submit} className="flex max-w-100 flex-col gap-3">
+      {!known && own && (
+        <label className="flex flex-col gap-1">
+          <span className="font-medium">{t.server}</span>
+          <input type="text" inputMode="url" name="server" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="https://cloud.example.com" value={server} maxLength={300} onChange={(event) => setServer(event.target.value)} className="field h-8.5" />
+        </label>
+      )}
       {!known && (
         <label className="flex flex-col gap-1">
-          <span className="font-medium">{t.appleAccount}</span>
-          <input type="email" name="apple-account" autoComplete="off" spellCheck={false} value={account} maxLength={320} onChange={(event) => setAccount(event.target.value)} className="field h-8.5" />
+          <span className="font-medium">{texts.account}</span>
+          <input type={own ? "text" : "email"} name={`${provider}-account`} autoComplete="off" autoCapitalize="none" spellCheck={false} value={account} maxLength={254} onChange={(event) => setAccount(event.target.value)} className="field h-8.5" />
         </label>
       )}
       <label className="flex flex-col gap-1">
-        <span className="font-medium">{t.appPassword}</span>
-        <input type="password" autoComplete="off" aria-describedby={id} placeholder="xxxx-xxxx-xxxx-xxxx" value={password} maxLength={200} onChange={(event) => setPassword(event.target.value)} className="field h-8.5" />
-        <span id={id} className="leading-relaxed text-mute">{t.appPasswordText}</span>
+        <span className="font-medium">{texts.password}</span>
+        <input type="password" autoComplete="off" aria-describedby={id} placeholder={own ? undefined : "xxxx-xxxx-xxxx-xxxx"} value={password} maxLength={200} onChange={(event) => setPassword(event.target.value)} className="field h-8.5" />
+        <span id={id} className="leading-relaxed text-mute">{texts.hint}</span>
       </label>
       {error && <p role="alert" className="text-danger">{error}</p>}
-      <button type="submit" disabled={disabled || busy || !account.trim() || !password.trim()} className="button primary h-8.5 self-start">{busy ? t.connecting : known ? t.signIn : t.connect}</button>
+      <button type="submit" disabled={disabled || busy || !ready} className="button primary h-8.5 self-start">{busy ? t.connecting : known ? t.signIn : t.connect}</button>
     </form>
   )
 }
@@ -95,6 +114,7 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold">{account}</h3>
+          {connection.server && <p className="truncate text-mute">{connection.server.replace(/^https:\/\/|\/$/g, "")}</p>}
           <p role="status" className={connection.state === "signIn" ? "text-danger" : "text-mute"}>{syncing ? t.syncing : describeSync(connection)}</p>
           {calendars.length > 0 && <p className="text-mute">{calendars.map((calendar) => calendar.name).join(", ")}</p>}
           {unreadable > 0 && <p className="text-mute">{t.unreadable(unreadable)}</p>}
@@ -102,7 +122,7 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
         {connection.state !== "signIn" && <button type="button" disabled={!online || syncing} onClick={() => void sync()} className="button shrink-0 bg-side">{t.syncNow}</button>}
         <button type="button" disabled={!online} onClick={onDisconnect} className="button shrink-0 bg-side text-danger">{t.disconnect}</button>
       </div>
-      {connection.state === "signIn" && <SignInForm account={account} disabled={!online} onConnect={(account, password) => store.connect(account, password)} />}
+      {connection.state === "signIn" && <SignInForm provider={connection.provider} known={connection} disabled={!online} onConnect={(login) => store.connect(login)} />}
       {refused.length > 0 && (
         <div className="flex flex-col gap-2 rounded-[10px] bg-side p-3">
           <p>{t.refusedByProvider(refused.length)}</p>
@@ -121,9 +141,9 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
   )
 }
 
-type Props = { state: State; store: Store; /** How to get the credentials. */ guide: ReactNode; onMessage: (text: string) => void }
+type Props = { provider: string; state: State; store: Store; /** How to get the credentials. */ guide: ReactNode; onMessage: (text: string) => void }
 
-export function Connections({ state, store, guide, onMessage }: Props) {
+export function Connections({ provider, state, store, guide, onMessage }: Props) {
   const online = state.status === "ready"
   const [adding, setAdding] = useState(false)
   const [leaving, setLeaving] = useState<Connection>()
@@ -135,7 +155,8 @@ export function Connections({ state, store, guide, onMessage }: Props) {
   if (leaving) shown.current = leaving
   const failed = () => onMessage(t.connectFailed)
   useEffect(() => void store.refresh(), [store])
-  const { connections } = state
+  const connections = state.connections.filter((one) => one.provider === provider)
+  const title = t.connectTo(nameOf(provider))
   async function disconnect(connection: Connection, anyway: boolean) {
     setBusy(true)
     try {
@@ -156,18 +177,19 @@ export function Connections({ state, store, guide, onMessage }: Props) {
         setLeft(false)
         setLeaving(connection)
       }} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
-      <section aria-label={t.connectCloud} className="border-t border-line py-5">
+      <section aria-label={title} className="border-t border-line py-5">
         {adding || !connections.length ? (
           <>
-            <h3 className="mb-3 font-semibold">{t.connectCloud}</h3>
+            <h3 className="mb-3 font-semibold">{title}</h3>
             {!online && <p className="mb-3 text-mute">{t.deleteAccountOffline}</p>}
             {guide}
             <SignInForm
+              provider={provider}
               disabled={!online}
-              onConnect={async (account, password) => {
-                await store.connect(account, password)
+              onConnect={async (login) => {
+                await store.connect(login)
                 setAdding(false)
-                onMessage(t.connected)
+                onMessage(t.connected(nameOf(provider)))
               }}
             />
           </>

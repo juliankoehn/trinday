@@ -44,8 +44,8 @@ async fn logs_show_neither_content_nor_tokens() {
 
     let path = format!("/api/workspaces/{}/connections", user.workspace);
     for password in ["GEHEIM", "GEHEIMER"] {
-        send(&api, Some(&a), "POST", &path, Some(json!({ "account": "ich@example.com", "password": password, "tz": "UTC" }))).await;
-        send(&api, Some(&a), "POST", &path, Some(json!({ "account": "ich@example.com", "password": [password] }))).await;
+        send(&api, Some(&a), "POST", &path, Some(json!({ "provider": "icloud", "account": "ich@example.com", "password": password, "tz": "UTC" }))).await;
+        send(&api, Some(&a), "POST", &path, Some(json!({ "provider": "icloud", "account": "ich@example.com", "password": [password] }))).await;
     }
     service.sync_due().await.unwrap();
     assert!(user.snapshot().await["events"].as_array().unwrap().len() > 1);

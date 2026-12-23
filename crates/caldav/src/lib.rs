@@ -2,23 +2,25 @@
 //! Nothing here is special to one provider; `Site` says where the servers of one are.
 
 mod answer;
+mod outside;
 
 use std::fmt::Write;
 use std::time::Duration;
 
 use answer::Answer;
+use outside::{Outside, is_outside};
 use app::sync::{Credential, Fault, Found, Listing, Look, Offered, Place, Provider, Resource};
 use domain::Text;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, IF_MATCH, IF_NONE_MATCH, LOCATION, RETRY_AFTER};
+use url::Host;
 use reqwest::{Client, Method, StatusCode, Url};
 
 const LARGEST_ANSWER: usize = 64 * 1024 * 1024;
 const HOPS: usize = 5;
 
-/// Which servers belong to a provider. The password never goes anywhere else, whatever an answer or a redirect says.
+/// Which servers belong to an account. The password never goes anywhere else, whatever an answer or a redirect says.
 #[derive(Clone)]
 pub struct Site {
-    name: &'static str,
     start: Url,
     /// Any host below this domain. Otherwise only the server of `start`.
     domain: Option<&'static str>,
@@ -27,13 +29,13 @@ pub struct Site {
 impl Site {
     /// Users live on different servers there, and the first one tells which.
     pub fn icloud() -> Self {
-        Self { name: "icloud", start: Url::parse("https://caldav.icloud.com/").expect("a fixed address"), domain: Some("icloud.com") }
+        Self { start: Url::parse("https://caldav.icloud.com/").expect("a fixed address"), domain: Some("icloud.com") }
     }
 
     /// A server on this computer that takes the place of `self`, for development and tests.
     pub fn moved_to(self, address: &str) -> Option<Self> {
         let start = Url::parse(address).ok().filter(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))?;
-        Some(Self { start, domain: None, ..self })
+        Some(Self { start, domain: None })
     }
 
     fn allows(&self, url: &Url) -> bool {
@@ -47,9 +49,15 @@ impl Site {
     }
 }
 
+const NEXTCLOUD: &str = "nextcloud";
+/// Any other server that speaks CalDAV.
+const OTHER: &str = "caldav";
+
 pub struct CalDav {
-    site: Site,
+    icloud: Site,
     client: Client,
+    /// For addresses that users enter. Never reaches anything inside the network of this server.
+    outside: Client,
 }
 
 struct Request<'a> {
@@ -64,6 +72,8 @@ const FIND_USER: &str = r#"<propfind xmlns="DAV:"><prop><current-user-principal/
 const FIND_HOME: &str = r#"<propfind xmlns="DAV:"><prop><c:calendar-home-set xmlns:c="urn:ietf:params:xml:ns:caldav"/><c:calendar-user-address-set xmlns:c="urn:ietf:params:xml:ns:caldav"/></prop></propfind>"#;
 const FIND_CALENDARS: &str = r#"<propfind xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><prop><resourcetype/><displayname/><sync-token/><current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/></prop></propfind>"#;
 
+const FIND_VERSIONS: &str = r#"<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>"#;
+
 fn propfind(depth: &'static str, body: &str) -> Request<'static> {
     Request { method: "PROPFIND", depth: Some(depth), kind: "application/xml; charset=utf-8", body: body.to_owned(), condition: None }
 }
@@ -72,20 +82,99 @@ fn report(depth: &'static str, body: String) -> Request<'static> {
 }
 
 impl CalDav {
-    pub fn new(site: Site) -> Result<Self, &'static str> {
-        // Redirects are followed here, after a look at where they lead.
-        let client = Client::builder().user_agent("Calendar/0.1").redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(30));
-        Ok(Self { site, client: client.build().map_err(|_| "no connection possible")? })
+    /// If `icloud` is a server on this computer, users can enter its address too.
+    pub fn new(icloud: Site) -> Result<Self, &'static str> {
+        // Redirects are followed here, after a look at where they lead. A proxy would look up names by itself.
+        let client = || Client::builder().user_agent("Calendar/0.1").redirect(reqwest::redirect::Policy::none()).no_proxy().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(30));
+        let build = |client: reqwest::ClientBuilder| client.build().map_err(|_| "no connection possible");
+        Ok(Self { icloud, client: build(client())?, outside: build(client().dns_resolver(Outside))? })
+    }
+
+    fn is_local(&self, url: &Url) -> bool {
+        self.icloud.domain.is_none() && url.origin() == self.icloud.start.origin()
+    }
+
+    /// The address of a server someone runs, as a folder.
+    fn address(&self, provider: &str, server: &str) -> Option<Url> {
+        let server = if server.contains("://") { server.to_owned() } else { format!("https://{server}") };
+        let mut url = Url::parse(&server).ok()?;
+        let reachable = match url.host()? {
+            Host::Domain(_) => true,
+            Host::Ipv4(ip) => is_outside(ip.into()),
+            Host::Ipv6(ip) => is_outside(ip.into()),
+        };
+        if !(self.is_local(&url) || (url.scheme() == "https" && reachable)) || !url.username().is_empty() || url.password().is_some() {
+            return None;
+        }
+        url.set_query(None);
+        url.set_fragment(None);
+        let mut path = url.path();
+        if provider == NEXTCLOUD {
+            // People copy what the browser shows.
+            for page in ["/remote.php", "/index.php", "/apps/", "/login"] {
+                path = path.split(page).next().unwrap_or_default();
+            }
+        }
+        let path = format!("{}/", path.trim_end_matches('/'));
+        url.set_path(&path);
+        (url.as_str().len() <= 300).then_some(url)
+    }
+
+    fn site(&self, credential: &Credential) -> Result<Site, Fault> {
+        match credential.provider.as_str() {
+            "icloud" => Ok(self.icloud.clone()),
+            provider => self.address(provider, &credential.server).map(|start| Site { start, domain: None }).ok_or(Fault::Later(None)),
+        }
+    }
+
+    /// Where to ask who the user is, the best first.
+    fn starts(credential: &Credential, site: &Site) -> Vec<Url> {
+        let at = |path: &str| site.start.join(path).ok();
+        let known = at("/.well-known/caldav");
+        let starts = match credential.provider.as_str() {
+            NEXTCLOUD => [at("remote.php/dav/"), None],
+            OTHER if site.start.path() == "/" => [known, at("")],
+            OTHER => [at(""), known],
+            _ => [at(""), None],
+        };
+        starts.into_iter().flatten().collect()
+    }
+
+    async fn find_user(&self, credential: &Credential) -> Result<Url, Fault> {
+        let mut worst = Fault::Later(None);
+        for start in Self::starts(credential, &self.site(credential)?) {
+            match self.ask(credential, start, &propfind("0", FIND_USER)).await {
+                Ok((_, answers)) => {
+                    if let Some(user) = answers.into_iter().find_map(|answer| answer.user) {
+                        return Ok(user);
+                    }
+                }
+                Err(Fault::SignIn) => worst = Fault::SignIn,
+                Err(_) => {}
+            }
+        }
+        Err(worst)
+    }
+
+    /// For servers that cannot tell what changed.
+    async fn list_all(&self, place: &Place, url: Url) -> Result<Listing, Fault> {
+        let (_, answers) = self.ask(&place.credential, url, &propfind("1", FIND_VERSIONS)).await?;
+        let items = answers.into_iter().filter(|answer| !answer.path.ends_with('/')).map(|answer| (answer.path, answer.etag));
+        Ok(Listing { items: items.collect(), gone: vec![], marker: None, complete: true })
     }
 
     async fn send(&self, credential: &Credential, mut url: Url, request: &Request<'_>) -> Result<(Url, StatusCode, HeaderMap, String), Fault> {
         const LATER: Fault = Fault::Later(None);
+        let site = self.site(credential)?;
+        let own = credential.provider != "icloud";
+        let client = if own && !self.is_local(&site.start) { &self.outside } else { &self.client };
+        let largest = if own { LARGEST_ANSWER / 4 } else { LARGEST_ANSWER };
         for _ in 0..HOPS {
-            if !self.site.allows(&url) {
+            if !site.allows(&url) {
                 return Err(LATER);
             }
             let method = Method::from_bytes(request.method.as_bytes()).map_err(|_| Fault::Refused)?;
-            let mut call = self.client.request(method, url.clone()).basic_auth(credential.account.expose(), Some(credential.password.expose()));
+            let mut call = client.request(method, url.clone()).basic_auth(credential.account.expose(), Some(credential.password.expose()));
             if let Some(depth) = request.depth {
                 call = call.header("depth", depth);
             }
@@ -104,7 +193,7 @@ impl CalDav {
             }
             match status.as_u16() {
                 401 => return Err(Fault::SignIn),
-                408 | 423 | 425 | 429 | 500..=506 | 508..=599 => {
+                408 | 423 | 425 | 429 | 500 | 502..=506 | 508..=599 => {
                     let seconds = answer.headers().get(RETRY_AFTER).and_then(|after| after.to_str().ok()?.trim().parse().ok());
                     return Err(Fault::Later(seconds.map(Duration::from_secs)));
                 }
@@ -112,7 +201,7 @@ impl CalDav {
             }
             let (headers, mut body) = (answer.headers().clone(), vec![]);
             while let Some(part) = answer.chunk().await.map_err(|_| LATER)? {
-                if body.len() + part.len() > LARGEST_ANSWER {
+                if body.len() + part.len() > largest {
                     return Err(LATER);
                 }
                 body.extend_from_slice(&part);
@@ -168,8 +257,13 @@ impl CalDav {
 }
 
 impl Provider for CalDav {
-    fn name(&self) -> &'static str {
-        self.site.name
+    fn login(&self, provider: &str, server: &str, account: &str) -> Option<(String, String)> {
+        match provider {
+            "icloud" => (server.is_empty() && account.contains('@')).then(|| (String::new(), account.to_lowercase())),
+            // A colon would end the name.
+            NEXTCLOUD | OTHER if !account.contains(':') => Some((self.address(provider, server)?.into(), account.to_owned())),
+            _ => None,
+        }
     }
 
     async fn find(&self, credential: &Credential, home: Option<&str>) -> Result<Found, Fault> {
@@ -178,8 +272,7 @@ impl Provider for CalDav {
             Some(home) => home,
             None => {
                 let first = |answers: Vec<Answer>, pick: fn(Answer) -> Option<Url>| answers.into_iter().find_map(pick).ok_or(Fault::Later(None));
-                let (_, answers) = self.ask(credential, self.site.start.clone(), &propfind("0", FIND_USER)).await?;
-                let (_, answers) = self.ask(credential, first(answers, |answer| answer.user)?, &propfind("0", FIND_HOME)).await?;
+                let (_, answers) = self.ask(credential, self.find_user(credential).await?, &propfind("0", FIND_HOME)).await?;
                 addresses = Some(answers.iter().flat_map(|answer| answer.addresses.clone()).collect());
                 first(answers, |answer| answer.home)?
             }
@@ -209,6 +302,7 @@ impl Provider for CalDav {
                 207 => {}
                 400 | 403 | 409 | 410 | 412 if listing.marker.is_some() => return Err(Fault::Marker),
                 404 => return Err(Fault::Missing),
+                _ if since.is_none() && listing.marker.is_none() => return self.list_all(place, url).await,
                 _ => return Err(Fault::Refused),
             }
             let marker = answer::marker(&body);
@@ -283,5 +377,23 @@ mod tests {
         assert!(Site::icloud().moved_to("http://example.org/").is_none() && Site::icloud().moved_to("https://192.168.0.1/").is_none());
         let local = Site::icloud().moved_to("http://127.0.0.1:81/").unwrap();
         assert!(allows(&local, "http://127.0.0.1:81/x") && !allows(&local, "http://127.0.0.1:82/x") && !allows(&local, "https://caldav.icloud.com/"));
+    }
+
+    #[test]
+    fn addresses_are_understood_however_they_are_written() {
+        let caldav = CalDav::new(Site::icloud()).unwrap();
+        let server = |provider, server| caldav.login(provider, server, "Kim").map(|(server, _)| server);
+        for typed in ["cloud.example.org", "https://cloud.example.org", "https://cloud.example.org/index.php/apps/calendar/dayGridMonth/now", "https://cloud.example.org/remote.php/dav/", "https://cloud.example.org/login?a=b#c"] {
+            assert_eq!(server(NEXTCLOUD, typed).as_deref(), Some("https://cloud.example.org/"), "{typed}");
+        }
+        assert_eq!(server(NEXTCLOUD, "example.org/cloud/apps/files").as_deref(), Some("https://example.org/cloud/"));
+        assert_eq!(server(OTHER, "example.org:8443/dav.php").as_deref(), Some("https://example.org:8443/dav.php/"));
+        for typed in ["", "http://cloud.example.org", "ftp://example.org", "https://kim:geheim@example.org", "https://127.0.0.1", "10.0.0.1", "https://[::1]/", "https://2130706433/", "http://127.0.0.1:81/"] {
+            assert_eq!(server(NEXTCLOUD, typed), None, "{typed}");
+        }
+        assert_eq!(caldav.login(NEXTCLOUD, "example.org", "Kim:x"), None);
+        assert_eq!(caldav.login("icloud", "", "Kim@Example.com"), Some((String::new(), "kim@example.com".into())));
+        assert_eq!(caldav.login("icloud", "example.org", "kim@example.com"), None);
+        assert_eq!(caldav.login("other", "example.org", "kim@example.com"), None);
     }
 }

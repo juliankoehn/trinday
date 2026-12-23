@@ -30,6 +30,8 @@ pub enum Fail {
 #[derive(Default)]
 pub struct Data {
     pub password: String,
+    /// Like small servers that cannot tell what changed since a marker.
+    pub simple: bool,
     pub calendars: Vec<Calendar>,
     /// Path to version and text.
     pub items: BTreeMap<String, (u64, String)>,
@@ -130,8 +132,9 @@ type Hold = Option<(Arc<Notify>, Arc<Notify>)>;
 fn take(fake: &Fake, method: &str, path: &str, headers: &HeaderMap, body: &str) -> (Response, Hold) {
     let mut data = fake.data();
     data.requests.push(format!("{method} {path}"));
-    let wanted = base64::engine::general_purpose::STANDARD.encode(format!("ich@example.com:{}", data.password));
-    if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some(&format!("Basic {wanted}")) {
+    let given = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let fits = |name| given == Some(&format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{name}:{}", data.password))));
+    if !(fits("ich@example.com") || fits("Kim")) {
         return (StatusCode::UNAUTHORIZED.into_response(), None);
     }
     let fail = data.fail.filter(|(on, _)| *on == method).map(|(_, fail)| fail);
@@ -150,7 +153,8 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
     let condition = |name| headers.get(name).and_then(|v: &axum::http::HeaderValue| v.to_str().ok()).map(str::to_owned);
     let etag = |version: u64| format!("\"v{version}\"");
     match method {
-        "PROPFIND" if path == "/" => multi(&found("/", "<current-user-principal><href>/1/principal/</href></current-user-principal>")),
+        "PROPFIND" if path == "/.well-known/caldav" => (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/")]).into_response(),
+        "PROPFIND" if path == "/" || path == "/cloud/remote.php/dav/" => multi(&found(path, "<current-user-principal><href>/1/principal/</href></current-user-principal>")),
         "PROPFIND" if path == "/1/principal/" => multi(&found(path, "<c:calendar-home-set><href>/1/calendars/</href></c:calendar-home-set><c:calendar-user-address-set><href>mailto:Alias@example.com</href><href>/1/principal/</href></c:calendar-user-address-set>")),
         "PROPFIND" if path == "/1/calendars/" => {
             let marker = data.history.len();
@@ -162,11 +166,12 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
                         return format!("<response><href>{}</href><propstat><prop><resourcetype/></prop><status>HTTP/1.1 500 Internal Server Error</status></propstat></response>", c.path);
                     }
                     let shared = if c.shared { r#"<shared xmlns="http://calendarserver.org/ns/"/>"# } else { "" };
+                    let marker = if data.simple { String::new() } else { format!("<sync-token>t{marker}</sync-token>") };
                     let write = if c.writable { "<privilege><write/></privilege>" } else { "" };
                     found(
                         &c.path,
                         &format!(
-                            r#"<resourcetype><collection/><c:calendar/>{shared}</resourcetype><displayname>{}</displayname><sync-token>t{marker}</sync-token>
+                            r#"<resourcetype><collection/><c:calendar/>{shared}</resourcetype><displayname>{}</displayname>{marker}
                             <current-user-privilege-set><privilege><read/></privilege>{write}</current-user-privilege-set>
                             <c:supported-calendar-component-set><c:comp name="{}"/></c:supported-calendar-component-set>
                             <calendar-color xmlns="http://apple.com/ns/ical/">{}</calendar-color>"#,
@@ -177,6 +182,12 @@ fn act(data: &mut Data, method: &str, path: &str, headers: &HeaderMap, body: &st
                 .collect();
             multi(&format!("{}{list}", found(path, "<resourcetype><collection/></resourcetype>")))
         }
+        "PROPFIND" if data.calendars.iter().any(|c| c.path == path) => {
+            let items = data.items.iter().filter(|(p, _)| p.starts_with(path));
+            let list: String = items.map(|(p, (version, _))| found(p, &format!("<getetag>{}</getetag>", etag(*version)))).collect();
+            multi(&format!("{}{list}", found(path, "")))
+        }
+        "REPORT" if body.contains("sync-collection") && data.simple => StatusCode::NOT_IMPLEMENTED.into_response(),
         "REPORT" if body.contains("sync-collection") => {
             let since = body.split("<sync-token>").nth(1).and_then(|rest| rest.split('<').next()).unwrap_or_default();
             let from: usize = since.trim_start_matches('t').parse().unwrap_or(0);

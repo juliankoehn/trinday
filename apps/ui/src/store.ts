@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot } from "./api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Disk } from "./disk"
 import { invited } from "./guests"
@@ -279,8 +279,8 @@ export class Store {
   }
 
   /** Fails with an `ApiError`, so the user can correct the credentials. */
-  async connect(account: string, password: string) {
-    await this.#api.connect(this.#workspace!, { account, password, tz: viewTz() })
+  async connect(login: Login) {
+    await this.#api.connect(this.#workspace!, { ...login, tz: viewTz() })
     await this.refresh()
   }
   async command(connection: string, command: ConnectionCommand) {

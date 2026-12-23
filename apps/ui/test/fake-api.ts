@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft } from "../src/api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login } from "../src/api"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -57,13 +57,13 @@ export class FakeApi implements Api {
     for (const onChange of this.#watching) onChange(id)
   }
 
-  async connect(_: string, { account, password }: { account: string; password: string }) {
+  async connect(_: string, { provider, server, account, password }: Login) {
     this.#check()
     this.passwords.push(password)
     if (this.refuseSignIn) throw new ApiError("refused")
-    const known = this.connections.find((one) => one.account === account)
+    const known = this.connections.find((one) => one.provider === provider && one.server === server && one.account === account)
     if (known) known.state = "ready"
-    else this.connections.push({ id: CLOUD, provider: "icloud", account, state: "new", syncedAt: null, refused: [], unreadable: 0 })
+    else this.connections.push({ id: this.connections.length ? crypto.randomUUID() : CLOUD, provider, server, account, state: "new", syncedAt: null, refused: [], unreadable: 0 })
   }
   async command(_: string, __: string, command: ConnectionCommand) {
     this.#check()

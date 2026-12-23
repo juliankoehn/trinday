@@ -16,5 +16,6 @@ Hier verbindet der Nutzer sein eigenes Konto. Der Anbieter hat die Daten bereits
 | Anbieter | Zweck | Daten | Verbindung |
 | --- | --- | --- | --- |
 | Apple iCloud | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu `*.icloud.com`, app-spezifisches Passwort |
+| Nextcloud und andere CalDAV-Server | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu der Adresse, die der Nutzer eingibt, nie ins interne Netz |
 
 Das Profilbild lädt die Desktop-App direkt vom Anbieter der Anmeldung, zum Beispiel von Google.

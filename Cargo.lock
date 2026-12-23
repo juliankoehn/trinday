@@ -491,6 +491,8 @@ dependencies = [
  "domain",
  "reqwest",
  "roxmltree",
+ "tokio",
+ "url",
 ]
 
 [[package]]

@@ -9,3 +9,8 @@ app = { path = "../app" }
 domain = { path = "../domain" }
 reqwest = "0.13"
 roxmltree = "0.21"
+tokio = { version = "1", features = ["net"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

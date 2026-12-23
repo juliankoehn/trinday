@@ -32,20 +32,20 @@ impl PgStore {
 }
 
 impl SyncStore for PgStore {
-    async fn connect(&self, access: Access, provider: &str, tz: &str, credential: &Credential, home: &str) -> Result<Uuid, Error> {
+    async fn connect(&self, access: Access, tz: &str, credential: &Credential, home: &str) -> Result<Uuid, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         let renamed = sqlx::query(
-            "update connection set account = $4 where workspace_id = $1 and provider = $2 and home = $3
-             and not exists (select 1 from connection where workspace_id = $1 and provider = $2 and account = $4)",
+            "update connection set account = $4 where workspace_id = $1 and provider = $2 and home = $3 and server = $5
+             and not exists (select 1 from connection where workspace_id = $1 and provider = $2 and account = $4 and server = $5)",
         );
-        renamed.bind(ws).bind(provider).bind(home).bind(credential.account.expose()).execute(&mut *tx).await.map_err(hide)?;
+        renamed.bind(ws).bind(&credential.provider).bind(home).bind(credential.account.expose()).bind(&credential.server).execute(&mut *tx).await.map_err(hide)?;
         let row = sqlx::query(
-            "insert into connection (workspace_id, id, user_id, provider, account, tz) values ($1, $2, $3, $4, $5, $6)
-             on conflict (workspace_id, provider, account) do update set user_id = excluded.user_id, home = null, state = case when connection.synced_at is null then 'new' else 'ready' end
+            "insert into connection (workspace_id, id, user_id, provider, account, tz, server) values ($1, $2, $3, $4, $5, $6, $7)
+             on conflict (workspace_id, provider, server, account) do update set user_id = excluded.user_id, home = null, state = case when connection.synced_at is null then 'new' else 'ready' end
              returning id",
         );
-        let row = row.bind(ws).bind(Uuid::new_v4()).bind(access.user_id()).bind(provider).bind(credential.account.expose()).bind(tz);
+        let row = row.bind(ws).bind(Uuid::new_v4()).bind(access.user_id()).bind(&credential.provider).bind(credential.account.expose()).bind(tz).bind(&credential.server);
         let id: Uuid = row.fetch_one(&mut *tx).await.map_err(hide)?.get(0);
         let key = self.user_key(&mut tx, access.user_id()).await?;
         let sealed = seal(&key, id.as_bytes(), credential.password.expose().as_bytes())?;
@@ -79,7 +79,7 @@ impl SyncStore for PgStore {
     async fn credential(&self, access: Access, connection: Uuid, purpose: &'static str) -> Result<Credential, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        let row = sqlx::query("select c.account, s.sealed from connection c join credential s on s.workspace_id = c.workspace_id and s.connection_id = c.id where c.workspace_id = $1 and c.id = $2");
+        let row = sqlx::query("select c.provider, c.server, c.account, s.sealed from connection c join credential s on s.workspace_id = c.workspace_id and s.connection_id = c.id where c.workspace_id = $1 and c.id = $2");
         let row = row.bind(ws).bind(connection).fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
         sqlx::query("insert into credential_access (workspace_id, connection_id, purpose) values ($1, $2, $3)")
             .bind(ws)
@@ -94,7 +94,7 @@ impl SyncStore for PgStore {
         tx.commit().await.map_err(hide)?;
         let password = open(&key, connection.as_bytes(), row.get("sealed")).and_then(|password| String::from_utf8(password).ok());
         let password = password.ok_or(Error::Storage("a credential cannot be opened"))?;
-        Ok(Credential { account: text(&row, "account").map_err(hide)?, password: password.as_str().into() })
+        Ok(Credential { provider: row.get("provider"), server: row.get("server"), account: text(&row, "account").map_err(hide)?, password: password.as_str().into() })
     }
 
     async fn origin(&self, access: Access, connection: Uuid) -> Result<(Option<String>, Owner), Error> {
@@ -431,7 +431,7 @@ pub(crate) async fn touch(tx: &mut Tx, ws: Uuid, events: &[Uuid], calendars: &[U
 
 pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>, Error> {
     let rows = sqlx::query(
-        "select n.id, n.provider, n.account, n.state, extract(epoch from n.synced_at)::bigint as synced_at,
+        "select n.id, n.provider, n.server, n.account, n.state, extract(epoch from n.synced_at)::bigint as synced_at,
            array(select e.id from calendar c join remote r on r.workspace_id = $1 and r.calendar_id = c.id join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = c.id
                  where c.workspace_id = $1 and c.connection_id = n.id and r.refused = e.version and e.locked is distinct from 'copy' order by e.id) as refused,
            (select count(*) from calendar c join remote r on r.workspace_id = $1 and r.calendar_id = c.id where c.workspace_id = $1 and c.connection_id = n.id and r.unreadable) as unreadable
@@ -441,6 +441,7 @@ pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>
         Ok(Connection {
             id: row.try_get("id")?,
             provider: row.try_get("provider")?,
+            server: row.try_get("server")?,
             account: text(row, "account")?,
             state: match row.try_get("state")? {
                 "new" => State::New,

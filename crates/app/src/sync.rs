@@ -33,6 +33,9 @@ const MOST_FAILURES: usize = 3;
 
 #[derive(Debug, Clone)]
 pub struct Credential {
+    pub provider: String,
+    /// For providers that everyone can run. Otherwise empty.
+    pub server: String,
     pub account: Text,
     pub password: Text,
 }
@@ -103,8 +106,8 @@ pub enum Look {
 }
 
 pub trait Provider: Send + Sync + 'static {
-    /// A fixed name to save with the account.
-    fn name(&self) -> &'static str;
+    /// Address and account in the one way to write them. `None` for what cannot be one, or for an unknown provider.
+    fn login(&self, provider: &str, server: &str, account: &str) -> Option<(String, String)>;
     /// `home` from an earlier answer saves looking for it again.
     fn find(&self, credential: &Credential, home: Option<&str>) -> impl Future<Output = Result<Found, Fault>> + Send;
     fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> impl Future<Output = Result<Listing, Fault>> + Send;
@@ -132,6 +135,8 @@ pub enum State {
 pub struct Connection {
     pub id: Uuid,
     pub provider: String,
+    /// For providers that everyone can run. Otherwise empty.
+    pub server: String,
     pub account: Text,
     pub state: State,
     /// Seconds since 1970.
@@ -145,6 +150,9 @@ pub struct Connection {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Connect {
+    pub provider: String,
+    #[serde(default)]
+    pub server: String,
     pub account: Text,
     pub password: Text,
     /// The zone for events that name none.
@@ -229,7 +237,7 @@ pub enum Outcome {
 
 pub trait SyncStore: Send + Sync + 'static {
     /// An account that is already connected, also under another name, keeps its calendars and gets the new credentials.
-    fn connect(&self, access: Access, provider: &str, tz: &str, credential: &Credential, home: &str) -> impl Future<Output = Result<Uuid, Error>> + Send;
+    fn connect(&self, access: Access, tz: &str, credential: &Credential, home: &str) -> impl Future<Output = Result<Uuid, Error>> + Send;
     fn disconnect(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     /// Notes each access and what it is for.
     fn credential(&self, access: Access, connection: Uuid, purpose: &'static str) -> impl Future<Output = Result<Credential, Error>> + Send;
@@ -339,10 +347,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Checks the credentials at the provider before anything is saved. The events follow in the background.
     pub async fn connect(&self, token: &str, workspace_id: Uuid, request: Connect) -> Result<Uuid, Error> {
         let access = self.authorize(token, workspace_id).await?;
-        let trimmed = |text: &Text| Text::from(text.expose().trim());
-        let credential = Credential { account: Text::from(trimmed(&request.account).expose().to_lowercase().as_str()), password: trimmed(&request.password) };
+        let (server, account) = self.provider.login(&request.provider, request.server.trim(), request.account.expose().trim()).ok_or(Error::Invalid)?;
+        let credential = Credential { provider: request.provider, server, account: Text::from(account.as_str()), password: Text::from(request.password.expose().trim()) };
         let fits = |text: &Text, max| (1..=max).contains(&text.expose().len()) && !text.expose().chars().any(char::is_control);
-        if !(fits(&credential.account, 254) && credential.account.expose().contains('@') && fits(&credential.password, 200) && domain::valid_zone(&request.tz)) {
+        if !(fits(&credential.account, 254) && fits(&credential.password, 200) && domain::valid_zone(&request.tz)) {
             return Err(Error::Invalid);
         }
         let found = match timeout(CONNECTING, self.provider.find(&credential, None)).await {
@@ -350,7 +358,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Ok(Err(Fault::SignIn)) => return Err(Error::Refused),
             _ => return Err(Error::Provider),
         };
-        let id = self.store.connect(access, self.provider.name(), &request.tz, &credential, &found.home).await?;
+        let id = self.store.connect(access, &request.tz, &credential, &found.home).await?;
         self.store.link(access, id, &found).await?;
         self.tell(workspace_id);
         self.wake.notify_one();

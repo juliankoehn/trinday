@@ -53,7 +53,9 @@ impl World {
         world
     }
     async fn connect(&mut self, password: &str) -> u16 {
-        let body = json!({ "account": " ich@example.com ", "password": password, "tz": "Europe/Berlin" });
+        self.connect_to(json!({ "provider": "icloud", "account": " ich@example.com ", "password": password, "tz": "Europe/Berlin" })).await
+    }
+    async fn connect_to(&mut self, body: Value) -> u16 {
         let (status, body) = send(&self.api, Some(&self.token), "POST", &format!("/api/workspaces/{}/connections", self.workspace), Some(body)).await;
         if status == 200 {
             self.connection = body["id"].as_str().unwrap().into();
@@ -607,7 +609,7 @@ async fn an_account_is_synchronised_by_one_server_at_a_time() {
 #[tokio::test]
 async fn the_same_account_is_connected_once() {
     let world = World::connected().await;
-    let body = json!({ "account": "ICH@Example.com", "password": "abcd-efgh", "tz": "Europe/Berlin" });
+    let body = json!({ "provider": "icloud", "account": "ICH@Example.com", "password": "abcd-efgh", "tz": "Europe/Berlin" });
     let (_, body) = send(&world.api, Some(&world.token), "POST", &format!("/api/workspaces/{}/connections", world.workspace), Some(body)).await;
     assert_eq!(body["id"].as_str(), Some(world.connection.as_str()));
 }
@@ -1067,4 +1069,51 @@ async fn a_copy_on_its_way_does_not_slip_through() {
     let (status, ()) = tokio::join!(world.leave(""), leave);
     sync.await.unwrap();
     assert_eq!((status, world.copies().len()), (200, 0));
+}
+
+#[tokio::test]
+async fn servers_of_users_are_connected_by_their_address() {
+    let mut world = World::new().await;
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", ""));
+    let login = |provider: &str, server: &str, password: &str| json!({ "provider": provider, "server": server, "account": " Kim ", "password": password, "tz": "Europe/Berlin" });
+    let cloud = format!("{}cloud/index.php/apps/calendar", world.fake.url);
+    assert_eq!(world.connect_to(login("nextcloud", &cloud, "falsch")).await, 403);
+    for inside in ["", "http://127.0.0.1:1/", "https://127.0.0.1/", "https://10.0.0.1/"] {
+        assert_eq!(world.connect_to(login("nextcloud", inside, "abcd-efgh")).await, 422, "{inside}");
+    }
+    assert_eq!(world.connect_to(login("nextcloud", "https://localhost/", "abcd-efgh")).await, 502);
+    assert_eq!(world.connect_to(login("other", &cloud, "abcd-efgh")).await, 422);
+
+    assert_eq!(world.connect_to(login("nextcloud", &cloud, "abcd-efgh")).await, 200);
+    world.service.sync_due().await.unwrap();
+    let connection = world.snapshot().await["connections"][0].clone();
+    assert_eq!((&connection["provider"], &connection["account"], &connection["server"]), (&json!("nextcloud"), &json!("Kim"), &json!(format!("{}cloud/", world.fake.url))));
+    assert_eq!(world.edit("Arzt", "title", "Zahnarzt").await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.fake.data().with("SUMMARY:Zahnarzt").1.contains("X-KEEP:ja"));
+
+    // The same name on another server is another account.
+    let other = login("caldav", &world.fake.url.clone(), "abcd-efgh");
+    assert_eq!(world.connect_to(other).await, 200);
+    assert_eq!(world.snapshot().await["connections"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_tell_what_changed_works_too() {
+    let mut world = World::new().await;
+    world.fake.data().simple = true;
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", ""));
+    world.fake.data().put(&format!("{HOME}b.ics"), &event("B", "Essen", ""));
+    let login = json!({ "provider": "caldav", "server": world.fake.url, "account": "Kim", "password": "abcd-efgh", "tz": "Europe/Berlin" });
+    assert_eq!(world.connect_to(login).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.titles().await, ["Arzt", "Essen"]);
+    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Zahnarzt", ""));
+    world.fake.data().remove(&format!("{HOME}b.ics"));
+    world.fake.data().requests.clear();
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Zahnarzt"]);
+    assert_eq!(world.edit("Zahnarzt", "title", "Kino").await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.fake.data().with("SUMMARY:Kino").1.contains("UID:A"));
 }
