@@ -48,9 +48,9 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
   const tasks = useMemo(() => searchTasks(events, wanted), [events, wanted])
   const words = fold(query).split(/\s+/).filter(Boolean)
   const shown = actions.filter((action) => words.every((word) => fold(action.label).includes(word)))
-  const quick = useMemo(() => parseQuick(query, now, [...calendars.values()].map((one) => one.name)), [query, now, calendars])
+  const quick = useMemo(() => parseQuick(query, now, [...calendars.values()].filter((one) => !one.readOnly).map((one) => one.name)), [query, now, calendars])
   const when = whenOfQuick(quick, now, "UTC")
-  const calendar = quick.calendar && [...calendars.values()].find((one) => one.name === quick.calendar)
+  const calendar = quick.calendar && [...calendars.values()].find((one) => !one.readOnly && one.name === quick.calendar)
   // A line with a date that finds nothing is meant as an event. Enter must never add one when something was found.
   const first = hasTime(quick) && !found.length && !tasks.length && !shown.length
   const add = quick.title && (

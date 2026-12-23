@@ -19,6 +19,8 @@ export type Item = {
   end: string
   free?: boolean
   private?: boolean
+  /** Can only be looked at or copied. */
+  fixed?: boolean
   /** Set for a task. */
   done?: boolean
   /** How long a task takes, for when it moves among the hours. */

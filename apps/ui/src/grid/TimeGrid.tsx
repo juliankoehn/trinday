@@ -33,7 +33,7 @@ const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes,
       >
         <strong className="max-w-full truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
         <span className="whitespace-nowrap">{lanes === 1 && !low ? `${time(item.startMin)}–${time(item.endMin)}` : time(item.startMin)}</span>
-        {(rest || item.endMin <= DAY) && <span data-edge="" className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" />}
+        {!item.fixed && (rest || item.endMin <= DAY) && <span data-edge="" className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" />}
       </Parts.Event>
     </div>
   )
@@ -45,7 +45,7 @@ const BarCard = memo(function BarCard({ item, first, last, before, after, row, .
       <Parts.Event value={item.id} {...marks(item, shared)} className={`event items-center gap-1.5 px-2 ${before ? "" : "rounded-l-[7px]"} ${after ? "" : "rounded-r-[7px]"}`}>
         <strong className="truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
         {item.days === undefined && <span className="shrink-0">{time(item.startMin)}</span>}
-        {item.days !== undefined && !after && <span data-edge="" className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize" />}
+        {!item.fixed && item.days !== undefined && !after && <span data-edge="" className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize" />}
       </Parts.Event>
     </div>
   )

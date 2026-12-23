@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Failure, type SignInLeft } from "../src/api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Failure, type SignInLeft } from "../src/api"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -6,6 +6,7 @@ export const HOME = "00000000-0000-4000-8000-000000000001"
 /** The core only accepts UUIDs. */
 export const A = "00000000-0000-4000-8000-00000000000a"
 export const B = "00000000-0000-4000-8000-00000000000b"
+export const CLOUD = "00000000-0000-4000-8000-0000000000c1"
 export const SPORT = "00000000-0000-4000-8000-000000000002"
 
 export class FakeDisk implements Disk {
@@ -27,6 +28,10 @@ export class FakeDisk implements Disk {
 export class FakeApi implements Api {
   calendars = new Map<string, Calendar>([[HOME, { id: HOME, name: "Persönlich", color: "blue", visible: true, version: 1 }]])
   events = new Map<string, CalendarEvent>()
+  connections: Connection[] = []
+  commands: ConnectionCommand[] = []
+  passwords: string[] = []
+  refuseSignIn = false
   requests: ChangeRequest[] = []
   fail?: Failure
   loseAnswer = false
@@ -50,6 +55,28 @@ export class FakeApi implements Api {
     for (const onChange of this.#watching) onChange(id)
   }
 
+  async connect(_: string, { account, password }: { account: string; password: string }) {
+    this.#check()
+    this.passwords.push(password)
+    if (this.refuseSignIn) throw new ApiError("refused")
+    const known = this.connections.find((one) => one.account === account)
+    if (known) known.state = "ready"
+    else this.connections.push({ id: CLOUD, provider: "icloud", account, state: "new", syncedAt: null, refused: [], unreadable: 0 })
+  }
+  async command(_: string, __: string, command: ConnectionCommand) {
+    this.#check()
+    this.commands.push(command)
+  }
+  async disconnect(_: string, connection: string) {
+    this.#check()
+    this.connections = this.connections.filter((one) => one.id !== connection)
+    for (const calendar of this.calendars.values()) {
+      if (calendar.connection !== connection) continue
+      this.calendars.delete(calendar.id)
+      for (const event of this.events.values()) if (event.calendarId === calendar.id) this.events.delete(event.id)
+    }
+  }
+
   erased = false
   signInLeft: SignInLeft = "deleted"
   async erase() {
@@ -71,7 +98,7 @@ export class FakeApi implements Api {
     this.#check()
     if (workspace !== this.workspace) throw new ApiError("notFound")
     this.loads++
-    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()] })
+    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()], connections: this.connections })
   }
   async change(_: string, request: ChangeRequest) {
     this.#check()

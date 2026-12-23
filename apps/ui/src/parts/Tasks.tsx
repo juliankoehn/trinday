@@ -1,3 +1,4 @@
+import { isOwn } from "../connections"
 import { bindDrag, dragThreshold } from "@ui-sdk/core"
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover"
@@ -143,7 +144,7 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
                 </PopoverTrigger>
                 <PopoverContent side="left" align="start" sideOffset={10} collisionPadding={12} className="popup w-80 p-4">
                   <TaskForm
-                    event={form?.opened.id === event.id ? form.draft : event} calendars={[...calendars.values()]} today={today}
+                    event={form?.opened.id === event.id ? form.draft : event} calendars={[...calendars.values()].filter(isOwn)} today={today}
                     onChange={(draft) => form && setForm({ ...form, draft })}
                     onSave={() => close(event.id, true)}
                     onDelete={() => {

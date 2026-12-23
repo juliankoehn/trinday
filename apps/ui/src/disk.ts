@@ -1,6 +1,7 @@
+import type { Connection } from "./api"
 import type { Data, Step } from "./store"
 
-export type Saved = Data & { workspace: string; account?: string; queue: Step[] }
+export type Saved = Data & { workspace: string; account?: string; connections?: Connection[]; queue: Step[] }
 export type Disk = {
   load(): Promise<Saved | undefined>
   save(saved: Saved): Promise<void>
@@ -54,10 +55,10 @@ export function browserDisk(): Disk {
     async save(saved) {
       const db = await ready()
       if (!db) throw new Error("another window owns the disk")
-      const { workspace, account, calendars, events, queue } = saved
+      const { workspace, account, connections, calendars, events, queue } = saved
       const transaction = db.transaction("state", "readwrite", { durability: "strict" })
       const store = transaction.objectStore("state")
-      if (written.calendars !== calendars || written.events !== events || written.account !== account) store.put({ workspace, account, calendars, events }, "server")
+      if (written.calendars !== calendars || written.events !== events || written.account !== account || written.connections !== connections) store.put({ workspace, account, connections, calendars, events }, "server")
       store.put(queue, "queue")
       await finished(transaction)
       written = saved

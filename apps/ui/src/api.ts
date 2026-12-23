@@ -8,13 +8,31 @@ export type Calendar = {
   allDayReminders?: number[] | null
   /** Numbers from 1 to 9 it can be shown with. */
   sets?: number[]
+  /** The account somewhere else it belongs to. Only the server sets this and the next two. */
+  connection?: string | null
+  readOnly?: boolean
+  /** Other people see it too. */
+  shared?: boolean
 }
-export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[] }
+/** An account at another provider. */
+export type Connection = {
+  id: string; provider: string; account: string
+  state: "new" | "ready" | "signIn" | "unavailable"
+  /** Seconds since 1970. */
+  syncedAt: number | null
+  /** Events with changes the provider did not accept. */
+  refused: string[]
+  /** How many events the app cannot show. */
+  unreadable: number
+}
+export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string }
+/** `connections` only come with the whole snapshot. */
+export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[] }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }
 
-/** `unavailable` may work later; every other kind will fail again. `erased`: the account was deleted. */
-export type Failure = "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid"
+/** `unavailable` and `provider` may work later; every other kind will fail again. `erased`: the account was deleted. The last two are about connected accounts. */
+export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid"
 export class ApiError extends Error {
   constructor(readonly kind: Failure) {
     super(kind)
@@ -31,6 +49,11 @@ export type Api = {
   session(known?: string): Promise<{ workspaceId: string }>
   snapshot(workspace: string): Promise<Snapshot>
   change(workspace: string, request: ChangeRequest): Promise<Snapshot>
+  /** Connects a calendar account, or gives one that is connected new credentials. */
+  connect(workspace: string, account: { account: string; password: string; tz: string }): Promise<unknown>
+  command(workspace: string, connection: string, command: ConnectionCommand): Promise<unknown>
+  /** Removes its calendars here, not at the provider. */
+  disconnect(workspace: string, connection: string): Promise<unknown>
   /** Deletes the account with everything in it. */
   erase(workspace: string): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
@@ -46,7 +69,7 @@ async function send(method: Method, path: string, body?: string): Promise<Reply>
   return { status: response.status, body: await response.text() }
 }
 
-const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid" }
+const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 502: "provider" }
 
 async function call<T>(method: Method, path: string, body?: object): Promise<T> {
   let reply: Reply
@@ -118,6 +141,9 @@ export const api: Api = {
   session: (known) => call("GET", `/api/session${known ? `?workspace=${known}` : ""}`),
   snapshot: (workspace) => call("GET", `/api/workspaces/${workspace}/snapshot`),
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),
+  connect: (workspace, account) => call("POST", `/api/workspaces/${workspace}/connections`, account),
+  command: (workspace, connection, command) => call("POST", `/api/workspaces/${workspace}/connections/${connection}`, command),
+  disconnect: (workspace, connection) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}`),
   erase: (workspace) => call("DELETE", `/api/workspaces/${workspace}/account`),
   watch,
 }

@@ -81,7 +81,7 @@ export const timeGrid = definePrimitive({
       if (!events[next.id] || same(events[next.id], next)) return
       change("events", { ...events, [next.id]: next }, { reason, event })
       const text = context.options().describe?.(next)
-      if (text) announce(text)
+      if (text && !next.fixed) announce(text)
     }
 
     return {

@@ -48,7 +48,7 @@ const de = {
   gone1: "Diesen Termin gibt es nicht mehr.", controlKey: "Strg", reminder: "Erinnerung", addReminder: "Erinnerung hinzufügen", noReminder: "Keine", remindStart: "Zu Beginn", remindAfter: (n: number) => `${n} Min. nach Beginn`,
   remindBefore: (n: number, unit: "minute" | "hour" | "day" | "week") => `${n} ${{ minute: "Min.", hour: "Std.", day: n === 1 ? "Tag" : "Tage", week: n === 1 ? "Woche" : "Wochen" }[unit]} vorher`,
   remindDay: (days: number, minutes: number): string => `${days === 0 ? "Am selben Tag" : days === 7 ? "1 Woche vorher" : days === 1 ? "Am Vortag" : `${days} Tage vorher`}, ${formatTime(`2000-01-01T${clock(minutes)}`)}`,
-  areas: "Bereiche", sections: { general: "Allgemein", events: "Termine", keys: "Tastenkürzel", account: "Konto" }, joinWith: (service: string) => `Mit ${service} beitreten`,
+  areas: "Bereiche", sections: { general: "Allgemein", events: "Termine", accounts: "Kalenderkonten", keys: "Tastenkürzel", account: "Konto" }, joinWith: (service: string) => `Mit ${service} beitreten`,
   keys: [
     ["N", "Neuer Termin"], ["Strg K", "Suchen, eintragen und Befehle"], ["Strg Z", "Rückgängig"], ["Entf", "Ausgewählten Termin löschen"], ["J", "Laufendem Videogespräch beitreten"],
     ["T", "Tag"], ["W", "Woche"], ["M", "Monat"], ["A", "Agenda"], ["X", "Zwei Wochen"], ["Strg 1 bis 9", "So viele Tage zeigen"], ["H", "Heute"], ["← →", "Zurück und weiter"], ["Umschalt + ← →", "Um einen Tag weiter"], ["+ −", "Stunden größer oder kleiner, auch mit Strg + Mausrad"],
@@ -73,6 +73,17 @@ const de = {
   finish: "Als erledigt markieren", reopen: "Wieder öffnen", unplan: "Aus dem Kalender nehmen", planned: "Aufgabe eingeplant", unplanned: "Aufgabe aus dem Kalender genommen", taskIsDone: "Aufgabe erledigt", taskCreated: "Aufgabe angelegt", taskChanged: "Aufgabe geändert", taskDeleted: "Aufgabe gelöscht",
   actions: "Aktionen", deleteKey: "Entf", calendarColor: "Farbe des Kalenders", showAs: "Anzeigen als", busy: "Belegt", free: "Frei", visibility: "Sichtbarkeit", normal: "Normal", private: "Privat", task: "Aufgabe", taskDone: "Erledigte Aufgabe",
   edit: "Bearbeiten", duplicate: "Duplizieren", copy: "Kopieren", paste: "Einfügen", copied: "Termin kopiert", makeFree: "Als frei anzeigen", makeBusy: "Als belegt anzeigen", makePrivate: "Als privat markieren", makeNormal: "Nicht mehr privat",
+  connectCloud: "iCloud verbinden", connectAnother: "Weiteres iCloud-Konto verbinden", connect: "Verbinden", connecting: "Wird verbunden …", connected: "iCloud ist verbunden. Deine Termine werden geladen.",
+  connectText: "Zeigt deine iCloud-Kalender hier an und gleicht Änderungen in beide Richtungen ab, auch in geteilten Kalendern.",
+  appleAccount: "Apple-Account (E-Mail)", appPassword: "App-spezifisches Passwort",
+  appPasswordText: "Nicht dein normales Apple-Passwort. Du erstellst es auf account.apple.com unter „Anmeldung und Sicherheit“. Es wird verschlüsselt auf dem Server gespeichert.",
+  connectRefused: "Apple hat die Anmeldung abgelehnt. Nötig ist ein app-spezifisches Passwort, nicht das normale.", providerAway: "iCloud ist gerade nicht erreichbar. Versuch es später noch einmal.", connectFailed: "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.",
+  connectionStates: { new: "Termine werden geladen …", signIn: "Apple nimmt das Passwort nicht mehr an. Bitte gib ein neues ein.", unavailable: "iCloud ist gerade nicht erreichbar." }, synced: (time: string) => `Zuletzt abgeglichen: ${time}`,
+  syncNow: "Jetzt abgleichen", syncing: "Wird abgeglichen …", signInNeeded: "Anmeldung nötig",
+  disconnect: "Trennen", disconnectNamed: (account: string) => `${account} trennen?`, disconnectText: "Die Kalender dieses Kontos und das gespeicherte Passwort werden hier entfernt. Bei iCloud bleiben die Kalender erhalten. Änderungen, die dort noch nicht angekommen sind, gehen verloren.", disconnected: "Konto getrennt",
+  refusedByProvider: (n: number) => (n === 1 ? "iCloud hat eine Änderung abgelehnt. Sie steht nur hier." : `iCloud hat ${n} Änderungen abgelehnt. Sie stehen nur hier.`),
+  shared: "geteilt", readOnly: "nur lesen", onlyHere: "Name und Farbe gelten nur in dieser App.", staysAtProvider: "In verbundenen Konten wie iCloud bleiben die Kalender bestehen.", details: "Details",
+  fixed: { calendar: "Diesen Kalender kannst du nur lesen.", guests: "Termine mit Gästen lassen sich hier noch nicht ändern.", format: "Dieser Termin enthält Angaben, die beim Ändern verloren gingen. Deshalb kannst du ihn hier nur lesen." },
   colors: { blue: "Blau", green: "Grün", orange: "Orange", purple: "Violett", red: "Rot", teal: "Türkis", pink: "Rosa", gray: "Grau" },
 }
 const en: typeof de = {
@@ -122,7 +133,7 @@ const en: typeof de = {
   gone1: "This event no longer exists.", controlKey: "Ctrl", reminder: "Reminder", addReminder: "Add reminder", noReminder: "None", remindStart: "At the start", remindAfter: (n) => `${n} min after the start`,
   remindBefore: (n, unit) => `${n} ${{ minute: "min", hour: n === 1 ? "hour" : "hours", day: n === 1 ? "day" : "days", week: n === 1 ? "week" : "weeks" }[unit]} before`,
   remindDay: (days, minutes) => `${days === 0 ? "On the day" : days === 7 ? "1 week before" : days === 1 ? "The day before" : `${days} days before`}, ${formatTime(`2000-01-01T${clock(minutes)}`)}`,
-  areas: "Areas", sections: { general: "General", events: "Events", keys: "Keyboard shortcuts", account: "Account" }, joinWith: (service) => `Join with ${service}`,
+  areas: "Areas", sections: { general: "General", events: "Events", accounts: "Calendar accounts", keys: "Keyboard shortcuts", account: "Account" }, joinWith: (service) => `Join with ${service}`,
   keys: [
     ["N", "New event"], ["Ctrl K", "Search, add and commands"], ["Ctrl Z", "Undo"], ["Del", "Delete the selected event"], ["J", "Join the current call"],
     ["T", "Day"], ["W", "Week"], ["M", "Month"], ["A", "Agenda"], ["X", "Two weeks"], ["Ctrl 1 to 9", "Show that many days"], ["H", "Today"], ["← →", "Previous and next"], ["Shift + ← →", "One day on"], ["+ −", "Make the hours taller or shorter, also with Ctrl + wheel"],
@@ -147,6 +158,17 @@ const en: typeof de = {
   finish: "Mark as done", reopen: "Reopen", unplan: "Take off the calendar", planned: "Task planned", unplanned: "Task taken off the calendar", taskIsDone: "Task done", taskCreated: "Task created", taskChanged: "Task changed", taskDeleted: "Task deleted",
   actions: "Actions", deleteKey: "Del", calendarColor: "Colour of the calendar", showAs: "Show as", busy: "Busy", free: "Free", visibility: "Visibility", normal: "Normal", private: "Private", task: "Task", taskDone: "Done task",
   edit: "Edit", duplicate: "Duplicate", copy: "Copy", paste: "Paste", copied: "Event copied", makeFree: "Show as free", makeBusy: "Show as busy", makePrivate: "Mark as private", makeNormal: "No longer private",
+  connectCloud: "Connect iCloud", connectAnother: "Connect another iCloud account", connect: "Connect", connecting: "Connecting …", connected: "iCloud is connected. Your events are loading.",
+  connectText: "Shows your iCloud calendars here and keeps changes the same on both sides, also in shared calendars.",
+  appleAccount: "Apple Account (email)", appPassword: "App-specific password",
+  appPasswordText: "Not your usual Apple password. You create it at account.apple.com under “Sign-In and Security”. It is stored encrypted on the server.",
+  connectRefused: "Apple refused the sign-in. It needs an app-specific password, not the usual one.", providerAway: "iCloud cannot be reached right now. Try again later.", connectFailed: "That did not work. Check your connection and try again.",
+  connectionStates: { new: "Loading events …", signIn: "Apple no longer accepts the password. Please enter a new one.", unavailable: "iCloud cannot be reached right now." }, synced: (time) => `Last synchronised: ${time}`,
+  syncNow: "Synchronise now", syncing: "Synchronising …", signInNeeded: "Sign-in needed",
+  disconnect: "Disconnect", disconnectNamed: (account) => `Disconnect ${account}?`, disconnectText: "The calendars of this account and the stored password are removed here. The calendars stay at iCloud. Changes that have not arrived there yet are lost.", disconnected: "Account disconnected",
+  refusedByProvider: (n) => (n === 1 ? "iCloud refused one change. It is only here." : `iCloud refused ${n} changes. They are only here.`),
+  shared: "shared", readOnly: "read only", onlyHere: "Name and colour only apply in this app.", staysAtProvider: "In connected accounts like iCloud the calendars stay.", details: "Details",
+  fixed: { calendar: "You can only read this calendar.", guests: "Events with guests cannot be changed here yet.", format: "This event holds details that a change would lose, so you can only read it here." },
   colors: { blue: "Blue", green: "Green", orange: "Orange", purple: "Purple", red: "Red", teal: "Teal", pink: "Pink", gray: "Grey" },
 }
 

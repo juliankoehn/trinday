@@ -1,5 +1,5 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type SignInLeft, type Snapshot } from "./api"
-import { type CalendarEvent, mergeEvent } from "./core"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type SignInLeft, type Snapshot } from "./api"
+import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Disk } from "./disk"
 
 /** One user action. */
@@ -24,6 +24,7 @@ export type Step = {
   issue?: "conflict" | "refused"
 }
 export type State = Data & {
+  connections: Connection[]
   /** `signedOut`: what is on the device stays usable. `otherAccount`: someone else signed in while actions still wait. `erased`: the account is gone, so this copy has to go. */
   status: "loading" | "ready" | "offline" | "signedOut" | "otherAccount" | "erased"
   /** Actions the server has not confirmed yet, without those in `issues`. */
@@ -49,7 +50,7 @@ const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) 
 const result = <T>({ mine, merged }: ItemEdit<T>) => (merged === undefined ? mine : merged)
 
 /** Events kept by an older version lack the later fields. */
-const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, task: null, ...(event as Partial<CalendarEvent>), version: 0 })
+const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, task: null, locked: null, ...(event as Partial<CalendarEvent>), version: 0 })
 export function sameEvent(a?: CalendarEvent | null, b?: CalendarEvent | null) {
   return a && b ? plainEvent(a) === plainEvent(b) : !a && !b
 }
@@ -98,7 +99,9 @@ function rebase(step: Step, data: Data): Step | undefined {
   for (const [id, { base, mine }] of step.calendars) {
     const theirs = data.calendars.get(id) ?? null
     if (base && mine && !theirs) continue
-    const next = mine && { ...mine, ...Object.fromEntries(OPTIONS.flatMap((name) => (theirs && base && sameOption(mine, base, name) ? [[name, theirs[name]]] : []))) }
+    // Where it comes from is not up to the user.
+    const origin = theirs && { connection: theirs.connection, readOnly: theirs.readOnly, shared: theirs.shared }
+    const next = mine && { ...mine, ...origin, ...Object.fromEntries(OPTIONS.flatMap((name) => (theirs && base && sameOption(mine, base, name) ? [[name, theirs[name]]] : []))) }
     if (!sameCalendar(next, theirs)) calendars.set(id, { base: theirs, mine: next })
   }
 
@@ -185,6 +188,7 @@ export class Store {
   #signedIn = false
   #loaded = false
   #server = EMPTY
+  #connections: Connection[] = []
   #queue: Step[] = []
   #undo: Step[] = []
   #busy = false
@@ -204,7 +208,7 @@ export class Store {
   #saving?: Promise<void>
   #dirty = false
   #listeners = new Set<() => void>()
-  #state: State = { ...EMPTY, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
+  #state: State = { ...EMPTY, connections: [], status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
 
   constructor(api: Api, disk?: Disk, retryMs = 3000) {
     this.#api = api
@@ -268,6 +272,20 @@ export class Store {
     clearTimeout(this.#timer)
   }
 
+  /** Fails with an `ApiError`, so the user can correct the credentials. */
+  async connect(account: string, password: string) {
+    await this.#api.connect(this.#workspace!, { account, password, tz: viewTz() })
+    await this.refresh()
+  }
+  async command(connection: string, command: ConnectionCommand) {
+    await this.#api.command(this.#workspace!, connection, command)
+    await this.refresh()
+  }
+  async disconnect(connection: string) {
+    await this.#api.disconnect(this.#workspace!, connection)
+    await this.refresh()
+  }
+
   /** Deletes the account on the server. If that fails, everything goes on as before. */
   async erase(): Promise<SignInLeft> {
     this.close()
@@ -301,6 +319,7 @@ export class Store {
     this.#foreign = false
     this.#owner++
     this.#server = EMPTY
+    this.#connections = []
     this.#queue = []
     this.#undo = []
     this.#wipe = true
@@ -377,6 +396,7 @@ export class Store {
     const issues = this.#queue.filter((step) => step.issue)
     this.#state = {
       ...draft,
+      connections: this.#foreign ? [] : this.#connections,
       status: this.#foreign ? "otherAccount" : status,
       waiting: this.#queue.length - issues.length,
       waitingEvents: new Set(this.#queue.flatMap((step) => [...step.events.keys()])),
@@ -400,7 +420,7 @@ export class Store {
       if (this.#wipe) await this.#disk?.clear().catch(() => {})
       this.#wipe = false
       if (!this.#workspace) continue
-      const saved = { workspace: this.#workspace, account: this.#account, ...this.#server, queue: [...this.#queue] }
+      const saved = { workspace: this.#workspace, account: this.#account, connections: this.#connections, ...this.#server, queue: [...this.#queue] }
       const kept = this.#disk ? await this.#disk.save(saved).then(() => true, () => false) : false
       if (kept === this.#kept) continue
       this.#kept = kept
@@ -456,6 +476,7 @@ export class Store {
     this.#workspace = saved.workspace
     this.#account = saved.account
     this.#server = { calendars: saved.calendars, events: saved.events }
+    this.#connections = saved.connections ?? []
     this.#queue = [...saved.queue, ...this.#queue]
   }
 
@@ -499,7 +520,8 @@ export class Store {
       return this.#endSession()
     }
     this.#lost = false
-    const { calendars, events } = loaded
+    const { calendars, events, connections = [] } = loaded
+    this.#connections = connections
     this.#server = { calendars: byId(calendars), events: byId(events) }
     this.#attempted.clear()
     this.#queue = withoutUndone(this.#queue, this.#server)

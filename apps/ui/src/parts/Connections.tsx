@@ -1,0 +1,167 @@
+import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
+import { type FormEvent, useEffect, useId, useRef, useState } from "react"
+import { ApiError, type Connection } from "../api"
+import { viewTz } from "../core"
+import { dayOf, now } from "../dates"
+import { format, formatTime, t } from "../i18n"
+import type { State, Store } from "../store"
+import { cloudName } from "./Sidebar"
+
+/** Looks again while a synchronisation runs, because one without changes tells nobody. */
+const LOOKS = 6
+const LOOK_MS = 1500
+
+/** The app password goes to the server and is not kept here. */
+function SignInForm({ account: known, disabled, onConnect }: { account?: string; disabled: boolean; onConnect: (account: string, password: string) => Promise<void> }) {
+  const [account, setAccount] = useState(known ?? "")
+  const [password, setPassword] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const id = useId()
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy || !account.trim() || !password.trim()) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      await onConnect(account.trim(), password.trim())
+      setPassword("")
+      if (!known) setAccount("")
+    } catch (reason) {
+      const kind = reason instanceof ApiError ? reason.kind : "unavailable"
+      setError(kind === "refused" ? t.connectRefused : kind === "provider" ? t.providerAway : kind === "invalid" ? t.notSaved : t.connectFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={submit} className="flex max-w-100 flex-col gap-3">
+      {!known && (
+        <label className="flex flex-col gap-1">
+          <span className="font-medium">{t.appleAccount}</span>
+          <input type="email" name="apple-account" autoComplete="off" spellCheck={false} value={account} maxLength={320} onChange={(event) => setAccount(event.target.value)} className="field h-8.5" />
+        </label>
+      )}
+      <label className="flex flex-col gap-1">
+        <span className="font-medium">{t.appPassword}</span>
+        <input type="password" autoComplete="off" aria-describedby={id} placeholder="xxxx-xxxx-xxxx-xxxx" value={password} maxLength={200} onChange={(event) => setPassword(event.target.value)} className="field h-8.5" />
+        <span id={id} className="leading-relaxed text-mute">{t.appPasswordText}</span>
+      </label>
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      <button type="submit" disabled={disabled || busy || !account.trim() || !password.trim()} className="button primary h-8.5 self-start">{busy ? t.connecting : known ? t.signIn : t.connect}</button>
+    </form>
+  )
+}
+
+const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString("sv", { timeZone: viewTz() }).replace(" ", "T").slice(0, 16)
+function describeSync({ state, syncedAt }: Connection) {
+  if (state === "new") return t.connectionStates.new
+  if (state === "signIn") return t.connectionStates.signIn
+  const at = syncedAt ? localTime(syncedAt) : undefined
+  const last = at && t.synced(dayOf(at) === dayOf(now()) ? formatTime(at) : `${format(dayOf(at), { day: "numeric", month: "short" })}, ${formatTime(at)}`)
+  return [state === "unavailable" && t.connectionStates.unavailable, last].filter(Boolean).join(" ")
+}
+
+type CardProps = { connection: Connection; state: State; store: Store; online: boolean; onDisconnect: () => void; onFailed: () => void }
+
+function Card({ connection, state, store, online, onDisconnect, onFailed }: CardProps) {
+  const { id, account, refused, unreadable } = connection
+  const [syncing, setSyncing] = useState(false)
+  const stopped = useRef(false)
+  useEffect(() => {
+    stopped.current = false
+    return () => void (stopped.current = true)
+  }, [])
+  async function sync() {
+    setSyncing(true)
+    try {
+      await store.command(id, { action: "sync" })
+      for (let look = 0; look < LOOKS && !stopped.current; look++) {
+        await new Promise((resolve) => setTimeout(resolve, LOOK_MS))
+        await store.refresh()
+        const next = store.get().connections.find((other) => other.id === id)
+        if (!next || next.syncedAt !== connection.syncedAt || next.state !== connection.state) break
+      }
+    } catch {
+      onFailed()
+    } finally {
+      setSyncing(false)
+    }
+  }
+  const calendars = [...state.calendars.values()].filter((calendar) => calendar.connection === id)
+  return (
+    <section aria-label={`${cloudName(connection)}, ${account}`} className="flex flex-col gap-3 border-t border-line py-4 first:border-t-0">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold">{cloudName(connection)} <span className="font-normal text-mute">{account}</span></h3>
+          <p role="status" className={connection.state === "signIn" ? "text-danger" : "text-mute"}>{syncing ? t.syncing : describeSync(connection)}</p>
+          {calendars.length > 0 && <p className="text-mute">{calendars.map((calendar) => calendar.name).join(", ")}</p>}
+          {unreadable > 0 && <p className="text-mute">{t.unreadable(unreadable)}</p>}
+        </div>
+        {connection.state !== "signIn" && <button type="button" disabled={!online || syncing} onClick={() => void sync()} className="button shrink-0 bg-side">{t.syncNow}</button>}
+        <button type="button" disabled={!online} onClick={onDisconnect} className="button shrink-0 bg-side text-danger">{t.disconnect}</button>
+      </div>
+      {connection.state === "signIn" && <SignInForm account={account} disabled={!online} onConnect={(account, password) => store.connect(account, password)} />}
+      {refused.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-[10px] bg-side p-3">
+          <p>{t.refusedByProvider(refused.length)}</p>
+          <ul className="flex flex-col gap-1">
+            {refused.map((event) => (
+              <li key={event} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium">{state.events.get(event)?.title || t.untitled}</span>
+                <button type="button" disabled={!online} aria-label={`${t.discard}: ${state.events.get(event)?.title || t.untitled}`} onClick={() => void store.command(id, { action: "discard", event }).catch(onFailed)} className="button">{t.discard}</button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={!online || syncing} onClick={() => void sync()} className="button self-start bg-paper">{t.retry}</button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+type Props = { state: State; store: Store; onMessage: (text: string) => void }
+
+export function Connections({ state, store, onMessage }: Props) {
+  const online = state.status === "ready"
+  const [adding, setAdding] = useState(false)
+  const [leaving, setLeaving] = useState<Connection>()
+  // Stays filled while the dialog fades out.
+  const shown = useRef<Connection>(undefined)
+  if (leaving) shown.current = leaving
+  const failed = () => onMessage(t.connectFailed)
+  useEffect(() => void store.refresh(), [store])
+  const { connections } = state
+  return (
+    <>
+      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => setLeaving(connection)} onFailed={failed} />)}
+      <section aria-label={t.connectCloud} className="border-t border-line py-4 first:border-t-0">
+        {adding || !connections.length ? (
+          <>
+            <h3 className="font-semibold">{t.connectCloud}</h3>
+            <p className="mb-4 leading-relaxed text-mute">{online ? t.connectText : t.deleteAccountOffline}</p>
+            <SignInForm
+              disabled={!online}
+              onConnect={async (account, password) => {
+                await store.connect(account, password)
+                setAdding(false)
+                onMessage(t.connected)
+              }}
+            />
+          </>
+        ) : <button type="button" onClick={() => setAdding(true)} className="button bg-side">{t.connectAnother}</button>}
+      </section>
+      <AlertDialog open={leaving !== undefined} onOpenChange={(open) => !open && setLeaving(undefined)}>
+        <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
+        <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 p-5">
+          <AlertDialogTitle className="text-[15px] font-semibold">{t.disconnectNamed(shown.current?.account ?? "")}</AlertDialogTitle>
+          <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.disconnectText}</AlertDialogDescription>
+          <div className="flex justify-end gap-1.5">
+            <AlertDialogClose className="button">{t.cancel}</AlertDialogClose>
+            <AlertDialogClose onClick={() => void store.disconnect(shown.current!.id).then(() => onMessage(t.disconnected), failed)} className="button text-danger">{t.disconnect}</AlertDialogClose>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}

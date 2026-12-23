@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import type { Calendar } from "../api"
+import type { Fixed } from "../connections"
 import type { Occurrence } from "../core"
 import { describeTime } from "../grid/label"
 import { t } from "../i18n"
@@ -7,7 +8,7 @@ import { describeMinutes } from "../reminders"
 import { joinMeeting } from "../shell"
 import { Icon, type IconName } from "./icons"
 
-type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; onEdit: () => void; onDelete: () => void }
+type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; /** Why it can only be looked at. */ fixed?: Fixed; onEdit: () => void; onDelete: () => void }
 
 const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   <div className="grid grid-cols-[1rem_1fr] gap-x-4">
@@ -16,14 +17,14 @@ const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   </div>
 )
 
-export function EventCard({ event, repeats, elsewhere, calendar, onEdit, onDelete }: Props) {
+export function EventCard({ event, repeats, elsewhere, calendar, fixed, onEdit, onDelete }: Props) {
   const { meeting, location, notes, reminders } = event
   return (
     <>
-      <div className="flex justify-end gap-0.5 px-2 pt-2">
+      {fixed ? <div className="h-4" /> : <div className="flex justify-end gap-0.5 px-2 pt-2">
         <button type="button" aria-label={t.event} title={t.event} onClick={onEdit} className="icon-button"><Icon name="edit" /></button>
         <button type="button" aria-label={t.delete} title={t.delete} onClick={onDelete} className="icon-button"><Icon name="trash" /></button>
-      </div>
+      </div>}
       <div className="flex flex-col gap-3.5 px-5 pt-1 pb-5">
         <div className="grid grid-cols-[1rem_1fr] gap-x-4">
           <span data-color={event.color ?? calendar?.color ?? "gray"} className="mt-1.5 size-3.5 rounded-sm bg-(--tone)" />
@@ -46,6 +47,7 @@ export function EventCard({ event, repeats, elsewhere, calendar, onEdit, onDelet
         {event.done !== null && <Row icon="tasks">{event.done ? t.taskDone : t.task}</Row>}
         {(event.free || event.private) && <Row icon={event.private ? "lock" : "clock"}>{[event.private && t.private, event.free && t.free].filter(Boolean).join(" · ")}</Row>}
         {calendar && <Row icon="calendar">{calendar.name}</Row>}
+        {fixed && <p className="border-t border-line pt-3 text-mute">{t.fixed[fixed]}</p>}
       </div>
     </>
   )

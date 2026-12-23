@@ -1,0 +1,156 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, expect, test } from "vitest"
+import { App } from "../src/App"
+import type { Connection } from "../src/api"
+import { dayOf, now } from "../src/dates"
+import { exportFiles } from "../src/export"
+import { A, B, CLOUD, event, FakeApi, FakeDisk, HOME, SPORT } from "./fake-api"
+
+const FAMILY = "00000000-0000-4000-8000-0000000000f1"
+const today = dayOf(now())
+const when = { kind: "timed" as const, start: `${today}T09:00`, end: `${today}T10:00`, tz: "Europe/Berlin" }
+const cloud = (over: Partial<Connection> = {}): Connection => ({ id: CLOUD, provider: "icloud", account: "a@example.com", state: "ready", syncedAt: 1, refused: [], unreadable: 0, ...over })
+const user = userEvent.setup()
+let api: FakeApi
+beforeEach(() => {
+  localStorage.clear()
+  api = new FakeApi()
+})
+const show = () => render(<App api={api} disk={new FakeDisk()} retryMs={20} />)
+const button = (name: string | RegExp) => screen.findByRole("button", { name })
+const card = (title: string) => button(new RegExp(`^${title},`))
+function link(readOnly = false) {
+  api.connections = [cloud()]
+  api.calendars.set(FAMILY, { id: FAMILY, name: "Familie", color: "green", visible: true, version: 1, connection: CLOUD, shared: true, readOnly })
+}
+const accounts = async () => {
+  await screen.findByRole("button", { name: "Persönlich" })
+  await user.keyboard("{Control>},{/Control}")
+  await user.click(await button("Calendar accounts"))
+}
+
+test("an account is connected with an app password, which is not kept", async () => {
+  show()
+  await user.click(await button("Connect iCloud"))
+  const password = screen.getByLabelText(/App-specific password/) as HTMLInputElement
+  expect(password.type).toBe("password")
+  await user.type(screen.getByLabelText("Apple Account (email)"), "a@example.com")
+  await user.type(password, "wrong")
+  api.refuseSignIn = true
+  await user.click(await button("Connect"))
+  await screen.findByText(/^Apple refused the sign-in/)
+  api.refuseSignIn = false
+  await user.clear(password)
+  await user.type(password, " abcd-efgh ")
+  await user.click(await button("Connect"))
+  await screen.findByText("Loading events …")
+  expect(api.passwords).toEqual(["wrong", "abcd-efgh"])
+  expect(document.body.innerHTML).not.toContain("abcd-efgh")
+})
+
+test("a refused password asks for a new one, for the same account", async () => {
+  link()
+  api.connections[0].state = "signIn"
+  show()
+  await user.click(await button("Sign-in needed"))
+  await user.type(screen.getByLabelText(/App-specific password/), "new")
+  await user.click(await button("Sign in"))
+  await screen.findByText(/Last synchronised/)
+  expect(api.connections).toHaveLength(1)
+})
+
+test("disconnecting asks first and removes the calendars", async () => {
+  link()
+  show()
+  await accounts()
+  await user.click(await button("Disconnect"))
+  const dialog = await screen.findByRole("alertdialog")
+  expect(api.connections).toHaveLength(1)
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }))
+  await waitFor(() => expect(api.connections).toHaveLength(0))
+  await user.click(screen.getByRole("button", { name: "Calendar" }))
+  await button("Connect iCloud")
+  expect(screen.queryByRole("button", { name: /Familie/ })).toBeNull()
+})
+
+test("a change the provider refused can be tried again or dropped", async () => {
+  link()
+  api.events.set(A, event(A, { title: "Fest", calendarId: FAMILY, when, version: 1 }))
+  api.connections[0].refused = [A]
+  show()
+  expect((await card("Fest")).getAttribute("aria-label")).toContain("needs your decision")
+  await user.click(await button("1 change needs you"))
+  await user.click(await button("Discard: Fest"))
+  await user.click(await button("Try again"))
+  expect(api.commands).toEqual([{ action: "discard", event: A }, { action: "sync" }])
+})
+
+test("a calendar of an account can be renamed but not deleted", async () => {
+  link()
+  show()
+  const section = await screen.findByRole("region", { name: "iCloud, a@example.com" })
+  expect(within(section).getByRole("button", { name: "Familie, shared" })).toBeTruthy()
+  await user.click(within(section).getByRole("button", { name: "Edit Familie" }))
+  expect(await screen.findByText("Name and colour only apply in this app.")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+})
+
+test("events of a calendar to read only show details, and only their colour changes", async () => {
+  link(true)
+  api.events.set(A, event(A, { title: "Schulfest", calendarId: FAMILY, when, version: 1 }))
+  show()
+  await user.click(await card("Schulfest"))
+  const details = await screen.findByRole("dialog", { name: "Details" })
+  expect(within(details).getByText("You can only read this calendar.")).toBeTruthy()
+  expect(within(details).queryByRole("button")).toBeNull()
+  await user.keyboard("{Escape}")
+  const shown = await card("Schulfest")
+  shown.focus()
+  await user.keyboard("{Delete}")
+  await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+  await screen.findAllByText("You can only read this calendar.")
+  expect(api.requests).toHaveLength(0)
+  await user.pointer({ keys: "[MouseRight]", target: shown })
+  expect(await screen.findByRole("menuitem", { name: "Details" })).toBeTruthy()
+  expect(screen.queryByRole("menuitem", { name: /Delete|private|free/ })).toBeNull()
+  await user.click(screen.getByRole("menuitemradio", { name: "Red" }))
+  await waitFor(() => expect(api.events.get(A)?.color).toBe("red"))
+})
+
+test("events with guests cannot change, their copy goes on", async () => {
+  link()
+  api.events.set(A, event(A, { title: "Runde", calendarId: FAMILY, when, locked: "guests", version: 1 }))
+  show()
+  const shown = await card("Runde")
+  shown.focus()
+  await user.keyboard("{Control>}d{/Control}")
+  await waitFor(() => expect(api.events.size).toBe(2))
+  const copy = [...api.events.values()].find((one) => one.id !== A)!
+  expect(copy.locked ?? null).toBeNull()
+  expect(copy.calendarId).toBe(FAMILY)
+})
+
+test("new events avoid calendars to read only, and tasks stay in own ones", async () => {
+  api.calendars.clear()
+  link(true)
+  api.calendars.set(SPORT, { id: SPORT, name: "Privat", color: "red", visible: true, version: 1, connection: CLOUD })
+  api.calendars.set(HOME, { id: HOME, name: "Persönlich", color: "blue", visible: true, version: 1 })
+  show()
+  await button("Persönlich")
+  await user.keyboard("n")
+  const choice = await screen.findByRole("combobox", { name: "Calendar" })
+  expect(choice.textContent).toContain("Privat (iCloud)")
+  await user.click(choice)
+  expect((await screen.findAllByRole("option")).map((one) => one.textContent)).toEqual(["Privat (iCloud)", "Persönlich"])
+  await user.keyboard("{Escape}{Escape}")
+  await user.keyboard("u")
+  await user.type(await screen.findByRole("textbox", { name: "Add a task" }), "Bericht{Enter}")
+  await waitFor(() => expect([...api.events.values()].find((one) => one.task)?.calendarId).toBe(HOME))
+})
+
+test("the export names the accounts", () => {
+  link()
+  const { files } = exportFiles({ calendars: api.calendars, events: new Map([[B, event(B)]]), connections: api.connections }, undefined, new Date())
+  expect(JSON.parse(files.at(-1)!.text).connections).toEqual([{ id: CLOUD, provider: "icloud", account: "a@example.com" }])
+})

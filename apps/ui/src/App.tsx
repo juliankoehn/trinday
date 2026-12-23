@@ -6,6 +6,7 @@ import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import type { Api, Calendar } from "./api"
+import { fixedBy, isOwn } from "./connections"
 import type { Disk } from "./disk"
 import { type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
@@ -16,6 +17,7 @@ import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer, type Slot } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
+import { Connections } from "./parts/Connections"
 import { Editor, endsBeforeStart } from "./parts/Editor"
 import { EventCard } from "./parts/EventCard"
 import { EventMenu, type MenuEntry } from "./parts/EventMenu"
@@ -165,6 +167,9 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   const [tasks, setTasks] = useStored<"open" | "closed">("tasks", "closed")
   const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
+  const writable = useMemo(() => calendars.filter((calendar) => !calendar.readOnly), [calendars])
+  const own = useMemo(() => calendars.filter(isOwn), [calendars])
+  const fixedOf = (event?: CalendarEvent) => event && fixedBy(event, state.calendars.get(event.calendarId))
   const visible = useMemo(() => [...state.events.values()].filter((event) => state.calendars.get(event.calendarId)?.visible), [state.events, state.calendars])
   const saved = useMemo(() => expand(visible, from, addDays(from, days)), [visible, from, days])
 
@@ -259,11 +264,11 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const valid = !endsBeforeStart(draft.edit)
     return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])].sort((a, b) => a.start.localeCompare(b.start))
   }, [saved, draft])
-  const disputed = useMemo(() => new Set(state.issues.flatMap((step) => [...step.events.keys()])), [state.issues])
+  const disputed = useMemo(() => new Set([...state.issues.flatMap((step) => [...step.events.keys()]), ...state.connections.flatMap((connection) => connection.refused)]), [state.issues, state.connections])
   const stateOf = (id: string) => (disputed.has(id) ? "issue" : away && state.waitingEvents.has(id) ? "waiting" : undefined)
   const idOf = (o: Occurrence) => (o.eventId === NEW ? NEW : keyOf(o))
   const items = useMemo<Items>(
-    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId), minutes: state.events.get(o.eventId)?.task?.minutes }])),
+    () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId), fixed: Boolean(fixedOf(state.events.get(o.eventId))), minutes: state.events.get(o.eventId)?.task?.minutes }])),
     [occurrences, state, from],
   )
 
@@ -297,6 +302,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   /** `event` is the version the edit was made on. */
   async function change(key: string, event: CalendarEvent, original: string | null, edit: Edit) {
+    if (fixedOf(event)) return "fixed"
     if (!sameEvent(event, store.get().events.get(event.id))) return "outdated"
     // A planned task takes as long as its place on the calendar.
     if (edit.task?.planned && edit.when.kind === "timed") edit = { ...edit, task: { ...edit.task, minutes: lengthOf(edit.when.start, edit.when.end) } }
@@ -316,6 +322,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const o = saved.occurrences.find((o) => keyOf(o) === key)
     const event = o && store.get().events.get(o.eventId)
     if (!event) return
+    const fixed = fixedOf(event)
+    if (fixed) return void toaster(t.fixed[fixed])
     setEditor(undefined)
     const scope = event.rule ? await ask(t.deleteSeries, ["this", "following", "all"]) : "all"
     if (scope && sameEvent(event, store.get().events.get(event.id))) actEvents(() => removeEvent(event, o.original, scope), t.deleted)
@@ -330,14 +338,21 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** Changes one thing about an event without opening it. */
   async function mark(key: string, part: Partial<Edit>) {
     const found = known(key)
+    // Colours exist only in this app. On a series they count for all of it.
+    if (found && part.color !== undefined && fixedOf(found.event)) return act({ events: { upsert: [{ ...found.event, color: part.color }] } }, t.changed)
     if (found && (await change(key, found.event, found.o.original, { ...editOf(found.o, found.event), ...part })) === "outdated") toaster(t.stale)
   }
 
+  /** Where new events go. */
+  const homeOf = () => writable.find((calendar) => calendar.visible) ?? writable[0]
   /** A copy is a single event of its own, even when it comes from a series. */
   const [clipboard, setClipboard] = useState<Edit>()
   const copyOf = (key?: string): Edit | undefined => {
     const found = known(key)
-    return found && { ...editOf(found.o, found.event), rule: null, task: found.event.task && { ...found.event.task, done: false } }
+    if (!found) return
+    const edit = editOf(found.o, found.event)
+    const home = writable.some((calendar) => calendar.id === edit.calendarId) ? edit.calendarId : homeOf()?.id
+    return home === undefined ? undefined : { ...edit, calendarId: home, rule: null, task: found.event.task && { ...found.event.task, done: false } }
   }
   function copy(key: string) {
     setClipboard(copyOf(key))
@@ -384,8 +399,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     setOpenTask(id)
   }
   function addTask(line: string) {
-    const { calendar, ...found } = taskFrom(line, readNow(), calendars.map((one) => one.name))
-    const edit = blank(found.when, calendars.find((one) => one.name === calendar))
+    const { calendar, ...found } = taskFrom(line, readNow(), own.map((one) => one.name))
+    const edit = blank(found.when, own.find((one) => one.name === calendar) ?? own.find((one) => one.visible) ?? own[0])
     if (edit) add({ ...edit, ...found, reminders: found.task.planned ? edit.reminders : [] }, t.taskCreated)
   }
 
@@ -393,13 +408,15 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const found = known(key)
     if (!found) return
     const { o, event } = found
-    const edit = copying ? copyOf(key)! : editOf(o, event)
+    const edit = copying ? copyOf(key) : editOf(o, event)
+    if (!edit) return
     const allDay = when.kind === "allDay"
     const reminders = allDay === o.allDay ? edit.reminders : adapt(edit.reminders, allDay)
     if (copying) return void add({ ...edit, when, reminders })
     const result = await change(key, event, o.original, { ...edit, when, reminders })
     if (result === "outdated") toaster(t.stale)
     if (result === "invalid") toaster(t.notMoved)
+    if (result === "fixed") toaster(t.fixed[fixedOf(event)!])
   }
 
   /** Returns whether the editor could be closed. */
@@ -411,6 +428,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const result = event ? await change(key, event, original, { ...edit, ownZone: true }) : actEvents(() => createEvent(edit), t.created)
     if (result === "cancelled") setEditor(current)
     if (result === "invalid") setEditor({ ...current, error: t.notSaved })
+    if (result === "fixed") toaster(t.fixed[fixedOf(event)!])
     if (result === "outdated") setEditor(rebase(current, store.get().events.get(event!.id)))
     return result === "done"
   }
@@ -437,7 +455,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
 
   /** A new event as the calendar and the settings want it. */
-  function blank(when: When, home = calendars.find((calendar) => calendar.visible) ?? calendars[0]): Edit | undefined {
+  function blank(when: When, home = homeOf()): Edit | undefined {
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
     if (!home.visible) act({ calendars: { upsert: [{ ...home, visible: true }] } })
@@ -445,7 +463,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
   function addQuick(quick: Quick) {
     const when = whenOfQuick(quick, readNow(), viewTz())
-    const edit = blank(when, calendars.find((calendar) => calendar.name === quick.calendar))
+    const edit = blank(when, writable.find((calendar) => calendar.name === quick.calendar))
     if (!edit) return
     go("calendar")
     goTo(dayOf(when.start))
@@ -650,6 +668,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const there = ownWhen(o, state.events.get(o.eventId)!)
     return t.elsewhere(describeTime({ ...there, allDay: false }), cityOf(when.tz))
   }
+  const shownFixed = fixedOf(shownEditor.current?.event)
+  const shownOccurrence = shownFixed && shownEditor.current && { ...occurrenceOf(shownEditor.current.initial), eventId: shownEditor.current.event!.id, original: shownEditor.current.original }
   const close = useCallback((next: boolean, reason: string, cancel: () => void) => {
     if (next || !editor) return
     // Looking something up in another window or changing the date must not end the edit.
@@ -666,19 +686,22 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** What the right click hit: an event or a place in the grid. */
   const [hit, setHit] = useState<{ key?: string; cell?: ReturnType<typeof cellAt> }>({})
   const target = known(hit.key)
+  const targetFixed = fixedOf(target?.event)
   const task = target && isTask(target.event) ? target.event : undefined
   const entries: MenuEntry[] = target
     ? [
         ...(task ? [{ id: "done", label: task.task.done ? t.reopen : t.finish, icon: "tasks" as const, run: () => setDone(task, !task.task.done) }, { id: "unplan", label: t.unplan, icon: "undo" as const, run: () => unplan(task) }, "line" as const] : []),
-        { id: "edit", label: t.edit, icon: "edit", run: () => open(hit.key!) },
+        { id: "edit", label: targetFixed ? t.details : t.edit, icon: targetFixed ? "notes" : "edit", run: () => open(hit.key!) },
         ...(target.o.meeting ? [{ id: "join", label: t.join, icon: "video" as const, run: () => joinMeeting(target.o.meeting!.url) }] : []),
         { id: "copy", label: t.copy, icon: "copy", keys: `${control} C`, run: () => copy(hit.key!) },
         { id: "duplicate", label: t.duplicate, icon: "plus", keys: `${control} D`, run: () => duplicate(hit.key!) },
-        "line",
-        { id: "free", label: target.o.free ? t.makeBusy : t.makeFree, icon: "clock", run: () => void mark(hit.key!, { free: !target.o.free }) },
-        { id: "private", label: target.o.private ? t.makeNormal : t.makePrivate, icon: "lock", run: () => void mark(hit.key!, { private: !target.o.private }) },
-        "line",
-        { id: "delete", label: t.delete, icon: "trash", danger: true, keys: t.deleteKey, run: () => void remove(hit.key!) },
+        ...(targetFixed ? [] : [
+        "line" as const,
+        { id: "free", label: target.o.free ? t.makeBusy : t.makeFree, icon: "clock" as const, run: () => void mark(hit.key!, { free: !target.o.free }) },
+        { id: "private", label: target.o.private ? t.makeNormal : t.makePrivate, icon: "lock" as const, run: () => void mark(hit.key!, { private: !target.o.private }) },
+        "line" as const,
+        { id: "delete", label: t.delete, icon: "trash" as const, danger: true, keys: t.deleteKey, run: () => void remove(hit.key!) },
+        ]),
       ]
     : [
         { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: () => (hit.cell ? createAt(hit.cell) : createNow()) },
@@ -732,20 +755,25 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       </Rail>
       <SignOutDialog open={askSignOut} unsent={state.waiting + state.issues.length} onOpenChange={setAskSignOut} onSignOut={() => void signOut()} />
       <DeleteAccountDialog
-        open={askDelete} calendars={state.calendars.size} events={state.events.size} onOpenChange={setAskDelete}
+        open={askDelete} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} section={section} onSection={setSection} onChange={setSettings} />}
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} connections={<Connections state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={setSection} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
           days={view === "month" || view === "agenda" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
           calendars={calendars}
+          connections={state.connections}
           empty={state.status === "ready" && state.events.size === 0}
           onDay={setDay}
           onSet={showSet}
           onSave={saveCalendar}
           onDelete={deleteCalendar}
+          onConnections={() => {
+            setSection("accounts")
+            go("settings")
+          }}
         />
       )}
       {area === "calendar" && <main className="flex min-w-0 flex-1 flex-col">
@@ -827,14 +855,21 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       )}
 
       <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
-        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} className="popup w-96 p-4">
-          {shownEditor.current && (
+        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} aria-label={shownFixed && t.details} className={`popup ${shownFixed ? "w-100" : "w-96 p-4"}`}>
+          {shownEditor.current && shownFixed && (
+            <EventCard
+              event={shownOccurrence!} fixed={shownFixed} elsewhere={elsewhere(shownOccurrence!)} calendar={state.calendars.get(shownOccurrence!.calendarId)}
+              repeats={shownOccurrence!.original ? repeatsOf(shownOccurrence!, shownOccurrence!.original) : undefined} onEdit={() => {}} onDelete={() => {}}
+            />
+          )}
+          {shownEditor.current && !shownFixed && (
             <Editor
               key={shownEditor.current.key + JSON.stringify(shownEditor.current.initial)}
               edit={shownEditor.current.edit}
               original={shownEditor.current.original}
               isNew={shownEditor.current.key === NEW}
-              calendars={calendars}
+              calendars={shownEditor.current.edit.task ? own : writable}
+              connections={state.connections}
               defaults={(id, allDay) => defaultReminders(state.calendars.get(id), settings, allDay)}
               error={shownEditor.current.error}
               onChange={(edit) => editor && setEditor({ ...editor, edit, error: undefined })}
@@ -857,6 +892,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
               elsewhere={elsewhere(card)}
               repeats={card.original ? repeatsOf(card, card.original) : undefined}
               calendar={state.calendars.get(card.calendarId)}
+              fixed={fixedOf(state.events.get(card.eventId))}
               onEdit={() => open(cardKey)}
               onDelete={() => {
                 calm()

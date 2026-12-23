@@ -28,6 +28,8 @@ export type Edit = Details & {
 export type CalendarEvent = Omit<Edit, "ownZone"> & {
   id: string
   exceptions: { original: string; details: Details | null }[]
+  /** Why it can only be looked at. Only the server sets this. */
+  locked?: "guests" | "format" | null
   version: number
 }
 /** `url` leads into a video call. */

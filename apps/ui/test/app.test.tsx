@@ -196,7 +196,7 @@ test("moving a new event through several days keeps its weekdays", async () => {
   const Harness = () => {
     const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", reminders: [], color: null, free: false, private: false, calendarId: A, rule: "FREQ=WEEKLY;BYDAY=MO,WE", when: { kind: "allDay", start: "2026-12-23", end: "2026-12-24" } })
     onChange(edit.rule)
-    return <Popover open><PopoverContent><Editor defaults={() => []} edit={edit} original={null} isNew calendars={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
+    return <Popover open><PopoverContent><Editor defaults={() => []} edit={edit} original={null} isNew calendars={[]} connections={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
   }
   render(<Harness />)
   // Every finished part of the date is reported: December 5, then January 5.
@@ -216,7 +216,7 @@ test("all day and back keeps the time of an event that ends at midnight", async 
   const Harness = () => {
     const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", reminders: [], color: null, free: false, private: false, calendarId: A, rule: null, when })
     onChange(edit.when)
-    return <Popover open><PopoverContent><Editor defaults={() => []} edit={edit} original={null} isNew calendars={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
+    return <Popover open><PopoverContent><Editor defaults={() => []} edit={edit} original={null} isNew calendars={[]} connections={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
   }
   render(<Harness />)
   await user.click(screen.getByRole("switch"))

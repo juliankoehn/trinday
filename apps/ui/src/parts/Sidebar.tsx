@@ -1,6 +1,7 @@
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover"
 import { type FormEvent, useState } from "react"
-import type { Calendar } from "../api"
+import type { Calendar, Connection } from "../api"
+import { isOwn } from "../connections"
 import { t } from "../i18n"
 import { ALL_DAY, describeMinutes, tidy, TIMED } from "../reminders"
 import { Choice, Swatch } from "./Choice"
@@ -10,6 +11,9 @@ import { MonthPicker } from "./MonthPicker"
 
 const SETS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 export const inSet = (calendar: Calendar, set: number) => set === 0 || (calendar.sets ?? []).includes(set)
+
+/** Names like this are the same in every language. */
+export const cloudName = ({ provider }: Connection) => ({ icloud: "iCloud" })[provider] ?? provider
 
 type Options = Pick<Calendar, "name" | "color" | "reminders" | "allDayReminders" | "sets">
 type FormProps = { calendar?: Calendar; canDelete?: boolean; onSave: (options: Options) => void; onDelete?: () => void }
@@ -44,6 +48,7 @@ function CalendarForm({ calendar, canDelete, onSave, onDelete }: FormProps) {
   return (
     <form onSubmit={submit} className="flex w-70 flex-col gap-3" data-editor="">
       <PopoverTitle className="font-semibold">{calendar ? t.renameCalendar : t.newCalendar}</PopoverTitle>
+      {calendar && !isOwn(calendar) && <p className="-mt-1.5 text-mute">{t.onlyHere}</p>}
       <input aria-label={t.name} placeholder={t.name} value={name} maxLength={100} onChange={(event) => setName(event.target.value)} className="field" />
       <ColorPicker value={color} onChange={(next) => next && setColor(next)} />
       <div role="group" aria-label={t.calendarReminders} className="flex flex-col gap-1.5">
@@ -74,14 +79,17 @@ type Props = {
   day: string
   days: string[]
   calendars: Calendar[]
+  connections: Connection[]
   empty: boolean
   onDay: (day: string) => void
   onSet: (set: number) => void
   onSave: (calendar: Calendar) => void
   onDelete: (calendar: Calendar) => void
+  /** Leads to the connected accounts. */
+  onConnections: () => void
 }
 
-export function Sidebar({ day, days, calendars, empty, onDay, onSet, onSave, onDelete }: Props) {
+export function Sidebar({ day, days, calendars, connections, empty, onDay, onSet, onSave, onDelete, onConnections }: Props) {
   const [open, setOpen] = useState<string>()
   const popup = (id: string) => ({ open: open === id, onOpenChange: (next: boolean) => setOpen(next ? id : undefined) })
   const used = SETS.filter((set) => calendars.some((calendar) => calendar.sets?.includes(set)))
@@ -89,6 +97,44 @@ export function Sidebar({ day, days, calendars, empty, onDay, onSet, onSave, onD
     setOpen(undefined)
     onSave(calendar)
   }
+
+  const own = calendars.filter(isOwn)
+  const list = (calendars: Calendar[]) => (
+    <ul>
+      {calendars.map((calendar) => (
+        <li key={calendar.id} className="group flex items-center rounded-[7px] hover:bg-hover">
+          <button
+            type="button"
+            aria-pressed={calendar.visible}
+            aria-label={[calendar.name, calendar.shared && t.shared, calendar.readOnly && t.readOnly].filter(Boolean).join(", ")}
+            onClick={() => onSave({ ...calendar, visible: !calendar.visible })}
+            className={`flex h-7.5 min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-1.5 ${calendar.visible ? "" : "text-mute"}`}
+          >
+            <Swatch color={calendar.color} off={!calendar.visible} />
+            <span className="truncate">{calendar.name}</span>
+            {calendar.shared && <span title={t.shared} className="text-mute"><Icon name="people" /></span>}
+            {calendar.readOnly && <span title={t.readOnly} className="text-mute"><Icon name="lock" /></span>}
+          </button>
+          <Popover {...popup(calendar.id)}>
+            <PopoverTrigger aria-label={t.editCalendar(calendar.name)} className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-open:opacity-100">
+              <Icon name="more" />
+            </PopoverTrigger>
+            <PopoverContent side="right" align="start" className="popup p-3.5">
+              <CalendarForm
+                calendar={calendar}
+                canDelete={isOwn(calendar) && own.length > 1}
+                onSave={(options) => save({ ...calendar, ...options })}
+                onDelete={() => {
+                  setOpen(undefined)
+                  onDelete(calendar)
+                }}
+              />
+            </PopoverContent>
+          </Popover>
+        </li>
+      ))}
+    </ul>
+  )
 
   return (
     <aside aria-label={t.sidebar} className="flex w-59 shrink-0 flex-col gap-6 overflow-auto border-r border-line bg-side px-3.5 py-3">
@@ -115,38 +161,19 @@ export function Sidebar({ day, days, calendars, empty, onDay, onSet, onSave, onD
             ))}
           </div>
         )}
-        <ul>
-          {calendars.map((calendar) => (
-            <li key={calendar.id} className="group flex items-center rounded-[7px] hover:bg-hover">
-              <button
-                type="button"
-                aria-pressed={calendar.visible}
-                onClick={() => onSave({ ...calendar, visible: !calendar.visible })}
-                className={`flex h-7.5 min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-1.5 ${calendar.visible ? "" : "text-mute"}`}
-              >
-                <Swatch color={calendar.color} off={!calendar.visible} />
-                <span className="truncate">{calendar.name}</span>
-              </button>
-              <Popover {...popup(calendar.id)}>
-                <PopoverTrigger aria-label={t.editCalendar(calendar.name)} className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-open:opacity-100">
-                  <Icon name="more" />
-                </PopoverTrigger>
-                <PopoverContent side="right" align="start" className="popup p-3.5">
-                  <CalendarForm
-                    calendar={calendar}
-                    canDelete={calendars.length > 1}
-                    onSave={(options) => save({ ...calendar, ...options })}
-                    onDelete={() => {
-                      setOpen(undefined)
-                      onDelete(calendar)
-                    }}
-                  />
-                </PopoverContent>
-              </Popover>
-            </li>
-          ))}
-        </ul>
+        {list(own)}
       </section>
+      {connections.map((connection) => (
+        <section key={connection.id} aria-label={`${cloudName(connection)}, ${connection.account}`} className="-mt-3">
+          <div className="mb-1 flex items-center">
+            <h2 title={connection.account} className="flex-1 truncate pl-1.5 font-semibold">{cloudName(connection)}</h2>
+            {(connection.state === "signIn" || connection.refused.length > 0) && <button type="button" onClick={onConnections} className="button px-1.5 text-danger">{connection.state === "signIn" ? t.signInNeeded : t.issues(connection.refused.length)}</button>}
+          </div>
+          {connection.state === "new" && <p className="px-1.5 text-mute">{t.connectionStates.new}</p>}
+          {list(calendars.filter((calendar) => calendar.connection === connection.id))}
+        </section>
+      ))}
+      {!connections.length && <button type="button" onClick={onConnections} className="button -mt-3 self-start px-1.5 font-medium text-mute"><Icon name="cloud" /> {t.connectCloud}</button>}
       {empty && <p className="px-1.5 leading-relaxed text-mute">{t.hint}</p>}
     </aside>
   )

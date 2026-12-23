@@ -1,7 +1,7 @@
 import { PopoverTitle } from "@ui-sdk/react/popover"
 import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useState } from "react"
-import type { Calendar } from "../api"
+import type { Calendar, Connection } from "../api"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
 import { locale, t } from "../i18n"
@@ -15,6 +15,7 @@ import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
+import { cloudName } from "./Sidebar"
 import { joinMeeting } from "../shell"
 import { cityOf, zoneOf } from "../zones"
 
@@ -24,6 +25,7 @@ type Props = {
   original: string | null
   isNew: boolean
   calendars: Calendar[]
+  connections: Connection[]
   defaults: (calendarId: string, allDay: boolean) => number[]
   error?: string
   onChange: (edit: Edit) => void
@@ -83,7 +85,7 @@ function Reminders({ reminders, allDay, onChange }: { reminders: number[]; allDa
   )
 }
 
-export function Editor({ edit, original, isNew, calendars, defaults, error, onChange, onSave, onCancel, onDelete }: Props) {
+export function Editor({ edit, original, isNew, calendars, connections, defaults, error, onChange, onSave, onCancel, onDelete }: Props) {
   const { when } = edit
   const [repeating, setRepeating] = useState(false)
   // Switching to all day and back brings the time back.
@@ -108,6 +110,12 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
     set({ rule })
   }
   const setEnd = (day: string, time: string) => set({ when: when.kind === "allDay" ? { ...when, end: addDays(day, 1) } : { ...when, end: `${day}T${time}` } })
+
+  /** Calendars of different accounts often have the same name. */
+  const nameOf = (calendar: Calendar) => {
+    const connection = connections.find((one) => one.id === calendar.connection)
+    return connection ? `${calendar.name} (${cloudName(connection)})` : calendar.name
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -182,7 +190,7 @@ export function Editor({ edit, original, isNew, calendars, defaults, error, onCh
         <Choice
           label={t.calendar}
           value={edit.calendarId}
-          items={calendars.map((calendar) => ({ value: calendar.id, label: calendar.name, mark: <Swatch color={calendar.color} /> }))}
+          items={calendars.map((calendar) => ({ value: calendar.id, label: nameOf(calendar), mark: <Swatch color={calendar.color} /> }))}
           onChange={(calendarId) => set({ calendarId, reminders: untouched ? defaults(calendarId, allDay) : edit.reminders })}
         />
       </div>
