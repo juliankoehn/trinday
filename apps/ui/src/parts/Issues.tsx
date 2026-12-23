@@ -2,12 +2,24 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import type { CalendarEvent } from "../core"
 import { dayOf } from "../dates"
 import { describeTime } from "../grid/label"
-import { t } from "../i18n"
+import { format, t } from "../i18n"
+import { describeMinutes } from "../reminders"
 import { describeRule } from "../rule"
 import { sameEvent, type State, type Step } from "../store"
+import { cityOf } from "../zones"
 import { Swatch } from "./Choice"
 
 type Side = CalendarEvent | null
+
+/** What the two versions only need to name when they differ. */
+const details: ((event: CalendarEvent) => string)[] = [
+  ({ reminders, when }) => `${t.reminder}: ${reminders.map((minutes) => describeMinutes(minutes, when.kind === "allDay")).join(", ") || t.noReminder}`,
+  ({ color }) => `${t.color}: ${color ? (t.colors[color as keyof typeof t.colors] ?? color) : t.calendarColor}`,
+  ({ free }) => `${t.showAs}: ${free ? t.free : t.busy}`,
+  (event) => `${t.visibility}: ${event.private ? t.private : t.normal}`,
+  ({ task }) => (task ? [task.done ? t.taskDone : t.task, task.due && t.dueOn(format(task.due, { day: "numeric", month: "short" })), t.duration(task.minutes)].filter(Boolean).join(" · ") : ""),
+  ({ when }) => (when.kind === "timed" ? `${t.zone}: ${cityOf(when.tz)}` : ""),
+]
 
 function Version({ name, event, other, state }: { name: string; event: Side; other: Side; state: State }) {
   const calendar = event && state.calendars.get(event.calendarId)
@@ -24,6 +36,7 @@ function Version({ name, event, other, state }: { name: string; event: Side; oth
           {event.exceptions.length > 0 && dates(event) !== dates(other) && <span>{t.changedDates(event.exceptions.length)}</span>}
           {event.location && <span className="wrap-anywhere">{event.location}</span>}
           {event.notes && <span className="line-clamp-4 whitespace-pre-wrap text-mute">{event.notes}</span>}
+          {other && details.filter((detail) => detail(event) !== detail(other)).map((detail) => detail(event) && <span key={detail(event)}>{detail(event)}</span>)}
           {calendar && <span className="flex items-center gap-2 text-mute"><Swatch color={calendar.color} />{calendar.name}</span>}
         </>
       ) : <strong className="font-semibold">{t.isDeleted}</strong>}

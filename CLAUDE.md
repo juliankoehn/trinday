@@ -40,7 +40,7 @@ Der Rechner hat 59 GB RAM und 915 GB Platte, und es laufen viele Claude-Sitzunge
 19. Wird eine dieser Regeln zum Hindernis, hältst du an und fragst. Du lockerst sie nicht selbst.
 
 ## Arbeitsweise
-- Keine Git-Worktrees, ein PR pro Repo.
+- Keine Git-Worktrees, ein PR pro Repo. Solange es kein Origin gibt, wird direkt auf `main` gearbeitet.
 - Passwörter und Tokens trägt der Nutzer selbst ein, auch das app-spezifische Apple-Passwort und die OAuth-Anmeldungen.
 - Jeder neue externe Dienst wird vor dem Einbau mit dem Nutzer abgestimmt.
 - Keine Termininhalte, Zugangsdaten oder Tokens in Logs, Fehlermeldungen oder Telemetrie.
