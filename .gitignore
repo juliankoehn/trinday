@@ -9,3 +9,5 @@ dist/
 spikes/desktop/gen/
 apps/ui/src/core-pkg/
 apps/desktop/gen/
+# Plans and notes stay here.
+docs/superpowers/
