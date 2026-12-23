@@ -7,7 +7,7 @@ Over SSH the server knows eight commands (`deploy/image/ops/command`) and nothin
 ## What you need
 
 - A project at [Hetzner Cloud](https://console.hetzner.cloud) that holds the DNS zone of your domain, and an API token with read and write access
-- An OpenID Connect provider
+- An OpenID Connect provider with two applications, both without a secret: a native one for the desktop app, and one for browsers with `https://<TRINDAY_APP>/auth/callback` as its only callback
 - Rust, Docker, `age`, `jq` and `zstd`, and in `.tools/bin`: `linuxkit` 1.8.2, `hcloud` and `hcloud-upload-image`
 
 ## Once
@@ -21,11 +21,11 @@ Over SSH the server knows eight commands (`deploy/image/ops/command`) and nothin
    ```bash
    scripts/deploy key
    ```
-4. Rent the server and its volume, and point the domain to it. This costs money every month.
+4. Rent the server and its volume, and point both domains to it. This costs money every month.
    ```bash
    scripts/deploy create
    ```
-   Without a token it also works by hand in the console: create the server, volume, firewall (`deploy/firewall.json`) and DNS record, start the rescue system, write the image from `deploy/image/build` to `/dev/sda`, clear `/dev/sdb` with `wipefs -a` and restart. The first server was made this way; `create` and `release` have not run against Hetzner yet.
+   Without a token it also works by hand in the console: create the server, volume, firewall (`deploy/firewall.json`) and DNS records, start the rescue system, write the image from `deploy/image/build` to `/dev/sda`, clear `/dev/sdb` with `wipefs -a` and restart. The first server was made this way; `create` and `release` have not run against Hetzner yet.
 5. With Auth0: enter the secret of the access that deletes sign-ins.
    ```bash
    scripts/deploy secret
@@ -57,7 +57,7 @@ After losing the volume: `create` a new server, send it the old master key with 
 
 ## Desktop app
 
-`scripts/package` builds a `.deb` for the server in `deploy/production.local`.
+`scripts/package` builds a `.deb` for the server in `deploy/production.local`. Packages built this way do not update themselves, because the published ones are made for another server.
 
 ## Trying it out
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the server image in a virtual machine and plays through backup, restore, a new image and a power cut.
-# Needs target/release/server (scripts/limit cargo build --release -p server), KVM, qemu and docker.
+# Needs target/release/server (scripts/limit cargo build --release -p server), apps/ui/dist (scripts/build-ui), KVM, qemu and docker.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -x target/release/server ] || { echo "build the server first" >&2; exit 1; }
@@ -10,6 +10,8 @@ trap 'stop; rm -rf "$tmp"' EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/ssh"
 cat > "$tmp/settings" <<EOF
 TRINDAY_DOMAIN=localhost
+TRINDAY_APP=app.localhost
+CALENDAR_WEB_CLIENT_ID=rehearsal
 TRINDAY_SSH_KEY=$tmp/ssh
 CALENDAR_ISSUER=https://login.example.com/
 CALENDAR_AUDIENCE=https://api.example.com
@@ -18,14 +20,14 @@ EOF
 export TRINDAY_SETTINGS=$tmp/settings TRINDAY_BACKUP_KEY=$tmp/backup.key TRINDAY_BACKUPS=$tmp/copies TRINDAY_KNOWN_HOSTS=$tmp/known
 export TRINDAY_ADDRESS=127.0.0.1 TRINDAY_SSH_PORT=4822
 
-cut() {
+power_cut() {
   local old; old=$(cat "$tmp/pid")
   kill -9 "$old"
   while kill -0 "$old" 2> /dev/null; do sleep 0.2; done
   rm "$tmp/pid"
 }
 step() { echo "== $*"; }
-is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; cat "$tmp/qemu" >&2; { op logs 2>&1 || true; } | { grep -v 'route="/health"' | grep -E ' (server|onboot|ops|db)' || true; } | tail -25 >&2; tail -c 1500 "$tmp/serial" >&2; exit 1; }; echo "ok $1"; }
+is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; cat "$tmp/qemu" >&2; { op logs 2>&1 || true; } | { grep -v 'route="/health"' | grep -E ' (server|onboot|ops|db|web)' || true; } | tail -40 >&2; tail -c 1500 "$tmp/serial" >&2; exit 1; }; echo "ok $1"; }
 op() { ssh -i "$tmp/ssh" -p 4822 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$tmp/known" -o HostKeyAlias=trinday -o LogLevel=ERROR root@127.0.0.1 "$@"; }
 health() { curl -sk --max-time 2 https://localhost:4843/health || true; }
 # A new system disk every time, as after a rebuild at Hetzner. The second disk is the volume.
@@ -46,11 +48,18 @@ qemu-img create -q -f qcow2 "$tmp/volume" 10G
 start
 is "health through Caddy" "$(health)" '{"ok":true}'
 master=$(op master-key | age -d -i "$tmp/backup.key")
-cut
+power_cut
 start
 is "runs again after a power cut right away" "$(health)" '{"ok":true}'
 is "with the same master key and the same host key" "$(op master-key | age -d -i "$tmp/backup.key")" "$master"
 is "nobody gets in without a sign-in" "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:4843/api/session)" 401
+web() { curl -sSk --max-time 10 --resolve app.localhost:4843:127.0.0.1 -o /dev/null -w "$1" "https://app.localhost:4843$2"; }
+is "the plain address leads to the app" "$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' https://localhost:4843/)" "302 https://app.localhost/"
+is "the app opens in a browser" "$(web '%{http_code} %{content_type}' /)" "200 text/html; charset=utf-8"
+is "with a policy for its content" "$(web '%header{content-security-policy}' / | grep -o "^default-src 'none'")" "default-src 'none'"
+is "and names that change with their content" "$(web '%header{cache-control}' /) $(web '%header{cache-control}' "/assets/$(basename apps/ui/dist/assets/*.wasm)")" "no-cache public, max-age=31536000, immutable"
+is "and WebAssembly" "$(web '%{http_code} %{content_type}' "/assets/$(basename apps/ui/dist/assets/*.wasm)")" "200 application/wasm"
+is "its API asks for a sign-in" "$(web '%{http_code}' /api/session) $(web '%{http_code}' /auth/account)" "401 401"
 is "there is no shell" "$(op 'sh -c id' 2>/dev/null || echo refused)" refused
 is "nor another file" "$(op 'get ../secrets/server.env' 2>&1 || true)" "not a backup"
 is "nor a password" "$(ssh -p 4822 -o PubkeyAuthentication=no -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 status 2>&1 | grep -oE 'Permission denied \([a-z,-]+\)')" "Permission denied (publickey)"
@@ -106,7 +115,7 @@ again
 is "the server took it and runs" "$(health)" '{"ok":true}'
 
 step "power cut and a new image"
-cut
+power_cut
 start
 is "runs again" "$(health)" '{"ok":true}'
 is "with the same data" "$(people)" stays

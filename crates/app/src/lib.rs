@@ -167,6 +167,16 @@ impl ChangeSet {
     }
 }
 
+/// What the sign-in service said about a user, for showing it to them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Profile {
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
+/// Marks a token as the key of a sign-in in a browser. Only the server puts it there, never a client.
+pub const WEB: &str = "web:";
+
 /// Proof that a user may use a workspace. Only `Service::authorize` can make one,
 /// and the store asks for it, so no use case can skip the check.
 #[derive(Debug, Clone, Copy)]
@@ -206,7 +216,12 @@ pub trait Store: sync::SyncStore + mirror::MirrorStore {
     fn pending_erasures(&self) -> impl Future<Output = Result<Vec<Subject>, Error>> + Send;
     fn is_pending(&self, subject: &Subject) -> impl Future<Output = Result<bool, Error>> + Send;
     fn finish_erasure(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
-    /// Forgets finished erasures once no backup can bring the data back.
+    /// Remembers a sign-in in a browser for 30 days. `key` is a secret, so only its hash may be stored.
+    fn keep_sign_in(&self, key: &str, login: &Login, profile: &Profile) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Fails with `Erased` for a sign-in from before a deletion.
+    fn kept_sign_in(&self, key: &str) -> impl Future<Output = Result<Option<(Login, Profile)>, Error>> + Send;
+    fn end_sign_in(&self, key: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Forgets expired sign-ins, and finished erasures once no backup can bring the data back.
     fn forget_erasures(&self) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
@@ -257,8 +272,30 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
 
     /// `known` is the workspace the client already has something of.
     pub async fn session(&self, token: &str, known: Option<Uuid>) -> Result<Session, Error> {
-        let login = self.identity.verify(token).await?;
+        let login = self.login(token).await?;
         self.store.open_session(&login, known).await
+    }
+
+    async fn login(&self, token: &str) -> Result<Login, Error> {
+        match token.strip_prefix(WEB) {
+            Some(key) => Ok(self.store.kept_sign_in(key).await?.ok_or(Error::Unauthenticated)?.0),
+            None => self.identity.verify(token).await,
+        }
+    }
+
+    /// Turns a token of the sign-in service into a sign-in that `key` opens. The token is not kept.
+    pub async fn sign_in(&self, token: &str, key: &str, profile: &Profile) -> Result<(), Error> {
+        let login = self.identity.verify(token).await?;
+        self.store.keep_sign_in(key, &login, profile).await
+    }
+
+    pub async fn signed_in(&self, key: &str) -> Result<(Subject, Profile), Error> {
+        let (login, profile) = self.store.kept_sign_in(key).await?.ok_or(Error::Unauthenticated)?;
+        Ok((login.subject, profile))
+    }
+
+    pub async fn sign_out(&self, key: &str) -> Result<(), Error> {
+        self.store.end_sign_in(key).await
     }
 
     /// Deletes the account of whoever asks. The data goes first and at once; the sign-in follows.
@@ -266,7 +303,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     /// Fails with `Left` when copies are still at a calendar provider, unless `anyway`.
     pub async fn erase(&self, token: &str, workspace_id: Uuid, anyway: bool) -> Result<SignIn, Error> {
         let access = self.authorize(token, workspace_id).await?;
-        let subject = self.identity.verify(token).await?.subject;
+        let subject = self.login(token).await?.subject;
         // Nobody could remove the copies later.
         if !anyway {
             let connections = self.store.snapshot(access).await?.connections;

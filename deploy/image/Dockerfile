@@ -27,6 +27,7 @@ ENTRYPOINT ["/bin/sh", "/bin/supervise", "docker-entrypoint.sh", "postgres", "-c
 FROM caddy:2-alpine AS web
 COPY supervise /bin/supervise
 COPY Caddyfile /etc/caddy/Caddyfile
+COPY ui /srv
 COPY empty /etc/resolv.conf
 RUN setcap -r /usr/bin/caddy || true
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

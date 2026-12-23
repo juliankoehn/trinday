@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 pub mod fake;
+pub mod provider;
 
 use std::sync::Arc;
 

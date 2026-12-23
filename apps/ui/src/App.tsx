@@ -27,6 +27,7 @@ import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
 import { Preferences, type Section } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
+import { UpdateNotice, useUpdates } from "./parts/Updates"
 import { inSet, Sidebar } from "./parts/Sidebar"
 import { type TaskChange, Tasks } from "./parts/Tasks"
 import { type Quick, whenOfQuick } from "./quick"
@@ -114,11 +115,11 @@ function useStored<T extends string>(name: string, fallback: T) {
   return [value, setValue] as const
 }
 
-type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell }
+type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell; /** Shown above the sign-in. */ notice?: string }
 
 /** Signing out starts anew, so nothing of the account stays on screen. */
 export function App(props: AppProps) {
-  const [{ run, notice }, setRun] = useState<{ run: number; notice?: string }>({ run: 0 })
+  const [{ run, notice }, setRun] = useState<{ run: number; notice?: string }>({ run: 0, notice: props.notice })
   return <Session key={run} {...props} notice={notice} onSignedOut={(notice) => setRun({ run: run + 1, notice })} />
 }
 
@@ -196,6 +197,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const user = useUser(shell?.account, signedOut)
   const gate = leaving ?? (state.status === "erased" ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined)
   const away = state.status === "offline" || state.status === "signedOut"
+  const updates = useUpdates(shell?.updates)
   const signIn = useSignIn(shell?.account, (account) => {
     if (!account.kept) toaster(t.signInNotKept)
     void store.signedIn()
@@ -215,11 +217,27 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     await clear()
   }
   const clear = async (notice?: string) => {
-    shell?.plan([])
+    shell?.plan?.([])
     // If this fails, the disk does it before its next load.
     await store.forget().catch(() => {})
+    shell?.account?.tellTabs?.()
     onSignedOut(notice)
   }
+  useEffect(
+    () =>
+      shell?.account?.onTold?.(() => {
+        setLeaving("leaving")
+        void store.forget().catch(() => {}).then(() => onSignedOut())
+      }),
+    [shell, store],
+  )
+  const unkept = shell?.account?.leaves && state.atRisk && !leaving
+  useEffect(() => {
+    if (!unkept) return
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault()
+    addEventListener("beforeunload", ask)
+    return () => removeEventListener("beforeunload", ask)
+  }, [unkept])
   const deleteAccount = async () => {
     setLeaving("deleting")
     try {
@@ -257,13 +275,13 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
   const exportData = async () => {
     const { saved, text } = await saveExport()
-    toaster(text, saved ? { action: { label: t.openFolder, onAction: () => shell!.exports!.show() } } : undefined)
+    toaster(text, saved ? shell?.exports?.show && { action: { label: t.openFolder, onAction: shell.exports.show } } : undefined)
   }
   const hour = now.slice(0, 13)
-  useEffect(() => shell?.background(settings.background), [shell, settings.background])
+  useEffect(() => shell?.background?.(settings.background), [shell, settings.background])
   // Hiding a calendar tidies the view. Its reminders still count.
   useEffect(() => {
-    if (!shell || !loaded) return
+    if (!shell?.plan || !loaded) return
     shell.plan(settings.notify ? remindersOf([...state.events.values()], Date.now() - 86_400_000, Date.now() + 8 * 86_400_000) : [])
   }, [shell, loaded, state.events, hour, settings.notify, settings.tz])
 
@@ -618,7 +636,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
   const revealed = useRef(reveal)
   revealed.current = reveal
-  useEffect(() => shell?.onShow((key) => revealed.current(key)), [shell])
+  useEffect(() => shell?.onShow?.((key) => revealed.current(key)), [shell])
   useEffect(() => {
     if (!wanted) return
     setWanted(undefined)
@@ -652,7 +670,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }, [editedDay, from, days])
 
   const joinRunning = () => (running?.meeting ? joinMeeting(running.meeting.url) : void toaster(t.noMeeting))
-  const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit())
+  const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit?.())
 
   const step = (by: number) => setDay(view === "month" ? addMonths(day, by) : addDays(day, by * { day: 1, days: Number(count), week: 7, two: 14, agenda: 7 }[view]))
   const showDays = (next: number) => {
@@ -674,7 +692,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   keys.current = (event) => {
     const target = event.target as Element
     const command = event.ctrlKey || event.metaKey ? event.key.toLowerCase() : undefined
-    if (command === "q" && shell) {
+    if (command === "q" && shell?.quit) {
       event.preventDefault()
       return quit()
     }
@@ -830,7 +848,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     { id: "tasks", label: t.toggleTasks, icon: "tasks", keys: "U", run: toggleTasks },
     { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => setSidebar(sidebar === "open" ? "closed" : "open")) },
     { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => go("settings") },
-    ...(shell ? [{ id: "quit", label: t.quit, icon: "quit" as const, keys: `${control} Q`, run: quit }] : []),
+    ...(shell?.quit ? [{ id: "quit", label: t.quit, icon: "quit" as const, keys: `${control} Q`, run: quit }] : []),
   ]
 
   const saveCalendar = (calendar: Calendar) => {
@@ -872,7 +890,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
+      {area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
       }} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
@@ -1068,6 +1086,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         </AlertDialogContent>
       </AlertDialog>
 
+      <UpdateNotice updates={updates} onInstall={() => (state.atRisk ? void toaster(t.notQuit) : updates!.install())} />
       <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max">
         {() => (
           <Toast className="flex w-max items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">

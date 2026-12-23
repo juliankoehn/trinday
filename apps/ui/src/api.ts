@@ -1,5 +1,5 @@
 import type { CalendarEvent } from "./core"
-import { tauri } from "./shell"
+import { tauri, webAccount } from "./shell"
 
 export type Calendar = {
   id: string; name: string; color: string; visible: boolean; version: number
@@ -145,8 +145,11 @@ function watch(workspace: string, onChange: (id?: string) => void) {
   return () => stopped.abort()
 }
 
+/** In a browser during development nobody signs in. */
+const web = !tauri && !import.meta.env.DEV
+
 export const api: Api = {
-  account: tauri && (async () => (await tauri!.core.invoke<{ id: string | null } | null>("account"))?.id ?? null),
+  account: tauri ? async () => (await tauri!.core.invoke<{ id: string | null } | null>("account"))?.id ?? null : web ? async () => (await webAccount())?.id ?? null : undefined,
   session: (known) => call("GET", `/api/session${known ? `?workspace=${known}` : ""}`),
   snapshot: (workspace) => call("GET", `/api/workspaces/${workspace}/snapshot`),
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),

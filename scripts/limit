@@ -6,6 +6,9 @@ min_disk=${LIMIT_MIN_DISK_GB:-60}
 min_ram=${LIMIT_MIN_RAM_GB:-12}
 max_target=${LIMIT_MAX_TARGET_GB:-25}
 
+# A machine of GitHub builds one thing and is thrown away.
+[ -z "${GITHUB_ACTIONS:-}" ] || [ $# -eq 0 ] || exec "$@"
+
 [ $# -gt 0 ] || { echo "usage: scripts/limit <command> [args]" >&2; exit 2; }
 
 disk=$(($(df --output=avail -k / | tail -1) / 1048576))

@@ -35,6 +35,11 @@ remote() {
   ssh -i "$TRINDAY_SSH_KEY" -p "${TRINDAY_SSH_PORT:-22}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
     -o UserKnownHostsFile="$known" -o HostKeyAlias=$name -o ConnectTimeout=10 "root@$(address)" "$@"
 }
+# Both domains lead to the server.
+point() {
+  local zone=${TRINDAY_DOMAIN#*.} host
+  for host in "$TRINDAY_DOMAIN" "${TRINDAY_APP:?}"; do cloud zone set-records --record "$(cloud server ip $name)" "$zone" "${host%".$zone"}" A; done
+}
 healthy() { [ "$(curl -fsS --max-time 5 "https://$TRINDAY_DOMAIN/health" 2>/dev/null)" = '{"ok":true}' ]; }
 wait_healthy() { for _ in $(seq "$1"); do ! healthy || return 0; sleep 2; done; return 1; }
 # Builds the image and stores it at Hetzner. Prints its id.
@@ -44,6 +49,7 @@ upload() {
   out=$(mktemp -d)
   {
     scripts/limit cargo build --release -p server
+    scripts/build-ui
     TRINDAY_KEY_FILE=$TRINDAY_SSH_KEY.pub TRINDAY_BACKUP_PUB=$(age-keygen -y "$key") deploy/image/build "$settings" "$version" "$out"
     zstd -q -T4 --rm "$out/trinday-bios.img"
     # Only this program sees the token, and not in its arguments.
@@ -76,8 +82,7 @@ case ${1:-} in
     cloud volume describe $name-data >/dev/null 2>&1 || cloud volume create --name $name-data --size 10 --location "$TRINDAY_LOCATION" --enable-protection delete
     cloud firewall describe $name >/dev/null 2>&1 || cloud firewall create --name $name --rules-file deploy/firewall.json
     cloud server create --name $name --type "$TRINDAY_TYPE" --image "$image" --location "$TRINDAY_LOCATION" --volume $name-data --firewall $name --label app=$name
-    zone=${TRINDAY_DOMAIN#*.}
-    cloud zone set-records --record "$(cloud server ip $name)" "$zone" "${TRINDAY_DOMAIN%%.*}" A
+    point
     wait_healthy 90 || { echo "no answer from https://$TRINDAY_DOMAIN yet; see scripts/deploy status" >&2; exit 1; }
     echo "https://$TRINDAY_DOMAIN runs"
     ;;
@@ -87,9 +92,12 @@ case ${1:-} in
     image=$(upload)
     remote backup
     "$0" fetch
+    point
     cloud server rebuild $name --image "$image"
     if wait_healthy 60; then
       echo "the new version runs"
+      # Its first certificate can take a moment.
+      curl -fsS --retry 20 --retry-delay 3 --retry-all-errors -o /dev/null "https://$TRINDAY_APP/" || echo "https://$TRINDAY_APP does not answer yet" >&2
       # The last three stay, for going back by hand.
       cloud image list --type snapshot --selector app=$name --sort created:desc -o noheader -o columns=id | tail -n +4 | while read -r old; do
         [ "$old" = "$previous" ] || cloud image delete "$old" < /dev/null

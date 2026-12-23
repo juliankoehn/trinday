@@ -1,11 +1,15 @@
 # Trinday
 
-A calendar for Linux that connects iCloud, Nextcloud and other CalDAV servers, works offline and keeps your data on a server you choose. In early development.
+A calendar for Linux and the browser that connects iCloud, Nextcloud and other CalDAV servers, works offline and keeps your data on a server you choose. In early development.
 
 - `apps/ui`: the interface (React)
 - `apps/desktop`: the desktop app (Tauri)
 - `crates/domain`: events, recurrence and time zones, shared by server and interface
 - `crates/server`: the API and the sync with calendar providers
+
+## Install
+
+Download the `.deb` from the [latest release](https://github.com/juliankoehn/trinday/releases/latest) and open it, for Ubuntu 24.04 or newer. The app tells you when there is a new version and installs it once you agree. In a browser it runs at [app.trinday.com](https://app.trinday.com).
 
 ## Development
 
@@ -17,6 +21,10 @@ scripts/dev
 ```
 
 `scripts/test-server` runs the server tests, `pnpm exec vitest run --config apps/ui/vite.config.ts` those of the interface.
+
+## Releases
+
+[Release Please](https://github.com/googleapis/release-please) collects the changes on `main` in a pull request. Merging it tags the version, and `.github/workflows/main.yml` builds, signs and publishes the package. Commits therefore follow [Conventional Commits](https://www.conventionalcommits.org): `feat:` and `fix:` show up in the changelog. If a release stays a draft, start the workflow by hand with its tag.
 
 ## Your own server
 

@@ -7,7 +7,7 @@ import type { Account, Accounts, SignInFailure } from "../shell"
 import { Icon } from "./icons"
 import { Row } from "./Preferences"
 
-export type SignInState = { waiting: boolean; error?: string; start: () => void; cancel: () => void }
+export type SignInState = { /** What happens on a click. */ text: string; waiting: boolean; error?: string; start: () => void; cancel: () => void }
 
 /** Undefined where nobody can sign in, like in the browser during development. */
 export function useSignIn(accounts: Accounts | undefined, onDone: (account: Account) => void): SignInState | undefined {
@@ -17,6 +17,7 @@ export function useSignIn(accounts: Accounts | undefined, onDone: (account: Acco
   const turn = useRef(0)
   if (!accounts) return
   return {
+    text: accounts.leaves ? t.signInTextHere : t.signInText,
     waiting,
     error,
     cancel: accounts.cancel,
@@ -54,7 +55,7 @@ const Page = ({ title, text, signIn, children }: { title: string; text: string; 
 )
 
 /** `notice` says why the user is here again. */
-export const SignIn = ({ signIn, notice }: { signIn?: SignInState; notice?: string }) => <Page title={signIn ? t.app : t.signedOut} text={notice ?? (signIn ? t.signInText : "")} signIn={signIn} />
+export const SignIn = ({ signIn, notice }: { signIn?: SignInState; notice?: string }) => <Page title={signIn ? t.app : t.signedOut} text={notice ?? signIn?.text ?? ""} signIn={signIn} />
 
 export const Deleting = () => <Page title={t.deletingAccount} text="" />
 

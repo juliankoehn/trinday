@@ -2,6 +2,7 @@ mod account;
 mod export;
 mod schedule;
 mod settings;
+mod update;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -237,15 +238,21 @@ fn main() {
         url,
         watching: AtomicU64::new(0),
     };
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if update::ON {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
         // Two instances would overwrite each other's waiting changes.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
         .manage(server)
         .manage(auth)
         .manage(export::Latest::default())
+        .manage(update::Ready::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, export::export, export::show_export, join, plan, quit, show_on_map, tray, watch
+            api, background, export::export, export::show_export, join, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
+            update::updates, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
         .setup(|app| {

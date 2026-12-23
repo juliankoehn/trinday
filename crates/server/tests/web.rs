@@ -1,0 +1,196 @@
+//! Sign-in with a browser.
+
+mod common;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use app::Service;
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode};
+use common::provider::{AUDIENCE, Provider};
+use common::{database, master, nowhere, send};
+use serde_json::{Value, json};
+use server::{Web, router_with};
+use store_pg::PgStore;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const SITE: &str = "https://app.example.com";
+
+async fn site(provider: &Provider) -> Router {
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let web = Web::new(SITE, provider.issuer.clone(), "web".into(), AUDIENCE.into()).unwrap();
+    router_with(Arc::new(Service::new(provider.identity(), store, nowhere())), Some(web))
+}
+
+async fn ask(api: &Router, method: &str, path: &str, cookie: &str, from: Option<&str>) -> (StatusCode, HeaderMap, Value) {
+    let mut request = Request::builder().method(method).uri(path).header("cookie", cookie).header("content-type", "application/json");
+    if let Some(from) = from {
+        request = request.header("sec-fetch-site", from);
+    }
+    let response = api.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, headers, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+const OWN: Option<&str> = Some("same-origin");
+
+fn cookies(headers: &HeaderMap) -> Vec<&str> {
+    headers.get_all("set-cookie").iter().map(|value| value.to_str().unwrap()).collect()
+}
+/// The cookie `name` as the browser sends it back.
+fn sent(headers: &HeaderMap, name: &str) -> String {
+    let set = cookies(headers).into_iter().find(|cookie| cookie.starts_with(name)).unwrap_or_else(|| panic!("no {name}"));
+    set.split(';').next().unwrap().into()
+}
+fn to(headers: &HeaderMap) -> &str {
+    headers["location"].to_str().unwrap()
+}
+
+/// The way to the sign-in service. Returns the cookie of the attempt and its state.
+async fn start(api: &Router, provider: &Provider) -> (String, String) {
+    let (status, headers, _) = ask(api, "GET", "/auth/sign-in", "", Some("none")).await;
+    assert_eq!(status, 303);
+    let url = reqwest::Url::parse(to(&headers)).unwrap();
+    let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!((query["redirect_uri"].as_str(), query["audience"].as_str(), query["code_challenge_method"].as_str()), ("https://app.example.com/auth/callback", AUDIENCE, "S256"));
+    *provider.challenge.lock().unwrap() = query["code_challenge"].clone();
+    (sent(&headers, "__Host-sign-in"), query["state"].clone())
+}
+
+/// Signs `subject` in and returns the cookie of the session.
+async fn sign_in(api: &Router, provider: &Provider, subject: &str) -> String {
+    let (attempt, state) = start(api, provider).await;
+    let id = format!("x.{}.x", common::provider::encode(&json!({ "sub": subject, "name": "Ada", "email": "ada@example.com" })));
+    *provider.tokens.lock().unwrap() = json!({ "access_token": provider.token(|c| c["sub"] = json!(subject)), "id_token": id, "expires_in": 3600 });
+    let (status, headers, _) = ask(api, "GET", &format!("/auth/callback?code=one&state={state}"), &attempt, Some("cross-site")).await;
+    assert_eq!((status.as_u16(), to(&headers)), (303, "/"));
+    let session = sent(&headers, "__Host-session");
+    let whole = cookies(&headers).into_iter().find(|cookie| cookie.starts_with("__Host-session")).unwrap();
+    for part in ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(whole.contains(part), "{part}");
+    }
+    session
+}
+
+fn someone() -> String {
+    format!("auth0|{}", Uuid::new_v4())
+}
+
+#[tokio::test]
+async fn a_browser_signs_in_uses_the_api_and_signs_out() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let subject = someone();
+    let session = sign_in(&api, &provider, &subject).await;
+    let (status, _, account) = ask(&api, "GET", "/auth/account", &session, OWN).await;
+    assert_eq!((status.as_u16(), account), (200, json!({ "id": subject, "name": "Ada", "email": "ada@example.com" })));
+    let (status, _, found) = ask(&api, "GET", "/api/session", &session, OWN).await;
+    assert_eq!(status, 200);
+    let snapshot = format!("/api/workspaces/{}/snapshot", found["workspaceId"].as_str().unwrap());
+    assert_eq!(ask(&api, "GET", &snapshot, &session, OWN).await.0, 200);
+
+    let (status, headers, _) = ask(&api, "POST", "/auth/sign-out", &session, OWN).await;
+    assert_eq!(status, 200);
+    assert!(cookies(&headers)[0].contains("Max-Age=0"));
+    for path in ["/api/session", "/auth/account", snapshot.as_str()] {
+        assert_eq!(ask(&api, "GET", path, &session, OWN).await.0, 401, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn browser_and_app_share_one_account_and_strangers_see_nothing() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let (a, b) = (someone(), someone());
+    let (ours, theirs) = (sign_in(&api, &provider, &a).await, sign_in(&api, &provider, &b).await);
+    let mine = ask(&api, "GET", "/api/session", &ours, OWN).await.2;
+    let app = send(&api, Some(&provider.token(|c| c["sub"] = json!(a))), "GET", "/api/session", None).await.1;
+    assert_eq!(mine["workspaceId"], app["workspaceId"]);
+    let snapshot = format!("/api/workspaces/{}/snapshot", mine["workspaceId"].as_str().unwrap());
+    assert_eq!(ask(&api, "GET", &snapshot, &theirs, OWN).await.0, 404);
+}
+
+#[tokio::test]
+async fn other_sites_cannot_use_the_cookie() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    for from in [None, Some("cross-site"), Some("same-site"), Some("none")] {
+        assert_eq!(ask(&api, "GET", "/api/session", &session, from).await.0, 401, "{from:?}");
+        assert_eq!(ask(&api, "POST", "/auth/sign-out", &session, from).await.0, 401, "{from:?}");
+    }
+    assert_eq!(ask(&api, "GET", "/api/session", &session, OWN).await.0, 200, "still signed in");
+}
+
+#[tokio::test]
+async fn an_answer_counts_only_in_the_browser_that_asked() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let (attempt, state) = start(&api, &provider).await;
+    *provider.tokens.lock().unwrap() = json!({ "access_token": provider.token(|_| {}) });
+    let (other, _) = start(&api, &provider).await;
+    let tries = [
+        ("", format!("code=one&state={state}"), "failed"),
+        (other.as_str(), format!("code=one&state={state}"), "failed"),
+        (attempt.as_str(), "code=one&state=made-up".into(), "failed"),
+        (attempt.as_str(), "code=one".into(), "failed"),
+        ("__Host-sign-in=.x", "code=one&state=".into(), "failed"),
+        // The challenge now belongs to the other attempt.
+        (attempt.as_str(), format!("code=one&state={state}"), "failed"),
+        (attempt.as_str(), format!("error=access_denied&state={state}"), "denied"),
+    ];
+    for (cookie, query, why) in tries {
+        let (status, headers, _) = ask(&api, "GET", &format!("/auth/callback?{query}"), cookie, Some("cross-site")).await;
+        assert_eq!((status.as_u16(), to(&headers)), (303, format!("/?signIn={why}").as_str()), "{query}");
+        assert!(!cookies(&headers).iter().any(|cookie| cookie.starts_with("__Host-session")), "{query}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_for_someone_else_signs_nobody_in() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let (attempt, state) = start(&api, &provider).await;
+    *provider.tokens.lock().unwrap() = json!({ "access_token": provider.token(|c| c["aud"] = json!("other")) });
+    let (_, headers, _) = ask(&api, "GET", &format!("/auth/callback?code=one&state={state}"), &attempt, None).await;
+    assert_eq!(to(&headers), "/?signIn=failed");
+}
+
+#[tokio::test]
+async fn after_a_deletion_every_browser_hears_that_the_account_is_gone() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let subject = someone();
+    let (one, two) = (sign_in(&api, &provider, &subject).await, sign_in(&api, &provider, &subject).await);
+    let session = ask(&api, "GET", "/api/session", &one, OWN).await.2;
+    let account = format!("/api/workspaces/{}/account", session["workspaceId"].as_str().unwrap());
+    assert_eq!(ask(&api, "DELETE", &account, &one, OWN).await.0, 200);
+    for cookie in [&one, &two] {
+        for path in ["/auth/account", "/api/session"] {
+            assert_eq!(ask(&api, "GET", path, cookie, OWN).await.0, 410, "{path}");
+        }
+    }
+    // The answer can get lost, so asking again says the same.
+    assert_eq!(ask(&api, "DELETE", &account, &one, OWN).await.0, 410);
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let named: i64 = sqlx::query_scalar("select count(*) from web_session where subject = $1 and (name is not null or email is not null)").bind(&subject).fetch_one(store.pool()).await.unwrap();
+    assert_eq!(named, 0);
+    assert_eq!(ask(&api, "POST", "/auth/sign-out", &one, OWN).await.0, 200);
+}
+
+#[tokio::test]
+async fn the_key_of_a_cookie_is_no_token_and_is_not_stored() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let key = session.split_once('=').unwrap().1;
+    for token in [key.to_owned(), format!("web:{key}")] {
+        assert_eq!(send(&api, Some(&token), "GET", "/api/session", None).await.0, 401);
+    }
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let found: bool = sqlx::query_scalar("select exists (select 1 from web_session s where position($1 in s::text) > 0)").bind(key).fetch_one(store.pool()).await.unwrap();
+    assert!(!found);
+}

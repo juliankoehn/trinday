@@ -18,7 +18,7 @@ back() {
 }
 trap back EXIT
 sql -c 'alter role trinday nologin' -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'trinday'" >/dev/null
-# Whoever deleted their account after the backup must not come back with it.
+# Whoever deleted their account after the backup must not come back with it, nor a browser that signed out since.
 sql -d trinday -c 'copy (select issuer, subject, erased_at, pending from erasure) to stdout' > /tmp/later
 sql -1 -d trinday_restored \
   -c 'create temp table later (issuer text, subject text, erased_at timestamptz, pending boolean)' \
@@ -26,6 +26,7 @@ sql -1 -d trinday_restored \
   -c 'create temp table gone as select u.id from app_user u join later using (issuer, subject) where later.erased_at > u.created_at' \
   -c 'delete from workspace where id in (select workspace_id from membership where user_id in (select id from gone))' \
   -c 'delete from app_user where id in (select id from gone)' \
+  -c "do \$\$ begin if to_regclass('web_session') is not null then delete from web_session; end if; end \$\$" \
   -c 'insert into erasure (issuer, subject, erased_at, pending) select issuer, subject, erased_at, pending from later on conflict (issuer, subject) do update set erased_at = excluded.erased_at, pending = excluded.pending' < /tmp/later
 rm /tmp/later
 # Both or neither.

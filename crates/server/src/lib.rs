@@ -2,6 +2,7 @@
 
 mod auth0;
 mod oidc;
+mod web;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -26,6 +27,7 @@ use uuid::Uuid;
 
 pub use auth0::Auth0;
 pub use oidc::OidcIdentity;
+pub use web::Web;
 
 /// Fixed tokens for development and tests. Must never listen beyond this computer.
 pub struct DevIdentity(HashMap<String, Subject>);
@@ -95,10 +97,17 @@ impl Endpoint {
 }
 
 pub fn router<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>) -> Router {
+    router_with(service, None)
+}
+
+/// With `web` people can also sign in with a browser.
+pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>, web: Option<Web>) -> Router {
+    let sign_in = web.map_or(Router::new(), web::router);
     Endpoint::ALL
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .route("/health", get(health::<I, S, P>))
+        .merge(sign_in)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))
         .with_state(service)
@@ -144,11 +153,13 @@ impl IntoResponse for Failure {
 
 type Reply<T> = Result<Json<T>, Failure>;
 
-fn token(headers: &HeaderMap) -> Result<&str, Error> {
-    headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
-        .ok_or(Error::Unauthenticated)
+/// The token of an app, or the cookie of a browser.
+fn token(headers: &HeaderMap) -> Result<String, Error> {
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        let bearer = value.to_str().ok().and_then(|value| value.strip_prefix("Bearer "));
+        return bearer.filter(|token| !token.starts_with(app::WEB)).map(Into::into).ok_or(Error::Unauthenticated);
+    }
+    Ok(format!("{}{}", app::WEB, web::key(headers).ok_or(Error::Unauthenticated)?))
 }
 
 /// For the update script, and for whoever watches the server. Says nothing about anyone.
@@ -167,7 +178,7 @@ async fn session<I: Identity, S: Store, P: Provider>(
     Query(known): Query<Known>,
     headers: HeaderMap,
 ) -> Reply<app::Session> {
-    Ok(Json(service.session(token(&headers)?, known.workspace).await?))
+    Ok(Json(service.session(&token(&headers)?, known.workspace).await?))
 }
 
 async fn erase<I: Identity, S: Store, P: Provider>(
@@ -176,7 +187,7 @@ async fn erase<I: Identity, S: Store, P: Provider>(
     Query(leaving): Query<Leaving>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
-    let token = token(&headers)?.to_owned();
+    let token = token(&headers)?;
     let left = complete(async move { service.erase(&token, workspace, leaving.anyway).await }).await?;
     Ok(Json(json!({ "signIn": left })))
 }
@@ -186,7 +197,7 @@ async fn snapshot<I: Identity, S: Store, P: Provider>(
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
 ) -> Reply<app::Snapshot> {
-    Ok(Json(service.snapshot(token(&headers)?, workspace).await?))
+    Ok(Json(service.snapshot(&token(&headers)?, workspace).await?))
 }
 
 async fn changes<I: Identity, S: Store, P: Provider>(
@@ -198,7 +209,7 @@ async fn changes<I: Identity, S: Store, P: Provider>(
     let token = token(&headers)?;
     // The rejection text can quote the body, so it is dropped here.
     let Json(changes) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(service.apply(token, workspace, changes).await?))
+    Ok(Json(service.apply(&token, workspace, changes).await?))
 }
 
 async fn connect<I: Identity, S: Store, P: Provider>(
@@ -210,7 +221,7 @@ async fn connect<I: Identity, S: Store, P: Provider>(
     let token = token(&headers)?;
     // The rejection text can quote the password, so it is dropped here.
     let Json(request) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(json!({ "id": service.connect(token, workspace, request).await? })))
+    Ok(Json(json!({ "id": service.connect(&token, workspace, request).await? })))
 }
 
 async fn command<I: Identity, S: Store, P: Provider>(
@@ -221,7 +232,7 @@ async fn command<I: Identity, S: Store, P: Provider>(
 ) -> Reply<serde_json::Value> {
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
-    service.command(token, workspace, connection, command).await?;
+    service.command(&token, workspace, connection, command).await?;
     Ok(Json(json!({})))
 }
 
@@ -231,7 +242,7 @@ async fn disconnect<I: Identity, S: Store, P: Provider>(
     Query(leaving): Query<Leaving>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
-    let token = token(&headers)?.to_owned();
+    let token = token(&headers)?;
     complete(async move { service.disconnect(&token, workspace, connection, leaving.anyway).await }).await?;
     Ok(Json(json!({})))
 }
@@ -256,7 +267,7 @@ async fn mirror<I: Identity, S: Store, P: Provider>(
 ) -> Reply<serde_json::Value> {
     let token = token(&headers)?;
     let Json(Sources { sources }) = body.map_err(|_| Error::Invalid)?;
-    service.mirror(token, workspace, calendar, &sources).await?;
+    service.mirror(&token, workspace, calendar, &sources).await?;
     Ok(Json(json!({})))
 }
 
@@ -271,7 +282,7 @@ async fn live<I: Identity, S: Store, P: Provider>(
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Failure> {
-    let watch = service.watch(token(&headers)?, workspace).await?;
+    let watch = service.watch(&token(&headers)?, workspace).await?;
     let end = tokio::time::Instant::now() + LIVE;
     let changes = stream::unfold(watch, move |mut watch| async move {
         let id = tokio::time::timeout_at(end, watch.next()).await.ok()??;

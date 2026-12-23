@@ -12,7 +12,8 @@ const user = userEvent.setup()
 let api: FakeApi
 let disk: FakeDisk
 let browser: { finish: (account?: Account) => void; fail: (reason: string) => void }
-let accounts: { [K in keyof Accounts]: ReturnType<typeof vi.fn<Accounts[K]>> }
+type Calls = Omit<Accounts, "leaves" | "tellTabs" | "onTold">
+let accounts: { [K in keyof Calls]: ReturnType<typeof vi.fn<Calls[K]>> }
 let shell: Shell
 let exports: { save: ReturnType<typeof vi.fn<NonNullable<Shell["exports"]>["save"]>>; show: ReturnType<typeof vi.fn<() => void>> }
 
@@ -202,7 +203,7 @@ test("nobody is reminded of events of another account", async () => {
   api.user = "a"
   api.events.set(A, event(A, { title: "Known", when: { kind: "timed", start: soon, end: later, tz: "UTC" }, reminders: [10], version: 1 }))
   show()
-  await waitFor(() => expect(vi.mocked(shell.plan).mock.lastCall![0]).toHaveLength(1))
+  await waitFor(() => expect(vi.mocked(shell.plan!).mock.lastCall![0]).toHaveLength(1))
   api.fail = "unauthenticated"
   await user.keyboard("n")
   await user.type(await screen.findByRole("textbox", { name: "Title" }), "Private{Enter}")

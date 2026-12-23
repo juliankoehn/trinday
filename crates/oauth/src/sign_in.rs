@@ -95,26 +95,45 @@ pub async fn sign_in(cfg: &ProviderConfig, open: impl FnOnce(&str)) -> Result<To
     let listener = bind(&cfg.ports).await?;
     let port = listener.local_addr().map_err(|_| SignInError::Network)?.port();
     let redirect = format!("http://127.0.0.1:{port}/callback");
-    let state = random();
-    let verifier = random();
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
+    let start = Start::new();
 
+    let url = address(cfg, &redirect, &start)?;
+    open(&url);
+
+    let answer = timeout(cfg.timeout, wait_for_answer(listener, &cfg.pages, &start.state)).await.map_err(|_| SignInError::Timeout)?;
+    let code = answer.code.ok_or_else(|| SignInError::Denied(answer.error.unwrap_or_else(|| "no code".into())))?;
+    redeem(cfg, &redirect, &code, &start.verifier).await
+}
+
+/// Two secrets of one sign-in. The first comes back with the answer, the second goes along with the code.
+pub struct Start {
+    pub state: String,
+    pub verifier: String,
+}
+impl Start {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self { state: random(), verifier: random() }
+    }
+}
+
+/// Where the browser has to go.
+pub(crate) fn address(cfg: &ProviderConfig, redirect: &str, start: &Start) -> Result<String, SignInError> {
     let mut url = Url::parse(&cfg.auth_url).map_err(|_| SignInError::Network)?;
     url.query_pairs_mut()
         .append_pair("response_type", "code")
         .append_pair("client_id", &cfg.client_id)
-        .append_pair("redirect_uri", &redirect)
+        .append_pair("redirect_uri", redirect)
         .append_pair("scope", &cfg.scopes.join(" "))
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &challenge)
+        .append_pair("state", &start.state)
+        .append_pair("code_challenge", &URL_SAFE_NO_PAD.encode(Sha256::digest(&start.verifier)))
         .append_pair("code_challenge_method", "S256")
         .extend_pairs(&cfg.extra);
-    open(url.as_str());
+    Ok(url.into())
+}
 
-    let answer = timeout(cfg.timeout, wait_for_answer(listener, &cfg.pages, &state)).await.map_err(|_| SignInError::Timeout)?;
-    let code = answer.code.ok_or_else(|| SignInError::Denied(answer.error.unwrap_or_else(|| "no code".into())))?;
-    let form = [("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &redirect), ("code_verifier", &verifier)];
-    request_tokens(cfg, &form).await
+pub(crate) async fn redeem(cfg: &ProviderConfig, redirect: &str, code: &str, verifier: &str) -> Result<Tokens, SignInError> {
+    request_tokens(cfg, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("code_verifier", verifier)]).await
 }
 
 pub async fn refresh(cfg: &ProviderConfig, token: &Secret) -> Result<Tokens, SignInError> {
@@ -157,7 +176,8 @@ async fn bind(ports: &[u16]) -> Result<TcpListener, SignInError> {
     Err(SignInError::PortsBusy(ports.to_vec()))
 }
 
-fn random() -> String {
+/// 256 random bits as text.
+pub fn random() -> String {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).expect("the system has no random source");
     URL_SAFE_NO_PAD.encode(bytes)

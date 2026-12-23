@@ -4,7 +4,7 @@ mod vault;
 
 use std::collections::HashMap;
 
-use app::{Access, Calendar, ChangeSet, Error, Login, Session, Snapshot, Store, Subject};
+use app::{Access, Calendar, ChangeSet, Error, Login, Profile, Session, Snapshot, Store, Subject};
 use domain::{Answer, Details, Event, Exception, Guest, Lock, Person, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
@@ -200,6 +200,8 @@ impl Store for PgStore {
         // Every table with content hangs on the workspace. So far each user has exactly one, alone.
         sqlx::query("delete from workspace where id = $1").bind(access.workspace_id()).execute(&mut *tx).await.map_err(hide)?;
         sqlx::query("delete from app_user where id = $1").bind(access.user_id()).execute(&mut *tx).await.map_err(hide)?;
+        // The browsers still have to hear that the account is gone, or they would keep what they show.
+        sqlx::query("update web_session set name = null, email = null where issuer = $1 and subject = $2").bind(&subject.issuer).bind(&subject.subject).execute(&mut *tx).await.map_err(hide)?;
         sqlx::query("insert into erasure (issuer, subject, pending) values ($1, $2, $3) on conflict (issuer, subject) do update set erased_at = now(), pending = excluded.pending")
             .bind(&subject.issuer)
             .bind(&subject.subject)
@@ -226,7 +228,30 @@ impl Store for PgStore {
         done.bind(&subject.issuer).bind(&subject.subject).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
+    async fn keep_sign_in(&self, key: &str, Login { subject, issued_at }: &Login, profile: &Profile) -> Result<(), Error> {
+        let keep = sqlx::query("insert into web_session (key, issuer, subject, name, email, issued_at, expires_at) values (sha256(convert_to($1, 'UTF8')), $2, $3, $4, $5, $6, now() + interval '30 days')");
+        let keep = keep.bind(key).bind(&subject.issuer).bind(&subject.subject).bind(&profile.name).bind(&profile.email).bind(issued_at);
+        keep.execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
+    async fn kept_sign_in(&self, key: &str) -> Result<Option<(Login, Profile)>, Error> {
+        let kept = sqlx::query(
+            "select issuer, subject, issued_at, name, email, coalesce(pending or erased_at >= to_timestamp(issued_at::float8), false) from web_session left join erasure using (issuer, subject) where key = sha256(convert_to($1, 'UTF8')) and expires_at > now()",
+        );
+        let row = kept.bind(key).fetch_optional(&self.pool).await.map_err(hide)?;
+        if row.as_ref().is_some_and(|row| row.get(5)) {
+            return Err(Error::Erased);
+        }
+        Ok(row.map(|row| (Login { subject: Subject { issuer: row.get(0), subject: row.get(1) }, issued_at: row.get(2) }, Profile { name: row.get(3), email: row.get(4) })))
+    }
+
+    async fn end_sign_in(&self, key: &str) -> Result<(), Error> {
+        let end = sqlx::query("delete from web_session where key = sha256(convert_to($1, 'UTF8'))");
+        end.bind(key).execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
     async fn forget_erasures(&self) -> Result<(), Error> {
+        sqlx::query("delete from web_session where expires_at < now()").execute(&self.pool).await.map_err(hide)?;
         let old = sqlx::query("delete from erasure where not pending and erased_at < now() - interval '30 days'");
         old.execute(&self.pool).await.map(drop).map_err(hide)
     }

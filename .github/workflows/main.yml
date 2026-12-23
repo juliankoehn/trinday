@@ -1,0 +1,112 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Finishes a release that stayed a draft.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft release, like v0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-${{ github.ref }}
+  # A release must never stop halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Interface
+        run: |
+          scripts/build-ui
+          pnpm exec tsc --noEmit -p apps/ui
+          pnpm exec vitest run --config apps/ui/vite.config.ts
+      - name: Rust
+        run: |
+          scripts/dev-setup
+          cargo test --workspace --exclude server
+          scripts/test-server
+
+  release-please:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+
+  package:
+    needs: release-please
+    if: ${{ !cancelled() && (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release, not whatever is newest on main.
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: scripts/package
+        env:
+          TRINDAY_SETTINGS: apps/desktop/official.env
+          TRINDAY_UPDATES: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+  # Apart from the build, so that nothing the build downloads ever runs beside the key.
+  publish:
+    needs: [release-please, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release, not whatever is newest on main.
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: test "$(dpkg-deb -f package/*.deb Version)" = "${TAG#v}"
+      - name: Sign
+        run: pnpm exec tauri signer sign --app-version "${TAG#v}" package/*.deb > /dev/null
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      # The release is a draft until everything is there, so the app never finds half of it.
+      - name: Publish
+        run: scripts/publish "$TAG" package/*.deb
+        env:
+          GH_TOKEN: ${{ github.token }}

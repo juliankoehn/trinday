@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::{Identity, Service};
 use caldav::{CalDav, Site};
-use server::{Auth0, DevIdentity, OidcIdentity, router};
+use server::{Auth0, DevIdentity, OidcIdentity, Web, router_with};
 use store_pg::{MasterKey, PgStore};
 
 type Failure = Box<dyn std::error::Error>;
@@ -18,22 +18,26 @@ async fn main() -> Result<(), Failure> {
     match env::var("CALENDAR_ISSUER") {
         Ok(issuer) => {
             let mut identity = OidcIdentity::new(issuer.clone(), &read("CALENDAR_AUDIENCE")?)?;
+            let web = match (env::var("CALENDAR_WEB_URL").unwrap_or_default(), env::var("CALENDAR_WEB_CLIENT_ID").unwrap_or_default()) {
+                (site, client) if site.is_empty() || client.is_empty() => None,
+                (site, client) => Some(Web::new(&site, issuer.clone(), client, read("CALENDAR_AUDIENCE")?)?),
+            };
             match (env::var("CALENDAR_AUTH0_CLIENT_ID"), env::var("CALENDAR_AUTH0_CLIENT_SECRET")) {
                 (Ok(id), Ok(secret)) => identity = identity.deleting_with(Auth0::new(&env::var("CALENDAR_AUTH0_TENANT").unwrap_or(issuer), id, secret)?),
                 _ => tracing::warn!("without access to Auth0 the sign-in stays when someone deletes their account"),
             }
-            run(identity, store).await
+            run(identity, store, web).await
         }
         // Its fixed token must never open a server that others can reach.
         Err(_) if !cfg!(debug_assertions) => Err("CALENDAR_ISSUER is not set".into()),
         Err(_) => {
             tracing::warn!("no sign-in service is set, only the development token works");
-            run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store).await
+            run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store, None).await
         }
     }
 }
 
-async fn run(identity: impl Identity, store: PgStore) -> Result<(), Failure> {
+async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Result<(), Failure> {
     // The development identity is only safe on this computer.
     let port = env::var("CALENDAR_PORT").map_or(Ok(4870), |port| port.parse::<u16>())?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
@@ -52,7 +56,7 @@ async fn run(identity: impl Identity, store: PgStore) -> Result<(), Failure> {
             }
         }
     });
-    let serve = axum::serve(listener, router(service)).with_graceful_shutdown(stop());
+    let serve = axum::serve(listener, router_with(service, web)).with_graceful_shutdown(stop());
     tokio::select! {
         done = serve => done?,
         // Clients that watch for changes never hang up by themselves.

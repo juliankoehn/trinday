@@ -87,10 +87,10 @@ struct State {
 }
 
 #[derive(Clone, Deserialize)]
-struct Endpoints {
+pub(crate) struct Endpoints {
     issuer: String,
-    authorization_endpoint: String,
-    token_endpoint: String,
+    pub(crate) authorization_endpoint: String,
+    pub(crate) token_endpoint: String,
     revocation_endpoint: Option<String>,
 }
 
@@ -285,19 +285,19 @@ impl<V: Vault> Session<V> {
     }
 
     async fn endpoints(&self) -> Result<Endpoints, TokenError> {
-        let find = || async {
-            let issuer = &self.provider.issuer;
-            let url = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
-            if !is_safe(&url) {
-                return Err(TokenError::Unavailable);
-            }
-            let response = client().get(url).send().await.and_then(|r| r.error_for_status()).map_err(|_| TokenError::Unavailable)?;
-            let found: Endpoints = response.json().await.map_err(|_| TokenError::Unavailable)?;
-            let safe = [Some(&found.authorization_endpoint), Some(&found.token_endpoint), found.revocation_endpoint.as_ref()].into_iter().flatten().all(|url| is_safe(url));
-            if found.issuer == *issuer && safe { Ok(found) } else { Err(TokenError::Unavailable) }
-        };
-        self.endpoints.get_or_try_init(find).await.cloned()
+        self.endpoints.get_or_try_init(|| discover(&self.provider.issuer)).await.cloned()
     }
+}
+
+pub(crate) async fn discover(issuer: &str) -> Result<Endpoints, TokenError> {
+    let url = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
+    if !is_safe(&url) {
+        return Err(TokenError::Unavailable);
+    }
+    let response = client().get(url).send().await.and_then(|r| r.error_for_status()).map_err(|_| TokenError::Unavailable)?;
+    let found: Endpoints = response.json().await.map_err(|_| TokenError::Unavailable)?;
+    let safe = [Some(&found.authorization_endpoint), Some(&found.token_endpoint), found.revocation_endpoint.as_ref()].into_iter().flatten().all(|url| is_safe(url));
+    if found.issuer == *issuer && safe { Ok(found) } else { Err(TokenError::Unavailable) }
 }
 
 /// Encrypted, or it never leaves this computer.
@@ -319,17 +319,17 @@ fn account_of(state: &State) -> Option<Account> {
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Claims {
+pub(crate) struct Claims {
     /// Saved as `id` by an earlier version.
     #[serde(alias = "id")]
     sub: Option<String>,
-    name: Option<String>,
-    email: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) email: Option<String>,
     picture: Option<String>,
 }
 
 /// The token came straight from the provider, so its signature needs no check.
-fn claims_of(token: &Secret) -> Option<Claims> {
+pub(crate) fn claims_of(token: &Secret) -> Option<Claims> {
     let payload = URL_SAFE_NO_PAD.decode(token.expose().split('.').nth(1)?).ok()?;
     serde_json::from_slice(&payload).ok()
 }

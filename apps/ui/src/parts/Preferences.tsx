@@ -8,10 +8,11 @@ import { Icon, type IconName } from "./icons"
 import { cityOf, offsetOf } from "../zones"
 import { PlaceSettings } from "./PlaceSettings"
 import { Toggle } from "./Toggle"
+import { type UpdateState, VersionRow } from "./Updates"
 import { ZonePicker } from "./ZonePicker"
 
 export type Section = "general" | "place" | "events" | "integrations" | "mirrors" | "keys" | "account"
-type Props = { settings: Settings; hasShell: boolean; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
+type Props = { settings: Settings; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (
   <div className="flex min-h-14 items-center gap-6 border-t border-line py-2.5 first:border-t-0">
@@ -25,7 +26,7 @@ export const Row = ({ title, text, children }: { title: string; text?: string; c
 
 const ICONS: Record<Section, IconName> = { general: "settings", place: "pin", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
 
-export function Preferences({ settings, hasShell, account, integrations, mirrors, section, onSection, onChange }: Props) {
+export function Preferences({ settings, hasShell, updates, account, integrations, mirrors, section, onSection, onChange }: Props) {
   const toggle = (name: "preview" | "notify" | "background" | "weekends", title: string, text: string) => (
     <Row title={title} text={text}>
       <Toggle label={title} checked={settings[name]} onChange={(on) => onChange({ [name]: on })} />
@@ -67,6 +68,7 @@ export function Preferences({ settings, hasShell, account, integrations, mirrors
               </Row>
               {hasShell && toggle("notify", t.notifications, t.notificationsText)}
               {hasShell && toggle("background", t.background, t.backgroundText)}
+              {updates && <VersionRow updates={updates} />}
             </>
           )}
           {section === "place" && <PlaceSettings settings={settings} onChange={onChange} />}

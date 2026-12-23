@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Build the interface for the desktop app and the website. Result: apps/ui/dist
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+scripts/build-core release
+pnpm exec vite build --config apps/ui/vite.config.ts --logLevel warn

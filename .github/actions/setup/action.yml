@@ -1,0 +1,27 @@
+name: Set up
+description: Everything the builds need
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        cache: pnpm
+    - shell: bash
+      run: |
+        rustup toolchain install 1.100.0 --profile minimal --component clippy --target wasm32-unknown-unknown
+        rustup default 1.100.0
+        pnpm install --frozen-lockfile
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    # Has to be exactly the version of the library.
+    - shell: bash
+      run: |
+        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+        name=wasm-bindgen-$version-x86_64-unknown-linux-musl
+        mkdir -p .tools/bin
+        curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz" | tar -xz -C .tools/bin --strip-components 1 "$name/wasm-bindgen"
