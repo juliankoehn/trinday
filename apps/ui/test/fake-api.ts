@@ -11,6 +11,9 @@ export const SPORT = "00000000-0000-4000-8000-000000000002"
 export class FakeDisk implements Disk {
   saved?: Saved
   broken = false
+  async clear() {
+    this.saved = undefined
+  }
   async load() {
     return structuredClone(this.saved)
   }

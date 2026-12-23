@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # The app keeps running without a window, so a second start only shows it again.
 if pgrep -u "$USER" -f '^target/debug/calendar$' >/dev/null; then
-  set -a; . ./dev.local; set +a
+  set -a; . ./dev.local; . ./dev/auth.env; set +a
   exec target/debug/calendar
 fi
 scripts/dev-setup
@@ -17,7 +17,7 @@ trap stop EXIT
 scripts/build-core
 pnpm exec vite build --config apps/ui/vite.config.ts --logLevel warn
 scripts/limit cargo build -p server -p desktop
-set -a; . ./dev.local; set +a
+set -a; . ./dev.local; . ./dev/auth.env; set +a
 target/debug/server &
 server=$!
 target/debug/calendar

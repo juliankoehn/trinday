@@ -4,8 +4,15 @@ export type Saved = Data & { workspace: string; queue: Step[] }
 export type Disk = {
   load(): Promise<Saved | undefined>
   save(saved: Saved): Promise<void>
+  /** Removes everything. */
+  clear(): Promise<void>
 }
 
+const finished = (transaction: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve()
+    transaction.onabort = () => reject(transaction.error)
+  })
 const done = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
@@ -48,11 +55,15 @@ export function browserDisk(): Disk {
       const store = transaction.objectStore("state")
       if (written.calendars !== calendars || written.events !== events) store.put({ workspace, calendars, events }, "server")
       store.put(queue, "queue")
-      await new Promise<void>((resolve, reject) => {
-        transaction.oncomplete = () => resolve()
-        transaction.onabort = () => reject(transaction.error)
-      })
+      await finished(transaction)
       written = saved
+    },
+    async clear() {
+      const transaction = (await ready())?.transaction("state", "readwrite", { durability: "strict" })
+      if (!transaction) return
+      transaction.objectStore("state").clear()
+      await finished(transaction)
+      written = {}
     },
   }
 }

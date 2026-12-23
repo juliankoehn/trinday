@@ -32,6 +32,7 @@ import { describeRule } from "./rule"
 import { useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
+import { AccountSettings, OtherAccount, SignIn, SignInButton, useSignIn } from "./parts/Account"
 import { cityOf, inView, inZone, zoneOf } from "./zones"
 import { type Change, sameEvent, Store } from "./store"
 
@@ -105,7 +106,15 @@ function useStored<T extends string>(name: string, fallback: T) {
   return [value, setValue] as const
 }
 
-export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retryMs?: number; shell?: Shell }) {
+type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell }
+
+/** Signing out starts anew, so nothing of the account stays on screen. */
+export function App(props: AppProps) {
+  const [run, setRun] = useState(0)
+  return <Calendars key={run} {...props} onSignedOut={() => setRun(run + 1)} />
+}
+
+function Calendars({ api, disk, retryMs, shell, onSignedOut }: AppProps & { onSignedOut: () => void }) {
   const [settings, setSettings] = useSettings()
   const [toaster] = useState(() => createToaster())
   const [store] = useState(() => new Store(api, disk, retryMs))
@@ -152,6 +161,24 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
   const saved = useMemo(() => expand(visible, from, addDays(from, days)), [visible, from, days])
 
   const loaded = state.status !== "loading" || state.calendars.size > 0
+  /** Pages shown instead of the calendar. */
+  const gate = state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined
+  const away = state.status === "offline" || state.status === "signedOut"
+  const signIn = useSignIn(shell?.account, (account) => {
+    if (!account.kept) toaster(t.signInNotKept)
+    void store.refresh()
+  })
+  const signOut = async () => {
+    try {
+      await shell!.account!.signOut()
+    } catch {
+      return void toaster(t.signOutFailed)
+    }
+    shell!.plan([])
+    // The account is gone either way, so there is nothing to go back to.
+    await store.forget().catch(() => {})
+    onSignedOut()
+  }
   const hour = now.slice(0, 13)
   useEffect(() => shell?.background(settings.background), [shell, settings.background])
   // Hiding a calendar tidies the view. Its reminders still count.
@@ -177,7 +204,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     return [...saved.occurrences.filter((o) => !valid || keyOf(o) !== draft.key), ...(valid ? [shown] : [])].sort((a, b) => a.start.localeCompare(b.start))
   }, [saved, draft])
   const disputed = useMemo(() => new Set(state.issues.flatMap((step) => [...step.events.keys()])), [state.issues])
-  const stateOf = (id: string) => (disputed.has(id) ? "issue" : state.status === "offline" && state.waitingEvents.has(id) ? "waiting" : undefined)
+  const stateOf = (id: string) => (disputed.has(id) ? "issue" : away && state.waitingEvents.has(id) ? "waiting" : undefined)
   const idOf = (o: Occurrence) => (o.eventId === NEW ? NEW : keyOf(o))
   const items = useMemo<Items>(
     () => Object.fromEntries(occurrences.map((o) => [idOf(o), { ...toItem(o, state.calendars.get(o.calendarId)?.color ?? "gray", from), id: idOf(o), state: stateOf(o.eventId), minutes: state.events.get(o.eventId)?.task?.minutes }])),
@@ -479,6 +506,7 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
       event.preventDefault()
       return quit()
     }
+    if (gate) return
     if (command && ["k", "f", ","].includes(command) && !editor && !question && !deciding) {
       event.preventDefault()
       return command === "," ? go("settings") : setDialog("palette")
@@ -628,10 +656,13 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
     act({ calendars: { delete: [calendar.id] } }, t.calendarDeleted(count))
   }
 
+  if (gate === "other") return <OtherAccount count={state.waiting + state.issues.length} signIn={signIn} onDiscard={() => store.discard()} />
+  if (gate) return <SignIn signIn={signIn} />
+
   return (
     <div className="flex h-full">
       <Rail area={area} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")} />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} section={section} onSection={setSection} onChange={setSettings} />}
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings accounts={shell.account} signedOut={state.status === "signedOut"} signIn={signIn} unsent={state.waiting + state.issues.length} onSignOut={signOut} />} section={section} onSection={setSection} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
@@ -653,11 +684,12 @@ export function App({ api, disk, retryMs, shell }: { api: Api; disk?: Disk; retr
           {view !== "month" && view !== "agenda" && <span className={`ml-1 whitespace-nowrap text-mute ${view === "week" ? "hidden @min-[52rem]:inline" : "hidden @5xl:inline"}`}>{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
           {/* In the header, so the grid never moves when the connection comes and goes. */}
           <div role="status" className="ml-2 flex min-w-0 flex-1 items-center gap-1.5">
-            {(state.status === "offline" || (state.atRisk && state.issues.length > 0)) && (
+            {(away || (state.atRisk && state.issues.length > 0)) && (
               <span className={`truncate rounded-[7px] px-2.5 py-1.5 ${state.atRisk ? "text-danger" : "bg-side text-mute"}`}>
-                {[state.status === "offline" && t.offline, state.atRisk ? t.notKept : state.waiting > 0 && t.waiting(state.waiting)].filter(Boolean).join(" · ")}
+                {[state.status === "offline" && t.offline, state.status === "signedOut" && t.signedOut, state.atRisk ? t.notKept : state.waiting > 0 && t.waiting(state.waiting)].filter(Boolean).join(" · ")}
               </span>
             )}
+            {state.status === "signedOut" && signIn && <SignInButton signIn={signIn} />}
             {state.issues.length > 0 && <button type="button" onClick={() => setDeciding(true)} className="button min-w-0 bg-side text-accent"><span className="truncate">{t.issues(state.issues.length)}</span></button>}
             {saved.failed.length > 0 && <span className="truncate text-mute">{t.unreadable(saved.failed.length)}</span>}
           </div>

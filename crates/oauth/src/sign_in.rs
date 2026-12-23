@@ -4,7 +4,7 @@ use std::fmt;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -22,9 +22,18 @@ pub struct ProviderConfig {
     /// Ports registered with the provider. Empty means any free port.
     pub ports: Vec<u16>,
     pub timeout: Duration,
+    pub pages: Pages,
 }
 
+/// What the browser shows when it comes back. Plain text.
 #[derive(Clone, Deserialize)]
+pub struct Pages {
+    pub title: String,
+    pub done: String,
+    pub cancelled: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Secret(String);
 
@@ -49,6 +58,8 @@ pub struct Tokens {
     pub access: Secret,
     #[serde(rename = "refresh_token")]
     pub refresh: Option<Secret>,
+    #[serde(rename = "id_token")]
+    pub id: Option<Secret>,
     pub expires_in: Option<u64>,
 }
 
@@ -58,6 +69,7 @@ pub enum SignInError {
     StateMismatch,
     Timeout,
     PortsBusy(Vec<u16>),
+    Cancelled,
     Token(u16),
     Network,
 }
@@ -69,6 +81,7 @@ impl fmt::Display for SignInError {
             Self::StateMismatch => f.write_str("the answer does not belong to this sign-in"),
             Self::Timeout => f.write_str("no answer from the browser in time"),
             Self::PortsBusy(ports) => write!(f, "all sign-in ports are in use: {ports:?}"),
+            Self::Cancelled => f.write_str("the user cancelled"),
             Self::Token(status) => write!(f, "the provider refused the token request with status {status}"),
             Self::Network => f.write_str("the provider could not be reached"),
         }
@@ -97,7 +110,7 @@ pub async fn sign_in(cfg: &ProviderConfig, open: impl FnOnce(&str)) -> Result<To
         .extend_pairs(&cfg.extra);
     open(url.as_str());
 
-    let answer = timeout(cfg.timeout, wait_for_answer(listener)).await.map_err(|_| SignInError::Timeout)?;
+    let answer = timeout(cfg.timeout, wait_for_answer(listener, &cfg.pages)).await.map_err(|_| SignInError::Timeout)?;
     if answer.state.as_deref() != Some(&state) {
         return Err(SignInError::StateMismatch);
     }
@@ -116,13 +129,18 @@ async fn request_tokens(cfg: &ProviderConfig, form: &[(&str, &str)]) -> Result<T
     if let Some(secret) = &cfg.client_secret {
         form.push(("client_secret", secret.expose()));
     }
-    let request = reqwest::Client::new().post(&cfg.token_url).timeout(Duration::from_secs(20)).form(&form);
-    let response = request.send().await.map_err(|_| SignInError::Network)?;
+    let response = client().post(&cfg.token_url).form(&form).send().await.map_err(|_| SignInError::Network)?;
     let status = response.status();
     if !status.is_success() {
         return Err(SignInError::Token(status.as_u16()));
     }
     response.json().await.map_err(|_| SignInError::Token(status.as_u16()))
+}
+
+/// Never follows a redirect, or a secret could end up elsewhere.
+pub(crate) fn client() -> reqwest::Client {
+    let builder = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none());
+    builder.build().expect("failed to set up the connection")
 }
 
 async fn bind(ports: &[u16]) -> Result<TcpListener, SignInError> {
@@ -148,16 +166,16 @@ struct Answer {
     error: Option<String>,
 }
 
-async fn wait_for_answer(listener: TcpListener) -> Answer {
+async fn wait_for_answer(listener: TcpListener, pages: &Pages) -> Answer {
     let (tx, mut rx) = mpsc::channel(1);
     loop {
         tokio::select! {
             Some(answer) = rx.recv() => return answer,
             // Browsers open spare connections, so each one gets its own task.
             Ok((stream, _)) = listener.accept() => {
-                let tx = tx.clone();
+                let (tx, pages) = (tx.clone(), pages.clone());
                 tokio::spawn(async move {
-                    if let Ok(Some(answer)) = timeout(Duration::from_secs(10), serve(stream)).await {
+                    if let Ok(Some(answer)) = timeout(Duration::from_secs(10), serve(stream, pages)).await {
                         let _ = tx.send(answer).await;
                     }
                 });
@@ -166,7 +184,7 @@ async fn wait_for_answer(listener: TcpListener) -> Answer {
     }
 }
 
-async fn serve(mut stream: TcpStream) -> Option<Answer> {
+async fn serve(mut stream: TcpStream, pages: Pages) -> Option<Answer> {
     let mut request = Vec::new();
     let mut chunk = [0; 2048];
     while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -180,7 +198,7 @@ async fn serve(mut stream: TcpStream) -> Option<Answer> {
     let target = text.strip_prefix("GET ")?.split(' ').next()?;
     let url = Url::parse("http://127.0.0.1").ok()?.join(target).ok()?;
     if url.path() != "/callback" {
-        reply(&mut stream, "404 Not Found", "").await;
+        reply(&mut stream, "404 Not Found", &pages.title, "").await;
         return None;
     }
     let mut answer = Answer::default();
@@ -192,17 +210,14 @@ async fn serve(mut stream: TcpStream) -> Option<Answer> {
             _ => {}
         }
     }
-    let message = if answer.code.is_some() {
-        "Anmeldung abgeschlossen. Du kannst dieses Fenster schließen."
-    } else {
-        "Anmeldung abgebrochen. Du kannst dieses Fenster schließen."
-    };
-    reply(&mut stream, "200 OK", message).await;
+    let message = if answer.code.is_some() { &pages.done } else { &pages.cancelled };
+    reply(&mut stream, "200 OK", &pages.title, message).await;
     Some(answer)
 }
 
-async fn reply(stream: &mut TcpStream, status: &str, message: &str) {
-    let body = format!("<!doctype html><html lang=\"de\"><meta charset=\"utf-8\"><title>Kalender</title><p>{message}</p></html>");
+async fn reply(stream: &mut TcpStream, status: &str, title: &str, message: &str) {
+    let style = "body{display:grid;place-content:center;min-height:90vh;margin:0;font:15px/1.5 system-ui,sans-serif;color:#1c1f23;text-align:center}h1{margin:0 0 4px;font-size:20px}p{margin:0;color:#5b626b}";
+    let body = format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><style>{style}</style><h1>{title}</h1><p>{message}</p>");
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
         body.len()

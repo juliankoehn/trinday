@@ -12,6 +12,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Unauthenticated,
+    /// Nobody can tell right now who asks.
+    Identity,
     /// Also the answer for data of others, so nobody learns that it exists.
     NotFound,
     /// Someone else changed the same thing first.
@@ -24,6 +26,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unauthenticated => f.write_str("not signed in"),
+            Self::Identity => f.write_str("the sign-in service could not be reached"),
             Self::NotFound => f.write_str("not found"),
             Self::Stale => f.write_str("changed by someone else"),
             Self::Invalid => f.write_str("invalid"),

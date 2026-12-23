@@ -5,7 +5,7 @@ use std::time::Duration;
 use axum::{Form, Json, Router, extract::State, http::StatusCode, routing::post};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
-use spike_oauth::sign_in::{ProviderConfig, SignInError, sign_in};
+use oauth::{Pages, ProviderConfig, SignInError, sign_in};
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -32,6 +32,7 @@ async fn provider(ports: Vec<u16>) -> (ProviderConfig, Calls) {
         extra: vec![],
         ports,
         timeout: Duration::from_secs(5),
+        pages: Pages { title: "Calendar".into(), done: "done".into(), cancelled: "cancelled".into() },
     };
     (cfg, calls)
 }

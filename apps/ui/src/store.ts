@@ -24,7 +24,8 @@ export type Step = {
   issue?: "conflict" | "refused"
 }
 export type State = Data & {
-  status: "loading" | "ready" | "offline"
+  /** `signedOut`: what is on the device stays usable. `otherAccount`: someone else signed in while actions still wait. */
+  status: "loading" | "ready" | "offline" | "signedOut" | "otherAccount"
   /** Actions the server has not confirmed yet, without those in `issues`. */
   waiting: number
   /** Events those actions touch. */
@@ -39,6 +40,7 @@ const UNDO_STEPS = 50
 const MAX_RETRY_MS = 30_000
 /** The server tells everyone about a change, also the window that made it. */
 const REMEMBERED_IDS = 100
+class OtherAccount extends Error {}
 const EMPTY: Data = { calendars: new Map(), events: new Map() }
 
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) => [item.id, item]))
@@ -183,6 +185,7 @@ export class Store {
   #sent = new Set<string>()
   #unwatch?: () => void
   #closed = false
+  #forgotten = false
   /** Actions the server may have got since the last load. */
   #attempted = new Set<string>()
   #timer?: ReturnType<typeof setTimeout>
@@ -240,6 +243,27 @@ export class Store {
     this.#unwatch?.()
     this.#unwatch = undefined
     clearTimeout(this.#timer)
+  }
+
+  /** Removes everything from this device. The store is of no use afterwards. */
+  async forget() {
+    this.close()
+    this.#forgotten = true
+    this.#dirty = false
+    await this.#saving
+    await this.#disk?.clear()
+  }
+
+  /** Drops what another account left here, also the actions the server never got. */
+  discard() {
+    this.#reset()
+    void this.refresh()
+  }
+  #reset() {
+    this.#workspace = undefined
+    this.#server = EMPTY
+    this.#queue = []
+    this.#undo = []
   }
 
   /** Settles an issue: `mine` keeps or retries the user's action, `theirs` drops it. */
@@ -301,6 +325,7 @@ export class Store {
   }
 
   #publish(status: State["status"]) {
+    if (this.#forgotten) return
     const draft = draftOf(this.#server)
     for (const step of this.#queue) apply(draft, step)
     const issues = this.#queue.filter((step) => step.issue)
@@ -318,6 +343,7 @@ export class Store {
 
   /** One write at a time, always of the latest state. */
   #save() {
+    if (this.#forgotten) return
     this.#dirty = true
     this.#saving ??= this.#write().finally(() => (this.#saving = undefined))
   }
@@ -335,7 +361,7 @@ export class Store {
 
   async #work(reload: boolean) {
     this.#reload ||= reload
-    if (this.#busy) return
+    if (this.#busy || this.#forgotten) return
     this.#busy = true
     clearTimeout(this.#timer)
     try {
@@ -354,7 +380,15 @@ export class Store {
       }
       this.#failures = 0
       this.#publish("ready")
-    } catch {
+    } catch (error) {
+      if (error instanceof OtherAccount) return this.#publish("otherAccount")
+      if (error instanceof ApiError && error.kind === "unauthenticated") {
+        // Someone else may sign in next.
+        this.#signedIn = false
+        this.#unwatch?.()
+        this.#unwatch = undefined
+        return this.#publish("signedOut")
+      }
       // Others may have changed something meanwhile, whoever starts the next attempt.
       this.#reload = true
       this.#publish("offline")
@@ -377,9 +411,8 @@ export class Store {
   async #signIn() {
     const { workspaceId } = await this.#api.session()
     if (this.#workspace && this.#workspace !== workspaceId) {
-      this.#server = EMPTY
-      this.#queue = []
-      this.#undo = []
+      if (this.#queue.length) throw new OtherAccount()
+      this.#reset()
     }
     this.#workspace = workspaceId
     this.#signedIn = true

@@ -4,11 +4,23 @@ import { describeTime } from "./grid/label"
 import { dayOf } from "./dates"
 import { keyOf } from "./grid/item"
 
+/** `kept` is false when the sign-in ends with the app. */
+export type Account = { email: string | null; kept: boolean }
+export type SignInFailure = "cancelled" | "denied" | "timeout" | "unavailable" | "failed"
+export type Accounts = {
+  current(): Promise<Account | null>
+  /** Waits for the browser. Rejects with a `SignInFailure`. */
+  signIn(): Promise<Account>
+  cancel(): void
+  signOut(): Promise<void>
+}
+
 /** What only the desktop window can do. */
 export type Shell = {
   plan(reminders: Reminder[]): void
   background(on: boolean): void
   quit(): void
+  account?: Accounts
   /** Calls back with the key of an event whose notification was clicked. */
   onShow(listener: (key: string) => void): () => void
 }
@@ -45,6 +57,12 @@ export function desktop(): Shell | undefined {
       }),
     background: (on) => run("background", { on }),
     quit: () => run("quit"),
+    account: {
+      current: () => tauri.core.invoke<Account | null>("account"),
+      signIn: () => tauri.core.invoke<Account>("sign_in", { pages: { title: t.title, done: t.signInDone, cancelled: t.signInCancelled } }),
+      cancel: () => run("cancel_sign_in"),
+      signOut: () => tauri.core.invoke<void>("sign_out"),
+    },
     onShow(listener) {
       const listening = tauri.event.listen("show-event", ({ payload }) => listener(payload))
       return () => void listening.then((stop) => stop())

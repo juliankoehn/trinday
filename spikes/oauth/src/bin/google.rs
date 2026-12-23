@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
-use spike_oauth::sign_in::{ProviderConfig, Secret, refresh, sign_in};
+use oauth::{Pages, ProviderConfig, Secret, refresh, sign_in};
 use spike_oauth::vault;
 
 const API: &str = "https://www.googleapis.com/calendar/v3";
@@ -78,6 +78,7 @@ async fn main() -> anyhow::Result<()> {
         extra: vec![("access_type".into(), "offline".into()), ("prompt".into(), "consent".into())],
         ports: vec![],
         timeout: Duration::from_secs(900),
+        pages: Pages { title: "Kalender".into(), done: "Fertig.".into(), cancelled: "Abgebrochen.".into() },
     };
 
     if std::env::args().nth(1).as_deref() == Some("refresh-only") {

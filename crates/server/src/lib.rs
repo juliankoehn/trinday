@@ -1,5 +1,7 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
+mod oidc;
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -17,6 +19,8 @@ use axum::{Json, Router};
 use futures_util::{Stream, stream};
 use serde_json::json;
 use uuid::Uuid;
+
+pub use oidc::OidcIdentity;
 
 /// Fixed tokens for development and tests. Must never listen beyond this computer.
 pub struct DevIdentity(HashMap<String, Subject>);
@@ -96,6 +100,7 @@ impl IntoResponse for Failure {
             Error::NotFound => (StatusCode::NOT_FOUND, "notFound"),
             Error::Stale => (StatusCode::CONFLICT, "stale"),
             Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+            Error::Identity => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Error::Storage(what) => {
                 tracing::error!(what, "storage failed");
                 (StatusCode::SERVICE_UNAVAILABLE, "unavailable")

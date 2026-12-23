@@ -3,7 +3,7 @@
 use anyhow::{Context, bail};
 use keyring::{Entry, Error};
 
-use crate::sign_in::Secret;
+use oauth::Secret;
 
 const SERVICE: &str = "calendar-spike";
 const NAMES: [&str; 8] = [

@@ -10,7 +10,9 @@ path = "src/main.rs"
 
 [dependencies]
 domain = { path = "../../crates/domain" }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 notify-rust = "4.19"
+oauth = { path = "../../crates/oauth" }
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.13", features = ["tray-icon"] }

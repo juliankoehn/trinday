@@ -194,7 +194,7 @@ test("a lost answer before a restart is not asked about", async () => {
   expect(api.events.get(A)?.version).toBe(1)
 })
 
-test("saved data of another account is never sent", async () => {
+test("changes of another account wait until it is back or the user drops them", async () => {
   api.fail = "unavailable"
   store.run({ events: { upsert: [event(A)] } })
   await vi.waitFor(() => expect(disk.saved?.queue).toHaveLength(1))
@@ -202,8 +202,22 @@ test("saved data of another account is never sent", async () => {
   other.workspace = "other"
   const next = new Store(other, disk, 5)
   await next.refresh()
-  expect(next.get().events.size).toBe(0)
-  expect(other.requests).toEqual([])
+  expect(next.get().status).toBe("otherAccount")
+  other.workspace = "ws"
+  await next.refresh()
+  expect([...other.events.keys()]).toEqual([A])
+
+  const third = new FakeApi()
+  third.workspace = "third"
+  other.fail = "unauthenticated"
+  next.run({ events: { upsert: [event(B)] } })
+  await vi.waitFor(() => expect(next.get().status).toBe("signedOut"))
+  await vi.waitFor(() => expect(disk.saved?.queue).toHaveLength(1))
+  const last = new Store(third, disk, 5)
+  await last.refresh()
+  last.discard()
+  await vi.waitFor(() => expect(last.get().status).toBe("ready"))
+  expect([last.get().events.size, third.requests.length]).toEqual([0, 0])
 })
 
 test("the app says when changes cannot be kept", async () => {

@@ -1,22 +1,24 @@
+mod account;
 mod schedule;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use reqwest::{Client, Method};
+use reqwest::{Client, Method, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
+use account::Auth;
+use oauth::{Secret, TokenError};
 use schedule::{Reminder, Schedule};
 
 /// Forwards requests to the server and adds the token, so the web view never sees it.
 struct Server {
     client: Client,
     url: String,
-    token: String,
     /// Counts the calls of `watch`; only the latest one goes on.
     watching: AtomicU64,
 }
@@ -28,34 +30,53 @@ struct Reply {
 }
 
 #[tauri::command]
-async fn api(server: State<'_, Server>, method: String, path: String, body: Option<String>) -> Result<Reply, String> {
+async fn api(server: State<'_, Server>, auth: State<'_, Auth>, method: String, path: String, body: Option<String>) -> Result<Reply, String> {
     if !path.starts_with("/api/") {
         return Err("not an API path".into());
     }
     let method = Method::from_bytes(method.as_bytes()).map_err(|_| "unknown method")?;
-    let mut request = server
-        .client
-        .request(method, format!("{}{path}", server.url))
-        .bearer_auth(&server.token);
+    let mut request = server.client.request(method, format!("{}{path}", server.url));
     if let Some(body) = body {
         request = request.header("content-type", "application/json").body(body);
     }
-    // The error of reqwest names the address, which contains the workspace.
-    let response = request.send().await.map_err(|_| "server not reachable")?;
+    let Some(response) = authorized(&auth, request).await? else { return Ok(Reply { status: 401, body: String::new() }) };
     let status = response.status().as_u16();
     let body = response.text().await.map_err(|_| "connection lost")?;
     Ok(Reply { status, body })
 }
 
+/// Sends with the current token and once more with a new one if the server refuses it. `None` means signed out.
+async fn authorized(auth: &Auth, request: RequestBuilder) -> Result<Option<Response>, String> {
+    // The error of reqwest names the address, which contains the workspace.
+    let send = |token: &Secret| {
+        let request = request.try_clone().map(|request| request.bearer_auth(token.expose()));
+        async { request.ok_or("not repeatable")?.send().await.map_err(|_| "server not reachable".to_owned()) }
+    };
+    let token = match auth.token().await {
+        Ok(token) => token,
+        Err(TokenError::SignedOut) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let response = send(&token).await?;
+    if response.status().as_u16() != 401 {
+        return Ok(Some(response));
+    }
+    match auth.token_after(&token).await {
+        Ok(token) => send(&token).await.map(Some),
+        Err(TokenError::SignedOut) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Emits "live" with the data of every message the server sends, first an empty one. Returns when the connection ends.
 #[tauri::command]
-async fn watch(app: AppHandle, server: State<'_, Server>, path: String) -> Result<(), String> {
+async fn watch(app: AppHandle, server: State<'_, Server>, auth: State<'_, Auth>, path: String) -> Result<(), String> {
     if !path.starts_with("/api/") {
         return Err("not an API path".into());
     }
     let turn = server.watching.fetch_add(1, Ordering::Relaxed) + 1;
-    let request = server.client.get(format!("{}{path}", server.url)).bearer_auth(&server.token).timeout(Duration::from_secs(3600));
-    let mut response = request.send().await.map_err(|_| "server not reachable")?;
+    let request = server.client.get(format!("{}{path}", server.url)).timeout(Duration::from_secs(3600));
+    let mut response = authorized(&auth, request).await?.ok_or("signed out")?;
     if response.status().as_u16() != 200 {
         return Err("refused".into());
     }
@@ -112,7 +133,11 @@ fn quit(app: AppHandle) {
 #[tauri::command]
 fn join(url: String) -> Result<(), String> {
     let known = domain::meeting(&url.as_str().into(), &"".into()).filter(|found| found.url == url).ok_or("not a meeting")?;
-    let mut child = std::process::Command::new("xdg-open").arg(known.url).spawn().map_err(|_| "no browser")?;
+    browse(&known.url)
+}
+
+fn browse(url: &str) -> Result<(), String> {
+    let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|_| "no browser")?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -179,6 +204,9 @@ fn notify(app: &AppHandle, reminder: Reminder) {
 }
 
 fn main() {
+    let auth = Auth::from_env().unwrap_or_else(|why| panic!("{why}"));
+    let url = std::env::var("CALENDAR_SERVER").unwrap_or_else(|_| "http://127.0.0.1:4870".into());
+    assert!(oauth::is_safe(&url), "CALENDAR_SERVER needs https");
     let server = Server {
         client: Client::builder()
             .timeout(Duration::from_secs(15))
@@ -188,15 +216,18 @@ fn main() {
             .no_proxy()
             .build()
             .expect("failed to set up the connection"),
-        url: std::env::var("CALENDAR_SERVER").unwrap_or_else(|_| "http://127.0.0.1:4870".into()),
-        token: std::env::var("CALENDAR_DEV_TOKEN").expect("CALENDAR_DEV_TOKEN is not set, start with scripts/dev"),
+        url,
         watching: AtomicU64::new(0),
     };
     tauri::Builder::default()
         // Two instances would overwrite each other's waiting changes.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
         .manage(server)
-        .invoke_handler(tauri::generate_handler![api, background, join, plan, quit, tray, watch])
+        .manage(auth)
+        .invoke_handler(tauri::generate_handler![
+            account::account, account::cancel_sign_in, account::sign_in, account::sign_out,
+            api, background, join, plan, quit, tray, watch
+        ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
         .setup(|app| {
             let schedule = Arc::new(Schedule::new(app.path().app_data_dir()?.join("reminded")));

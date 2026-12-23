@@ -1,4 +1,4 @@
-use spike_oauth::sign_in::Secret;
+use oauth::Secret;
 use spike_oauth::vault;
 
 /// Uses the real keyring, so it only runs on request.
