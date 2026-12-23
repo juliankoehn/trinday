@@ -17,6 +17,9 @@ test("only our own server can refuse something, not a proxy in front of it", asy
   expect(await kind()).toBe("provider")
   answer(410, '{"error":"erased"}')
   expect(await kind()).toBe("erased")
+  // The desktop app itself answers this way when nobody is signed in.
+  answer(401, '{"error":"unauthenticated"}')
+  expect(await kind()).toBe("unauthenticated")
   answer(429, '{"error":"tooMany"}')
   expect(await kind()).toBe("tooMany")
 })

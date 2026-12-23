@@ -41,7 +41,7 @@ This also fetches the master key, encrypted. Without it the credentials of conne
 
 `scripts/deploy restore <file>` replaces the data on the server and keeps the replaced database beside it. Accounts that were deleted after the backup stay deleted, as long as the replaced database is still there.
 
-After losing the server: run `setup` on a new one, put the line from `master-key.age` into `/etc/trinday/server.env` in place of the new one, then run `release` and `restore`.
+After losing the server: run `setup` on a new one, put the line from the `master-key-….age` of the lost one into `/etc/trinday/server.env` in place of the new one, then run `release` and `restore`.
 
 ## Desktop app
 

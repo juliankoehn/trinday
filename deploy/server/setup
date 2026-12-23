@@ -50,6 +50,7 @@ umask 022
 install -m 644 "$here"/trinday.service "$here"/trinday-backup.service "$here"/trinday-backup.timer /etc/systemd/system/
 sed "s/{{domain}}/$domain/" "$here/Caddyfile" > /etc/caddy/Caddyfile
 systemctl daemon-reload
+systemctl try-restart trinday
 systemctl enable trinday.service
 systemctl enable --now trinday-backup.timer caddy
 systemctl reload-or-restart caddy

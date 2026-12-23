@@ -15,7 +15,8 @@ cat > "$target/server.new"
 chmod 755 "$target/server.new"
 mv "$target/server.new" "$target/server"
 
-use() { ln -sfn "$1" "$root/current.new" && mv -T "$root/current.new" "$root/current" && systemctl restart trinday; }
+# Forgets the failed starts so far, because "answers" counts them.
+use() { ln -sfn "$1" "$root/current.new" && mv -T "$root/current.new" "$root/current" && systemctl stop trinday && { systemctl reset-failed trinday 2>/dev/null || true; } && systemctl start trinday; }
 answers() {
   for _ in $(seq 30); do
     # The restart has ended the version before, so it cannot answer here.
@@ -27,7 +28,11 @@ answers() {
   return 1
 }
 
-[ -z "$previous" ] || echo "backup: $("$root/bin/backup")"
+if [ -n "$previous" ]; then
+  # On a line of its own, so that a failed backup ends the update here.
+  saved=$("$root/bin/backup")
+  echo "backup: $saved"
+fi
 if use "$target" && answers; then
   echo "$version runs"
   # The last three stay, for going back by hand.

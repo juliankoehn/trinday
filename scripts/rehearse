@@ -63,6 +63,10 @@ if printf '#!/bin/sh\nexit 1\n' | update broken > "$tmp/broken.log" 2>&1; then e
 is "went back to the first version" "$(inside 'readlink /opt/trinday/current')" /opt/trinday/releases/one
 is "and it answers" "$(inside 'curl -fsS http://127.0.0.1:4870/health')" '{"ok":true}'
 
+if ! grep -q "went back to one" "$tmp/broken.log"; then cat "$tmp/broken.log"; echo "FAILED: going back was not noticed" >&2; exit 1; fi
+# A server that keeps crashing must still accept the version that fixes it.
+inside "ln -sfn /opt/trinday/releases/none /opt/trinday/current; systemctl restart trinday; sleep 13" || true
+
 step "second version, which makes a backup first"
 update two < target/release/server
 is "runs" "$(inside 'readlink /opt/trinday/current')" /opt/trinday/releases/two
@@ -71,7 +75,7 @@ step "backup and restore"
 scripts/deploy fetch
 copy=$(find "$TRINDAY_BACKUPS" -name 'trinday-*.dump.age' | sort | tail -1)
 if grep -aq PGDMP "$copy"; then echo "FAILED: the copy is not encrypted" >&2; exit 1; fi
-is "the master key can be opened here" "$(age -d -i "$TRINDAY_BACKUP_KEY" "$TRINDAY_BACKUPS/master-key.age")" "$before"
+is "the master key can be opened here" "$(age -d -i "$TRINDAY_BACKUP_KEY" "$TRINDAY_BACKUPS"/master-key-*.age)" "$before"
 # After the backup one deletes their account, one signs up, and one loses everything.
 sql "delete from workspace; delete from app_user; insert into erasure (issuer, subject, pending) values ('i', 'leaves', false); insert into app_user (id, issuer, subject) values ('00000000-0000-4000-8000-000000000003', 'i', 'late')"
 scripts/deploy restore "$copy" --yes

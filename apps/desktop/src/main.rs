@@ -41,10 +41,15 @@ async fn api(server: State<'_, Server>, auth: State<'_, Auth>, method: String, p
     if let Some(body) = body {
         request = request.header("content-type", "application/json").body(body);
     }
-    let Some(response) = authorized(&auth, request).await? else { return Ok(Reply { status: 401, body: String::new() }) };
+    let Some(response) = authorized(&auth, request).await? else { return Ok(signed_out()) };
     let status = response.status().as_u16();
     let body = response.text().await.map_err(|_| "connection lost")?;
     Ok(Reply { status, body })
+}
+
+/// Written like an answer of our server, because the interface takes anything else for one of a proxy.
+fn signed_out() -> Reply {
+    Reply { status: 401, body: r#"{"error":"unauthenticated"}"#.into() }
 }
 
 /// Sends with the current token and once more with a new one if the server refuses it. `None` means signed out.
