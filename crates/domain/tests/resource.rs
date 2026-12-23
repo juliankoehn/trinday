@@ -7,7 +7,7 @@ use uuid::Uuid;
 const BERLIN: &str = "Europe/Berlin";
 
 fn berlin() -> domain::Owner {
-    domain::Owner { tz: BERLIN.into(), addresses: vec![], mark: "ich".into() }
+    domain::Owner { tz: BERLIN.into(), addresses: vec![], mark: "ich".into(), calendars: vec![] }
 }
 
 fn now() -> DateTime<Utc> {

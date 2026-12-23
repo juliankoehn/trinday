@@ -72,19 +72,14 @@ impl MirrorStore for PgStore {
     async fn leaving(&self, access: Access, connection: Uuid) -> Result<i64, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        // Without a text it is not known yet whether it arrived there.
-        let count = sqlx::query(
-            "select count(*) from remote r join calendar c on c.workspace_id = $1 and c.id = r.calendar_id
-             where r.workspace_id = $1 and c.connection_id = $2 and (r.raw like $3 or (r.raw is null and r.event_id is not null
-               and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id and e.locked is distinct from 'copy')))",
-        );
-        Ok(count.bind(ws).bind(connection).bind(mark(ws)).fetch_one(&mut *tx).await.map_err(hide)?.get(0))
+        let count = sqlx::query("select count(*) from remote r join calendar c on c.workspace_id = $1 and c.id = r.calendar_id where r.workspace_id = $1 and c.connection_id = $2 and r.copy");
+        Ok(count.bind(ws).bind(connection).fetch_one(&mut *tx).await.map_err(hide)?.get(0))
     }
 
     async fn insist(&self, access: Access) -> Result<(), Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        let forget = sqlx::query("update remote set refused = null where workspace_id = $1 and refused = -1 and raw like $2 returning calendar_id").bind(ws).bind(mark(ws));
+        let forget = sqlx::query("update remote set refused = null where workspace_id = $1 and refused = -1 and copy returning calendar_id").bind(ws);
         let calendars: Vec<Uuid> = forget.fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| row.get(0)).collect();
         sync::touch(&mut tx, ws, &[], &calendars).await?;
         tx.commit().await.map_err(hide)
@@ -101,11 +96,6 @@ impl MirrorStore for PgStore {
     }
 }
 
-/// Finds the texts of copies that were made for this workspace.
-pub(crate) fn mark(ws: Uuid) -> String {
-    format!("%{}:{ws}%", domain::COPY)
-}
-
 async fn events(tx: &mut Tx, which: &'static str, ws: Uuid, calendars: &[Uuid]) -> Result<Vec<Event>, Error> {
     let query = format!("select {} from event e where e.workspace_id = $1 and {which} order by e.id", sync::EVENT);
     let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(calendars).fetch_all(&mut **tx).await.map_err(hide)?;
@@ -115,17 +105,21 @@ async fn events(tx: &mut Tx, which: &'static str, ws: Uuid, calendars: &[Uuid]) 
 pub(crate) async fn mirrors(tx: &mut Tx, ws: Uuid) -> Result<Vec<Mirror>, Error> {
     let rows = sqlx::query("select target_id, source_id from mirror_source where workspace_id = $1 order by target_id, source_id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
     let refused = sqlx::query(
-        "select r.calendar_id, count(*) from remote r left join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = r.calendar_id
-         where r.workspace_id = $1 and ((e.locked = 'copy' and r.refused = e.version) or (r.refused = -1 and r.raw like $2)) group by r.calendar_id",
+        "select r.calendar_id, count(*) from remote r join calendar c on c.workspace_id = $1 and c.id = r.calendar_id left join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = r.calendar_id
+         where r.workspace_id = $1 and ((e.locked = 'copy' and r.refused = e.version) or (r.copy and (r.refused = -1 or (c.read_only and not exists (select 1 from mirror_source m where m.workspace_id = $1 and m.target_id = c.id))))) group by r.calendar_id",
     );
-    let refused: HashMap<Uuid, i64> = refused.bind(ws).bind(mark(ws)).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
+    let mut refused: HashMap<Uuid, i64> = refused.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
     let mut out: Vec<Mirror> = vec![];
     for row in &rows {
         let (target, source) = (row.get(0), row.get(1));
         match out.last_mut().filter(|last| last.target == target) {
             Some(last) => last.sources.push(source),
-            None => out.push(Mirror { target, sources: vec![source], refused: refused.get(&target).copied().unwrap_or(0) }),
+            None => out.push(Mirror { target, sources: vec![source], refused: refused.remove(&target).unwrap_or(0) }),
         }
     }
+    // Nothing is copied there any more, but not everything could be removed.
+    let mut left: Vec<_> = refused.into_iter().map(|(target, refused)| Mirror { target, sources: vec![], refused }).collect();
+    left.sort_by_key(|mirror| mirror.target);
+    out.append(&mut left);
     Ok(out)
 }

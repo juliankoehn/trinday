@@ -63,7 +63,7 @@ export function Mirrors({ state, store, onMessage }: Props) {
                 <h3 className="flex items-center gap-2 font-semibold"><Swatch color={calendar.color} /><span className="truncate">{t.mirrorInto(calendar.name)}</span></h3>
                 <p className="text-mute">{account(calendar) ?? t.ownCalendar}</p>
               </div>
-              <button type="button" disabled={!online} aria-disabled={busy} aria-label={`${t.mirrorEnd}: ${calendar.name}`} onClick={() => void end(target)} className="button shrink-0 bg-side text-danger">{t.mirrorEnd}</button>
+              {(sources.length > 0 || added.includes(target)) && <button type="button" disabled={!online} aria-disabled={busy} aria-label={`${t.mirrorEnd}: ${calendar.name}`} onClick={() => void end(target)} className="button shrink-0 bg-side text-danger">{t.mirrorEnd}</button>}
             </div>
             <fieldset className="mt-3" disabled={fixed}>
               <legend className="mb-1 font-medium">{t.mirrorFrom}</legend>
@@ -82,7 +82,7 @@ export function Mirrors({ state, store, onMessage }: Props) {
               })}
             </fieldset>
             {calendar.readOnly && <p className="mt-2 text-mute">{t.mirrorReadOnly}</p>}
-            {refused > 0 && <p className="mt-2 text-danger">{t.mirrorRefused(refused)}</p>}
+            {refused > 0 && <p className="mt-2 text-danger">{sources.length > 0 ? t.mirrorRefused(refused) : t.mirrorLeft(refused)}</p>}
           </section>
         )
       })}

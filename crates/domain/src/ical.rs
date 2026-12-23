@@ -150,7 +150,7 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>,
     let details = quiet.as_ref().unwrap_or(details);
     let people = |out: &mut Lines, details: &Details| -> Result<(), Error> {
         if let Some(owner) = owner.filter(|_| event.locked == Some(Lock::Copy)) {
-            out.add(COPY, &owner.mark);
+            out.add(COPY, &format!("{}/{}/{uid}", owner.mark, event.calendar_id));
         }
         for (name, params, value) in invite(details, event.organizer.as_ref(), owner)? {
             out.add(&format!("{name}{params}"), &value);

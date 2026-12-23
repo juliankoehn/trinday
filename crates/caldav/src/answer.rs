@@ -1,7 +1,7 @@
 //! Reads multi-status answers. The prefixes of namespaces differ between servers, so only the names behind them count.
 
 use reqwest::Url;
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, ParsingOptions};
 
 const DAV: &str = "DAV:";
 const CALDAV: &str = "urn:ietf:params:xml:ns:caldav";
@@ -32,7 +32,7 @@ pub struct Answer {
 /// `url` is where the answer comes from.
 pub fn read(body: &str, url: &Url) -> Option<Vec<Answer>> {
     let body = legal(body);
-    let document = Document::parse(&body).ok()?;
+    let document = parse(&body)?;
     let root = document.root_element();
     if !root.has_tag_name((DAV, "multistatus")) {
         return None;
@@ -42,8 +42,13 @@ pub fn read(body: &str, url: &Url) -> Option<Vec<Answer>> {
 
 pub fn marker(body: &str) -> Option<String> {
     let body = legal(body);
-    let document = Document::parse(&body).ok()?;
+    let document = parse(&body)?;
     text(child(document.root_element(), DAV, "sync-token")?)
+}
+
+fn parse(body: &str) -> Option<Document<'_>> {
+    // Tiny elements take much more memory than text.
+    Document::parse_with_options(body, ParsingOptions { nodes_limit: 1_000_000, ..ParsingOptions::default() }).ok()
 }
 
 /// Without the control characters that events can contain but XML cannot.
@@ -51,12 +56,8 @@ fn legal(body: &str) -> String {
     body.chars().filter(|c| !matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')).collect()
 }
 
-/// Servers may encode the same path in different ways.
-pub fn same_path(a: &str, b: &str) -> bool {
-    a == b || decode(a) == decode(b)
-}
-
-fn decode(path: &str) -> Vec<u8> {
+/// The same for all ways a server may encode a path.
+pub fn plain(path: &str) -> Vec<u8> {
     let (bytes, mut out, mut at) = (path.as_bytes(), vec![], 0);
     while at < bytes.len() {
         let code = (bytes[at] == b'%').then(|| path.get(at + 1..at + 3)).flatten().and_then(|two| u8::from_str_radix(two, 16).ok());
@@ -182,7 +183,7 @@ A&B]]></c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propsta
           <d:response><d:href>https://p42-caldav.icloud.com:443/1/calendars/home/c.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>
           <d:sync-token>next</d:sync-token></d:multistatus>"#;
         let answers = read(body, &at()).unwrap();
-        assert!(same_path(&answers[0].path, "/1/calendars/home/a@b.ics") && !same_path("/a%2", "/a"));
+        assert!(plain(&answers[0].path) == plain("/1/calendars/home/a@b.ics") && plain("/a%2") != plain("/a"));
         assert_eq!((answers[0].etag.as_deref(), answers[0].data.as_deref()), (Some("\"x\""), Some("BEGIN:VCALENDAR\nA&B")));
         assert_eq!((answers[1].path.as_str(), answers[1].status), ("/1/calendars/home/c.ics", Some(404)));
         assert_eq!(marker(body).as_deref(), Some("next"));

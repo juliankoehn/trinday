@@ -2,6 +2,7 @@ mod common;
 
 use chrono::{DateTime, Utc};
 use common::event;
+use uuid::Uuid;
 use domain::{Answer, Details, Event, Exception, Lock, Owner, Reading, When, busy, read, write};
 
 fn utc(text: &str) -> DateTime<Utc> {
@@ -51,8 +52,8 @@ fn only_what_takes_time_counts() {
 
 #[test]
 fn a_copy_is_marked_and_written_anew() {
-    let owner = Owner { tz: "Europe/Berlin".into(), addresses: vec![], mark: "ich".into() };
     let mut copy = event(at("2026-03-24T09:00", "2026-03-24T10:00"), None);
+    let owner = Owner { tz: "Europe/Berlin".into(), addresses: vec![], mark: "ich".into(), calendars: vec![copy.calendar_id] };
     copy.locked = Some(Lock::Copy);
     copy.details.private = true;
     copy.details.reminders = vec![];
@@ -66,6 +67,15 @@ fn a_copy_is_marked_and_written_anew() {
         _ => panic!(),
     };
     assert_eq!(locked(&raw.replace("COPY:ich", "COPY:du")), Some(Lock::Foreign));
+    assert_eq!(locked(&raw.replace("UID:k1", "UID:k2")), None, "someone duplicated it");
+    let (gone, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let made_for = |calendar: Uuid| raw.replace(&copy.calendar_id.to_string(), &calendar.to_string()).replace("\r\n ", "");
+    let raw_of = |calendar| match read(&made_for(calendar), copy.id, copy.calendar_id, &Owner { calendars: vec![copy.calendar_id, other], ..owner.clone() }) {
+        Reading::Event(event) => event.locked,
+        _ => panic!(),
+    };
+    assert_eq!(raw_of(gone), Some(Lock::Copy), "from before the account was connected anew");
+    assert_eq!(raw_of(other), Some(Lock::Foreign), "the same calendar in another account");
     assert_eq!(locked(&raw.replace("CLASS:", "RRULE:FREQ=DAILY\r\nCLASS:")), None, "someone made a real event of it");
     assert_eq!(write(&copy, Some(&raw), None, &owner, now).unwrap(), raw);
     // Someone changed it by hand.

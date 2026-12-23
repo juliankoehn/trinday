@@ -320,6 +320,14 @@ enum Moment {
     Time(NaiveDateTime, String),
 }
 
+/// The user and the calendar a copy was made for. Someone who duplicates a copy gets an event with another name, and that is theirs.
+fn made_for<'a>(mark: &'a str, name: &str) -> Option<(&'a str, Uuid)> {
+    let (user, rest) = mark.split_once('/')?;
+    let (calendar, of) = rest.split_once('/')?;
+    (of == name).then_some(())?;
+    Some((user, calendar.parse().ok()?))
+}
+
 struct Reader<'a> {
     calendar: &'a Component,
     owner: &'a Owner,
@@ -394,8 +402,10 @@ impl Reader<'_> {
         }
         // Someone may have made a real event of a copy.
         let plain = ["ORGANIZER", "ATTENDEE", "RRULE"].iter().all(|name| master.get(name).is_none());
-        if let Some(mark) = master.value(COPY).filter(|_| plain) {
-            locked = Some(if mark == self.owner.mark { Lock::Copy } else { Lock::Foreign });
+        if let Some((user, calendar)) = master.value(COPY).filter(|_| plain).and_then(|mark| made_for(mark, master.value("UID")?)) {
+            // The same calendar can be in two accounts, and only one of them looks after its copies.
+            let elsewhere = calendar != calendar_id && self.owner.calendars.contains(&calendar);
+            locked = Some(if user == self.owner.mark && !elsewhere { Lock::Copy } else { Lock::Foreign });
         }
         let organizer = master.get("ORGANIZER").filter(|organizer| !organizer.is_of(self.owner) && matches!(locked, Some(Lock::Invitation | Lock::Guests)));
         let organizer = organizer.map(|organizer| Person { email: Text::from(organizer.mail().unwrap_or_default().as_str()), name: organizer.name() });

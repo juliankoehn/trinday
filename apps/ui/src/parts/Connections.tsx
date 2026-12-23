@@ -34,6 +34,7 @@ function SignInForm({ provider, known, disabled, onConnect }: FormProps) {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy || !ready) return
+    if (own && account.includes(":")) return setError(t.nameInvalid)
     setBusy(true)
     setError(undefined)
     try {

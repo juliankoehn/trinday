@@ -129,7 +129,7 @@ export const CATALOG: Integration[] = [
       steps: [
         "Such in der Hilfe deines Anbieters nach der CalDAV-Adresse.",
         "Erstell ein App-Passwort, falls dein Anbieter das anbietet. Sonst nimm dein normales Passwort.",
-        "Gib hier Adresse, Benutzername und Passwort ein.",
+        "Gib hier Adresse, Benutzername und Passwort ein. Bei Baïkal muss die Anmeldung dafür auf „Basic“ stehen.",
       ],
       features: ["Termine anlegen, ändern, verschieben und löschen", "Geteilte Kalender, bei Schreibrecht auch zum Ändern"],
       access: [
@@ -145,7 +145,7 @@ export const CATALOG: Integration[] = [
       steps: [
         "Look for the CalDAV address in the help of your provider.",
         "Create an app password if your provider offers that. Otherwise use your usual password.",
-        "Enter address, user name and password here.",
+        "Enter address, user name and password here. Baïkal has to use the sign-in type “Basic” for this.",
       ],
       features: ["Create, change, move and delete events", "Shared calendars, with changes where you may write"],
       access: [

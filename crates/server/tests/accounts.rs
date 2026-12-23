@@ -904,7 +904,7 @@ async fn copies_in_both_directions_do_not_multiply() {
     }
     assert_eq!(world.copies().len(), 1);
     // An installation elsewhere made this one.
-    let foreign = event("F", "Belegt", "X-JK-COPY:1\n").replace("20261223", &ahead(5).replace('-', ""));
+    let foreign = event("F", "Belegt", "X-JK-COPY:x/00000000-0000-4000-8000-000000000001/F\n").replace("20261223", &ahead(5).replace('-', ""));
     world.fake.data().put("/1/calendars/family/f.ics", &foreign);
     world.sync().await;
     world.sync().await;
@@ -1116,4 +1116,80 @@ async fn a_server_that_cannot_tell_what_changed_works_too() {
     assert_eq!(world.edit("Zahnarzt", "title", "Kino").await, 200);
     world.service.sync_due().await.unwrap();
     assert!(world.fake.data().with("SUMMARY:Kino").1.contains("UID:A"));
+}
+
+#[tokio::test]
+async fn a_calendar_in_two_accounts_keeps_its_copies() {
+    let mut world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    let copies = world.copies();
+    let first = world.connection.clone();
+    let url = world.fake.url.clone();
+    assert_eq!(world.connect_to(json!({ "provider": "caldav", "server": url, "account": "Kim", "password": "abcd-efgh", "tz": "Europe/Berlin" })).await, 200);
+    for _ in 0..3 {
+        world.sync().await;
+    }
+    assert_eq!(world.copies(), copies);
+    // Leaving with the other account takes nothing along.
+    assert_eq!(world.leave("").await, 200);
+    world.sync().await;
+    assert_eq!(world.copies(), copies);
+    world.connection = first;
+    assert_eq!(world.leave("").await, 200);
+    assert!(world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn what_someone_makes_of_a_copy_is_theirs() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    let (path, raw) = world.copies().remove(0);
+    let name = path.rsplit('/').next().unwrap().trim_end_matches(".ics").to_owned();
+    let own = raw.replace(&format!("UID:{name}"), "UID:neu").replace("SUMMARY:Belegt", "SUMMARY:Zahnarzt");
+    world.fake.data().put(&format!("{HOME}neu.ics"), &own);
+    world.sync().await;
+    world.sync().await;
+    assert_eq!(world.titles().await, ["Arzt", "Therapie", "Zahnarzt"]);
+    assert_eq!(world.leave("").await, 200);
+    assert_eq!(world.copies().len(), 1);
+    assert!(world.fake.data().with("SUMMARY:Zahnarzt").1.contains("UID:neu"));
+}
+
+#[tokio::test]
+async fn copies_that_stay_after_the_end_are_shown() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    world.fake.data().fail = Some(("DELETE", Fail::With(403)));
+    assert_eq!(world.mirror("Privat", &[]).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.snapshot().await["mirrors"], json!([{ "target": world.calendar("Privat").await["id"], "sources": [], "refused": 1 }]));
+    // The next day.
+    sqlx::query("update mirror_job set done_on = current_date - 1").execute(world.store.pool()).await.unwrap();
+    world.service.reflect_due().await.unwrap();
+    world.sync().await;
+    assert_eq!(world.snapshot().await["mirrors"], json!([]));
+    assert!(world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn leaving_goes_on_when_the_client_hangs_up() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(1), world.leave("")).await.is_err());
+    for _ in 0..50 {
+        if world.snapshot().await["connections"] == json!([]) {
+            assert!(world.copies().is_empty());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("still connected");
 }

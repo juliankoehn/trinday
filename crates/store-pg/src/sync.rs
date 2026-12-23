@@ -10,7 +10,6 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use crate::mirror::mark;
 use crate::vault::{Key, new_key, open, seal};
 use crate::{PgStore, Tx, delete_event, hide, text, to_event, write_event};
 
@@ -31,6 +30,9 @@ impl PgStore {
     }
 }
 
+/// Every account costs a place among those that are read at once.
+const MOST_ACCOUNTS: i64 = 20;
+
 impl SyncStore for PgStore {
     async fn connect(&self, access: Access, tz: &str, credential: &Credential, home: &str) -> Result<Uuid, Error> {
         let ws = access.workspace_id();
@@ -47,6 +49,10 @@ impl SyncStore for PgStore {
         );
         let row = row.bind(ws).bind(Uuid::new_v4()).bind(access.user_id()).bind(&credential.provider).bind(credential.account.expose()).bind(tz).bind(&credential.server);
         let id: Uuid = row.fetch_one(&mut *tx).await.map_err(hide)?.get(0);
+        let count = sqlx::query("select count(*) from connection where workspace_id = $1").bind(ws);
+        if count.fetch_one(&mut *tx).await.map_err(hide)?.get::<i64, _>(0) > MOST_ACCOUNTS {
+            return Err(Error::Invalid);
+        }
         let key = self.user_key(&mut tx, access.user_id()).await?;
         let sealed = seal(&key, id.as_bytes(), credential.password.expose().as_bytes())?;
         sqlx::query("insert into credential (workspace_id, connection_id, sealed) values ($1, $2, $3) on conflict (workspace_id, connection_id) do update set sealed = excluded.sealed")
@@ -99,7 +105,7 @@ impl SyncStore for PgStore {
 
     async fn origin(&self, access: Access, connection: Uuid) -> Result<(Option<String>, Owner), Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let row = sqlx::query("select case when found_at > now() - interval '1 day' then home end, tz, account, addresses, workspace_id from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);
+        let row = sqlx::query("select case when found_at > now() - interval '1 day' then home end, tz, account, addresses, workspace_id, array(select c.id from calendar c where c.workspace_id = $1) as calendars from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);
         let row = row.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
         Ok((row.get(0), to_owner(&row)))
     }
@@ -158,10 +164,10 @@ impl SyncStore for PgStore {
     async fn lost(&self, access: Access) -> Result<Vec<(Uuid, Owner, Known)>, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        let copies = sqlx::query("update remote r set deleted = true where workspace_id = $1 and not deleted and raw like $2 and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id)");
-        copies.bind(ws).bind(mark(ws)).execute(&mut *tx).await.map_err(hide)?;
+        let copies = sqlx::query("update remote r set deleted = true where workspace_id = $1 and not deleted and copy and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id)");
+        copies.bind(ws).execute(&mut *tx).await.map_err(hide)?;
         let rows = sqlx::query(
-            "select c.id, n.tz, n.account, n.addresses, n.workspace_id, r.path, r.etag, r.raw, r.event_id from remote r
+            "select c.id, n.tz, n.account, n.addresses, n.workspace_id, array(select o.id from calendar o where o.workspace_id = $1) as calendars, r.path, r.etag, r.raw, r.event_id, r.copy from remote r
              join calendar c on c.workspace_id = $1 and c.id = r.calendar_id join connection n on n.workspace_id = $1 and n.id = c.connection_id
              where r.workspace_id = $1 and r.raw is not null and r.event_id is not null and not r.deleted
                and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id)",
@@ -205,14 +211,14 @@ impl SyncStore for PgStore {
                     changed = true;
                 }
             }
-            let Some(Remote { etag, raw, event_id, .. }) = remote else {
+            let Some(Remote { etag, raw, event_id, copy, .. }) = remote else {
                 sqlx::query("delete from remote where workspace_id = $1 and calendar_id = $2 and path = $3").bind(ws).bind(calendar).bind(path).execute(&mut *tx).await.map_err(hide)?;
                 continue;
             };
             sqlx::query(
-                "insert into remote (workspace_id, calendar_id, path, etag, raw, event_id, version, unreadable) values ($1, $2, $3, $4, $5, $6, $7, $8)
+                "insert into remote (workspace_id, calendar_id, path, etag, raw, event_id, version, unreadable, copy) values ($1, $2, $3, $4, $5, $6, $7, $8, $10)
                  on conflict (workspace_id, calendar_id, path) do update
-                 set etag = excluded.etag, raw = excluded.raw, event_id = excluded.event_id, version = excluded.version, unreadable = excluded.unreadable, refused = null, deleted = remote.deleted and not $9",
+                 set etag = excluded.etag, raw = excluded.raw, event_id = excluded.event_id, version = excluded.version, unreadable = excluded.unreadable, copy = excluded.copy, refused = null, deleted = remote.deleted and not $9",
             )
             .bind(ws)
             .bind(calendar)
@@ -223,6 +229,7 @@ impl SyncStore for PgStore {
             .bind(version.unwrap_or(0))
             .bind(unreadable)
             .bind(saved)
+            .bind(copy)
             .execute(&mut *tx)
             .await
             .map_err(hide)?;
@@ -242,7 +249,7 @@ impl SyncStore for PgStore {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         let changed = format!(
-            "select {EVENT}, c.id as calendar, c.path as calendar_path, c.read_only, r.path as remote_path, r.etag, r.raw, r.event_id,
+            "select {EVENT}, c.id as calendar, c.path as calendar_path, c.read_only, r.path as remote_path, r.etag, r.raw, r.event_id, r.copy,
                (select o.raw from remote o where o.workspace_id = $1 and o.event_id = e.id and o.calendar_id <> c.id and o.raw is not null limit 1) as origin
              from calendar c join event e on e.workspace_id = c.workspace_id and e.calendar_id = c.id
              left join remote r on r.workspace_id = c.workspace_id and r.calendar_id = c.id and r.event_id = e.id
@@ -263,7 +270,7 @@ impl SyncStore for PgStore {
             });
         }
         // Something moved to another account stays until it has arrived there.
-        let deleted = "select c.id as calendar, c.path as calendar_path, c.read_only, r.path as remote_path, r.etag, r.raw, r.event_id
+        let deleted = "select c.id as calendar, c.path as calendar_path, c.read_only, r.path as remote_path, r.etag, r.raw, r.event_id, r.copy
              from remote r join calendar c on c.workspace_id = r.workspace_id and c.id = r.calendar_id
              left join event e on e.workspace_id = r.workspace_id and e.id = r.event_id
              left join calendar o on o.workspace_id = e.workspace_id and o.id = e.calendar_id
@@ -284,7 +291,7 @@ impl SyncStore for PgStore {
         if here.fetch_optional(&mut *tx).await.map_err(hide)?.is_none() {
             return Ok(false);
         }
-        let done = sqlx::query("insert into remote (workspace_id, calendar_id, path, event_id) values ($1, $2, $3, $4)").bind(access.workspace_id()).bind(calendar).bind(path).bind(event);
+        let done = sqlx::query("insert into remote (workspace_id, calendar_id, path, event_id, copy) select $1, $2, $3, id, locked is not distinct from 'copy' from event where workspace_id = $1 and id = $4").bind(access.workspace_id()).bind(calendar).bind(path).bind(event);
         done.execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)?;
         Ok(true)
@@ -327,13 +334,13 @@ impl SyncStore for PgStore {
         Ok(row.map(|row| Job { workspace, user, connection, failures: row.get(0) }))
     }
 
-    async fn due(&self, lease: Duration) -> Result<Vec<Job>, Error> {
+    async fn due(&self, lease: Duration, most: usize) -> Result<Vec<Job>, Error> {
         let rows = sqlx::query(
             "update sync_job j set busy_until = now() + make_interval(secs => $1)
-             from (select workspace_id, connection_id from sync_job where due_at <= now() and coalesce(busy_until <= now(), true) order by due_at limit 20 for update skip locked) d
+             from (select workspace_id, connection_id from sync_job where due_at <= now() and coalesce(busy_until <= now(), true) order by due_at limit $2 for update skip locked) d
              where j.workspace_id = d.workspace_id and j.connection_id = d.connection_id returning j.workspace_id, j.user_id, j.connection_id, j.failures",
         );
-        let rows = rows.bind(lease.as_secs_f64());
+        let rows = rows.bind(lease.as_secs_f64()).bind(most as i64);
         let job = |row: &PgRow| Job { workspace: row.get(0), user: row.get(1), connection: row.get(2), failures: row.get(3) };
         Ok(rows.fetch_all(&self.pool).await.map_err(hide)?.iter().map(job).collect())
     }
@@ -460,20 +467,20 @@ pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>
 /// The name of the account is an address too, and serves until the provider names others.
 fn to_owner(row: &PgRow) -> Owner {
     let mut addresses: Vec<String> = row.get("addresses");
-    let account: String = row.get("account");
+    let account = row.get::<&str, _>("account").to_lowercase();
     if account.contains('@') && !addresses.contains(&account) {
         addresses.push(account);
     }
-    Owner { tz: row.get("tz"), addresses, mark: row.get::<Uuid, _>("workspace_id").to_string() }
+    Owner { tz: row.get("tz"), addresses, mark: row.get::<Uuid, _>("workspace_id").to_string(), calendars: row.get("calendars") }
 }
 
 fn to_remote(row: &PgRow, path: String) -> Remote {
-    Remote { path, etag: row.get("etag"), raw: row.get::<Option<&str>, _>("raw").map(Text::from), event_id: row.get("event_id") }
+    Remote { path, etag: row.get("etag"), raw: row.get::<Option<&str>, _>("raw").map(Text::from), event_id: row.get("event_id"), copy: row.get("copy") }
 }
 
 async fn find_known(tx: &mut Tx, ws: Uuid, calendar: Uuid, paths: &[String]) -> Result<Vec<Known>, Error> {
     let query = format!(
-        "select r.path as remote_path, r.etag, r.raw, r.event_id, (e.id is not null) as here, {EVENT}
+        "select r.path as remote_path, r.etag, r.raw, r.event_id, r.copy, (e.id is not null) as here, {EVENT}
          from remote r left join event e on e.workspace_id = r.workspace_id and e.id = r.event_id
          where r.workspace_id = $1 and r.calendar_id = $2 and r.path = any($3)"
     );

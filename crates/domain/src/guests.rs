@@ -49,6 +49,8 @@ pub struct Owner {
     pub addresses: Vec<String>,
     /// Tells the copies made for this user from those of others.
     pub mark: String,
+    /// All calendars of this user, also those of other accounts.
+    pub calendars: Vec<uuid::Uuid>,
 }
 
 pub(crate) fn valid_email(email: &str) -> bool {

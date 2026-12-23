@@ -6,7 +6,7 @@ use domain::{Answer, Details, Edit, Error, Event, Exception, Guest, Lock, Owner,
 use uuid::Uuid;
 
 fn owner() -> Owner {
-    Owner { tz: "Europe/Berlin".into(), addresses: vec!["ich@example.com".into(), "alias@example.com".into()], mark: "ich".into() }
+    Owner { tz: "Europe/Berlin".into(), addresses: vec!["ich@example.com".into(), "alias@example.com".into()], mark: "ich".into(), calendars: vec![] }
 }
 fn guest(email: &str, optional: bool, answer: Answer) -> Guest {
     Guest { email: email.into(), name: "".into(), optional, answer }

@@ -168,7 +168,9 @@ async fn erase<I: Identity, S: Store, P: Provider>(
     Query(leaving): Query<Leaving>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
-    Ok(Json(json!({ "signIn": service.erase(token(&headers)?, workspace, leaving.anyway).await? })))
+    let token = token(&headers)?.to_owned();
+    let left = complete(async move { service.erase(&token, workspace, leaving.anyway).await }).await?;
+    Ok(Json(json!({ "signIn": left })))
 }
 
 async fn snapshot<I: Identity, S: Store, P: Provider>(
@@ -221,8 +223,14 @@ async fn disconnect<I: Identity, S: Store, P: Provider>(
     Query(leaving): Query<Leaving>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
-    service.disconnect(token(&headers)?, workspace, connection, leaving.anyway).await?;
+    let token = token(&headers)?.to_owned();
+    complete(async move { service.disconnect(&token, workspace, connection, leaving.anyway).await }).await?;
     Ok(Json(json!({})))
+}
+
+/// Goes on when the client hangs up. Otherwise an account could stay reserved for something that nobody does any more.
+async fn complete<T: Send + 'static>(work: impl Future<Output = Result<T, app::Error>> + Send + 'static) -> Result<T, app::Error> {
+    tokio::spawn(work).await.expect("the work does not panic")
 }
 
 #[derive(Deserialize)]

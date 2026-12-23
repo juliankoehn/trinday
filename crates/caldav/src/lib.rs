@@ -4,6 +4,7 @@
 mod answer;
 mod outside;
 
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -16,6 +17,10 @@ use url::Host;
 use reqwest::{Client, Method, StatusCode, Url};
 
 const LARGEST_ANSWER: usize = 64 * 1024 * 1024;
+const LARGEST_EVENT: usize = 1 << 20;
+/// Per calendar. Without a limit one server could fill the memory of this one.
+const MOST_EVENTS: usize = 50_000;
+const MOST_CALENDARS: usize = 200;
 const HOPS: usize = 5;
 
 /// Which servers belong to an account. The password never goes anywhere else, whatever an answer or a redirect says.
@@ -111,7 +116,7 @@ impl CalDav {
         let mut path = url.path();
         if provider == NEXTCLOUD {
             // People copy what the browser shows.
-            for page in ["/remote.php", "/index.php", "/apps/", "/login"] {
+            for page in ["/remote.php", "/index.php", "/apps/", "/login", "/settings/", "/s/", "/f/"] {
                 path = path.split(page).next().unwrap_or_default();
             }
         }
@@ -159,6 +164,9 @@ impl CalDav {
     /// For servers that cannot tell what changed.
     async fn list_all(&self, place: &Place, url: Url) -> Result<Listing, Fault> {
         let (_, answers) = self.ask(&place.credential, url, &propfind("1", FIND_VERSIONS)).await?;
+        if answers.len() > MOST_EVENTS {
+            return Err(Fault::Refused);
+        }
         let items = answers.into_iter().filter(|answer| !answer.path.ends_with('/')).map(|answer| (answer.path, answer.etag));
         Ok(Listing { items: items.collect(), gone: vec![], marker: None, complete: true })
     }
@@ -242,15 +250,16 @@ impl CalDav {
             let _ = write!(body, "<href>{}</href>", escape(path));
         }
         body += "</c:calendar-multiget>";
-        let (_, mut answers) = self.ask(&place.credential, self.url(place, calendar)?, &report("1", body)).await?;
-        let found = paths.iter().map(|path| {
+        let (_, answers) = self.ask(&place.credential, self.url(place, calendar)?, &report("1", body)).await?;
+        let mut found = HashMap::new();
+        for answer in answers {
+            found.entry(answer::plain(&answer.path)).or_insert(answer);
+        }
+        let found = paths.iter().map(|path| match found.remove(&answer::plain(path)) {
+            Some(Answer { etag: Some(etag), data: Some(data), .. }) if data.len() <= LARGEST_EVENT => Look::Is(Resource { path: path.clone(), etag, raw: Text::from(data.as_str()) }),
+            Some(Answer { status: Some(404 | 410), .. }) => Look::Gone,
             // One the answer leaves out must not count as deleted.
-            let Some(at) = answers.iter().position(|answer| answer::same_path(&answer.path, path)) else { return Look::Unclear };
-            match answers.swap_remove(at) {
-                Answer { etag: Some(etag), data: Some(data), .. } => Look::Is(Resource { path: path.clone(), etag, raw: Text::from(data.as_str()) }),
-                Answer { status: Some(404 | 410), .. } => Look::Gone,
-                _ => Look::Unclear,
-            }
+            _ => Look::Unclear,
         });
         Ok(found.collect())
     }
@@ -279,7 +288,10 @@ impl Provider for CalDav {
         };
         let (home, answers) = self.ask(credential, home, &propfind("1", FIND_CALENDARS)).await?;
         let complete = !answers.is_empty() && answers.iter().all(|answer| answer.typed);
-        let calendars = answers.into_iter().filter(|answer| answer.is_calendar).map(|answer| Offered {
+        let mut calendars: Vec<_> = answers.into_iter().filter(|answer| answer.is_calendar).collect();
+        let complete = complete && calendars.len() <= MOST_CALENDARS;
+        calendars.truncate(MOST_CALENDARS);
+        let calendars = calendars.into_iter().map(|answer| Offered {
             path: answer.path,
             name: answer.name.as_str().into(),
             color: answer.color,
@@ -293,6 +305,7 @@ impl Provider for CalDav {
     async fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> Result<Listing, Fault> {
         let url = self.url(place, calendar)?;
         let mut listing = Listing { items: vec![], gone: vec![], marker: since.map(Into::into), complete: since.is_none() };
+        let mut size = 0;
         // Long lists come in parts.
         for _ in 0..1000 {
             let marker = escape(listing.marker.as_deref().unwrap_or_default());
@@ -304,6 +317,10 @@ impl Provider for CalDav {
                 404 => return Err(Fault::Missing),
                 _ if since.is_none() && listing.marker.is_none() => return self.list_all(place, url).await,
                 _ => return Err(Fault::Refused),
+            }
+            size += body.len();
+            if size > LARGEST_ANSWER || listing.items.len() + listing.gone.len() > MOST_EVENTS {
+                return Err(Fault::Refused);
             }
             let marker = answer::marker(&body);
             let mut more = false;
@@ -383,7 +400,7 @@ mod tests {
     fn addresses_are_understood_however_they_are_written() {
         let caldav = CalDav::new(Site::icloud()).unwrap();
         let server = |provider, server| caldav.login(provider, server, "Kim").map(|(server, _)| server);
-        for typed in ["cloud.example.org", "https://cloud.example.org", "https://cloud.example.org/index.php/apps/calendar/dayGridMonth/now", "https://cloud.example.org/remote.php/dav/", "https://cloud.example.org/login?a=b#c"] {
+        for typed in ["cloud.example.org", "https://cloud.example.org", "https://cloud.example.org/index.php/apps/calendar/dayGridMonth/now", "https://cloud.example.org/remote.php/dav/", "https://cloud.example.org/login?a=b#c", "https://cloud.example.org/settings/user/security"] {
             assert_eq!(server(NEXTCLOUD, typed).as_deref(), Some("https://cloud.example.org/"), "{typed}");
         }
         assert_eq!(server(NEXTCLOUD, "example.org/cloud/apps/files").as_deref(), Some("https://example.org/cloud/"));

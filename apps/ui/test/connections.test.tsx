@@ -238,3 +238,14 @@ test("disconnecting asks again when copies stay at the provider", async () => {
   await user.click(await button("Disconnect anyway"))
   await waitFor(() => expect(api.connections).toHaveLength(0))
 })
+
+test("copies that could not be deleted are named after the end", async () => {
+  link()
+  api.mirrors = [{ target: FAMILY, sources: [], refused: 2 }]
+  show()
+  await accounts()
+  await user.click(await button("Busy copies"))
+  const family = await screen.findByRole("region", { name: "Busy times in Familie" })
+  within(family).getByText(/2 copies cannot be deleted/)
+  expect(within(family).queryByRole("button", { name: /^Stop/ })).toBeNull()
+})

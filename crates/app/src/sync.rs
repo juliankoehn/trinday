@@ -11,6 +11,7 @@ use std::time::Duration;
 use domain::{Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use uuid::Uuid;
 
@@ -26,6 +27,8 @@ const ONE_SYNC: Duration = Duration::from_secs(5 * 60);
 /// Longer than one sync can take.
 const LEASE: Duration = Duration::from_secs(6 * 60);
 const CHUNK: usize = 50;
+/// Accounts that are read at the same time.
+const AT_WORK: usize = 16;
 /// Requests to one provider at the same time.
 const AT_ONCE: usize = 6;
 /// So many failures in one sync are no longer about single events.
@@ -192,6 +195,8 @@ pub struct Remote {
     pub raw: Option<Text>,
     /// Empty for something that is no event for the app.
     pub event_id: Option<Uuid>,
+    /// One of the copies this app looks after.
+    pub copy: bool,
 }
 
 pub struct Known {
@@ -270,7 +275,7 @@ pub trait SyncStore: Send + Sync + 'static {
     /// Takes over one account, unless a sync is at work there.
     fn take(&self, access: Access, connection: Uuid, lease: Duration) -> impl Future<Output = Result<Option<Job>, Error>> + Send;
     /// Takes over what is due. Until `release`, or for at most `lease`, no other server gets it.
-    fn due(&self, lease: Duration) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
+    fn due(&self, lease: Duration, most: usize) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
     fn release(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
     fn start(&self, job: &Job, next: Duration) -> impl Future<Output = Result<(), Error>> + Send;
     /// Tells whether clients see something new.
@@ -403,16 +408,21 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Runs as long as the server does.
     pub async fn sync_forever(self: Arc<Self>) {
+        // However many accounts wait, only some are read at once.
+        let room = Arc::new(Semaphore::new(AT_WORK));
         loop {
             if let Err(error) = self.reflect_due().await {
                 tracing::warn!(%error, "copies could not be renewed");
             }
-            match self.store.due(LEASE).await {
+            match self.store.due(LEASE, room.available_permits()).await {
                 Ok(jobs) => {
                     for job in jobs {
                         let service = self.clone();
+                        // Nobody else takes one, so there is one for each.
+                        let permit = room.clone().try_acquire_owned();
                         tokio::spawn(async move {
                             service.run(&job).await;
+                            drop(permit);
                             // Something may have become due meanwhile.
                             service.wake.notify_one();
                         });
@@ -426,7 +436,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Synchronises everything that is due, one after the other.
     pub async fn sync_due(&self) -> Result<(), Error> {
-        for job in self.store.due(LEASE).await? {
+        for job in self.store.due(LEASE, AT_WORK).await? {
             self.run(&job).await;
         }
         Ok(())
@@ -595,7 +605,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             let unclear = paths.iter().filter(|path| !clear.contains(path) && !etags.contains_key(*path)).map(|path| Settled {
                 path: path.clone(),
                 write: Write::Nothing,
-                remote: Some(Remote { path: path.clone(), etag: None, raw: None, event_id: None }),
+                remote: Some(Remote { path: path.clone(), etag: None, raw: None, event_id: None, copy: false }),
                 synced: None,
                 unreadable: true,
             });
@@ -707,7 +717,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 let known = self.store.known(run.access, calendar, std::slice::from_ref(&remote.path)).await?.into_iter().next();
                 match known {
                     // Nobody would see a copy that comes back. It is tried again every day.
-                    Some(Known { remote: known, .. }) if known.raw.as_ref().and_then(|raw| event_in(raw, Uuid::nil(), calendar, run.owner)).is_some_and(|event| event.locked == Some(Lock::Copy)) => {
+                    Some(Known { remote: known, .. }) if known.copy => {
                         self.store.refuse(run.access, calendar, &remote.path, None).await?;
                         Ok(true)
                     }
@@ -803,7 +813,7 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     if let (News::Is(resource), Some(mine)) = (news, mine.as_ref().filter(|mine| mine.locked == Some(Lock::Copy))) {
         let theirs = event_in(&resource.raw, mine.id, calendar, owner);
         let same = sent.is_some_and(|sent| sent.version == mine.version) || theirs.is_some_and(|theirs| theirs.locked == mine.locked && same_content(&theirs, mine));
-        let remote = Remote { path: resource.path.clone(), etag: Some(resource.etag.clone()), raw: Some(resource.raw.clone()), event_id: Some(mine.id) };
+        let remote = Remote { path: resource.path.clone(), etag: Some(resource.etag.clone()), raw: Some(resource.raw.clone()), event_id: Some(mine.id), copy: true };
         return Some(Settled { path: resource.path.clone(), write: Write::Nothing, remote: Some(remote), synced: same.then_some(mine.version), unreadable: false });
     }
     // What someone else arranged goes when they call it off, whatever the user answered.
@@ -820,7 +830,8 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
         News::Is(resource) => resource,
     };
     let path = resource.path.clone();
-    let now = |event_id| Some(Remote { path: path.clone(), etag: Some(resource.etag.clone()), raw: Some(resource.raw.clone()), event_id });
+    let copy = event_in(&resource.raw, Uuid::nil(), calendar, owner).is_some_and(|event| event.locked == Some(Lock::Copy));
+    let now = |event_id| Some(Remote { path: path.clone(), etag: Some(resource.etag.clone()), raw: Some(resource.raw.clone()), event_id, copy });
     let settled = |write, event_id, synced| Settled { path: path.clone(), write, remote: now(event_id), synced, unreadable: false };
 
     let id = id.unwrap_or_else(Uuid::new_v4);
