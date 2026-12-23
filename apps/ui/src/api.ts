@@ -58,8 +58,8 @@ export type Api = {
   disconnect(workspace: string, connection: string, anyway: boolean): Promise<unknown>
   /** Without sources nothing is copied to the calendar any more. */
   mirror(workspace: string, target: string, sources: string[]): Promise<unknown>
-  /** Deletes the account with everything in it. */
-  erase(workspace: string): Promise<{ signIn: SignInLeft }>
+  /** Deletes the account with everything in it. Fails with `left` when copies stay at a provider, unless `anyway`. */
+  erase(workspace: string, anyway: boolean): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
   watch(workspace: string, onChange: (id?: string) => void): () => void
 }
@@ -149,6 +149,6 @@ export const api: Api = {
   command: (workspace, connection, command) => call("POST", `/api/workspaces/${workspace}/connections/${connection}`, command),
   disconnect: (workspace, connection, anyway) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}${anyway ? "?anyway=true" : ""}`),
   mirror: (workspace, target, sources) => call("POST", `/api/workspaces/${workspace}/mirrors/${target}`, { sources }),
-  erase: (workspace) => call("DELETE", `/api/workspaces/${workspace}/account`),
+  erase: (workspace, anyway) => call("DELETE", `/api/workspaces/${workspace}/account${anyway ? "?anyway=true" : ""}`),
   watch,
 }

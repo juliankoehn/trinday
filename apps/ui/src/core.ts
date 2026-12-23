@@ -35,7 +35,7 @@ export type CalendarEvent = Omit<Edit, "ownZone"> & {
   id: string
   exceptions: { original: string; details: Details | null }[]
   /** Why it cannot be changed. An `invitation` can be answered. Only the server sets this. */
-  locked?: "invitation" | "guests" | "format" | "copy" | null
+  locked?: "invitation" | "guests" | "format" | "copy" | "foreign" | null
   /** Who invited the user. Only the server sets this. */
   organizer?: { email: string; name: string } | null
   version: number

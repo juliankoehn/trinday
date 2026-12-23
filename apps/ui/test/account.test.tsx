@@ -276,6 +276,15 @@ test("the user learns when their login still exists", async () => {
   await screen.findByText(/login at the sign-in service still exists/)
 })
 
+test("deleting asks again when copies stay at a provider", async () => {
+  api.copiesLeft = true
+  show()
+  await button("Persönlich")
+  await user.click((await openDelete()).getByRole("button", { name: "Delete forever" }))
+  await user.click(await button("Delete anyway"))
+  await screen.findByText("Your account is deleted.")
+})
+
 test("when deleting fails, everything stays and goes on", async () => {
   api.events.set(A, event(A, { title: "Known", when, version: 1 }))
   show()

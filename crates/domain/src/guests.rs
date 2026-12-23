@@ -47,6 +47,8 @@ pub struct Owner {
     pub tz: String,
     /// In lower case. The first one with an `@` sends invitations.
     pub addresses: Vec<String>,
+    /// Tells the copies made for this user from those of others.
+    pub mark: String,
 }
 
 pub(crate) fn valid_email(email: &str) -> bool {

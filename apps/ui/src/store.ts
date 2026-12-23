@@ -297,10 +297,10 @@ export class Store {
   }
 
   /** Deletes the account on the server. If that fails, everything goes on as before. */
-  async erase(): Promise<SignInLeft> {
+  async erase(anyway = false): Promise<SignInLeft> {
     this.close()
     try {
-      return (await this.#api.erase(this.#workspace!)).signIn
+      return (await this.#api.erase(this.#workspace!, anyway)).signIn
     } catch (error) {
       // It worked before, only the answer was lost.
       if (error instanceof ApiError && error.kind === "erased") return "deleted"

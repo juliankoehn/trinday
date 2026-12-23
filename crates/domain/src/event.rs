@@ -254,6 +254,8 @@ pub enum Lock {
     Format,
     /// It only stands for the time of events in other calendars, and the server keeps it right.
     Copy,
+    /// Such a copy that the app made for someone else, or for an account that is gone.
+    Foreign,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

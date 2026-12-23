@@ -186,6 +186,7 @@ test("busy copies are set up per calendar and ended again", async () => {
   await user.click(within(family).getByRole("checkbox", { name: "Persönlich" }))
   await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [HOME], refused: 0 }]))
   await waitFor(() => expect(within(family).getByRole("checkbox", { name: "Persönlich" }).getAttribute("aria-checked")).toBe("true"))
+  expect(document.activeElement).toBe(within(family).getByRole("checkbox", { name: "Persönlich" }))
   await user.click(within(family).getByRole("button", { name: "Stop: Familie" }))
   await waitFor(() => expect(api.mirrors).toEqual([]))
   await waitFor(() => expect(screen.queryByRole("region", { name: "Busy times in Familie" })).toBeNull())

@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use domain::{Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use uuid::Uuid;
 
 use crate::{Access, Error, Identity, Service, Store};
@@ -20,11 +21,13 @@ const OPEN: Duration = Duration::from_secs(2 * 60);
 const CLOSED: Duration = Duration::from_secs(10 * 60);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// Clients give up on an answer after 15 seconds.
-const CONNECTING: Duration = Duration::from_secs(12);
+pub(crate) const CONNECTING: Duration = Duration::from_secs(12);
 const ONE_SYNC: Duration = Duration::from_secs(5 * 60);
 /// Longer than one sync can take.
 const LEASE: Duration = Duration::from_secs(6 * 60);
 const CHUNK: usize = 50;
+/// Requests to one provider at the same time.
+const AT_ONCE: usize = 6;
 /// So many failures in one sync are no longer about single events.
 const MOST_FAILURES: usize = 3;
 
@@ -237,7 +240,7 @@ pub trait SyncStore: Send + Sync + 'static {
     fn link(&self, access: Access, connection: Uuid, found: &Found) -> impl Future<Output = Result<(Vec<Link>, bool), Error>> + Send;
 
     /// Events of the workspace that are missing here although nobody deleted them, like one that was on its way
-    /// to a calendar that is gone. With the calendar and account they come from.
+    /// to a calendar that is gone. With the calendar and account they come from. Copies are never lost: those have to go.
     fn lost(&self, access: Access) -> impl Future<Output = Result<Vec<(Uuid, Owner, Known)>, Error>> + Send;
 
     fn etags(&self, access: Access, calendar: Uuid) -> impl Future<Output = Result<HashMap<String, Option<String>>, Error>> + Send;
@@ -246,7 +249,7 @@ pub trait SyncStore: Send + Sync + 'static {
     fn settle(&self, access: Access, calendar: Uuid, settled: Vec<Settled>) -> impl Future<Output = Result<bool, Error>> + Send;
     fn mark(&self, access: Access, calendar: Uuid, marker: Option<&str>) -> impl Future<Output = Result<(), Error>> + Send;
 
-    /// New events first, then changed ones, then what has to go.
+    /// New events first, then changed ones, then copies, then what has to go.
     fn outgoing(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<Vec<Outgoing>, Error>> + Send;
     /// Notes where an event is about to be created. False when the user deleted or moved it meanwhile.
     fn reserve(&self, access: Access, calendar: Uuid, event: Uuid, path: &str) -> impl Future<Output = Result<bool, Error>> + Send;
@@ -256,6 +259,8 @@ pub trait SyncStore: Send + Sync + 'static {
     /// The refused event with its calendar.
     fn refused(&self, access: Access, connection: Uuid, event: Uuid) -> impl Future<Output = Result<(Uuid, Known), Error>> + Send;
 
+    /// Takes over one account, unless a sync is at work there.
+    fn take(&self, access: Access, connection: Uuid, lease: Duration) -> impl Future<Output = Result<Option<Job>, Error>> + Send;
     /// Takes over what is due. Until `release`, or for at most `lease`, no other server gets it.
     fn due(&self, lease: Duration) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
     fn release(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
@@ -361,7 +366,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
         self.store.disconnect(access, connection).await?;
         self.restore(access).await?;
-        self.reflect(access).await?;
+        self.renew(access).await;
         self.tell(workspace_id);
         Ok(())
     }
@@ -458,7 +463,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         changed |= self.store.finish(job, outcome).await?;
         if changed {
             self.tell(job.workspace);
-            self.reflect(access).await?;
+            self.renew(access).await;
         }
         Ok(())
     }
@@ -501,13 +506,30 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     /// Removes all copies from an account, also at the provider. Tells whether none is left there.
+    /// What takes too long goes on with the next syncs.
     pub(crate) async fn withdraw(&self, access: Access, connection: Uuid, most: Duration) -> Result<bool, Error> {
+        let end = Instant::now() + most;
         self.store.unmirror(access, connection).await?;
         self.reflect(access).await?;
         if self.store.leaving(access, connection).await? == 0 {
             return Ok(true);
         }
-        if let Ok(Err(Problem::Here(error))) = timeout(most, self.send_deletions(access, connection)).await {
+        // A sync at work could just be sending a copy.
+        let job = loop {
+            match self.store.take(access, connection, LEASE).await? {
+                Some(job) => break job,
+                None if Instant::now() < end => sleep(Duration::from_millis(100)).await,
+                None => return Ok(false),
+            }
+        };
+        let sent = timeout_at(end, async {
+            self.restore(access).await?;
+            self.send_deletions(access, connection).await
+        });
+        let sent = sent.await;
+        self.store.release(&job).await?;
+        self.wake.notify_one();
+        if let Ok(Err(Problem::Here(error))) = sent {
             return Err(error);
         }
         Ok(self.store.leaving(access, connection).await? == 0)
@@ -519,10 +541,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let home = self.provider.find(&credential, home.as_deref()).await?.home;
         let place = Place { credential, home };
         let run = Run { access, place: &place, owner: &owner };
-        for item in self.store.outgoing(access, connection).await?.into_iter().filter(|item| item.event.is_none()) {
-            self.push(&run, item).await?;
-        }
-        Ok(())
+        let failures = std::sync::Mutex::new(Failures::default());
+        let deletions = self.store.outgoing(access, connection).await?.into_iter().filter(|item| item.event.is_none());
+        let sent = stream::iter(deletions).map(|item| self.push(&run, item)).buffer_unordered(AT_ONCE);
+        sent.map(|done| failures.lock().expect("nothing panics here").note(done).map(drop)).try_collect().await
     }
 
     /// Shows events again that are missing here without having been deleted.
@@ -676,6 +698,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Err(Fault::Refused) => {
                 let known = self.store.known(run.access, calendar, std::slice::from_ref(&remote.path)).await?.into_iter().next();
                 match known {
+                    // Nobody would see a copy that comes back. It is tried again every day.
+                    Some(Known { remote: known, .. }) if known.raw.as_ref().and_then(|raw| event_in(raw, Uuid::nil(), calendar, run.owner)).is_some_and(|event| event.locked == Some(Lock::Copy)) => {
+                        self.store.refuse(run.access, calendar, &remote.path, None).await?;
+                        Ok(true)
+                    }
                     // It is still there, so it is shown again, and next to the one that was moved away.
                     Some(Known { remote: known, event }) if known.raw.is_some() => {
                         let event_id = if event.is_some() { Some(Uuid::new_v4()) } else { known.event_id };
@@ -809,7 +836,7 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     // An unfinished creation: what is there came from here.
     let base = with_local(sent.cloned().or(base).unwrap_or_else(|| theirs.clone()), &mine);
     // Nobody could change such an event here, so any difference only comes from reading it anew.
-    let merged = if matches!(mine.locked, Some(Lock::Guests | Lock::Format)) { theirs.clone() } else { merge(Some(&base), Some(&mine), Some(&theirs)).event.unwrap_or_else(|| theirs.clone()) };
+    let merged = if matches!(mine.locked, Some(Lock::Guests | Lock::Format | Lock::Foreign)) { theirs.clone() } else { merge(Some(&base), Some(&mine), Some(&theirs)).event.unwrap_or_else(|| theirs.clone()) };
     let merged = Event { locked: theirs.locked, organizer: theirs.organizer.clone(), version: mine.version, ..merged };
     let synced = same_content(&merged, &theirs).then_some(mine.version);
     let write = if merged == mine { Write::Nothing } else { Write::Save(Box::new(merged)) };

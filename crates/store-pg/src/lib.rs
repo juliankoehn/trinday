@@ -330,6 +330,7 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
             Lock::Guests => "guests",
             Lock::Format => "format",
             Lock::Copy => "copy",
+            Lock::Foreign => "foreign",
         }))
         .bind(Json(&event.details.guests))
         .bind(event.details.answer.map(|answer| match answer {
@@ -415,6 +416,7 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
             "invitation" => Lock::Invitation,
             "guests" => Lock::Guests,
             "copy" => Lock::Copy,
+            "foreign" => Lock::Foreign,
             _ => Lock::Format,
         }),
         organizer: row.try_get::<Option<Json<Person>>, _>("organizer")?.map(|person| person.0),

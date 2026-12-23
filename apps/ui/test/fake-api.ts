@@ -86,8 +86,9 @@ export class FakeApi implements Api {
 
   erased = false
   signInLeft: SignInLeft = "deleted"
-  async erase() {
+  async erase(_ = "", anyway = false) {
     this.#check()
+    if (this.copiesLeft && !anyway) throw new ApiError("left")
     this.erased = true
     this.calendars.clear()
     this.events.clear()

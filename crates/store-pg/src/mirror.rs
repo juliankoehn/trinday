@@ -40,13 +40,13 @@ impl MirrorStore for PgStore {
         let rows = sqlx::query(
             "select c.id, array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id) as sources from calendar c
              where c.workspace_id = $1 and not c.read_only and (exists (select 1 from mirror_source m where m.workspace_id = $1 and m.target_id = c.id)
-               or exists (select 1 from mirror_copy k join event e on e.workspace_id = $1 and e.id = k.event_id where k.workspace_id = $1 and e.calendar_id = c.id))",
+               or exists (select 1 from event e where e.workspace_id = $1 and e.calendar_id = c.id and e.locked = 'copy'))",
         );
         let targets: Vec<(Uuid, Vec<Uuid>)> = rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
         let mut out = vec![];
         for (target, sources) in targets {
+            let copies = events(&mut tx, "e.calendar_id = any($2) and e.locked = 'copy'", ws, &[target]).await?;
             let events = events(&mut tx, "e.calendar_id = any($2) and e.locked is distinct from 'copy'", ws, &sources).await?;
-            let copies = events_of(&mut tx, ws, target).await?;
             out.push(Reflection { target, ended: sources.is_empty(), events, copies });
         }
         Ok(out)
@@ -58,8 +58,6 @@ impl MirrorStore for PgStore {
         for copy in &upsert {
             write_event(&mut tx, ws, copy).await?;
         }
-        let new: Vec<_> = upsert.iter().filter(|copy| copy.version == 0).map(|copy| copy.id).collect();
-        sqlx::query("insert into mirror_copy (workspace_id, event_id) select $1, unnest($2::uuid[])").bind(ws).bind(&new).execute(&mut *tx).await.map_err(hide)?;
         for copy in &delete {
             delete_event(&mut tx, ws, copy.id, copy.version).await?;
         }
@@ -77,10 +75,24 @@ impl MirrorStore for PgStore {
         // Without a text it is not known yet whether it arrived there.
         let count = sqlx::query(
             "select count(*) from remote r join calendar c on c.workspace_id = $1 and c.id = r.calendar_id
-             where r.workspace_id = $1 and c.connection_id = $2 and r.deleted and (r.raw is null or r.raw like '%X-JK-COPY%')
-               and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id)",
+             where r.workspace_id = $1 and c.connection_id = $2 and (r.raw like $3 or (r.raw is null and r.event_id is not null
+               and not exists (select 1 from event e where e.workspace_id = $1 and e.id = r.event_id and e.locked is distinct from 'copy')))",
         );
-        Ok(count.bind(ws).bind(connection).fetch_one(&mut *tx).await.map_err(hide)?.get(0))
+        Ok(count.bind(ws).bind(connection).bind(mark(ws)).fetch_one(&mut *tx).await.map_err(hide)?.get(0))
+    }
+
+    async fn insist(&self, access: Access) -> Result<(), Error> {
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        let forget = sqlx::query("update remote set refused = null where workspace_id = $1 and refused = -1 and raw like $2 returning calendar_id").bind(ws).bind(mark(ws));
+        let calendars: Vec<Uuid> = forget.fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| row.get(0)).collect();
+        sync::touch(&mut tx, ws, &[], &calendars).await?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn postpone(&self, access: Access) -> Result<(), Error> {
+        let again = sqlx::query("update mirror_job set done_on = current_date - 1 where workspace_id = $1").bind(access.workspace_id());
+        again.execute(&self.pool).await.map(drop).map_err(hide)
     }
 
     async fn unreflected(&self) -> Result<Vec<(Uuid, Uuid)>, Error> {
@@ -89,8 +101,9 @@ impl MirrorStore for PgStore {
     }
 }
 
-async fn events_of(tx: &mut Tx, ws: Uuid, target: Uuid) -> Result<Vec<Event>, Error> {
-    events(tx, "e.calendar_id = any($2) and exists (select 1 from mirror_copy k where k.workspace_id = $1 and k.event_id = e.id)", ws, &[target]).await
+/// Finds the texts of copies that were made for this workspace.
+pub(crate) fn mark(ws: Uuid) -> String {
+    format!("%{}:{ws}%", domain::COPY)
 }
 
 async fn events(tx: &mut Tx, which: &'static str, ws: Uuid, calendars: &[Uuid]) -> Result<Vec<Event>, Error> {
@@ -102,10 +115,10 @@ async fn events(tx: &mut Tx, which: &'static str, ws: Uuid, calendars: &[Uuid]) 
 pub(crate) async fn mirrors(tx: &mut Tx, ws: Uuid) -> Result<Vec<Mirror>, Error> {
     let rows = sqlx::query("select target_id, source_id from mirror_source where workspace_id = $1 order by target_id, source_id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
     let refused = sqlx::query(
-        "select e.calendar_id, count(*) from mirror_copy k join event e on e.workspace_id = $1 and e.id = k.event_id
-         join remote r on r.workspace_id = $1 and r.event_id = e.id and r.calendar_id = e.calendar_id and r.refused = e.version where k.workspace_id = $1 group by e.calendar_id",
+        "select r.calendar_id, count(*) from remote r left join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = r.calendar_id
+         where r.workspace_id = $1 and ((e.locked = 'copy' and r.refused = e.version) or (r.refused = -1 and r.raw like $2)) group by r.calendar_id",
     );
-    let refused: HashMap<Uuid, i64> = refused.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
+    let refused: HashMap<Uuid, i64> = refused.bind(ws).bind(mark(ws)).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
     let mut out: Vec<Mirror> = vec![];
     for row in &rows {
         let (target, source) = (row.get(0), row.get(1));

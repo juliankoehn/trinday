@@ -148,9 +148,9 @@ export const SignOutDialog = ({ open, unsent, onOpenChange, onSignOut }: { open:
   </AlertDialog>
 )
 
-type DeleteProps = { open: boolean; calendars: number; events: number; /** Some of them also exist at another provider. */ connected: boolean; onOpenChange: (open: boolean) => void; onExport?: () => Promise<string>; onDelete: () => void }
+type DeleteProps = { open: boolean; calendars: number; events: number; /** Some of them also exist at another provider. */ connected: boolean; /** Copies could not be deleted at a provider. */ copiesLeft: boolean; onOpenChange: (open: boolean) => void; onExport?: () => Promise<string>; onDelete: () => void }
 
-export function DeleteAccountDialog({ open, calendars, events, connected, onOpenChange, onExport, onDelete }: DeleteProps) {
+export function DeleteAccountDialog({ open, calendars, events, connected, copiesLeft, onOpenChange, onExport, onDelete }: DeleteProps) {
   const [result, setResult] = useState<string>()
   useEffect(() => setResult(undefined), [open])
   return (
@@ -158,12 +158,12 @@ export function DeleteAccountDialog({ open, calendars, events, connected, onOpen
       <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
       <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 p-5">
         <AlertDialogTitle className="text-[15px] font-semibold">{t.deleteAccount}</AlertDialogTitle>
-        <AlertDialogDescription className="mt-1 mb-4 text-mute">{t.deleteAccountWarning(calendars, events)}{connected && ` ${t.staysAtProvider}`}</AlertDialogDescription>
+        <AlertDialogDescription className="mt-1 mb-4 text-mute">{copiesLeft ? t.accountCopiesLeft : <>{t.deleteAccountWarning(calendars, events)}{connected && ` ${t.staysAtProvider}`}</>}</AlertDialogDescription>
         <p role="status" className="text-mute not-empty:mb-4">{result}</p>
         <div className="flex gap-1.5">
           {onExport && <button type="button" onClick={() => void onExport().then(setResult)} className="button mr-auto bg-side">{t.exportNow}</button>}
           <AlertDialogClose className="button ml-auto">{t.cancel}</AlertDialogClose>
-          <AlertDialogClose onClick={onDelete} className="button text-danger">{t.deleteForever}</AlertDialogClose>
+          <AlertDialogClose onClick={onDelete} className="button text-danger">{copiesLeft ? t.deleteAnyway : t.deleteForever}</AlertDialogClose>
         </div>
       </AlertDialogContent>
     </AlertDialog>

@@ -49,7 +49,7 @@ pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, owner: &Owner,
     // Colours exist only here, also for what nobody may change.
     let named = uid.is_none_or(|uid| calendar.parts("VEVENT").all(|date| date.value("UID") == Some(uid)));
     // What nobody may change here can only differ because an older version read it differently.
-    let foreign = matches!(event.locked, Some(Lock::Guests | Lock::Format));
+    let foreign = matches!(event.locked, Some(Lock::Guests | Lock::Format | Lock::Foreign));
     if named && event.task.is_none() && (foreign || same_content(&base, event)) {
         return Ok(raw.to_owned());
     }
@@ -392,8 +392,10 @@ impl Reader<'_> {
         if masters.len() > 1 {
             locked = Some(Lock::Format);
         }
-        if master.get(COPY).is_some() {
-            locked = Some(Lock::Copy);
+        // Someone may have made a real event of a copy.
+        let plain = ["ORGANIZER", "ATTENDEE", "RRULE"].iter().all(|name| master.get(name).is_none());
+        if let Some(mark) = master.value(COPY).filter(|_| plain) {
+            locked = Some(if mark == self.owner.mark { Lock::Copy } else { Lock::Foreign });
         }
         let organizer = master.get("ORGANIZER").filter(|organizer| !organizer.is_of(self.owner) && matches!(locked, Some(Lock::Invitation | Lock::Guests)));
         let organizer = organizer.map(|organizer| Person { email: Text::from(organizer.mail().unwrap_or_default().as_str()), name: organizer.name() });

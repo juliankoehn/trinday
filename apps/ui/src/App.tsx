@@ -5,7 +5,7 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
-import type { Api, Calendar } from "./api"
+import { type Api, ApiError, type Calendar } from "./api"
 import { fixedBy, isOwn } from "./connections"
 import type { Disk } from "./disk"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
@@ -181,6 +181,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** Pages shown instead of the calendar. */
   const [leaving, setLeaving] = useState<"leaving" | "deleting">()
   const [askDelete, setAskDelete] = useState(false)
+  /** The provider did not take all copies back, so the user decides. */
+  const [copiesLeft, setCopiesLeft] = useState(false)
   const [askSignOut, setAskSignOut] = useState(false)
   const signedOut = state.status === "signedOut"
   const user = useUser(shell?.account, signedOut)
@@ -213,11 +215,16 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const deleteAccount = async () => {
     setLeaving("deleting")
     try {
-      const left = await store.erase()
+      const left = await store.erase(copiesLeft)
       // The account is gone, so what the keyring still holds is worth nothing.
       await shell?.account?.signOut(true).catch(() => {})
       await clear(t.accountGone[left])
-    } catch {
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.kind === "left") {
+        flushSync(() => setLeaving(undefined))
+        setCopiesLeft(true)
+        return setAskDelete(true)
+      }
       stay(t.deleteAccountFailed)
     }
   }
@@ -839,10 +846,13 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       </Rail>
       <SignOutDialog open={askSignOut} unsent={state.waiting + state.issues.length} onOpenChange={setAskSignOut} onSignOut={() => void signOut()} />
       <DeleteAccountDialog
-        open={askDelete} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
+        open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
+        setCopiesLeft(false)
+        setAskDelete(true)
+      }} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
         setIntegration(undefined)
         setSection(next)
       }} onChange={setSettings} />}

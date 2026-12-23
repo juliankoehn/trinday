@@ -1,6 +1,7 @@
 //! Connected calendar accounts, against a small CalDAV server.
 mod common;
 use std::sync::Arc;
+use std::time::Duration;
 
 use app::Service;
 use axum::Router;
@@ -906,7 +907,8 @@ async fn copies_in_both_directions_do_not_multiply() {
     world.sync().await;
     world.sync().await;
     assert_eq!(world.copies().len(), 2);
-    assert!(!world.titles().await.contains(&"Belegt".to_owned()));
+    // The user sees when others are busy, but not the own copies.
+    assert_eq!(world.titles().await.iter().filter(|title| *title == "Belegt").count(), 1);
 }
 
 #[tokio::test]
@@ -978,4 +980,91 @@ async fn not_every_calendar_can_be_copied_to() {
     let work = world.calendar("Arbeit").await;
     assert_eq!(world.change(json!({ "calendars": { "delete": [{ "id": id, "version": work["version"] }] } })).await, 200);
     assert_eq!(world.snapshot().await["mirrors"], json!([]));
+}
+
+#[tokio::test]
+async fn a_copy_the_provider_keeps_is_not_forgotten() {
+    let world = World::connected().await;
+    let event = world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    world.fake.data().fail = Some(("DELETE", Fail::With(403)));
+    assert_eq!(world.delete(&event).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.copies().len(), 1);
+    assert_eq!(world.snapshot().await["mirrors"][0]["refused"], 1);
+    assert_eq!(world.command(json!({ "action": "sync" })).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn leaving_asks_whenever_a_copy_stays() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    world.fake.data().fail = Some(("DELETE", Fail::With(403)));
+    assert_eq!(world.leave("").await, 423);
+}
+
+#[tokio::test]
+async fn leaving_asks_when_the_calendar_can_only_be_read() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    world.fake.data().calendars.iter_mut().find(|calendar| calendar.name == "Privat").unwrap().writable = false;
+    world.sync().await;
+    assert_eq!(world.leave("").await, 423);
+    let account = format!("/api/workspaces/{}/account", world.workspace);
+    assert_eq!(send(&world.api, Some(&world.token), "DELETE", &account, None).await.0, 423);
+    assert_eq!(send(&world.api, Some(&world.token), "DELETE", &format!("{account}?anyway=true"), None).await.0, 200);
+}
+
+#[tokio::test]
+async fn copies_that_stayed_are_found_again() {
+    let mut world = World::connected().await;
+    world.with_private_event().await;
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    let old = world.copies();
+    assert_eq!(world.leave("?anyway=true").await, 200);
+    world.connect("abcd-efgh").await;
+    world.service.sync_due().await.unwrap();
+    // Nobody asked for them any more.
+    world.service.sync_due().await.unwrap();
+    assert!(!old.is_empty() && world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn a_long_series_goes_completely() {
+    let world = World::connected().await;
+    let mut event = world.with_private_event().await;
+    event["rule"] = json!("FREQ=DAILY");
+    assert_eq!(world.save(&event).await, 200);
+    world.mirror("Privat", &["Persönlich"]).await;
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies().len() > 170);
+    assert_eq!(world.leave("").await, 200);
+    assert!(world.copies().is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_on_its_way_does_not_slip_through() {
+    let world = Arc::new(World::connected().await);
+    world.with_private_event().await;
+    let (reached, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    world.fake.data().hold = Some((reached.clone(), go.clone()));
+    world.mirror("Privat", &["Persönlich"]).await;
+    let service = world.service.clone();
+    let sync = tokio::spawn(async move { service.sync_due().await.unwrap() });
+    reached.notified().await;
+    let leave = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        go.notify_one();
+    };
+    let (status, ()) = tokio::join!(world.leave(""), leave);
+    sync.await.unwrap();
+    assert_eq!((status, world.copies().len()), (200, 0));
 }

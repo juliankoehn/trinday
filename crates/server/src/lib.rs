@@ -165,9 +165,10 @@ async fn session<I: Identity, S: Store, P: Provider>(
 async fn erase<I: Identity, S: Store, P: Provider>(
     State(service): State<Arc<Service<I, S, P>>>,
     Path(workspace): Path<Uuid>,
+    Query(leaving): Query<Leaving>,
     headers: HeaderMap,
 ) -> Reply<serde_json::Value> {
-    Ok(Json(json!({ "signIn": service.erase(token(&headers)?, workspace).await? })))
+    Ok(Json(json!({ "signIn": service.erase(token(&headers)?, workspace, leaving.anyway).await? })))
 }
 
 async fn snapshot<I: Identity, S: Store, P: Provider>(

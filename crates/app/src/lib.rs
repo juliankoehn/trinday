@@ -7,6 +7,7 @@ use std::fmt;
 use std::future::Future;
 
 use domain::{Event, Text};
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Notify};
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -251,12 +252,17 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
 
     /// Deletes the account of whoever asks. The data goes first and at once; the sign-in follows.
     /// The client names the workspace it shows, so an old window cannot delete a newer account.
-    pub async fn erase(&self, token: &str, workspace_id: Uuid) -> Result<SignIn, Error> {
+    /// Fails with `Left` when copies are still at a calendar provider, unless `anyway`.
+    pub async fn erase(&self, token: &str, workspace_id: Uuid, anyway: bool) -> Result<SignIn, Error> {
         let access = self.authorize(token, workspace_id).await?;
         let subject = self.identity.verify(token).await?.subject;
-        // Nobody could remove the copies later. If the provider does not answer, the account goes nevertheless.
-        for connection in self.store.snapshot(access).await?.connections {
-            let _ = self.withdraw(access, connection.id, std::time::Duration::from_secs(4)).await;
+        // Nobody could remove the copies later.
+        if !anyway {
+            let connections = self.store.snapshot(access).await?.connections;
+            let gone = join_all(connections.iter().map(|connection| self.withdraw(access, connection.id, sync::CONNECTING))).await;
+            if gone.into_iter().any(|gone| gone != Ok(true)) {
+                return Err(Error::Left);
+            }
         }
         let deletes = self.identity.deletes();
         let mut done = self.store.erase(access, &subject, deletes).await;
@@ -309,10 +315,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         let saved = self.store.apply(access, changes).await?;
         // Fails only when nobody is watching.
         let _ = self.changes.send((access.workspace_id, id));
-        // The change is saved, whatever becomes of its copies.
-        if let Err(error) = self.reflect(access).await {
-            tracing::warn!(%error, "copies could not be renewed");
-        }
+        self.renew(access).await;
         self.wake.notify_one();
         Ok(saved)
     }

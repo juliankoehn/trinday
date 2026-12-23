@@ -50,8 +50,12 @@ pub trait MirrorStore: Send + Sync + 'static {
     fn reflections(&self, access: Access) -> impl Future<Output = Result<Vec<Reflection>, Error>> + Send;
     /// Completely or not at all.
     fn write_copies(&self, access: Access, upsert: Vec<Event>, delete: Vec<Versioned>) -> impl Future<Output = Result<(), Error>> + Send;
-    /// How many copies were removed here and are still at the provider.
+    /// How many copies are still at the provider, or on their way there.
     fn leaving(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<i64, Error>> + Send;
+    /// Copies the provider refused to delete are tried again.
+    fn insist(&self, access: Access) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Lets `unreflected` return the workspace again.
+    fn postpone(&self, access: Access) -> impl Future<Output = Result<(), Error>> + Send;
     /// Users and workspaces with copies that nobody looked at today. Each is returned once a day.
     fn unreflected(&self) -> impl Future<Output = Result<Vec<(Uuid, Uuid)>, Error>> + Send;
 }
@@ -92,11 +96,26 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         Err(Error::Stale)
     }
 
+    /// For changes that are saved, whatever becomes of their copies. What fails is done soon after.
+    pub(crate) async fn renew(&self, access: Access) {
+        if let Err(error) = self.reflect(access).await {
+            tracing::warn!(%error, "copies could not be renewed");
+            if let Err(error) = self.store.postpone(access).await {
+                tracing::warn!(%error, "copies are only renewed tomorrow");
+            }
+        }
+    }
+
     /// Series go on, so their copies have to follow every day.
     pub async fn reflect_due(&self) -> Result<(), Error> {
         for (user_id, workspace_id) in self.store.unreflected().await? {
             if self.store.is_member(user_id, workspace_id).await? {
-                self.reflect(Access { user_id, workspace_id }).await?;
+                let access = Access { user_id, workspace_id };
+                // One workspace that does not work must not stop the others.
+                if let Err(error) = self.store.insist(access).await {
+                    tracing::warn!(%error, "refused copies are not tried again today");
+                }
+                self.renew(access).await;
             }
         }
         Ok(())

@@ -170,7 +170,7 @@ pub fn expand(event: &Event, from: NaiveDate, to: NaiveDate, view_tz: &str) -> R
 /// When the event takes time from the user between two moments, without saying what it is.
 pub fn busy(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<When>, Error> {
     let mut found = Vec::new();
-    if event.locked == Some(Lock::Copy) {
+    if matches!(event.locked, Some(Lock::Copy | Lock::Foreign)) {
         return Ok(found);
     }
     each(event, from.date_naive(), until.date_naive() + TimeDelta::days(1), |_, details, when| {

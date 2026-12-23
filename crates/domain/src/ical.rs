@@ -149,8 +149,8 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>,
     let quiet = event.task.as_ref().is_some_and(|task| task.done).then(|| Details { reminders: vec![], ..details.clone() });
     let details = quiet.as_ref().unwrap_or(details);
     let people = |out: &mut Lines, details: &Details| -> Result<(), Error> {
-        if event.locked == Some(Lock::Copy) {
-            out.add(COPY, "1");
+        if let Some(owner) = owner.filter(|_| event.locked == Some(Lock::Copy)) {
+            out.add(COPY, &owner.mark);
         }
         for (name, params, value) in invite(details, event.organizer.as_ref(), owner)? {
             out.add(&format!("{name}{params}"), &value);
@@ -227,8 +227,8 @@ fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more:
     Ok(())
 }
 
-/// Marks a copy at the provider, so nobody copies it again.
-pub(crate) const COPY: &str = "X-JK-COPY";
+/// Marks a copy at the provider and says whose it is, so nobody copies it again.
+pub const COPY: &str = "X-JK-COPY";
 
 /// Name, parameters and value of each line about people.
 type Line = (&'static str, String, String);

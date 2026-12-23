@@ -41,6 +41,8 @@ fn only_what_takes_time_counts() {
     one.details.free = false;
     one.locked = Some(Lock::Copy);
     assert!(found(&one).is_empty(), "copies are not copied");
+    one.locked = Some(Lock::Foreign);
+    assert!(found(&one).is_empty());
     assert!(found(&event(at("2026-03-24T09:00", "2026-03-24T09:00"), None)).is_empty());
     assert!(found(&event(at("2026-03-19T09:00", "2026-03-19T10:00"), None)).is_empty());
     let days = When::AllDay { start: "2026-03-18".parse().unwrap(), end: "2026-03-21".parse().unwrap() };
@@ -49,16 +51,22 @@ fn only_what_takes_time_counts() {
 
 #[test]
 fn a_copy_is_marked_and_written_anew() {
-    let owner = Owner { tz: "Europe/Berlin".into(), addresses: vec![] };
+    let owner = Owner { tz: "Europe/Berlin".into(), addresses: vec![], mark: "ich".into() };
     let mut copy = event(at("2026-03-24T09:00", "2026-03-24T10:00"), None);
     copy.locked = Some(Lock::Copy);
     copy.details.private = true;
     copy.details.reminders = vec![];
     let now = utc("2026-03-20T00:00");
     let raw = write(&copy, None, Some("k1"), &owner, now).unwrap();
-    assert!(raw.contains("X-JK-COPY:1") && raw.contains("CLASS:PRIVATE") && !raw.contains("VALARM"));
+    assert!(raw.contains("X-JK-COPY:ich") && raw.contains("CLASS:PRIVATE") && !raw.contains("VALARM"));
     let Reading::Event(back) = read(&raw, copy.id, copy.calendar_id, &owner) else { panic!() };
     assert_eq!(*back, Event { version: 0, ..copy.clone() });
+    let locked = |raw: &str| match read(raw, copy.id, copy.calendar_id, &owner) {
+        Reading::Event(event) => event.locked,
+        _ => panic!(),
+    };
+    assert_eq!(locked(&raw.replace("COPY:ich", "COPY:du")), Some(Lock::Foreign));
+    assert_eq!(locked(&raw.replace("CLASS:", "RRULE:FREQ=DAILY\r\nCLASS:")), None, "someone made a real event of it");
     assert_eq!(write(&copy, Some(&raw), None, &owner, now).unwrap(), raw);
     // Someone changed it by hand.
     let text = write(&copy, Some(&raw.replace("SUMMARY:Klettern", "SUMMARY:x\r\nATTENDEE:mailto:b@example.com")), None, &owner, now).unwrap();

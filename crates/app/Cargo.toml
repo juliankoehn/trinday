@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
 domain = { path = "../domain" }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"

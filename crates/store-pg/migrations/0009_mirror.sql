@@ -9,14 +9,6 @@ create table mirror_source (
   foreign key (workspace_id, source_id) references calendar on delete cascade
 );
 
--- The copies made here. Others can be in the same calendar, made by someone else it is shared with.
-create table mirror_copy (
-  workspace_id uuid not null,
-  event_id uuid not null,
-  primary key (workspace_id, event_id),
-  foreign key (workspace_id, event_id) references event on delete cascade
-);
-
 -- The server looks for work of all users, so this has no row-level security and holds nothing but ids and days.
 create table mirror_job (
   workspace_id uuid primary key references workspace on delete cascade,
@@ -27,7 +19,3 @@ create table mirror_job (
 alter table mirror_source enable row level security;
 alter table mirror_source force row level security;
 create policy own on mirror_source using (workspace_id = app_workspace());
-
-alter table mirror_copy enable row level security;
-alter table mirror_copy force row level security;
-create policy own on mirror_copy using (workspace_id = app_workspace());

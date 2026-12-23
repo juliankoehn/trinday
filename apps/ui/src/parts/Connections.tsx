@@ -129,6 +129,7 @@ export function Connections({ state, store, guide, onMessage }: Props) {
   const [leaving, setLeaving] = useState<Connection>()
   /** The provider did not take all copies back, so the user decides. */
   const [left, setLeft] = useState(false)
+  const [busy, setBusy] = useState(false)
   // Stays filled while the dialog fades out.
   const shown = useRef<Connection>(undefined)
   if (leaving) shown.current = leaving
@@ -136,13 +137,17 @@ export function Connections({ state, store, guide, onMessage }: Props) {
   useEffect(() => void store.refresh(), [store])
   const { connections } = state
   async function disconnect(connection: Connection, anyway: boolean) {
+    setBusy(true)
     try {
       await store.disconnect(connection.id, anyway)
       onMessage(t.disconnected)
+      setLeaving(undefined)
     } catch (reason) {
-      if (!(reason instanceof ApiError && reason.kind === "left")) return failed()
-      setLeft(true)
-      setLeaving(connection)
+      if (reason instanceof ApiError && reason.kind === "left") return setLeft(true)
+      failed()
+      setLeaving(undefined)
+    } finally {
+      setBusy(false)
     }
   }
   return (
@@ -168,14 +173,15 @@ export function Connections({ state, store, guide, onMessage }: Props) {
           </>
         ) : <button type="button" onClick={() => setAdding(true)} className="button bg-side">{t.connectAnother}</button>}
       </section>
-      <AlertDialog open={leaving !== undefined} onOpenChange={(open) => !open && setLeaving(undefined)}>
+      <AlertDialog open={leaving !== undefined} onOpenChange={(open) => !open && !busy && setLeaving(undefined)}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{t.disconnectNamed(shown.current?.account ?? "")}</AlertDialogTitle>
           <AlertDialogDescription className="mt-1 mb-4 text-mute">{left ? t.copiesLeft : t.disconnectText}</AlertDialogDescription>
           <div className="flex justify-end gap-1.5">
-            <AlertDialogClose className="button">{t.cancel}</AlertDialogClose>
-            <AlertDialogClose onClick={() => void disconnect(shown.current!, left)} className="button text-danger">{left ? t.disconnectAnyway : t.disconnect}</AlertDialogClose>
+            <AlertDialogClose disabled={busy} className="button">{t.cancel}</AlertDialogClose>
+            {/* Stays focusable, so the answer finds the user here. */}
+            <button type="button" aria-disabled={busy} onClick={() => !busy && void disconnect(shown.current!, left)} className="button text-danger">{busy ? t.disconnecting : left ? t.disconnectAnyway : t.disconnect}</button>
           </div>
         </AlertDialogContent>
       </AlertDialog>
