@@ -23,8 +23,8 @@ export function groupTasks(events: Iterable<CalendarEvent>, today: string) {
 }
 
 /** "Bericht bis Freitag 2 h" has a day and a length. With a time it is planned right away. */
-export function taskFrom(line: string, now: string) {
-  const quick = parseQuick(line, now)
+export function taskFrom(line: string, now: string, calendars: string[]) {
+  const quick = parseQuick(line, now, calendars)
   // Tasks do not repeat, so the words for it stay readable.
   const title = quick.rule ? line.trim() : quick.title
   const planned = quick.start !== undefined

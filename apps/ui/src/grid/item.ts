@@ -21,6 +21,8 @@ export type Item = {
   private?: boolean
   /** Set for a task. */
   done?: boolean
+  /** How long a task takes, for when it moves among the hours. */
+  minutes?: number
   /** Set while the server does not have it yet. */
   state?: "waiting" | "issue"
 }
@@ -70,8 +72,9 @@ export function snapRange(from: number, to: number) {
 /** Turns an event into the kind of the area it is dragged over: all-day above the grid, timed inside. */
 export function convert(item: Item, columns: number, dDays: number, over: "bars" | "grid", at: { day: number; minute: number }): Item | undefined {
   if (item.days && over === "grid") {
-    const startMin = clamp(snap(at.minute - 30), 0, DAY - 60)
-    return { ...item, days: undefined, day: clamp(at.day, 0, columns - 1), startMin, endMin: startMin + 60 }
+    const length = Math.min(item.minutes ?? 60, DAY - STEP)
+    const startMin = clamp(snap(at.minute - 30), 0, DAY - length)
+    return { ...item, days: undefined, day: clamp(at.day, 0, columns - 1), startMin, endMin: startMin + length }
   }
   if (!isBar(item) && over === "bars") {
     return { ...item, days: Math.ceil(item.endMin / DAY) || 1, day: clamp(item.day + dDays, Math.min(0, item.day), columns - 1), startMin: 0, endMin: 0 }

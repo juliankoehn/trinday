@@ -31,7 +31,7 @@ export function cellAt(x: number, y: number, only?: HTMLElement): { day: number;
 }
 
 /** A place for something `length` minutes long, with its box on screen. Among the hours it snaps to a quarter of an hour. */
-export type Slot = { day: number; minute?: number; box: DOMRect }
+export type Slot = { day: number; minute?: number; /** A day of the month grid, which says nothing about the time. */ month?: boolean; box: DOMRect }
 export function slotAt(x: number, y: number, length: number): Slot | undefined {
   for (const el of document.querySelectorAll<HTMLElement>("[data-cells]")) {
     const cell = cellAt(x, y, el)
@@ -43,7 +43,7 @@ export function slotAt(x: number, y: number, length: number): Slot | undefined {
       const column = el.dataset.weeks ? cell.day % 7 : cell.day
       const row = el.dataset.weeks ? Math.floor(cell.day / 7) : 0
       const weeks = Number(el.dataset.weeks ?? 1)
-      return { day: cell.day, box: new DOMRect(left + (column / columns) * width, top + (row / weeks) * height, width / columns, height / weeks) }
+      return { day: cell.day, month: el.dataset.weeks !== undefined, box: new DOMRect(left + (column / columns) * width, top + (row / weeks) * height, width / columns, height / weeks) }
     }
     const minute = Math.min(1440 - Math.min(length, 1440), Math.floor(cell.minute / 15) * 15)
     return { day: cell.day, minute, box: new DOMRect(left + (cell.day / columns) * width, top + (minute / 1440) * height, width / columns, Math.max(20, (length / 1440) * height)) }

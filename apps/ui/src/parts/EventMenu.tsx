@@ -1,7 +1,7 @@
-import { Menu, MenuContent, MenuContextTrigger, MenuItem, MenuSeparator } from "@ui-sdk/react/menu"
+import { Menu, MenuContent, MenuContextTrigger, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "@ui-sdk/react/menu"
 import type { ComponentProps, MouseEvent, ReactNode } from "react"
 import { t } from "../i18n"
-import { ColorPicker } from "./ColorPicker"
+import { COLORS } from "./ColorPicker"
 import { Icon, type IconName } from "./icons"
 
 export type MenuEntry = { id: string; label: string; icon?: IconName; keys?: string; danger?: boolean; run: () => void } | "line"
@@ -29,7 +29,16 @@ export function EventMenu({ entries, color, onOpen, children, ...area }: Props) 
           ),
         )}
         {color && (
-          <div className="mt-1 border-t border-line px-2.5 pt-2.5 pb-2"><ColorPicker value={color.value} onChange={color.onChange} canClear /></div>
+          <MenuRadioGroup aria-label={t.color} value={color.value ?? "none"} onValueChange={(next) => color.onChange(next === "none" ? null : next)} className="mt-1 flex justify-between border-t border-line px-2.5 pt-2.5 pb-2">
+            {["none", ...COLORS].map((name) => {
+              const label = name === "none" ? t.calendarColor : t.colors[name as keyof typeof t.colors]
+              return (
+                <MenuRadioItem key={name} value={name} aria-label={label} title={label} data-color={name} className={`grid size-5.5 cursor-pointer place-items-center rounded-full outline-0 data-highlighted:outline-2 data-highlighted:outline-offset-2 data-highlighted:outline-ink ${name === "none" ? "border border-mute" : "bg-(--tone) text-paper"}`}>
+                  {(color.value ?? "none") === name && <Icon name="check" />}
+                </MenuRadioItem>
+              )
+            })}
+          </MenuRadioGroup>
         )}
       </MenuContent>
     </Menu>

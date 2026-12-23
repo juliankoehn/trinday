@@ -269,3 +269,93 @@ describe("tasks", () => {
     await waitFor(() => expect(api.events.get(A)?.task?.minutes).toBe(75))
   })
 })
+
+describe("found in review", () => {
+  const task = (over: object = {}) => ({ done: false, planned: false, due: null, minutes: 30, ...over })
+  const list = async () => {
+    await user.keyboard("u")
+    return within(await screen.findByRole("complementary", { name: "Tasks" }))
+  }
+  const palette = async (text: string) => {
+    await user.keyboard("{Control>}k{/Control}")
+    await user.type(await screen.findByRole("combobox", { name: "Search and commands" }), text)
+  }
+  const whole = { kind: "allDay", start: today, end: addDays(today, 1) } as const
+  const saturday = Array.from({ length: 7 }, (_, i) => addDays(today, i)).find((day) => new Date(`${day}T00:00Z`).getUTCDay() === 6)!
+
+  test("saving a task keeps what changed elsewhere meanwhile", async () => {
+    api.events.set(A, event(A, { title: "Report", task: task(), when: whole, version: 1 }))
+    await start()
+    const panel = await list()
+    await user.click(panel.getByRole("button", { name: /^Report/ }))
+    await user.type(await screen.findByRole("textbox", { name: "Notes" }), "ask Ana")
+    api.events.set(A, { ...api.events.get(A)!, color: "red", task: task({ done: true }), version: 2 })
+    act(() => void window.dispatchEvent(new Event("focus")))
+    await waitFor(() => expect(panel.getByRole("button", { name: /^Done/ })).toBeTruthy())
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(api.events.get(A)).toMatchObject({ notes: "ask Ana", color: "red", task: { done: true } }))
+  })
+
+  test("a click outside saves the task and opens nothing", async () => {
+    api.events.set(A, event(A, { title: "Report", task: task(), when: whole, version: 1 }))
+    await start()
+    const panel = await list()
+    await user.click(panel.getByRole("button", { name: /^Report/ }))
+    await user.type(await screen.findByRole("textbox", { name: "Notes" }), "ask Ana")
+    await user.click(document.querySelector<HTMLElement>("[data-hours]")!)
+    await waitFor(() => expect(api.events.get(A)?.notes).toBe("ask Ana"))
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull()
+    expect(api.events.size).toBe(1)
+  })
+
+  test("a word that names a command or an event does not add one", async () => {
+    api.events.set(A, event(A, { title: "Weekly", when: at(today, "09:00", "10:00"), version: 1 }))
+    await start()
+    await palette("today")
+    expect((await screen.findAllByRole("option"))[0].textContent).toMatch(/^Today/)
+    await user.keyboard("{Escape}")
+    await palette("weekly")
+    expect((await screen.findAllByRole("option"))[0].textContent).toMatch(/^Weekly.*9:00/)
+  })
+
+  test("the palette finds a task that is not on the calendar and opens it", async () => {
+    api.events.set(A, event(A, { title: "Tax return", task: task(), when: whole, version: 1 }))
+    await start()
+    await palette("tax")
+    await user.click(await screen.findByRole("option", { name: "Tax return" }))
+    expect((await screen.findByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Tax return")
+  })
+
+  test("an event on a hidden weekend is shown on its day", async () => {
+    localStorage.setItem("settings", JSON.stringify({ weekends: false }))
+    localStorage.setItem("view", "week")
+    api.events.set(A, event(A, { title: "Party", when: at(saturday, "20:00", "22:00"), version: 1 }))
+    await start()
+    await palette("party")
+    await user.click(await screen.findByRole("option", { name: /^Party/ }))
+    expect((await screen.findByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Party")
+    expect(await card("Party")).toBeTruthy()
+  })
+
+  test("a small change leaves the time in the repeated hour of another zone alone", async () => {
+    const when = { kind: "timed", start: "2026-10-24T21:30", end: "2026-10-24T22:00", tz: "America/New_York" } as const
+    api.events.set(A, event(A, { title: "Late call", when, version: 1 }))
+    await start()
+    await palette("late call")
+    await user.click(await screen.findByRole("option", { name: /^Late call/ }))
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "!{Enter}")
+    await waitFor(() => expect(api.events.get(A)).toMatchObject({ title: "Late call!", when }))
+  })
+
+  test("colours in the menu answer to the keyboard, and other keys do nothing behind it", async () => {
+    api.events.set(A, event(A, { title: "Call", when: at(today, "09:00", "10:00"), version: 1 }))
+    localStorage.setItem("view", "day")
+    await start()
+    fireEvent.contextMenu(await card("Call"))
+    const red = await screen.findByRole("menuitemradio", { name: "Red" })
+    await user.keyboard("7")
+    expect(screen.queryByText(/^Set 7/)).toBeNull()
+    await user.click(red)
+    await waitFor(() => expect(api.events.get(A)?.color).toBe("red"))
+  })
+})

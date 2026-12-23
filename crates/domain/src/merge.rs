@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use crate::event::{Event, Exception};
+use crate::event::{Event, Exception, Task};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Merged {
@@ -48,7 +48,15 @@ fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
     event.details.color = pick(&b.color, &m.color, &t.color, &mut conflict);
     event.details.free = pick(&b.free, &m.free, &t.free, &mut conflict);
     event.details.private = pick(&b.private, &m.private, &t.private, &mut conflict);
-    event.task = pick(&base.task, &mine.task, &theirs.task, &mut conflict);
+    event.task = match (&base.task, &mine.task, &theirs.task) {
+        (Some(b), Some(m), Some(t)) => Some(Task {
+            done: pick(&b.done, &m.done, &t.done, &mut conflict),
+            planned: pick(&b.planned, &m.planned, &t.planned, &mut conflict),
+            due: pick(&b.due, &m.due, &t.due, &mut conflict),
+            minutes: pick(&b.minutes, &m.minutes, &t.minutes, &mut conflict),
+        }),
+        (b, m, t) => pick(b, m, t, &mut conflict),
+    };
 
     let schedule = |e: &Event| (e.details.when.clone(), e.rule.clone());
     if schedule(mine) == schedule(base) && schedule(theirs) == schedule(base) {

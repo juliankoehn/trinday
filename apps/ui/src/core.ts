@@ -52,8 +52,8 @@ export const viewTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export const loadCore = () => init({ module_or_path: wasmUrl })
 
-export function expand(events: CalendarEvent[], from: string, to: string) {
-  return JSON.parse(wasm.expand(JSON.stringify(events), from, to, viewTz())) as { occurrences: Occurrence[]; failed: string[] }
+export function expand(events: CalendarEvent[], from: string, to: string, tz = viewTz()) {
+  return JSON.parse(wasm.expand(JSON.stringify(events), from, to, tz)) as { occurrences: Occurrence[]; failed: string[] }
 }
 export const remindersOf = (events: CalendarEvent[], from: number, to: number): Reminder[] => JSON.parse(wasm.reminders(JSON.stringify(events), from, to, viewTz()))
 export const meetingOf = (location: string, notes: string): Meeting | null => JSON.parse(wasm.meeting(location, notes))

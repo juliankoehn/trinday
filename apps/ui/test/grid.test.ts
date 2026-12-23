@@ -129,3 +129,8 @@ test("a month without weekends drops what lies on them and cuts what reaches int
   const [week] = layoutMonth([bar("weekend", 5, 2), bar("friday", 4, 3), bar("on", 4, 5)], 1, 5)
   expect(week.map(({ item, first, last, after }) => [item.id, first, last, after])).toEqual([["friday", 4, 4, false], ["on", 4, 4, true]])
 })
+
+test("a task dragged from the all-day row into the hours keeps its length", () => {
+  const bar = { id: "a", title: "", color: "gray", day: 0, days: 1, startMin: 0, endMin: 0, end: "", minutes: 120 }
+  expect(convert(bar, 7, 0, "grid", { day: 2, minute: 630 })).toMatchObject({ day: 2, days: undefined, startMin: 600, endMin: 720 })
+})

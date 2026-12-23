@@ -6,7 +6,7 @@ import { fold } from "./search"
 export type Quick = {
   title: string
   location: string
-  /** The name after a #. */
+  /** The calendar named after a #. */
   calendar?: string
   day?: string
   /** The last day of several. */
@@ -34,7 +34,7 @@ const month = (word: string) => MONTHS.find(([name]) => name.startsWith(fold(wor
 
 const any = (names: object) => Object.keys(names).join("|")
 const MONTH = "jan(?:uar|uary)?|feb(?:ruar|ruary)?|m[äa]r(?:z|ch)?|apr(?:il)?|mai|may|jun[ie]?|jul[iy]?|aug(?:ust)?|sep(?:t|tember)?|o[kc]t(?:ober)?|nov(?:ember)?|de[zc](?:ember)?"
-const DATE = `(\\d{4})-(\\d\\d)-(\\d\\d)|(\\d{1,2})\\.\\s?(\\d{1,2})\\.(\\d{4}|\\d\\d(?![\\d:.]))?|(\\d{1,2})(?:\\.|st|nd|rd|th)?\\s(${MONTH})\\.?(?:\\s(\\d{4}))?|(${MONTH})\\.?\\s(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s(\\d{4}))?`
+const DATE = `(\\d{4})-(\\d\\d)-(\\d\\d)|(\\d{1,2})\\.\\s?(\\d{1,2})\\.(\\d{4}|\\d\\d(?![\\d:.]))?|(\\d{1,2})(?:\\.|st|nd|rd|th)?\\s(${MONTH})\\.?(?:\\s(\\d{4}))?|(${MONTH})\\.?\\s(\\d{1,2})(?![:.]\\d|\\s?(?:uhr|h|am|pm)(?![\\p{L}]))(?:st|nd|rd|th)?(?:,?\\s(\\d{4}))?`
 const TO = "\\s?(?:-|–|bis(?: zum)?|to|until)\\s?"
 const HOUR = "(\\d{1,2})(?:[:.](\\d\\d))?\\s?(uhr|h|am|pm)?"
 const ON = "(?:(?:am|on|ab|vom|from|der|den|the)\\s)?"
@@ -56,7 +56,16 @@ function toDay(parts: (string | undefined)[], today: string): string | undefined
 
 const following = (today: string, index: number) => addDays(today, (index + 1 - weekday(today) + 7) % 7 || 7)
 
-export function parseQuick(text: string, now: string): Quick {
+const clean = (text: string) =>
+  text
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.])/g, "$1")
+    .trim()
+    .replace(/^(?:am|um|on|at|von|from|,)\s+|[\s,]+(?:am|um|on|at|von|from|ab|für|for|bis|to|by)$|[\s,]+$/giu, "")
+    .trim()
+
+/** A # only counts in front of the start of one of these calendar names. */
+export function parseQuick(text: string, now: string, calendars: string[] = []): Quick {
   const today = dayOf(now)
   const found: Quick = { title: "", location: "", rule: null }
   let rest = ` ${text} `
@@ -69,8 +78,7 @@ export function parseQuick(text: string, now: string): Quick {
   }
 
   take(/https?:\/\/\S+/, ([url]) => (found.location = url))
-  take(/(?<=\s)@\s?(.+)$/, ([, place]) => (found.location = found.location || place.trim()))
-  take(/(?<=\s)#([\p{L}\p{N}_-]+)/u, ([, name]) => (found.calendar = name))
+  take(/(?<=\s)#([\p{L}\p{N}_-]+)/u, ([, name]) => (found.calendar = calendars.find((one) => fold(one).startsWith(fold(name)))) !== undefined)
 
   // Repeats
   const every = "(?:jede[nrs]?|every|each)"
@@ -83,10 +91,12 @@ export function parseQuick(text: string, now: string): Quick {
   }) ||
     take(`(?:alle|every)\\s(\\d{1,2})\\s(tage|wochen|monate|jahre|days|weeks|months|years)`, ([, n, name]) => (Number(n) ? (found.rule = `FREQ=${unit(name)}${Number(n) > 1 ? `;INTERVAL=${Number(n)}` : ""}`) : false)) ||
     take(`${every}\\s(tag|woche|monat|jahr|day|week|month|year)`, ([, name]) => (found.rule = `FREQ=${unit(name)}`)) ||
-    take("täglich|daily", () => (found.rule = "FREQ=DAILY")) ||
-    take("wöchentlich|weekly", () => (found.rule = "FREQ=WEEKLY")) ||
-    take("monatlich|monthly", () => (found.rule = "FREQ=MONTHLY")) ||
-    take("jährlich|yearly", () => (found.rule = "FREQ=YEARLY"))
+    take(`${every}\\s(?:morgen|mittag|abend|nacht|morning|evening|night)`, () => (found.rule = "FREQ=DAILY")) ||
+    // At the start, "Daily" and the like are the names of meetings.
+    take("täglich|(?<=\\S\\s+)daily", () => (found.rule = "FREQ=DAILY")) ||
+    take("wöchentlich|(?<=\\S\\s+)weekly", () => (found.rule = "FREQ=WEEKLY")) ||
+    take("monatlich|(?<=\\S\\s+)monthly", () => (found.rule = "FREQ=MONTHLY")) ||
+    take("jährlich|(?<=\\S\\s+)yearly", () => (found.rule = "FREQ=YEARLY"))
 
   // Days
   const dated = (match: (string | undefined)[], at: number) => toDay(match.slice(at, at + 12), today)
@@ -143,12 +153,9 @@ export function parseQuick(text: string, now: string): Quick {
   })
   if (found.start !== undefined && found.end === undefined && found.length) found.end = found.start + found.length
 
-  found.title = rest
-    .replace(/\s+/g, " ")
-    .replace(/\s+([,.])/g, "$1")
-    .trim()
-    .replace(/^(?:am|um|on|at|von|from|,)\s+|[\s,]+(?:am|um|on|at|von|from|ab|für|for|bis|to|by)$|[\s,]+$/giu, "")
-    .trim()
+  // Last, so that a date behind the place still counts.
+  take(/(?<=\s)@\s?(.+)$/, ([, place]) => (found.location = [clean(place), found.location].filter(Boolean).join(" ")))
+  found.title = clean(rest)
   return found
 }
 

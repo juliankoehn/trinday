@@ -72,15 +72,14 @@ describe("reminders", () => {
     expect(labels()).toEqual(["10 min before"])
   })
 
-  test("the shell gets what is due soon, but nothing from hidden calendars or when switched off", async () => {
+  test("the shell gets what is due soon, also from hidden calendars, but nothing when switched off", async () => {
     api.events.set(A, event(A, { title: "Dentist", when: at(addDays(today, 2), "09:00", "10:00"), reminders: [10], version: 1 }))
     api.events.set(B, event(B, { title: "Far", when: at(addDays(today, 60), "09:00", "10:00"), reminders: [10], version: 1 }))
     await start()
     await waitFor(() => expect(planned.at(-1)?.map((r) => r.title)).toEqual(["Dentist"]))
     await user.click(screen.getByRole("button", { name: "Persönlich" }))
-    await waitFor(() => expect(planned.at(-1)).toEqual([]))
-    await user.click(screen.getByRole("button", { name: "Persönlich" }))
-    await waitFor(() => expect(planned.at(-1)).toHaveLength(1))
+    await waitFor(() => expect([...api.calendars.values()][0].visible).toBe(false))
+    expect(planned.at(-1)).toHaveLength(1)
     await user.click(screen.getByRole("button", { name: "Settings" }))
     await user.click(await screen.findByRole("switch", { name: "Notifications" }))
     await waitFor(() => expect(planned.at(-1)).toEqual([]))

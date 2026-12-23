@@ -8,7 +8,7 @@ import { describeTime } from "../grid/label"
 import { t } from "../i18n"
 import { hasTime, parseQuick, type Quick, whenOfQuick } from "../quick"
 import { describeRule } from "../rule"
-import { fold, search } from "../search"
+import { fold, search, searchTasks } from "../search"
 import { Swatch } from "./Choice"
 import { Icon, type IconName } from "./icons"
 
@@ -23,6 +23,7 @@ type Props = {
   onShow: (o: Occurrence) => void
   onAdd: (quick: Quick) => void
   onAddTask: (line: string) => void
+  onShowTask: (id: string) => void
 }
 
 export function Palette({ open, onClose, ...props }: Props) {
@@ -40,17 +41,19 @@ export function Palette({ open, onClose, ...props }: Props) {
 const item = "flex h-9 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 data-highlighted:bg-hover"
 const heading = "px-2.5 pt-2 pb-1 text-xs text-mute"
 
-function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAddTask }: Omit<Props, "open">) {
+function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAddTask, onShowTask }: Omit<Props, "open">) {
   const [query, setQuery] = useState("")
   const wanted = useDeferredValue(query)
   const found = useMemo(() => search(events, wanted, now), [events, wanted, now])
+  const tasks = useMemo(() => searchTasks(events, wanted), [events, wanted])
   const words = fold(query).split(/\s+/).filter(Boolean)
   const shown = actions.filter((action) => words.every((word) => fold(action.label).includes(word)))
-  const quick = useMemo(() => parseQuick(query, now), [query, now])
+  const quick = useMemo(() => parseQuick(query, now, [...calendars.values()].map((one) => one.name)), [query, now, calendars])
   const when = whenOfQuick(quick, now, "UTC")
-  const calendar = quick.calendar && [...calendars.values()].find((one) => fold(one.name).startsWith(fold(quick.calendar!)))
-  // With a date or time the line is meant as an event; otherwise it is more likely a search.
-  const add = query.trim() && (
+  const calendar = quick.calendar && [...calendars.values()].find((one) => one.name === quick.calendar)
+  // A line with a date that finds nothing is meant as an event. Enter must never add one when something was found.
+  const first = hasTime(quick) && !found.length && !tasks.length && !shown.length
+  const add = quick.title && (
     <CommandGroup key="add">
       <CommandGroupLabel className={heading}>{t.addHeading}</CommandGroupLabel>
       <CommandItem value="add-event" className={item}>
@@ -71,6 +74,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
     // Whatever opens next needs the focus this dialog gives back first.
     if (value === "add-event") return void setTimeout(() => onAdd(quick))
     if (value === "add-task") return void setTimeout(() => onAddTask(query))
+    if (tasks.some((task) => task.id === value)) return void setTimeout(() => onShowTask(value))
     setTimeout(() => (action ? action.run() : event && onShow(event)))
   }
   return (
@@ -81,7 +85,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
       </div>
       <CommandEmpty className="empty:hidden p-6 text-center text-mute">{t.nothingFound}</CommandEmpty>
       <CommandList aria-label={t.palette} className="min-h-0 overflow-y-auto p-2 outline-0 empty:hidden">
-        {hasTime(quick) && add}
+        {first && add}
         {found.length > 0 && (
           <CommandGroup>
             <CommandGroupLabel className={heading}>{t.grid}</CommandGroupLabel>
@@ -90,6 +94,17 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
                 <Swatch color={calendars.get(o.calendarId)?.color ?? "gray"} />
                 <span className="min-w-0 flex-1 truncate font-medium">{o.title || t.untitled}</span>
                 <span className="shrink-0 text-mute">{describeTime(o)}{o.start.slice(0, 4) !== now.slice(0, 4) && ` ${o.start.slice(0, 4)}`}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {tasks.length > 0 && (
+          <CommandGroup>
+            <CommandGroupLabel className={heading}>{t.tasks}</CommandGroupLabel>
+            {tasks.map((task) => (
+              <CommandItem key={task.id} value={task.id} className={item}>
+                <Icon name="tasks" />
+                <span className={`min-w-0 flex-1 truncate font-medium ${task.task!.done ? "text-mute line-through" : ""}`}>{task.title || t.untitled}</span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -106,7 +121,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
             ))}
           </CommandGroup>
         )}
-        {!hasTime(quick) && add}
+        {!first && add}
       </CommandList>
     </Command>
   )

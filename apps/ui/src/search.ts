@@ -19,6 +19,14 @@ function score(words: string[], { title, location, notes }: Texts) {
   return total / words.length
 }
 
+/** Tasks without a place on the calendar, open ones first. */
+export function searchTasks(events: CalendarEvent[], query: string, limit = 10): CalendarEvent[] {
+  const words = fold(query).split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const matching = events.filter((event) => event.task && !event.task.planned && score(words, event))
+  return matching.sort((a, b) => Number(a.task!.done) - Number(b.task!.done) || score(words, b) - score(words, a)).slice(0, limit)
+}
+
 const AHEAD = 400
 const BACK = 1200
 

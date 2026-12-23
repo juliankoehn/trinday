@@ -104,3 +104,14 @@ fn a_moment_reads_differently_in_another_zone() {
     assert_eq!((kolkata("2026-12-23T20:00"), kolkata("2026-07-01T20:00")), ("2026-12-24T00:30".into(), "2026-07-01T23:30".into()));
     assert_eq!(domain::convert("2026-12-23T20:00", "Europe/Berlin", "Mars/Base"), Err(Error::UnknownZone));
 }
+
+#[test]
+fn ticking_off_and_another_length_do_not_conflict() {
+    let base = task(true);
+    let (mut mine, mut theirs) = (base.clone(), base.clone());
+    mine.task.as_mut().unwrap().done = true;
+    theirs.task.as_mut().unwrap().minutes = 90;
+    let merged = domain::merge(Some(&base), Some(&mine), Some(&theirs));
+    let task = merged.event.unwrap().task.unwrap();
+    assert_eq!((merged.conflict, task.done, task.minutes), (false, true, 90));
+}

@@ -3,11 +3,11 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover"
 import { type FormEvent, type PointerEvent, useMemo, useState } from "react"
 import type { Calendar } from "../api"
-import type { CalendarEvent } from "../core"
+import type { CalendarEvent, Edit, Task } from "../core"
 import { dayOf } from "../dates"
 import { type Slot, slotAt } from "../grid/press"
 import { format, formatTime, t } from "../i18n"
-import { type Group, groupTasks, type TaskEvent } from "../tasks"
+import { type Group, groupTasks, isTask, type TaskEvent } from "../tasks"
 import { inView } from "../zones"
 import { Choice, Swatch } from "./Choice"
 import { DateField } from "./DateField"
@@ -26,18 +26,22 @@ export function DueField({ due, today, onChange }: { due: string | null; today: 
   )
 }
 
-function TaskForm({ event, calendars, today, onSave, onDelete }: { event: TaskEvent; calendars: Calendar[]; today: string; onSave: (event: TaskEvent) => void; onDelete: () => void }) {
-  const [draft, setDraft] = useState(event)
-  const { task } = draft
-  const set = (part: Partial<TaskEvent>) => setDraft({ ...draft, ...part })
+/** What to change. The rest of the task may have changed elsewhere and stays as it is. */
+export type TaskChange = Partial<Omit<Edit, "task">> & { task?: Partial<Task> }
+const touched = <T extends object>(now: T, before: T) => Object.fromEntries(Object.entries(now).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(before[name as keyof T]))) as Partial<T>
+
+type FormProps = { event: TaskEvent; calendars: Calendar[]; today: string; onChange: (event: TaskEvent) => void; onSave: () => void; onDelete: () => void }
+function TaskForm({ event, calendars, today, onChange, onSave, onDelete }: FormProps) {
+  const { task } = event
+  const set = (part: Partial<TaskEvent>) => onChange({ ...event, ...part })
   function submit(submitted: FormEvent) {
     submitted.preventDefault()
-    onSave(draft)
+    onSave()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2.5">
+    <form onSubmit={submit} data-editor="" className="flex flex-col gap-2.5">
       <PopoverTitle className="sr-only">{t.editTask}</PopoverTitle>
-      <input aria-label={t.eventTitle} placeholder={t.addTitle} value={draft.title} maxLength={1000} onChange={(change) => set({ title: change.target.value })} className="-mx-1 h-8 rounded-[7px] px-1 text-[15px] font-semibold outline-0" />
+      <input aria-label={t.eventTitle} placeholder={t.addTitle} value={event.title} maxLength={1000} onChange={(change) => set({ title: change.target.value })} className="-mx-1 h-8 rounded-[7px] px-1 text-[15px] font-semibold outline-0" />
       <div className={row}><span className="text-mute">{t.due}</span><DueField due={task.due} today={today} onChange={(due) => set({ task: { ...task, due } })} /></div>
       {/* On the calendar the length is that of the event. */}
       {!task.planned && (
@@ -48,9 +52,9 @@ function TaskForm({ event, calendars, today, onSave, onDelete }: { event: TaskEv
       )}
       <div className={row}>
         <span className="text-mute">{t.calendar}</span>
-        <Choice label={t.calendar} value={draft.calendarId} items={calendars.map((calendar) => ({ value: calendar.id, label: calendar.name, mark: <Swatch color={calendar.color} /> }))} onChange={(calendarId) => set({ calendarId })} />
+        <Choice label={t.calendar} value={event.calendarId} items={calendars.map((calendar) => ({ value: calendar.id, label: calendar.name, mark: <Swatch color={calendar.color} /> }))} onChange={(calendarId) => set({ calendarId })} />
       </div>
-      <textarea aria-label={t.notes} placeholder={t.notes} value={draft.notes} rows={3} maxLength={20_000} onChange={(change) => set({ notes: change.target.value })} className="field h-auto resize-none py-1.5" />
+      <textarea aria-label={t.notes} placeholder={t.notes} value={event.notes} rows={3} maxLength={20_000} onChange={(change) => set({ notes: change.target.value })} className="field h-auto resize-none py-1.5" />
       <div className="flex justify-end">
         <button type="button" onClick={onDelete} className="button mr-auto -ml-2 px-2 text-danger"><Icon name="trash" /> {t.delete}</button>
         <button type="submit" className="button primary">{t.save}</button>
@@ -64,20 +68,36 @@ type Props = {
   calendars: ReadonlyMap<string, Calendar>
   now: string
   onAdd: (line: string) => void
-  onSave: (event: TaskEvent) => void
+  /** The task whose details are open. */
+  open?: string
+  onOpen: (id?: string) => void
+  onSave: (id: string, change: TaskChange) => void
   onDone: (event: TaskEvent, done: boolean) => void
   onDelete: (event: TaskEvent) => void
   onPlan: (event: TaskEvent, slot: Slot) => void
   onClose: () => void
 }
 
-export function Tasks({ events, calendars, now, onAdd, onSave, onDone, onDelete, onPlan, onClose }: Props) {
+export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onDone, onDelete, onPlan, onClose }: Props) {
   const today = dayOf(now)
   const groups = useMemo(() => groupTasks(events, today), [events, today])
   const [line, setLine] = useState("")
-  const [open, setOpen] = useState<string>()
+  // Kept here because a task ticked off elsewhere moves to another group while its form is open.
+  const [form, setForm] = useState<{ opened: TaskEvent; draft: TaskEvent }>()
+  if (form?.opened.id !== open) {
+    const event = events.find((event) => event.id === open)
+    if (event ? isTask(event) : form) setForm(event && { opened: event as TaskEvent, draft: event as TaskEvent })
+  }
   const [showDone, setShowDone] = useState(false)
   const [drag, setDrag] = useState<{ event: TaskEvent; x: number; y: number; slot?: Slot }>()
+  const doneIsOpen = groups.done.some((event) => event.id === open)
+  function close(id: string, keep: boolean) {
+    onOpen(undefined)
+    if (!keep || !form) return
+    const { task: _, ...details } = touched(form.draft, form.opened)
+    const task = touched(form.draft.task, form.opened.task)
+    if (Object.keys({ ...details, ...task }).length) onSave(id, { ...details, task })
+  }
   const empty = Object.values(groups).every((list) => list.length === 0)
 
   function grab(down: PointerEvent<HTMLElement>, event: TaskEvent) {
@@ -101,8 +121,8 @@ export function Tasks({ events, calendars, now, onAdd, onSave, onDone, onDelete,
     return [task.due && t.dueOn(short(task.due)), t.duration(task.minutes)].filter(Boolean).join(" · ")
   }
   const section = (name: Group) => {
-    const list = name === "done" ? groups.done.slice(-50).toReversed() : groups[name]
-    if (!list.length || (name === "done" && !showDone)) return null
+    const list = name === "done" ? groups.done.toReversed().filter((event, i) => i < 50 || event.id === open) : groups[name]
+    if (!list.length || (name === "done" && !showDone && !doneIsOpen)) return null
     return (
       <section key={name} aria-label={t.taskGroups[name]}>
         {name !== "done" && <h3 className={`px-1.5 pb-1 text-xs font-medium ${name === "overdue" ? "text-danger" : "text-mute"}`}>{t.taskGroups[name]}</h3>}
@@ -112,20 +132,22 @@ export function Tasks({ events, calendars, now, onAdd, onSave, onDone, onDelete,
               <Checkbox aria-label={t.markDone(event.title || t.untitled)} checked={event.task.done} onCheckedChange={(done) => onDone(event, done === true)} className="mt-1 ml-0.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-full">
                 <span className="grid size-4 place-items-center rounded-full border-[1.6px] border-(--tone) text-(--tone) [&_svg]:size-3"><CheckboxIndicator><Icon name="check" /></CheckboxIndicator></span>
               </Checkbox>
-              <Popover open={open === event.id} onOpenChange={(next) => setOpen(next ? event.id : undefined)}>
+              <Popover open={open === event.id} onOpenChange={(next, { reason, cancel }) => {
+                if (next) return onOpen(event.id)
+                if (reason === "window-blur" || reason === "anchor-hidden") return cancel()
+                close(event.id, reason !== "escape-key")
+              }}>
                 <PopoverTrigger onPointerDown={(down: PointerEvent<HTMLElement>) => grab(down, event)} className={`min-w-0 flex-1 touch-none rounded-[7px] py-1.5 pr-2 pl-0.5 text-left ${drag?.event.id === event.id ? "opacity-40" : ""}`}>
                   <span className={`line-clamp-2 font-medium wrap-anywhere ${event.task.done ? "text-mute line-through" : ""}`}>{event.title || t.untitled}</span>
                   {!event.task.done && <span className="flex items-center gap-1 text-xs text-mute [&_svg]:size-3">{event.task.planned && <Icon name="calendar" />}{about(event)}</span>}
                 </PopoverTrigger>
                 <PopoverContent side="left" align="start" sideOffset={10} collisionPadding={12} className="popup w-80 p-4">
                   <TaskForm
-                    event={event} calendars={[...calendars.values()]} today={today}
-                    onSave={(next) => {
-                      setOpen(undefined)
-                      onSave(next)
-                    }}
+                    event={form?.opened.id === event.id ? form.draft : event} calendars={[...calendars.values()]} today={today}
+                    onChange={(draft) => form && setForm({ ...form, draft })}
+                    onSave={() => close(event.id, true)}
                     onDelete={() => {
-                      setOpen(undefined)
+                      close(event.id, false)
                       onDelete(event)
                     }}
                   />
@@ -157,7 +179,7 @@ export function Tasks({ events, calendars, now, onAdd, onSave, onDone, onDelete,
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-4">
         {empty && <p className="px-1.5 leading-relaxed text-mute">{t.noTasks}</p>}
         {(["overdue", "today", "later", "someday"] as const).map(section)}
-        {groups.done.length > 0 && <button type="button" aria-expanded={showDone} onClick={() => setShowDone(!showDone)} className="button self-start px-1.5 font-medium text-mute">{t.doneTasks(groups.done.length)}</button>}
+        {groups.done.length > 0 && <button type="button" aria-expanded={showDone || doneIsOpen} onClick={() => setShowDone(!showDone)} className="button self-start px-1.5 font-medium text-mute">{t.doneTasks(groups.done.length)}</button>}
         {section("done")}
       </div>
       {drag && (
