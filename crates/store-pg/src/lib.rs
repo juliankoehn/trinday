@@ -61,8 +61,13 @@ impl Store for PgStore {
                 .bind(&subject.subject)
                 .execute(&mut *tx)
                 .await
-                .map_err(hide)?;
-            if created.rows_affected() == 1 {
+                .map_err(hide);
+            // Another request can create the same user at this moment. If that commits after our first read, the insert fails.
+            let created = match created {
+                Err(Error::Stale) => false,
+                other => other?.rows_affected() == 1,
+            };
+            if created {
                 sqlx::query("insert into workspace (id) values ($1)").bind(workspace_id).execute(&mut *tx).await.map_err(hide)?;
                 sqlx::query("insert into membership (workspace_id, user_id) values ($1, $2)")
                     .bind(workspace_id)
@@ -75,7 +80,6 @@ impl Store for PgStore {
                 tx.commit().await.map_err(hide)?;
                 return Ok(Session { user_id, workspace_id });
             }
-            // Another request created the same user at this moment.
         }
         let row = sqlx::query(known).bind(&subject.issuer).bind(&subject.subject).fetch_one(&self.pool).await.map_err(hide)?;
         let user_id: Uuid = row.get(0);

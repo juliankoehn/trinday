@@ -129,8 +129,8 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
   /** The offer to undo always means the latest action, so the next one replaces it. */
   const act = (change: Change, text?: string) => {
     toaster.dismiss()
-    store.run(change)
-    if (text) toaster(text, { action: { label: t.undo, onAction: () => void store.undo() } })
+    const action = store.run(change)
+    if (text) toaster(text, { action: { label: t.undo, onAction: () => void (store.undo(action) || toaster(t.stale)) } })
   }
   const ask = (title: string, scopes: Scope[]) =>
     new Promise<Scope | undefined>((resolve) =>
@@ -183,19 +183,31 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     if (event && (await change(key, event, o.original, { ...editOf(o, event), when })) === "outdated") toaster(t.stale)
   }
 
+  /** Returns whether the editor could be closed. */
   async function save(current: EditorState) {
     const { key, event, original, initial, edit } = current
-    if (endsBeforeStart(edit)) return
+    if (endsBeforeStart(edit)) return false
     setEditor((now) => (now?.key === key ? undefined : now))
-    if (event && JSON.stringify(edit) === JSON.stringify(initial)) return
+    if (event && JSON.stringify(edit) === JSON.stringify(initial)) return true
     const result = event ? await change(key, event, original, edit) : actEvents(() => createEvent(edit), t.created)
     if (result === "cancelled") setEditor(current)
     if (result === "invalid") setEditor({ ...current, error: t.notSaved })
     if (result === "outdated") setEditor(rebase(current, store.get().events.get(event!.id)))
+    return result === "done"
+  }
+
+  /** The click that closes an editor may also ask for another one, which has to wait for the outcome. */
+  const closing = useRef<Promise<boolean>>(undefined)
+  const latest = useRef<{ open: typeof open; create: typeof create }>(undefined)
+  latest.current = { open, create }
+  function occupied(retry: () => void) {
+    if (!closing.current) return editor !== undefined || question !== undefined
+    void closing.current.then((closed) => closed && setTimeout(retry))
+    return true
   }
 
   function open(key: string) {
-    if (editor?.key === key) return
+    if (occupied(() => latest.current!.open(key))) return
     const o = saved.occurrences.find((o) => keyOf(o) === key)
     const event = o && store.get().events.get(o.eventId)
     if (!event) return
@@ -206,6 +218,7 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
   }
 
   function create(when: When) {
+    if (occupied(() => latest.current!.create(when))) return
     const home = calendars.find((calendar) => calendar.visible) ?? calendars[0]
     if (!home) return
     // A new event must be visible, even if every calendar is hidden.
@@ -287,9 +300,11 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
     // Looking something up in another window or changing the date must not end the edit.
     if (reason === "window-blur" || reason === "anchor-hidden" || question) return cancel()
     const untouched = JSON.stringify(editor.edit) === JSON.stringify(editor.initial)
-    if (reason === "escape-key" || untouched) return setEditor(undefined)
-    if (endsBeforeStart(editor.edit)) return cancel()
-    void save(editor)
+    if (reason !== "escape-key" && !untouched && endsBeforeStart(editor.edit)) return cancel()
+    if (reason === "escape-key" || untouched) setEditor(undefined)
+    const done = reason === "escape-key" || untouched ? new Promise<boolean>((resolve) => setTimeout(() => resolve(true))) : save(editor)
+    closing.current = done
+    void done.finally(() => closing.current === done && (closing.current = undefined))
   }, [editor, question])
 
   const saveCalendar = (calendar: Calendar) => {
@@ -323,9 +338,9 @@ export function App({ api, disk, retryMs }: { api: Api; disk?: Disk; retryMs?: n
           {view !== "month" && <span className="ml-1 whitespace-nowrap text-mute">{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
           {/* In the header, so the grid never moves when the connection comes and goes. */}
           <div role="status" className="ml-2 flex min-w-0 flex-1 items-center gap-1.5">
-            {state.status === "offline" && (
-              <span className={`truncate rounded-[7px] px-2.5 py-1.5 ${state.kept || !state.waiting ? "bg-side text-mute" : "text-danger"}`}>
-                {!state.waiting ? t.offline : state.kept ? `${t.offline} · ${t.waiting(state.waiting)}` : t.notKept}
+            {(state.status === "offline" || (state.atRisk && state.issues.length > 0)) && (
+              <span className={`truncate rounded-[7px] px-2.5 py-1.5 ${state.atRisk ? "text-danger" : "bg-side text-mute"}`}>
+                {[state.status === "offline" && t.offline, state.atRisk ? t.notKept : state.waiting > 0 && t.waiting(state.waiting)].filter(Boolean).join(" · ")}
               </span>
             )}
             {state.issues.length > 0 && <button type="button" onClick={() => setDeciding(true)} className="button min-w-0 bg-side text-accent"><span className="truncate">{t.issues(state.issues.length)}</span></button>}

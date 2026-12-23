@@ -1,9 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, test } from "vitest"
+import { useState } from "react"
+import { Popover, PopoverContent } from "@ui-sdk/react/popover"
+import { beforeEach, expect, test, vi } from "vitest"
 import { App } from "../src/App"
+import type { Edit } from "../src/core"
+import { Editor } from "../src/parts/Editor"
 import { addDays, dayOf, now } from "../src/dates"
-import { A, event, FakeApi } from "./fake-api"
+import { A, event, FakeApi, HOME } from "./fake-api"
 
 const today = dayOf(now())
 const at = (start: string, end: string) => ({ kind: "timed" as const, start: `${today}T${start}`, end: `${today}T${end}`, tz: Intl.DateTimeFormat().resolvedOptions().timeZone })
@@ -184,4 +188,68 @@ test("a conflict shows both versions and the chosen one stays", async () => {
   await user.click(dialog.getByRole("button", { name: "Keep mine" }))
   await waitFor(() => expect(api.events.get(A)?.title).toBe("Dentist 2"))
   await waitFor(() => expect(screen.queryByText(/^1 change needs you/)).toBeNull())
+})
+
+test("moving a new event through several days keeps its weekdays", async () => {
+  const onChange = vi.fn()
+  const Harness = () => {
+    const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", calendarId: A, rule: "FREQ=WEEKLY;BYDAY=MO,WE", when: { kind: "allDay", start: "2026-12-23", end: "2026-12-24" } })
+    onChange(edit.rule)
+    return <Popover open><PopoverContent><Editor edit={edit} original={null} isNew calendars={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
+  }
+  render(<Harness />)
+  // Every finished part of the date is reported: December 5, then January 5.
+  const part = (name: RegExp) => within(screen.getByRole("group", { name: "From" })).getByRole("spinbutton", { name })
+  await user.click(part(/day/i))
+  await user.keyboard("05")
+  await user.click(part(/month/i))
+  await user.keyboard("01")
+  await user.click(part(/year/i))
+  await user.keyboard("2027")
+  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("FREQ=WEEKLY;BYDAY=MO,TU"))
+})
+
+test("all day and back keeps the time of an event that ends at midnight", async () => {
+  const when = { kind: "timed", start: "2026-12-23T22:00", end: "2026-12-24T00:00", tz: "Europe/Berlin" } as const
+  const onChange = vi.fn()
+  const Harness = () => {
+    const [edit, setEdit] = useState<Edit>({ title: "", location: "", notes: "", calendarId: A, rule: null, when })
+    onChange(edit.when)
+    return <Popover open><PopoverContent><Editor edit={edit} original={null} isNew calendars={[]} onChange={setEdit} onSave={() => {}} onCancel={() => {}} onDelete={() => {}} /></PopoverContent></Popover>
+  }
+  render(<Harness />)
+  await user.click(screen.getByRole("switch"))
+  expect(onChange).toHaveBeenLastCalledWith({ kind: "allDay", start: "2026-12-23", end: "2026-12-24" })
+  await user.click(screen.getByRole("switch"))
+  expect(onChange).toHaveBeenLastCalledWith(when)
+})
+
+test("clicking another event does not throw away an edit that cannot be saved", async () => {
+  const mine = event(A, { title: "Dentist", when: at("09:00", "10:00"), version: 1 })
+  api.events.set(A, mine)
+  api.events.set(HOME, event(HOME, { title: "Lunch", when: at("12:00", "13:00"), version: 1 }))
+  await start()
+  await user.click(await card("Dentist"))
+  const title = await screen.findByRole("textbox", { name: "Title" })
+  await user.type(title, " at noon")
+  api.events.set(A, { ...mine, notes: "from elsewhere", version: 2 })
+  window.dispatchEvent(new Event("focus"))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await user.click(await card("Lunch"))
+  await screen.findByText(/changed elsewhere/)
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe("Dentist at noon")
+})
+
+test("one click closes an editor and opens the next event", async () => {
+  api.events.set(A, event(A, { title: "Dentist", when: at("09:00", "10:00"), version: 1 }))
+  api.events.set(HOME, event(HOME, { title: "Lunch", when: at("12:00", "13:00"), version: 1 }))
+  await start()
+  await user.click(await card("Dentist"))
+  await screen.findByRole("textbox", { name: "Title" })
+  await user.click(await card("Lunch"))
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe("Lunch"))
+  await user.type(screen.getByRole("textbox", { name: "Title" }), " break")
+  await user.click(await card("Dentist"))
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe("Dentist"))
+  await waitFor(() => expect(api.events.get(HOME)?.title).toBe("Lunch break"))
 })

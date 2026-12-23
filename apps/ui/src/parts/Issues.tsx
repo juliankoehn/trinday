@@ -4,7 +4,7 @@ import { dayOf } from "../dates"
 import { describeTime } from "../grid/label"
 import { t } from "../i18n"
 import { describeRule } from "../rule"
-import type { State, Step } from "../store"
+import { sameEvent, type State, type Step } from "../store"
 import { Swatch } from "./Choice"
 
 type Side = CalendarEvent | null
@@ -36,7 +36,7 @@ type Props = { open: boolean; issue?: Step; state: State; onClose: () => void; o
 /** Asks about one issue after the other. */
 export function Issues({ open, issue, state, onClose, onResolve }: Props) {
   const conflict = issue?.issue === "conflict"
-  const events = [...(issue?.events ?? [])].filter(([, edit]) => !conflict || edit.theirs !== undefined)
+  const events = [...(issue?.events ?? [])].filter(([, edit]) => !conflict || (edit.theirs !== undefined && !sameEvent(edit.merged, edit.theirs)))
   const calendars = conflict ? [] : [...(issue?.calendars.values() ?? [])]
   return (
     <Dialog open={open && issue !== undefined} onOpenChange={(next) => !next && onClose()}>

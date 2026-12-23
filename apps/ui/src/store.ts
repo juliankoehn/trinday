@@ -14,6 +14,10 @@ export type ItemEdit<T> = { base: T | null; mine: T | null; theirs?: T | null; m
 type Edits<T> = ReadonlyMap<string, ItemEdit<T>>
 export type Step = {
   id: string
+  /** Names the user's action. It stays when merging gives the step another `id`. */
+  action: string
+  /** The action this one takes back. */
+  undoes?: string
   calendars: Edits<Calendar>
   events: Edits<CalendarEvent>
   /** The user has to decide before it, and what builds on it, can be sent. */
@@ -27,8 +31,8 @@ export type State = Data & {
   waitingEvents: ReadonlySet<string>
   issues: Step[]
   canUndo: boolean
-  /** False when waiting actions would not survive closing the window. */
-  kept: boolean
+  /** Some action would not survive closing the window. */
+  atRisk: boolean
 }
 
 const UNDO_STEPS = 50
@@ -49,6 +53,7 @@ function toStep(data: Data, { calendars, events }: Change): Step {
   const lost = [...data.events.values()].filter((event) => calendars?.delete?.includes(event.calendarId)).map((event) => event.id)
   return {
     id: crypto.randomUUID(),
+    action: crypto.randomUUID(),
     calendars: edits(data.calendars, calendars?.upsert, calendars?.delete),
     events: edits(data.events, events?.upsert, [...lost, ...(events?.delete ?? [])]),
   }
@@ -56,7 +61,7 @@ function toStep(data: Data, { calendars, events }: Change): Step {
 
 function inverse(step: Step): Step {
   const turn = <T>(edits: Edits<T>): Edits<T> => new Map([...edits].map(([id, edit]) => [id, { base: result(edit), mine: edit.base }]))
-  return { id: crypto.randomUUID(), calendars: turn(step.calendars), events: turn(step.events) }
+  return { id: crypto.randomUUID(), action: crypto.randomUUID(), undoes: step.action, calendars: turn(step.calendars), events: turn(step.events) }
 }
 
 type Draft = { calendars: Map<string, Calendar>; events: Map<string, CalendarEvent> }
@@ -93,6 +98,7 @@ function rebase(step: Step, data: Data): Step | undefined {
   const exists = (id: string) => (calendars.has(id) ? calendars.get(id)!.mine !== null : data.calendars.has(id))
   const events = new Map<string, ItemEdit<CalendarEvent>>()
   let conflict = false
+  const settled: typeof all = new Map()
   for (const [id, { base, mine }] of all) {
     const theirs = data.events.get(id) ?? null
     let merged = sameEvent(base, theirs) ? { event: mine, conflict: false } : mergeEvent(base, mine, theirs)
@@ -104,11 +110,19 @@ function rebase(step: Step, data: Data): Step | undefined {
       conflict = true
       events.set(id, { base, mine, theirs, merged: merged.event })
     } else if (!sameEvent(merged.event, theirs)) events.set(id, { base: theirs, mine: merged.event })
+    else if (base && !sameEvent(base, theirs)) settled.set(id, { base, mine, theirs, merged: theirs })
+  }
+  // Someone else split the same series there, so adding the own second part would double its dates.
+  const added = [...events].filter(([, { base, mine }]) => !base && mine)
+  if (settled.size && added.length) {
+    conflict = true
+    for (const [id, edit] of settled) events.set(id, edit)
+    for (const [id, edit] of added) events.set(id, { theirs: null, merged: edit.mine, ...edit })
   }
 
   if (!calendars.size && !events.size) return
-  if (conflict) return { id: step.id, calendars, events, issue: "conflict" }
-  const next: Step = { id: step.id, calendars, events }
+  const next: Step = { ...step, calendars, events, issue: undefined }
+  if (conflict) return { ...next, issue: "conflict" }
   // The server applies an id only once, so another content needs another id.
   if (JSON.stringify(request(next)) === JSON.stringify(request(step))) return { ...next, issue: step.issue === "refused" ? "refused" : undefined }
   return { ...next, id: crypto.randomUUID() }
@@ -129,6 +143,18 @@ function request({ id, calendars, events }: Step): ChangeRequest {
 const touches = (step: Step) => new Set([...step.calendars.keys(), ...step.events.keys(), ...[...step.events.values()].flatMap((edit) => result(edit)?.calendarId ?? [])])
 const writes = (step: Step) => [...step.calendars.keys(), ...step.events.keys()]
 
+const created = (step: Step) => [...step.calendars, ...step.events].filter(([, edit]) => !edit.base).map(([id]) => id)
+
+/** Drops edits that were taken back before the server got them. Then nobody has to decide about them either. */
+function withoutUndone(queue: Step[], server: Data) {
+  const undone = new Set(queue.flatMap((step) => step.undoes ?? []))
+  const arrived = (step: Step) =>
+    [...step.events].some(([id, edit]) => sameEvent(result(edit), server.events.get(id))) ||
+    [...step.calendars].some(([id, edit]) => sameCalendar(result(edit), server.calendars.get(id) ?? null))
+  const gone = new Set(queue.filter((step) => undone.has(step.action) && !arrived(step)).map((step) => step.action))
+  return queue.filter((step) => !gone.has(step.action) && !(step.undoes && gone.has(step.undoes)))
+}
+
 /** Shows every action at once, keeps it on disk and sends it when the server is there. */
 export class Store {
   #api: Api
@@ -145,12 +171,14 @@ export class Store {
   #busy = false
   #reload = false
   #staleId?: string
+  /** Actions the server may have got since the last load. */
+  #attempted = new Set<string>()
   #timer?: ReturnType<typeof setTimeout>
   #kept = true
   #saving?: Promise<void>
   #dirty = false
   #listeners = new Set<() => void>()
-  #state: State = { ...EMPTY, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, kept: true }
+  #state: State = { ...EMPTY, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false }
 
   constructor(api: Api, disk?: Disk, retryMs = 3000) {
     this.#api = api
@@ -164,16 +192,28 @@ export class Store {
     return () => void this.#listeners.delete(listener)
   }
 
+  /** Returns the name of the action, for `undo`. */
   run(change: Change) {
     const step = toStep(this.#state, change)
     this.#undo = [...this.#undo, inverse(step)].slice(-UNDO_STEPS)
     this.#enqueue(step)
+    return step.action
   }
 
-  undo = () => {
-    const step = this.#undo.pop()
-    if (step) this.#enqueue(step)
-    return step !== undefined
+  /** Takes back the latest action; with `action` only if it is that one. */
+  undo(action?: string) {
+    const step = this.#undo.at(-1)
+    if (!step || (action && step.undoes !== action)) return false
+    this.#undo.pop()
+    const at = this.#queue.findIndex((other) => other.action === step.undoes)
+    const own = new Set(at < 0 ? [] : writes(this.#queue[at]))
+    const needed = this.#queue.slice(at + 1).some((other) => [...touches(other)].some((id) => own.has(id)))
+    if (at < 0 || needed || this.#attempted.has(this.#queue[at].action)) this.#enqueue(step)
+    else {
+      this.#queue.splice(at, 1)
+      this.#settle()
+    }
+    return true
   }
 
   /** Also picks up what another window changed. */
@@ -186,12 +226,25 @@ export class Store {
     if (!step) return
     if (choice === "mine") {
       const settle = <T>(edits: Edits<T>): Edits<T> => new Map([...edits].map(([id, edit]) => [id, edit.theirs === undefined ? edit : { base: edit.theirs, mine: result(edit) }]))
-      this.#queue[at] = { id: crypto.randomUUID(), calendars: settle(step.calendars), events: settle(step.events) }
+      const kept: Step = { ...step, id: crypto.randomUUID(), issue: undefined, calendars: settle(step.calendars), events: settle(step.events) }
+      this.#queue[at] = kept
+      this.#undo = this.#undo.map((other) => (other.undoes === step.action ? inverse(kept) : other))
     } else {
       // "Mine" was everything done to these items, and an edit of something never created is pointless.
       const gone = new Set([...step.calendars, ...step.events].filter(([, edit]) => edit.theirs !== undefined || !edit.base).map(([id]) => id))
-      this.#queue = this.#queue.filter((other, i) => i !== at && !(i > at && writes(other).some((id) => gone.has(id))))
+      const later = this.#queue.slice(at + 1).flatMap((other) => {
+        if (!writes(other).some((id) => gone.has(id))) return other
+        // Deleting a calendar is a decision of its own. Without its edit of the event it asks again.
+        if (other.calendars.size && ![...other.calendars.keys()].some((id) => gone.has(id))) return { ...other, events: new Map([...other.events].filter(([id]) => !gone.has(id))) }
+        for (const id of created(other)) gone.add(id)
+        return []
+      })
+      this.#queue = [...this.#queue.slice(0, at), ...later]
     }
+    this.#settle()
+  }
+
+  #settle() {
     this.#rebase()
     this.#publish(this.#state.status)
     this.#save()
@@ -235,7 +288,7 @@ export class Store {
       waitingEvents: new Set(this.#queue.flatMap((step) => [...step.events.keys()])),
       issues,
       canUndo: this.#undo.length > 0,
-      kept: this.#kept,
+      atRisk: !this.#kept && this.#queue.length > 0,
     }
     for (const listener of this.#listeners) listener()
   }
@@ -274,6 +327,8 @@ export class Store {
       this.#failures = 0
       this.#publish("ready")
     } catch {
+      // Others may have changed something meanwhile, whoever starts the next attempt.
+      this.#reload = true
       this.#publish("offline")
       this.#timer = setTimeout(() => void this.#work(true), Math.min(this.#retryMs * 2 ** this.#failures++, MAX_RETRY_MS))
     } finally {
@@ -317,6 +372,8 @@ export class Store {
     this.#reload = false
     const { calendars, events } = await this.#api.snapshot(this.#workspace!)
     this.#server = { calendars: byId(calendars), events: byId(events) }
+    this.#attempted.clear()
+    this.#queue = withoutUndone(this.#queue, this.#server)
     this.#rebase()
     this.#publish("ready")
     this.#save()
@@ -324,6 +381,7 @@ export class Store {
 
   async #send(step: Step) {
     let saved: Snapshot
+    this.#attempted.add(step.action)
     try {
       saved = await this.#api.change(this.#workspace!, request(step))
     } catch (error) {

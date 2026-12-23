@@ -61,10 +61,10 @@ fn all_from_a_moved_date_changes_only_what_was_edited() {
     assert!(expand(&changes.upsert[0], day("2026-12-21"), day("2026-12-24"), "Europe/Berlin").unwrap().iter().all(|o| o.title.expose() == "Bouldern"));
 }
 #[test]
-fn all_with_fixed_weekdays_changes_the_time_but_not_the_days() {
+fn all_with_fixed_weekdays_replaces_the_day_that_was_moved() {
     let event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3"));
     let changes = change(&event, Some("2026-12-23T09:00"), Scope::All, at(&event, "2026-12-24T14:00", "2026-12-24T15:00"), NEW).unwrap();
-    assert_eq!(starts(&changes), ["2026-12-21T14:00", "2026-12-23T14:00", "2026-12-28T14:00"]);
+    assert_eq!(starts(&changes), ["2026-12-21T14:00", "2026-12-24T14:00", "2026-12-28T14:00"]);
 }
 #[test]
 fn following_splits_and_keeps_the_count() {
@@ -208,4 +208,73 @@ fn a_new_title_does_not_move_a_series_in_the_spring_gap() {
     edit.details.title = "Backup".into();
     let changes = change(&event, Some("2026-03-29T02:30"), Scope::All, edit, NEW).unwrap();
     assert_eq!(changes.upsert[0].details.when, event.details.when);
+}
+
+/// Moves the date `from` of a series on 9:00 to `to` and returns the days it then has.
+fn moved_days(first: &str, rule: &str, from: &str, to: &str) -> (Event, Vec<String>) {
+    let time = |day: &str, hour| format!("{day}T{hour}:00");
+    let event = timed(&time(first, "09"), &time(first, "10"), Some(rule));
+    let changes = change(&event, Some(&time(from, "09")), Scope::All, at(&event, &time(to, "09"), &time(to, "10")), NEW).unwrap();
+    (changes.upsert[0].clone(), starts(&changes).iter().map(|start| start[5..10].to_owned()).collect())
+}
+#[test]
+fn moving_a_weekday_moves_it_in_every_week() {
+    let (event, days) = moved_days("2026-12-21", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4", "2027-01-06", "2027-01-08");
+    assert_eq!((event.rule.as_deref(), days), (Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;COUNT=4"), vec!["12-21".into(), "12-25".into(), "01-04".into(), "01-08".into()]));
+    // The first date can become the later one of its week.
+    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3", "2026-12-21", "2026-12-24").1, ["12-23", "12-24", "12-30"]);
+}
+#[test]
+fn moving_a_weekday_onto_another_one_of_the_series_keeps_all_days() {
+    let rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=5";
+    let (event, days) = moved_days("2026-12-21", rule, "2026-12-23", "2026-12-24");
+    assert_eq!((event.rule.as_deref(), days.len(), days[0].as_str()), (Some(rule), 5, "12-21"));
+}
+#[test]
+fn moving_a_weekday_to_the_next_week_takes_the_series_along() {
+    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3", "2026-12-23", "2026-12-29").1, ["12-28", "12-29", "01-04"]);
+}
+#[test]
+fn moving_a_weekday_keeps_the_last_date() {
+    assert_eq!(moved_days("2026-12-21", "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261230", "2026-12-23", "2026-12-24").1, ["12-21", "12-24", "12-28", "12-31"]);
+}
+#[test]
+fn moving_the_fourth_wednesday_of_the_month_keeps_the_pattern() {
+    let (event, days) = moved_days("2026-12-23", "FREQ=MONTHLY;BYDAY=4WE;COUNT=2", "2027-01-27", "2027-01-19");
+    assert_eq!((event.rule.as_deref(), days), (Some("FREQ=MONTHLY;BYDAY=3TU;COUNT=2"), vec!["12-15".into(), "01-19".into()]));
+    let (event, days) = moved_days("2026-12-25", "FREQ=MONTHLY;BYDAY=-1FR;COUNT=2", "2026-12-25", "2026-12-28");
+    assert_eq!((event.rule.as_deref(), days), (Some("FREQ=MONTHLY;BYDAY=-1MO;COUNT=2"), vec!["12-28".into(), "01-25".into()]));
+}
+#[test]
+fn cancelled_dates_follow_their_weekday() {
+    let mut event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4"));
+    event.exceptions = ["2026-12-28T09:00", "2026-12-30T09:00"].map(|original| Exception { original: original.into(), details: None }).into();
+    let changes = change(&event, Some("2026-12-23T09:00"), Scope::All, at(&event, "2026-12-24T09:00", "2026-12-24T10:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21T09:00", "2026-12-24T09:00"]);
+}
+
+/// Gives a series on 9:00 a new rule while its date `from` is open and returns the days it then has.
+fn days_with_rule(first: &str, old: &str, from: &str, new: &str) -> Vec<String> {
+    let time = |day: &str, hour| format!("{day}T{hour}:00");
+    let event = timed(&time(first, "09"), &time(first, "10"), Some(old));
+    let edit = Edit { rule: Some(new.into()), ..at(&event, &time(from, "09"), &time(from, "10")) };
+    let changes = change(&event, Some(&time(from, "09")), Scope::All, edit, NEW).unwrap();
+    starts(&changes).iter().map(|start| start[5..10].to_owned()).collect()
+}
+#[test]
+fn a_new_rule_for_all_dates_means_the_date_that_was_open() {
+    assert_eq!(days_with_rule("2026-12-23", "FREQ=WEEKLY;BYDAY=MO,WE", "2026-12-28", "FREQ=WEEKLY;COUNT=2"), ["12-28", "01-04"]);
+    assert_eq!(days_with_rule("2026-12-01", "FREQ=DAILY", "2026-12-23", "FREQ=MONTHLY;COUNT=2"), ["12-23", "01-23"]);
+}
+#[test]
+fn a_new_rule_with_an_interval_keeps_the_date_that_was_open() {
+    assert_eq!(days_with_rule("2026-12-21", "FREQ=DAILY", "2026-12-29", "FREQ=WEEKLY;INTERVAL=2;COUNT=2"), ["12-29", "01-12"]);
+    assert_eq!(days_with_rule("2026-12-21", "FREQ=DAILY", "2026-12-28", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=2"), ["12-28", "12-30"]);
+    assert_eq!(days_with_rule("2026-12-21", "FREQ=DAILY", "2026-12-24", "FREQ=DAILY;INTERVAL=2;COUNT=2"), ["12-22", "12-24"]);
+}
+#[test]
+fn a_new_rule_without_an_interval_is_refused() {
+    let event = daily(3);
+    let edit = Edit { rule: Some("FREQ=WEEKLY;INTERVAL=0".into()), ..at(&event, "2026-12-22T09:00", "2026-12-22T10:00") };
+    assert!(change(&event, Some("2026-12-22T09:00"), Scope::All, edit, NEW).is_err());
 }

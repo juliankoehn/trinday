@@ -1,4 +1,4 @@
-use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -164,6 +164,9 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Even
     let mut by_month = false;
     if edit.details.when != shown.when {
         let target = edit.details.when.start();
+        if same_rule && let Some(pattern) = Pattern::moved(&rule, date.date(), target.date()) {
+            return pattern.apply(event, next, &key, &edit.details.when);
+        }
         let by_day = ["BYDAY", "BYMONTHDAY", "BYMONTH", "BYYEARDAY", "BYWEEKNO"].iter().any(|name| part(&rule, name).is_some());
         by_month = !by_day && matches!(part(&rule, "FREQ"), Some("MONTHLY" | "YEARLY"));
         let shift = |time: NaiveDateTime| {
@@ -199,8 +202,166 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit) -> Result<Even
             rule = with_part(&rule, "UNTIL", &until);
         }
     }
+    if !same_rule && let Some(first) = first_with(&rule, next.details.when.start(), edit.details.when.start()) {
+        next.details.when = next.details.when.starting(first);
+    }
     next.rule = Some(rule);
     if same_rule && !by_month { Ok(next) } else { from_first_date(next) }
+}
+
+const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+
+/// Whether a part belongs to the rules whose dates can be worked out here.
+fn is_plain(part: &str) -> bool {
+    ["FREQ", "INTERVAL", "BYDAY", "COUNT", "UNTIL", "WKST"].contains(&part.split('=').next().unwrap_or_default())
+}
+fn weekday_index(name: &str) -> Option<i64> {
+    WEEKDAYS.iter().position(|day| *day == name).map(|i| i as i64)
+}
+fn weekday(day: NaiveDate) -> i64 {
+    day.weekday().num_days_from_monday().into()
+}
+/// The weekday of a month with its number, or the last one.
+fn nth_weekday(month: NaiveDate, n: i64, day: i64) -> Option<NaiveDate> {
+    let first = month.with_day(1)?;
+    if n < 0 {
+        let last = first + Months::new(1) - Days::new(1);
+        return Some(last - TimeDelta::days((weekday(last) - day).rem_euclid(7)));
+    }
+    Some(first + TimeDelta::days((day - weekday(first)).rem_euclid(7) + (n - 1) * 7))
+}
+
+/// A series on fixed weekdays after one of its dates was dragged to another day.
+enum Pattern {
+    /// Weekday `from` becomes `to`, and everything moves by whole weeks.
+    Weekly { by_day: String, from: i64, to: i64, weeks: i64, week_start: i64 },
+    Monthly { by_day: String, n: i64, to: i64, months: i32 },
+}
+
+impl Pattern {
+    fn moved(rule: &str, date: NaiveDate, target: NaiveDate) -> Option<Self> {
+        if !rule.split(';').all(is_plain) {
+            return None;
+        }
+        let by_day = part(rule, "BYDAY")?;
+        let (from, to) = (weekday(date), weekday(target));
+        match part(rule, "FREQ")? {
+            "WEEKLY" => {
+                let mut days = by_day.split(',').map(weekday_index).collect::<Option<Vec<_>>>()?;
+                let week_start = part(rule, "WKST").map_or(Some(0), weekday_index)?;
+                let mut weeks = (week_of(target, week_start) - week_of(date, week_start)).num_weeks();
+                let known = days.contains(&to);
+                if known {
+                    // The other weeks already have this day, so only a week without the series matters.
+                    weeks %= part(rule, "INTERVAL").and_then(|n| n.parse().ok()).unwrap_or(1);
+                } else {
+                    days.iter_mut().filter(|day| **day == from).for_each(|day| *day = to);
+                    days.sort_unstable();
+                }
+                let by_day = days.iter().map(|day| WEEKDAYS[*day as usize]).collect::<Vec<_>>().join(",");
+                Some(Self::Weekly { by_day, from, to: if known { from } else { to }, weeks, week_start })
+            }
+            "MONTHLY" => {
+                let (n, name) = by_day.split_at_checked(by_day.len().checked_sub(2)?)?;
+                weekday_index(name)?;
+                let n: i64 = n.parse().ok()?;
+                let nth = i64::from(target.day0() / 7 + 1);
+                let last = (target + Days::new(7)).month() != target.month();
+                let n = if last && (n < 0 || nth > 4) { -1 } else { nth };
+                let months = (target.year() - date.year()) * 12 + target.month0() as i32 - date.month0() as i32;
+                Some(Self::Monthly { by_day: format!("{n}{}", WEEKDAYS[to as usize]), n, to, months })
+            }
+            _ => None,
+        }
+    }
+
+    fn day(&self, day: NaiveDate) -> Option<NaiveDate> {
+        match *self {
+            Self::Weekly { from, to, weeks, week_start, .. } => {
+                let kept = if weekday(day) == from { to } else { weekday(day) };
+                Some(week_of(day, week_start) + TimeDelta::days(weeks * 7 + (kept - week_start).rem_euclid(7)))
+            }
+            Self::Monthly { n, to, months, .. } => nth_weekday(add_months(day.with_day(1)?, months)?, n, to),
+        }
+    }
+
+    fn apply(&self, event: &Event, mut next: Event, key: &str, target: &crate::When) -> Result<Event, Error> {
+        let (when, rule) = (&event.details.when, event.rule.as_deref().ok_or(Error::InvalidRule)?);
+        let time = target.start().time();
+        let moved = |start: NaiveDateTime| self.day(start.date()).map(|day| day.and_time(time)).ok_or(Error::InvalidTime);
+        let series = Series::new(when, rule)?;
+        // A later day of the first week can become its first one.
+        let first = series.starts().take(7).map(moved).collect::<Result<Vec<_>, _>>()?.into_iter().min().ok_or(Error::InvalidRule)?;
+
+        next.exceptions.retain(|e| e.original != key || e.details.is_none());
+        for exception in &mut next.exceptions {
+            exception.original = target.key(moved(when.parse_key(&exception.original)?)?);
+        }
+        next.exceptions.sort_by(|a, b| a.original.cmp(&b.original));
+        next.details.when = target.starting(first);
+
+        let by_day = match self {
+            Self::Weekly { by_day, .. } | Self::Monthly { by_day, .. } => by_day,
+        };
+        let mut rule = rule.split(';').map(|p| if p.starts_with("BYDAY=") { format!("BYDAY={by_day}") } else { p.to_owned() }).collect::<Vec<_>>().join(";");
+        if let (Some(until), Some(last)) = (part(&rule, "UNTIL"), series.starts().last()) {
+            let last = moved(last)?;
+            let until = match Until::parse(until, when)? {
+                Until::Time(_) => Until::Time(last),
+                Until::Day(day) => {
+                    let shifted = match *self {
+                        Self::Weekly { weeks, .. } => day + TimeDelta::weeks(weeks),
+                        Self::Monthly { months, .. } => add_months(day, months).ok_or(Error::InvalidTime)?,
+                    };
+                    Until::Day(shifted.max(last.date()))
+                }
+            };
+            rule = with_part(&rule, "UNTIL", &until.write(&next.details.when)?);
+        }
+        next.rule = Some(rule);
+        from_first_date(next)
+    }
+}
+
+fn week_of(day: NaiveDate, week_start: i64) -> NaiveDate {
+    day - TimeDelta::days((weekday(day) - week_start).rem_euclid(7))
+}
+fn add_months(day: NaiveDate, months: i32) -> Option<NaiveDate> {
+    let by = Months::new(months.unsigned_abs());
+    if months < 0 { day.checked_sub_months(by) } else { day.checked_add_months(by) }
+}
+
+/// Where a series has to start so that a new rule includes `target`, the date it was chosen on.
+fn first_with(rule: &str, start: NaiveDateTime, target: NaiveDateTime) -> Option<NaiveDateTime> {
+    // The rule is not checked yet.
+    let interval = part(rule, "INTERVAL").map_or(Some(1), |n| n.parse::<u16>().ok()).filter(|n| *n > 0).map(i32::from)?;
+    let (from, to) = (start.date(), target.date());
+    if !rule.split(';').all(is_plain) || to < from {
+        return None;
+    }
+    let after = |period: i32| from + TimeDelta::days((to - from).num_days() % i64::from(period));
+    let day = match (part(rule, "FREQ")?, part(rule, "BYDAY")) {
+        ("DAILY", None) => after(interval),
+        ("WEEKLY", None) => after(7 * interval),
+        ("WEEKLY", Some(_)) => {
+            let week_start = part(rule, "WKST").map_or(Some(0), weekday_index)?;
+            let week = week_of(from, week_start);
+            (week + TimeDelta::weeks((week_of(to, week_start) - week).num_weeks() % i64::from(interval))).max(from)
+        }
+        (freq @ ("MONTHLY" | "YEARLY"), by_day) if by_day.is_none() || freq == "MONTHLY" => {
+            let period = if freq == "YEARLY" { 12 * interval } else { interval };
+            let (first, last) = (months_of(start), months_of(target));
+            let day = if by_day.is_some() { 1 } else { to.day() };
+            let mut months = (first + (last - first) % period..=last).step_by(period as usize);
+            let days = months.find_map(|month| {
+                let day = NaiveDate::from_ymd_opt(month.div_euclid(12), month.rem_euclid(12) as u32 + 1, day)?;
+                (by_day.is_some() || day >= from).then_some(day)
+            });
+            days?.max(from)
+        }
+        _ => return None,
+    };
+    Some(day.and_time(start.time()))
 }
 
 fn months_of(time: NaiveDateTime) -> i32 {

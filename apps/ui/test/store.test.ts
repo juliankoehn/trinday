@@ -210,7 +210,7 @@ test("the app says when changes cannot be kept", async () => {
   disk.broken = true
   api.fail = "unavailable"
   store.run({ events: { upsert: [event(A)] } })
-  await vi.waitFor(() => expect(store.get().kept).toBe(false))
+  await vi.waitFor(() => expect(store.get().atRisk).toBe(true))
 })
 
 test("an edit after a lost answer still counts as based on it", async () => {
@@ -227,4 +227,163 @@ test("a refresh during a save happens afterwards", async () => {
   api.events.set(B, event(B, { version: 1 }))
   void store.refresh()
   await vi.waitFor(() => expect(store.get().events.has(B)).toBe(true))
+})
+
+const conflicted = () => vi.waitFor(() => expect(store.get().issues).toHaveLength(1))
+const offline = async () => {
+  api.fail = "unavailable"
+  store.run({ events: { upsert: [event("00000000-0000-4000-8000-0000000000ff")] } })
+  await vi.waitFor(() => expect(store.get().status).toBe("offline"))
+}
+const online = () => {
+  api.fail = undefined
+  return store.refresh()
+}
+const series = (rule: string) => event(A, { ...store.get().events.get(A), rule })
+
+test("the same split of a series in two places asks instead of doubling the dates", async () => {
+  store.run({ events: { upsert: [event(A, { rule: "FREQ=DAILY" })] } })
+  await idle()
+  theirs({ rule: "FREQ=DAILY;COUNT=2" })
+  api.events.set(SPORT, event(SPORT, { title: "their tail", version: 1 }))
+  store.run({ events: { upsert: [series("FREQ=DAILY;COUNT=2"), event(B, { title: "my tail" })] } })
+  await conflicted()
+  await store.refresh()
+  expect(store.get().issues).toHaveLength(1)
+  expect(api.events.has(B)).toBe(false)
+  store.resolve(store.get().issues[0].id, "mine")
+  await idle()
+  expect([store.get().issues.length, api.events.has(B)]).toEqual([0, true])
+})
+
+test("a split whose answer was lost is not asked about", async () => {
+  store.run({ events: { upsert: [event(A, { rule: "FREQ=DAILY" })] } })
+  await idle()
+  api.loseAnswer = true
+  store.run({ events: { upsert: [series("FREQ=DAILY;COUNT=2"), event(B)] } })
+  await idle()
+  expect([store.get().issues.length, api.events.get(B)?.version]).toEqual([0, 1])
+})
+
+test("taking the other version drops everything that was built on the own one", async () => {
+  store.run({ events: { upsert: [event(A, { title: "old", rule: "FREQ=DAILY" })] } })
+  await idle()
+  await offline()
+  store.run(title("mine"))
+  store.run({ events: { upsert: [series("FREQ=DAILY;COUNT=2"), event(B)] } })
+  store.run({ events: { upsert: [event(B, { title: "tail" })] } })
+  theirs({ title: "elsewhere" })
+  await online()
+  await conflicted()
+  store.resolve(store.get().issues[0].id, "theirs")
+  await idle()
+  expect(store.get().issues).toEqual([])
+  expect(store.get().events.has(B)).toBe(false)
+  expect(api.events.get(A)).toMatchObject({ title: "elsewhere", rule: "FREQ=DAILY" })
+})
+
+test("taking the other version does not silently cancel deleting its calendar", async () => {
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "green", visible: true, version: 1 })
+  await store.refresh()
+  store.run({ events: { upsert: [event(A, { title: "old", calendarId: SPORT })] } })
+  await idle()
+  await offline()
+  store.run(title("mine"))
+  store.run({ calendars: { delete: [SPORT] } })
+  theirs({ title: "elsewhere" })
+  await online()
+  await vi.waitFor(() => expect(store.get().issues.length).toBeGreaterThan(0))
+  store.resolve(store.get().issues[0].id, "theirs")
+  await conflicted()
+  expect(api.calendars.has(SPORT)).toBe(true)
+  store.resolve(store.get().issues[0].id, "mine")
+  await idle()
+  expect([api.calendars.has(SPORT), api.events.has(A)]).toEqual([false, false])
+})
+
+test("an edit undone before it was sent leaves nothing to decide", async () => {
+  store.run(title("old"))
+  await idle()
+  await offline()
+  store.run(title("mine"))
+  store.undo()
+  theirs({ title: "elsewhere" })
+  await online()
+  await idle()
+  expect(store.get().issues).toEqual([])
+  expect(api.events.get(A)?.title).toBe("elsewhere")
+})
+
+test("an edit undone after its first attempt failed leaves nothing to decide, even after a restart", async () => {
+  store.run(title("old"))
+  await idle()
+  api.fail = "unavailable"
+  store.run(title("mine"))
+  await vi.waitFor(() => expect(store.get().status).toBe("offline"))
+  store.undo()
+  theirs({ title: "elsewhere" })
+  const count = disk.saved?.queue.length
+  await vi.waitFor(() => expect(disk.saved?.queue.length).toBe(count))
+  api.fail = undefined
+  const next = new Store(api, disk, 5)
+  await next.refresh()
+  expect(next.get().issues).toEqual([])
+  expect(api.events.get(A)?.title).toBe("elsewhere")
+})
+
+test("undoing an edit whose answer was lost takes it back", async () => {
+  store.run(title("old"))
+  await idle()
+  api.loseAnswer = true
+  store.run(title("mine"))
+  await vi.waitFor(() => expect(api.events.get(A)?.title).toBe("mine"))
+  store.undo()
+  await vi.waitFor(() => expect(api.events.get(A)?.title).toBe("old"))
+  expect(store.get().issues).toEqual([])
+})
+
+test("undo after keeping the own version brings the other one back", async () => {
+  store.run(title("old"))
+  await idle()
+  theirs({ title: "elsewhere" })
+  store.run(title("mine"))
+  await conflicted()
+  store.resolve(store.get().issues[0].id, "mine")
+  await idle()
+  expect(api.events.get(A)?.title).toBe("mine")
+  store.undo()
+  await idle()
+  expect(api.events.get(A)?.title).toBe("elsewhere")
+})
+
+test("an undo offer never takes back another action", async () => {
+  store.run({ events: { upsert: [event(B, { title: "first" })] } })
+  store.run(title("old"))
+  await idle()
+  const offer = store.run(title("mine"))
+  await idle()
+  theirs({ title: "elsewhere" })
+  await store.refresh()
+  expect(store.undo(offer)).toBe(false)
+  expect(store.get().events.get(B)?.title).toBe("first")
+})
+
+test("after an outage an edit does not keep changes from elsewhere hidden", async () => {
+  await offline()
+  api.events.set(B, event(B, { version: 1 }))
+  api.fail = undefined
+  store.run(title("mine"))
+  await vi.waitFor(() => expect(store.get().status).toBe("ready"))
+  await idle()
+  expect(store.get().events.has(B)).toBe(true)
+})
+
+test("a dispute that would not survive closing the window is reported", async () => {
+  disk.broken = true
+  store.run(title("old"))
+  await idle()
+  theirs({ title: "elsewhere" })
+  store.run(title("mine"))
+  await conflicted()
+  await vi.waitFor(() => expect(store.get().atRisk).toBe(true))
 })

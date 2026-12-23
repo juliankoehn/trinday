@@ -40,7 +40,7 @@ function withStart(when: When, day: string, time: string): When {
 
 function toggleAllDay(when: When, timed?: When): When {
   if (when.kind === "timed") return { kind: "allDay", start: dayOf(when.start), end: addDays(dayOf(when.end), when.end.endsWith("T00:00") && when.end > when.start ? 0 : 1) }
-  if (timed && dayOf(timed.start) === when.start && dayOf(timed.end) === lastDay(when)) return timed
+  if (timed && JSON.stringify(toggleAllDay(timed)) === JSON.stringify(when)) return timed
   return { kind: "timed", start: `${when.start}T09:00`, end: `${lastDay(when)}T10:00`, tz: viewTz() }
 }
 
@@ -55,9 +55,15 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
   const start = when.start
   const anchor = dayOf(original ?? start)
   const rules = [...new Set([...presets(anchor), ...(edit.rule ? [edit.rule] : [])])]
+  // Typing a date passes through other days, so the rule always follows from the day it was chosen on.
+  const [chosen, setChosen] = useState({ rule: edit.rule, day: anchor })
   const early = endsBeforeStart(edit)
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
-  const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(edit.rule, dayOf(start), day) : edit.rule })
+  const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day) : edit.rule })
+  const setRule = (rule: string | null) => {
+    setChosen({ rule, day: anchor })
+    set({ rule })
+  }
   const setEnd = (day: string, time: string) => set({ when: when.kind === "allDay" ? { ...when, end: addDays(day, 1) } : { ...when, end: `${day}T${time}` } })
 
   function submit(event: FormEvent) {
@@ -109,7 +115,7 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
           label={t.repeat}
           value={edit.rule ?? "never"}
           items={[{ value: "never", label: t.noRepeat }, ...rules.map((rule) => ({ value: rule, label: describeRule(rule, anchor) })), { value: "custom", label: t.custom }]}
-          onChange={(next) => (next === "custom" ? setRepeating(true) : set({ rule: next === "never" ? null : next }))}
+          onChange={(next) => (next === "custom" ? setRepeating(true) : setRule(next === "never" ? null : next))}
         />
       </div>
       <div className={row}>
@@ -148,7 +154,7 @@ export function Editor({ edit, original, isNew, calendars, error, onChange, onSa
       onClose={() => setRepeating(false)}
       onDone={(rule) => {
         setRepeating(false)
-        set({ rule })
+        setRule(rule)
       }}
     />
     </>
