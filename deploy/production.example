@@ -2,6 +2,8 @@
 # The API. Its zone has to be in the same Hetzner project.
 TRINDAY_DOMAIN=api.example.com
 TRINDAY_LOCATION=nbg1
+# Only without an API token at hand: the address of the server.
+TRINDAY_ADDRESS=
 TRINDAY_TYPE=cx23
 # The private key that may operate the server; the public one lies beside it.
 TRINDAY_SSH_KEY=~/.ssh/id_ed25519

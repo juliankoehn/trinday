@@ -112,5 +112,6 @@ is "runs again" "$(health)" '{"ok":true}'
 is "with the same data" "$(people)" stays
 scripts/deploy fetch > /dev/null
 is "and the same master key" "$(find "$tmp/copies" -name 'master-key-*' | wc -l)" 1
+is "every kernel setting was taken" "$(op logs | grep -c 'sysctl.*WARN' || true)" 0
 is "nothing complained" "$(op logs | grep -cE 'level=error|panicked|ERROR' || true)" 0
 echo "all good"

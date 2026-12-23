@@ -14,7 +14,7 @@ onboot:
     image: linuxkit/sysctl:e24d301343e31e2c477a1b07e504192dcdf5b700
     binds:
       - /etc/sysctl.d:/etc/sysctl.d:ro
-    capabilities.add: [CAP_SYS_PTRACE]
+    capabilities.add: [CAP_SYS_PTRACE, CAP_SYS_RESOURCE]
   - name: rngd1
     image: linuxkit/rngd:49e0dafc1a40a4dcc82f4c992eb99b0dec7ebd4b
     command: ["/sbin/rngd", "-1"]
@@ -145,7 +145,6 @@ files:
       net.ipv4.tcp_rfc1337 = 1
       net.ipv6.conf.all.accept_source_route = 0
       user.max_user_namespaces = 0
-      vm.mmap_min_addr = 65536
       vm.overcommit_memory = 0
       fs.protected_fifos = 2
       fs.protected_regular = 2
