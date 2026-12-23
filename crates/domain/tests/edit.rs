@@ -1,0 +1,181 @@
+mod common;
+use common::*;
+use domain::{Changes, Edit, Event, Exception, Scope, When, change, expand, remove, validate};
+use uuid::Uuid;
+
+const NEW: Uuid = Uuid::from_u128(2);
+
+fn daily(count: u32) -> Event {
+    timed("2026-12-21T09:00", "2026-12-21T10:00", Some(&format!("FREQ=DAILY;COUNT={count}")))
+}
+fn at(event: &Event, start: &str, end: &str) -> Edit {
+    let mut details = event.details.clone();
+    details.when = When::timed(start, end, "Europe/Berlin").unwrap();
+    Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id }
+}
+fn starts(changes: &Changes) -> Vec<String> {
+    let mut all: Vec<String> = changes.upsert.iter()
+        .flat_map(|e| expand(e, day("2026-12-01"), day("2027-02-01"), "Europe/Berlin").unwrap())
+        .map(|o| o.start).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn single_event_is_replaced() {
+    let event = timed("2026-12-21T09:00", "2026-12-21T10:00", None);
+    let changes = change(&event, None, Scope::All, at(&event, "2026-12-22T11:00", "2026-12-22T12:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-22T11:00"]);
+    assert_eq!((changes.upsert[0].id, changes.upsert[0].version), (event.id, 3));
+}
+#[test]
+fn this_moves_one_date() {
+    let event = daily(3);
+    let changes = change(&event, Some("2026-12-22T09:00"), Scope::This, at(&event, "2026-12-22T15:00", "2026-12-22T16:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21T09:00", "2026-12-22T15:00", "2026-12-23T09:00"]);
+}
+#[test]
+fn this_twice_keeps_one_exception() {
+    let event = daily(3);
+    let once = change(&event, Some("2026-12-22T09:00"), Scope::This, at(&event, "2026-12-22T15:00", "2026-12-22T16:00"), NEW).unwrap();
+    let twice = change(&once.upsert[0], Some("2026-12-22T09:00"), Scope::This, at(&event, "2026-12-22T18:00", "2026-12-22T19:00"), NEW).unwrap();
+    assert_eq!(twice.upsert[0].exceptions.len(), 1);
+    assert_eq!(starts(&twice)[1], "2026-12-22T18:00");
+}
+#[test]
+fn all_shifts_the_series_and_its_exceptions() {
+    let mut event = daily(4);
+    event.exceptions = vec![Exception { original: "2026-12-22T09:00".into(), details: None }];
+    let changes = change(&event, Some("2026-12-23T09:00"), Scope::All, at(&event, "2026-12-23T11:30", "2026-12-23T12:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21T11:30", "2026-12-23T11:30", "2026-12-24T11:30"]);
+}
+#[test]
+fn all_from_a_moved_date_changes_only_what_was_edited() {
+    let mut event = daily(3);
+    let moved = at(&event, "2026-12-22T15:00", "2026-12-22T16:00");
+    event.exceptions = vec![Exception { original: "2026-12-22T09:00".into(), details: Some(moved.details.clone()) }];
+    let mut edit = moved;
+    edit.details.title = "Bouldern".into();
+    let changes = change(&event, Some("2026-12-22T09:00"), Scope::All, edit, NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21T09:00", "2026-12-22T15:00", "2026-12-23T09:00"]);
+    assert!(expand(&changes.upsert[0], day("2026-12-21"), day("2026-12-24"), "Europe/Berlin").unwrap().iter().all(|o| o.title.expose() == "Bouldern"));
+}
+#[test]
+fn all_with_fixed_weekdays_changes_the_time_but_not_the_days() {
+    let event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3"));
+    let changes = change(&event, Some("2026-12-23T09:00"), Scope::All, at(&event, "2026-12-24T14:00", "2026-12-24T15:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21T14:00", "2026-12-23T14:00", "2026-12-28T14:00"]);
+}
+#[test]
+fn following_splits_and_keeps_the_count() {
+    let event = daily(5);
+    let changes = change(&event, Some("2026-12-23T09:00"), Scope::Following, at(&event, "2026-12-23T18:00", "2026-12-23T19:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21T09:00", "2026-12-22T09:00", "2026-12-23T18:00", "2026-12-24T18:00", "2026-12-25T18:00"]);
+    assert_eq!((changes.upsert[1].id, changes.upsert[1].version), (NEW, 0));
+}
+#[test]
+fn following_takes_later_exceptions_along() {
+    let mut event = daily(5);
+    event.exceptions = vec![
+        Exception { original: "2026-12-21T09:00".into(), details: None },
+        Exception { original: "2026-12-24T09:00".into(), details: None },
+    ];
+    let changes = change(&event, Some("2026-12-23T09:00"), Scope::Following, at(&event, "2026-12-23T18:00", "2026-12-23T19:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-22T09:00", "2026-12-23T18:00", "2026-12-25T18:00"]);
+}
+#[test]
+fn following_from_the_first_date_is_all() {
+    let event = daily(3);
+    let changes = change(&event, Some("2026-12-21T09:00"), Scope::Following, at(&event, "2026-12-21T18:00", "2026-12-21T19:00"), NEW).unwrap();
+    assert_eq!(changes.upsert.len(), 1);
+    assert_eq!(changes.upsert[0].id, event.id);
+}
+#[test]
+fn all_day_series_can_be_split() {
+    let event = all_day("2026-12-21", "2026-12-22", Some("FREQ=DAILY"));
+    let changes = remove(&event, Some("2026-12-23"), Scope::Following).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21", "2026-12-22"]);
+}
+#[test]
+fn a_series_can_become_all_day() {
+    let event = daily(2);
+    let mut edit = at(&event, "2026-12-21T09:00", "2026-12-21T10:00");
+    edit.details.when = When::AllDay { start: day("2026-12-21"), end: day("2026-12-22") };
+    let changes = change(&event, Some("2026-12-21T09:00"), Scope::All, edit, NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-21", "2026-12-22"]);
+}
+#[test]
+fn remove_covers_each_scope() {
+    let event = daily(4);
+    assert_eq!(starts(&remove(&event, Some("2026-12-22T09:00"), Scope::This).unwrap()), ["2026-12-21T09:00", "2026-12-23T09:00", "2026-12-24T09:00"]);
+    assert_eq!(starts(&remove(&event, Some("2026-12-23T09:00"), Scope::Following).unwrap()), ["2026-12-21T09:00", "2026-12-22T09:00"]);
+    assert_eq!(remove(&event, Some("2026-12-23T09:00"), Scope::All).unwrap().delete, [event.id]);
+    assert_eq!(remove(&event, Some("2026-12-21T09:00"), Scope::Following).unwrap().delete, [event.id]);
+}
+#[test]
+fn bad_events_are_refused() {
+    assert!(validate(&daily(3)).is_ok());
+    assert!(validate(&timed("2026-12-21T09:00", "2026-12-21T08:00", None)).is_err());
+    assert!(validate(&all_day("2026-12-21", "2026-12-21", None)).is_err());
+    assert!(validate(&timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=SOMETIMES"))).is_err());
+    assert!(validate(&timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=SECONDLY"))).is_err());
+    let mut event = daily(3);
+    event.details.title = "x".repeat(2000).as_str().into();
+    assert!(validate(&event).is_err());
+    event = daily(3);
+    event.details.when = When::Timed { start: "2026-12-21T09:00:00".parse().unwrap(), end: "2026-12-21T10:00:00".parse().unwrap(), tz: "Mars/Base".into() };
+    assert!(validate(&event).is_err());
+}
+#[test]
+fn debug_never_shows_content() {
+    let text = format!("{:?}", daily(3));
+    assert!(!text.contains("Klettern") && !text.contains("Halle"), "content is visible");
+}
+#[test]
+fn json_is_stable() {
+    let json = serde_json::to_value(daily(3)).unwrap();
+    assert_eq!(json["when"], serde_json::json!({ "kind": "timed", "start": "2026-12-21T09:00", "end": "2026-12-21T10:00", "tz": "Europe/Berlin" }));
+    assert_eq!(json["calendarId"], "00000000-0000-0000-0000-000000000009");
+    assert_eq!(serde_json::from_value::<Event>(json).unwrap(), daily(3));
+}
+#[test]
+fn an_edit_from_another_zone_keeps_the_zone_of_the_series() {
+    let event = daily(3);
+    let mut edit = at(&event, "2026-12-22T09:00", "2026-12-22T10:00");
+    edit.details.when = When::timed("2026-12-22T05:00", "2026-12-22T06:00", "America/New_York").unwrap();
+    let changes = change(&event, Some("2026-12-22T09:00"), Scope::All, edit, NEW).unwrap();
+    assert_eq!(changes.upsert[0].details.when, When::timed("2026-12-21T11:00", "2026-12-21T12:00", "Europe/Berlin").unwrap());
+}
+#[test]
+fn moving_a_series_moves_its_end_date() {
+    let event = timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=DAILY;UNTIL=20261223"));
+    let changes = change(&event, Some("2026-12-21T09:00"), Scope::All, at(&event, "2026-12-22T09:00", "2026-12-22T10:00"), NEW).unwrap();
+    assert_eq!(starts(&changes), ["2026-12-22T09:00", "2026-12-23T09:00", "2026-12-24T09:00"]);
+}
+#[test]
+fn one_date_moved_to_another_calendar_becomes_its_own_event() {
+    let event = daily(3);
+    let mut edit = at(&event, "2026-12-22T09:00", "2026-12-22T10:00");
+    edit.calendar_id = Uuid::from_u128(8);
+    let changes = change(&event, Some("2026-12-22T09:00"), Scope::This, edit, NEW).unwrap();
+    assert_eq!(starts(&changes).len(), 3);
+    assert_eq!((changes.upsert[1].calendar_id, changes.upsert[1].rule.as_ref()), (Uuid::from_u128(8), None));
+}
+#[test]
+fn a_new_rule_starts_on_its_first_date() {
+    let event = timed("2026-12-21T09:00", "2026-12-21T10:00", None);
+    let mut edit = at(&event, "2026-12-21T09:00", "2026-12-21T10:00");
+    edit.rule = Some("FREQ=WEEKLY;BYDAY=TU,TH;COUNT=2".into());
+    let changes = domain::create(edit, NEW).unwrap();
+    assert_eq!(changes.upsert[0].details.when, When::timed("2026-12-22T09:00", "2026-12-22T10:00", "Europe/Berlin").unwrap());
+    assert_eq!(starts(&changes), ["2026-12-22T09:00", "2026-12-24T09:00"]);
+}
+#[test]
+fn removing_the_last_date_removes_the_series() {
+    let once = remove(&daily(2), Some("2026-12-21T09:00"), Scope::This).unwrap();
+    assert_eq!(remove(&once.upsert[0], Some("2026-12-22T09:00"), Scope::This).unwrap().delete.len(), 1);
+}
+#[test]
+fn a_rule_without_any_date_ends_quickly() {
+    assert!(validate(&timed("2026-12-21T09:00", "2026-12-21T10:00", Some("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"))).is_err());
+}

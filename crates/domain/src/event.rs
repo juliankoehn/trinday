@@ -1,0 +1,228 @@
+use std::fmt;
+
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::recur::{Series, to_local, to_utc};
+
+/// Never carries event content, so it may be logged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    InvalidTime,
+    UnknownZone,
+    InvalidRule,
+    UnknownOccurrence,
+    TooLong,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidTime => "invalid time",
+            Self::UnknownZone => "unknown time zone",
+            Self::InvalidRule => "invalid recurrence rule",
+            Self::UnknownOccurrence => "no such date in the series",
+            Self::TooLong => "content is too long",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Personal content. `Debug` never shows it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Text(String);
+
+impl Text {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+impl From<&str> for Text {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+/// `end` is exclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum When {
+    Timed {
+        #[serde(with = "minutes")]
+        start: NaiveDateTime,
+        #[serde(with = "minutes")]
+        end: NaiveDateTime,
+        tz: String,
+    },
+    AllDay {
+        start: NaiveDate,
+        end: NaiveDate,
+    },
+}
+
+impl When {
+    pub fn timed(start: &str, end: &str, tz: &str) -> Result<Self, Error> {
+        Ok(Self::Timed { start: parse_minutes(start)?, end: parse_minutes(end)?, tz: tz.to_owned() })
+    }
+
+    /// Start as wall-clock time. All-day events start at midnight.
+    pub(crate) fn start(&self) -> NaiveDateTime {
+        match self {
+            Self::Timed { start, .. } => *start,
+            Self::AllDay { start, .. } => start.and_time(NaiveTime::MIN),
+        }
+    }
+
+    pub(crate) fn length(&self) -> TimeDelta {
+        match self {
+            Self::Timed { start, end, .. } => *end - *start,
+            Self::AllDay { start, end } => *end - *start,
+        }
+    }
+
+    pub(crate) fn zone(&self) -> Result<Option<Tz>, Error> {
+        match self {
+            Self::Timed { tz, .. } => tz.parse().map(Some).map_err(|_| Error::UnknownZone),
+            Self::AllDay { .. } => Ok(None),
+        }
+    }
+
+    pub(crate) fn starting(&self, start: NaiveDateTime) -> Self {
+        let end = start + self.length();
+        match self {
+            Self::Timed { tz, .. } => Self::Timed { start, end, tz: tz.clone() },
+            Self::AllDay { .. } => Self::AllDay { start: start.date(), end: end.date() },
+        }
+    }
+
+    /// Same instants, written in the zone of `other`, so a series keeps its zone when edited elsewhere.
+    pub(crate) fn in_zone_of(&self, other: &Self) -> Result<Self, Error> {
+        let (Self::Timed { start, end, tz: own }, Self::Timed { tz, .. }) = (self, other) else {
+            return Ok(self.clone());
+        };
+        if own == tz {
+            return Ok(self.clone());
+        }
+        let (Some(from), Some(to)) = (self.zone()?, other.zone()?) else { return Ok(self.clone()) };
+        let convert = |time| to_local(to_utc(time, from), to);
+        Ok(Self::Timed { start: convert(*start), end: convert(*end), tz: tz.clone() })
+    }
+
+    /// Names one date of a series: its original start.
+    pub(crate) fn key(&self, start: NaiveDateTime) -> String {
+        match self {
+            Self::Timed { .. } => format_minutes(&start),
+            Self::AllDay { .. } => start.date().to_string(),
+        }
+    }
+
+    pub(crate) fn parse_key(&self, key: &str) -> Result<NaiveDateTime, Error> {
+        match self {
+            Self::Timed { .. } => parse_minutes(key),
+            Self::AllDay { .. } => key.parse::<NaiveDate>().map(|day| day.and_time(NaiveTime::MIN)).map_err(|_| Error::InvalidTime),
+        }
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        let years = NaiveDate::from_ymd_opt(1900, 1, 1)..NaiveDate::from_ymd_opt(2200, 1, 1);
+        if !years.contains(&Some(self.start().date())) || self.length() > TimeDelta::days(3660) {
+            return Err(Error::InvalidTime);
+        }
+        self.zone()?;
+        let valid = match self {
+            Self::Timed { start, end, .. } => end >= start,
+            Self::AllDay { start, end } => end > start,
+        };
+        if valid { Ok(()) } else { Err(Error::InvalidTime) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Details {
+    pub title: Text,
+    #[serde(default)]
+    pub location: Text,
+    #[serde(default)]
+    pub notes: Text,
+    pub when: When,
+}
+
+impl Details {
+    fn validate(&self) -> Result<(), Error> {
+        let fits = |text: &Text, max| text.0.chars().count() <= max;
+        if !(fits(&self.title, 1000) && fits(&self.location, 1000) && fits(&self.notes, 20_000)) {
+            return Err(Error::TooLong);
+        }
+        self.when.validate()
+    }
+}
+
+/// One date of a series that is cancelled (`details` is empty) or differs from the rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exception {
+    pub original: String,
+    pub details: Option<Details>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub id: Uuid,
+    pub calendar_id: Uuid,
+    #[serde(flatten)]
+    pub details: Details,
+    pub rule: Option<String>,
+    #[serde(default)]
+    pub exceptions: Vec<Exception>,
+    /// Counted by the server; 0 for an event it has not seen yet.
+    #[serde(default)]
+    pub version: i64,
+}
+
+pub fn validate(event: &Event) -> Result<(), Error> {
+    event.details.validate()?;
+    if event.exceptions.len() > 1000 {
+        return Err(Error::TooLong);
+    }
+    let Some(rule) = &event.rule else {
+        return if event.exceptions.is_empty() { Ok(()) } else { Err(Error::InvalidRule) };
+    };
+    Series::new(&event.details.when, rule)?.starts().next().ok_or(Error::InvalidRule)?;
+    for exception in &event.exceptions {
+        event.details.when.parse_key(&exception.original)?;
+        exception.details.as_ref().map_or(Ok(()), Details::validate)?;
+    }
+    Ok(())
+}
+
+const MINUTES: &str = "%Y-%m-%dT%H:%M";
+
+pub(crate) fn parse_minutes(text: &str) -> Result<NaiveDateTime, Error> {
+    NaiveDateTime::parse_from_str(text, MINUTES).map_err(|_| Error::InvalidTime)
+}
+pub(crate) fn format_minutes(time: &NaiveDateTime) -> String {
+    time.format(MINUTES).to_string()
+}
+
+mod minutes {
+    use chrono::NaiveDateTime;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(time: &NaiveDateTime, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&super::format_minutes(time))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<NaiveDateTime, D::Error> {
+        super::parse_minutes(&String::deserialize(from)?).map_err(D::Error::custom)
+    }
+}
