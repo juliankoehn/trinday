@@ -1,0 +1,133 @@
+//! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use app::{ChangeSet, Error, Identity, Service, Store, Subject};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodRouter, get, post};
+use axum::{Json, Router};
+use serde_json::json;
+use uuid::Uuid;
+
+/// Fixed tokens for development and tests. Must never listen beyond this computer.
+pub struct DevIdentity(HashMap<String, Subject>);
+
+impl DevIdentity {
+    pub fn new(tokens: impl IntoIterator<Item = (String, String)>) -> Self {
+        let subject = |subject| Subject { issuer: "dev".into(), subject };
+        Self(tokens.into_iter().map(|(token, user)| (token, subject(user))).collect())
+    }
+}
+impl Identity for DevIdentity {
+    async fn verify(&self, token: &str) -> Result<Subject, Error> {
+        self.0.get(token).cloned().ok_or(Error::Unauthenticated)
+    }
+}
+
+/// Every route. The isolation test matches on this without a default, so a new one cannot be forgotten there.
+#[derive(Debug, Clone, Copy)]
+pub enum Endpoint {
+    Session,
+    Snapshot,
+    Changes,
+}
+
+impl Endpoint {
+    pub const ALL: [Self; 3] = [Self::Session, Self::Snapshot, Self::Changes];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Session => "/api/session",
+            Self::Snapshot => "/api/workspaces/{workspace}/snapshot",
+            Self::Changes => "/api/workspaces/{workspace}/changes",
+        }
+    }
+
+    fn handler<I: Identity, S: Store>(self) -> MethodRouter<Arc<Service<I, S>>> {
+        match self {
+            Self::Session => get(session::<I, S>),
+            Self::Snapshot => get(snapshot::<I, S>),
+            Self::Changes => post(changes::<I, S>),
+        }
+    }
+}
+
+pub fn router<I: Identity, S: Store>(service: Service<I, S>) -> Router {
+    Endpoint::ALL
+        .into_iter()
+        .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .layer(middleware::from_fn(log))
+        .with_state(Arc::new(service))
+}
+
+/// Logs the route pattern, never the address or a body.
+async fn log(request: Request, next: Next) -> Response {
+    let route = request.extensions().get::<MatchedPath>().map_or("unknown", MatchedPath::as_str).to_owned();
+    let (method, start) = (request.method().clone(), Instant::now());
+    let response = next.run(request).await;
+    tracing::info!(%method, route, status = response.status().as_u16(), ms = start.elapsed().as_millis() as u64);
+    response
+}
+
+struct Failure(Error);
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self(error)
+    }
+}
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let (status, name) = match self.0 {
+            Error::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+            Error::NotFound => (StatusCode::NOT_FOUND, "notFound"),
+            Error::Stale => (StatusCode::CONFLICT, "stale"),
+            Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+            Error::Storage(what) => {
+                tracing::error!(what, "storage failed");
+                (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+            }
+        };
+        (status, Json(json!({ "error": name }))).into_response()
+    }
+}
+
+type Reply<T> = Result<Json<T>, Failure>;
+
+fn token(headers: &HeaderMap) -> Result<&str, Error> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
+        .ok_or(Error::Unauthenticated)
+}
+
+async fn session<I: Identity, S: Store>(State(service): State<Arc<Service<I, S>>>, headers: HeaderMap) -> Reply<app::Session> {
+    Ok(Json(service.session(token(&headers)?).await?))
+}
+
+async fn snapshot<I: Identity, S: Store>(
+    State(service): State<Arc<Service<I, S>>>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+) -> Reply<app::Snapshot> {
+    Ok(Json(service.snapshot(token(&headers)?, workspace).await?))
+}
+
+async fn changes<I: Identity, S: Store>(
+    State(service): State<Arc<Service<I, S>>>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<Json<ChangeSet>, JsonRejection>,
+) -> Reply<app::Snapshot> {
+    let token = token(&headers)?;
+    // The rejection text can quote the body, so it is dropped here.
+    let Json(changes) = body.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.apply(token, workspace, changes).await?))
+}

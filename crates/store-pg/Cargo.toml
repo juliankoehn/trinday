@@ -1,0 +1,11 @@
+[package]
+name = "store-pg"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+app = { path = "../app" }
+domain = { path = "../domain" }
+sqlx = { version = "0.9", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
+uuid = { version = "1", features = ["v4"] }

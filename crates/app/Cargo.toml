@@ -1,0 +1,10 @@
+[package]
+name = "app"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+domain = { path = "../domain" }
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["serde"] }

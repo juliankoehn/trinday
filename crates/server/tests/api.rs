@@ -1,0 +1,130 @@
+mod common;
+use axum::http::StatusCode;
+use common::*;
+use serde_json::json;
+use server::Endpoint;
+use store_pg::PgStore;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn first_session_brings_one_calendar_and_stays_the_same() {
+    let (api, a, _) = api().await;
+    let first = User::open(&api, &a).await;
+    let again = User::open(&api, &a).await;
+    assert_eq!((&first.workspace, &first.calendar), (&again.workspace, &again.calendar));
+    assert_eq!(first.snapshot().await["calendars"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn simultaneous_first_sessions_create_one_user() {
+    let (api, a, _) = api().await;
+    let (one, two) = tokio::join!(User::open(&api, &a), User::open(&api, &a));
+    assert_eq!(one.workspace, two.workspace);
+}
+
+#[tokio::test]
+async fn nobody_reaches_the_workspace_of_another_user() {
+    let (api, a, b) = api().await;
+    let (owner, stranger) = (User::open(&api, &a).await, User::open(&api, &b).await);
+    let event = owner.event("Arzt");
+    assert_eq!(owner.change(json!({ "events": { "upsert": [event] } })).await.0, 200);
+    let before = owner.snapshot().await;
+
+    for endpoint in Endpoint::ALL {
+        let path = endpoint.path().replace("{workspace}", &owner.workspace);
+        let attempts = match endpoint {
+            Endpoint::Session => {
+                let (_, own) = send(&api, Some(&b), "GET", &path, None).await;
+                assert_ne!(own["workspaceId"], json!(owner.workspace));
+                vec![]
+            }
+            Endpoint::Snapshot => vec![("GET", None)],
+            Endpoint::Changes => vec![
+                ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } }))),
+                ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "delete": [{ "id": event["id"], "version": 1 }] } }))),
+                ("POST", Some(json!({ "id": Uuid::new_v4(), "calendars": { "delete": [{ "id": owner.calendar, "version": 1 }] } }))),
+            ],
+        };
+        for (method, body) in attempts {
+            assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
+        }
+        let method = if matches!(endpoint, Endpoint::Changes) { "POST" } else { "GET" };
+        assert_eq!(send(&api, None, method, &path, None).await.0, 401);
+        assert_eq!(send(&api, Some("wrong"), method, &path, Some(json!({ "id": Uuid::new_v4() }))).await.0, 401);
+    }
+
+    // From the stranger's own workspace: foreign ids neither work nor reveal anything.
+    let mut smuggled = stranger.event("x");
+    smuggled["calendarId"] = json!(owner.calendar);
+    assert_eq!(stranger.change(json!({ "events": { "upsert": [smuggled] } })).await.0, 404);
+    let gone = json!({ "events": { "delete": [{ "id": event["id"], "version": 1 }] } });
+    assert_eq!(stranger.change(gone).await.0, 200);
+    assert_eq!(owner.snapshot().await, before);
+}
+
+#[tokio::test]
+async fn row_level_security_hides_rows_without_a_workspace() {
+    let (api, a, _) = api().await;
+    let user = User::open(&api, &a).await;
+    user.change(json!({ "events": { "upsert": [user.event("Arzt")] } })).await;
+    let store = PgStore::connect(&database()).await.unwrap();
+    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation"] {
+        let count: i64 = sqlx::query_scalar(table).fetch_one(store.pool()).await.unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_stale_version_changes_nothing() {
+    let (api, a, _) = api().await;
+    let user = User::open(&api, &a).await;
+    let (_, saved) = user.change(json!({ "events": { "upsert": [user.event("Eins")] } })).await;
+    let mut event = saved["events"][0].clone();
+    assert_eq!(event["version"], 1);
+    event["title"] = json!("Zwei");
+    let (status, saved) = user.change(json!({ "events": { "upsert": [event] } })).await;
+    assert_eq!((status.as_u16(), &saved["events"][0]["version"]), (200, &json!(2)));
+    let before = user.snapshot().await;
+
+    let other = user.event("Neu");
+    assert_eq!(user.change(json!({ "events": { "upsert": [other, event] } })).await.0, 409);
+    assert_eq!(user.change(json!({ "events": { "delete": [{ "id": event["id"], "version": 1 }] } })).await.0, 409);
+    assert_eq!(user.snapshot().await, before);
+}
+
+#[tokio::test]
+async fn the_same_change_twice_applies_once() {
+    let (api, a, _) = api().await;
+    let user = User::open(&api, &a).await;
+    let change = json!({ "id": Uuid::new_v4(), "events": { "upsert": [user.event("Einmal")] } });
+    let first = user.change(change.clone()).await;
+    assert_eq!(first, user.change(change).await);
+    assert_eq!(user.snapshot().await["events"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn deleting_a_calendar_takes_its_events_but_the_last_one_stays() {
+    let (api, a, _) = api().await;
+    let user = User::open(&api, &a).await;
+    let second = json!({ "id": Uuid::new_v4(), "name": "Sport", "color": "green", "visible": true });
+    let mut event = user.event("Klettern");
+    event["calendarId"] = second["id"].clone();
+    assert_eq!(user.change(json!({ "calendars": { "upsert": [second] }, "events": { "upsert": [event] } })).await.0, 200);
+    assert_eq!(user.change(json!({ "calendars": { "delete": [{ "id": second["id"], "version": 1 }] } })).await.0, 200);
+    let left = user.snapshot().await;
+    assert_eq!((left["calendars"].as_array().unwrap().len(), left["events"].as_array().unwrap().len()), (1, 0));
+    assert_eq!(user.change(json!({ "calendars": { "delete": [{ "id": user.calendar, "version": 1 }] } })).await.0, 422);
+}
+
+#[tokio::test]
+async fn invalid_input_is_refused() {
+    let (api, a, _) = api().await;
+    let user = User::open(&api, &a).await;
+    let mut backwards = user.event("x");
+    backwards["when"]["end"] = json!("2026-12-23T08:00");
+    let mut rule = user.event("x");
+    rule["rule"] = json!("FREQ=DAILY\nEXDATE:20261224T090000Z");
+    for bad in [json!({ "events": { "upsert": [backwards] } }), json!({ "events": { "upsert": [rule] } }), json!({ "events": 5 }), json!({ "typo": [] })] {
+        assert_eq!(user.change(bad).await, (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "invalid" })));
+    }
+}
