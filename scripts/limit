@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run one heavy command at a time, inside a memory cap. See CLAUDE.md for the rules behind it.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+min_disk=${LIMIT_MIN_DISK_GB:-60}
+min_ram=${LIMIT_MIN_RAM_GB:-12}
+max_target=${LIMIT_MAX_TARGET_GB:-25}
+
+[ $# -gt 0 ] || { echo "usage: scripts/limit <command> [args]" >&2; exit 2; }
+
+disk=$(($(df --output=avail -k / | tail -1) / 1048576))
+[ "$disk" -ge "$min_disk" ] || { echo "limit: ${disk} GB disk free, need ${min_disk} GB" >&2; exit 3; }
+
+ram=$(($(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1048576))
+[ "$ram" -ge "$min_ram" ] || { echo "limit: ${ram} GB memory available, need ${min_ram} GB" >&2; exit 3; }
+
+if [ -d "$root/target" ]; then
+  used=$(($(du -sk "$root/target" | cut -f1) / 1048576))
+  [ "$used" -le "$max_target" ] || { echo "limit: target is ${used} GB, limit is ${max_target} GB; run cargo clean" >&2; exit 5; }
+fi
+
+# The lock stays open across exec, so it is held until the command and its children exit.
+exec 9>"$root/.limit.lock"
+flock -n 9 || { echo "limit: another heavy run is active" >&2; exit 4; }
+
+exec systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=2G -- "$@"

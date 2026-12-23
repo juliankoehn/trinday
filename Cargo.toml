@@ -1,0 +1,9 @@
+[workspace]
+resolver = "3"
+members = ["spikes/*"]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
