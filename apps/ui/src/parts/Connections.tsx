@@ -1,11 +1,11 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
-import { type FormEvent, useEffect, useId, useRef, useState } from "react"
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { ApiError, type Connection } from "../api"
 import { viewTz } from "../core"
 import { dayOf, now } from "../dates"
 import { format, formatTime, t } from "../i18n"
 import type { State, Store } from "../store"
-import { cloudName } from "./Sidebar"
+import { nameOf } from "../catalog"
 
 /** Looks again while a synchronisation runs, because one without changes tells nobody. */
 const LOOKS = 6
@@ -91,10 +91,10 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
   }
   const calendars = [...state.calendars.values()].filter((calendar) => calendar.connection === id)
   return (
-    <section aria-label={`${cloudName(connection)}, ${account}`} className="flex flex-col gap-3 border-t border-line py-4 first:border-t-0">
+    <section aria-label={`${nameOf(connection.provider)}, ${account}`} className="flex flex-col gap-3 border-t border-line py-5">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold">{cloudName(connection)} <span className="font-normal text-mute">{account}</span></h3>
+          <h3 className="font-semibold">{account}</h3>
           <p role="status" className={connection.state === "signIn" ? "text-danger" : "text-mute"}>{syncing ? t.syncing : describeSync(connection)}</p>
           {calendars.length > 0 && <p className="text-mute">{calendars.map((calendar) => calendar.name).join(", ")}</p>}
           {unreadable > 0 && <p className="text-mute">{t.unreadable(unreadable)}</p>}
@@ -121,9 +121,9 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
   )
 }
 
-type Props = { state: State; store: Store; onMessage: (text: string) => void }
+type Props = { state: State; store: Store; /** How to get the credentials. */ guide: ReactNode; onMessage: (text: string) => void }
 
-export function Connections({ state, store, onMessage }: Props) {
+export function Connections({ state, store, guide, onMessage }: Props) {
   const online = state.status === "ready"
   const [adding, setAdding] = useState(false)
   const [leaving, setLeaving] = useState<Connection>()
@@ -136,11 +136,12 @@ export function Connections({ state, store, onMessage }: Props) {
   return (
     <>
       {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => setLeaving(connection)} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
-      <section aria-label={t.connectCloud} className="border-t border-line py-4 first:border-t-0">
+      <section aria-label={t.connectCloud} className="border-t border-line py-5">
         {adding || !connections.length ? (
           <>
-            <h3 className="font-semibold">{t.connectCloud}</h3>
-            <p className="mb-4 leading-relaxed text-mute">{online ? t.connectText : t.deleteAccountOffline}</p>
+            <h3 className="mb-3 font-semibold">{t.connectCloud}</h3>
+            {!online && <p className="mb-3 text-mute">{t.deleteAccountOffline}</p>}
+            {guide}
             <SignInForm
               disabled={!online}
               onConnect={async (account, password) => {

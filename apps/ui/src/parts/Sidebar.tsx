@@ -1,3 +1,4 @@
+import { nameOf } from "../catalog"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover"
 import { type FormEvent, useState } from "react"
 import type { Calendar, Connection } from "../api"
@@ -11,9 +12,6 @@ import { MonthPicker } from "./MonthPicker"
 
 const SETS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 export const inSet = (calendar: Calendar, set: number) => set === 0 || (calendar.sets ?? []).includes(set)
-
-/** Names like this are the same in every language. */
-export const cloudName = ({ provider }: Connection) => ({ icloud: "iCloud" })[provider] ?? provider
 
 type Options = Pick<Calendar, "name" | "color" | "reminders" | "allDayReminders" | "sets">
 type FormProps = { calendar?: Calendar; canDelete?: boolean; onSave: (options: Options) => void; onDelete?: () => void }
@@ -85,8 +83,8 @@ type Props = {
   onSet: (set: number) => void
   onSave: (calendar: Calendar) => void
   onDelete: (calendar: Calendar) => void
-  /** Leads to the connected accounts. */
-  onConnections: () => void
+  /** Leads to the integrations, or to the page of one. */
+  onConnections: (id?: string) => void
 }
 
 export function Sidebar({ day, days, calendars, connections, empty, onDay, onSet, onSave, onDelete, onConnections }: Props) {
@@ -164,16 +162,16 @@ export function Sidebar({ day, days, calendars, connections, empty, onDay, onSet
         {list(own)}
       </section>
       {connections.map((connection) => (
-        <section key={connection.id} aria-label={`${cloudName(connection)}, ${connection.account}`} className="-mt-3">
+        <section key={connection.id} aria-label={`${nameOf(connection.provider)}, ${connection.account}`} className="-mt-3">
           <div className="mb-1 flex items-center">
-            <h2 title={connection.account} className="flex-1 truncate pl-1.5 font-semibold">{cloudName(connection)}</h2>
-            {(connection.state === "signIn" || connection.refused.length > 0) && <button type="button" onClick={onConnections} className="button px-1.5 text-danger">{connection.state === "signIn" ? t.signInNeeded : t.issues(connection.refused.length)}</button>}
+            <h2 title={connection.account} className="flex-1 truncate pl-1.5 font-semibold">{nameOf(connection.provider)}</h2>
+            {(connection.state === "signIn" || connection.refused.length > 0) && <button type="button" onClick={() => onConnections(connection.provider)} className="button px-1.5 text-danger">{connection.state === "signIn" ? t.signInNeeded : t.issues(connection.refused.length)}</button>}
           </div>
           {connection.state === "new" && <p className="px-1.5 text-mute">{t.connectionStates.new}</p>}
           {list(calendars.filter((calendar) => calendar.connection === connection.id))}
         </section>
       ))}
-      {!connections.length && <button type="button" onClick={onConnections} className="button -mt-3 self-start px-1.5 font-medium text-mute"><Icon name="cloud" /> {t.connectCloud}</button>}
+      {!connections.length && <button type="button" onClick={() => onConnections()} className="button -mt-3 self-start px-1.5 font-medium text-mute"><Icon name="cloud" /> {t.connectCalendar}</button>}
       {empty && <p className="px-1.5 leading-relaxed text-mute">{t.hint}</p>}
     </aside>
   )

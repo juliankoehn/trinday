@@ -27,12 +27,13 @@ function link(readOnly = false) {
 const accounts = async () => {
   await screen.findByRole("button", { name: "Persönlich" })
   await user.keyboard("{Control>},{/Control}")
-  await user.click(await button("Calendar accounts"))
+  await user.click(await button("Integrations"))
 }
 
 test("an account is connected with an app password, which is not kept", async () => {
   show()
-  await user.click(await button("Connect iCloud"))
+  await user.click(await button("Connect a calendar"))
+  await user.click(await button(/^iCloud/))
   const password = screen.getByLabelText(/App-specific password/) as HTMLInputElement
   expect(password.type).toBe("password")
   await user.type(screen.getByLabelText("Apple Account (email)"), "a@example.com")
@@ -47,6 +48,23 @@ test("an account is connected with an app password, which is not kept", async ()
   await screen.findByText("Loading events …")
   expect(api.passwords).toEqual(["wrong", "abcd-efgh"])
   expect(document.body.innerHTML).not.toContain("abcd-efgh")
+})
+
+test("integrations have a page each, and planned ones offer nothing to connect", async () => {
+  show()
+  await accounts()
+  await user.click(await button(/^Google Calendar Planned/))
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Google Calendar" }))
+  expect(screen.getByText(/^Google Calendar is not available yet/)).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull()
+  const main = within(screen.getByRole("main"))
+  await user.click(main.getByRole("button", { name: "Integrations" }))
+  expect(document.activeElement).toBe(await button(/^Google Calendar/))
+  await user.click(await button(/^iCloud/))
+  expect(screen.getByText(/account\.apple\.com/)).toBeTruthy()
+  expect(await button("Connect")).toBeTruthy()
+  await user.click(within(screen.getByRole("navigation", { name: "Settings" })).getByRole("button", { name: "Integrations" }))
+  await screen.findByRole("heading", { name: "Video calls" })
 })
 
 test("a refused password asks for a new one, for the same account", async () => {
@@ -64,13 +82,14 @@ test("disconnecting asks first and removes the calendars", async () => {
   link()
   show()
   await accounts()
+  await user.click(await button(/^iCloud Connected/))
   await user.click(await button("Disconnect"))
   const dialog = await screen.findByRole("alertdialog")
   expect(api.connections).toHaveLength(1)
   await user.click(within(dialog).getByRole("button", { name: "Disconnect" }))
   await waitFor(() => expect(api.connections).toHaveLength(0))
   await user.click(screen.getByRole("button", { name: "Calendar" }))
-  await button("Connect iCloud")
+  await button("Connect a calendar")
   expect(screen.queryByRole("button", { name: /Familie/ })).toBeNull()
 })
 

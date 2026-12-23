@@ -15,7 +15,7 @@ import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
-import { cloudName } from "./Sidebar"
+import { nameOf as serviceName } from "../catalog"
 import { joinMeeting } from "../shell"
 import { cityOf, zoneOf } from "../zones"
 
@@ -114,7 +114,7 @@ export function Editor({ edit, original, isNew, calendars, connections, defaults
   /** Calendars of different accounts often have the same name. */
   const nameOf = (calendar: Calendar) => {
     const connection = connections.find((one) => one.id === calendar.connection)
-    return connection ? `${calendar.name} (${cloudName(connection)})` : calendar.name
+    return connection ? `${calendar.name} (${serviceName(connection.provider)})` : calendar.name
   }
 
   function submit(event: FormEvent) {

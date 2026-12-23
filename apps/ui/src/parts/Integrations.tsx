@@ -1,0 +1,103 @@
+import { type ReactNode, useEffect, useRef } from "react"
+import type { Connection } from "../api"
+import { CATALOG, type Integration } from "../catalog"
+import { t } from "../i18n"
+import type { State, Store } from "../store"
+import { Brand } from "./brands"
+import { Connections } from "./Connections"
+import { Icon } from "./icons"
+
+function Status({ integration, connections }: { integration: Integration; connections: Connection[] }) {
+  const own = connections.filter((connection) => connection.provider === integration.id)
+  if (own.some((connection) => connection.state === "signIn")) return <span className="shrink-0 font-medium text-danger">{t.signInNeeded}</span>
+  const refused = own.reduce((sum, connection) => sum + connection.refused.length, 0)
+  if (refused > 0) return <span className="shrink-0 font-medium text-danger">{t.issues(refused)}</span>
+  if (own.length > 0) return <span className="flex shrink-0 items-center gap-1 font-medium"><Icon name="check" />{t.isConnected}</span>
+  return integration.available ? null : <span className="shrink-0 text-mute">{t.comingSoon}</span>
+}
+
+type OverviewProps = { connections: Connection[]; /** The one the user comes back from. */ last?: string; onOpen: (id: string) => void }
+
+function Overview({ connections, last, onOpen }: OverviewProps) {
+  const back = useRef<HTMLButtonElement>(null)
+  useEffect(() => back.current?.focus(), [])
+  return (
+    <>
+      <h2 className="text-xl font-semibold tracking-tight">{t.sections.integrations}</h2>
+      <p className="mt-1 text-mute">{t.integrationsText}</p>
+      {(["calendars", "meetings"] as const).map((category) => (
+        <section key={category} aria-labelledby={`integrations-${category}`} className="mt-6">
+          <h3 id={`integrations-${category}`} className="mb-2 font-semibold">{t.categories[category]}</h3>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
+            {CATALOG.filter((one) => one.category === category).map((one) => (
+              <li key={one.id}>
+                <button ref={one.id === last ? back : undefined} type="button" onClick={() => onOpen(one.id)} className="flex size-full items-start gap-3 rounded-xl border border-line p-3.5 text-left hover:bg-side">
+                  <Brand name={one.id} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2"><span className="flex-1 truncate text-sm font-semibold">{one.name}</span> <Status integration={one} connections={connections} /></span>
+                    <span className="mt-0.5 block leading-relaxed text-mute">{one.summary}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  )
+}
+
+const Points = ({ title, items }: { title: string; items: string[] }) => items.length > 0 && (
+  <section className="border-t border-line py-5">
+    <h3 className="mb-2 font-semibold">{title}</h3>
+    <ul className="flex max-w-130 flex-col gap-2 leading-relaxed">
+      {items.map((item) => <li key={item} className="flex gap-2"><span className="mt-0.5 text-mute"><Icon name="check" /></span>{item}</li>)}
+    </ul>
+  </section>
+)
+
+function Detail({ integration, connections, onBack, children }: { integration: Integration; connections: Connection[]; onBack: () => void; children?: ReactNode }) {
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => title.current?.focus(), [])
+  return (
+    <>
+      <button type="button" onClick={onBack} className="button -ml-2 px-2 font-medium text-mute"><Icon name="left" />{t.sections.integrations}</button>
+      <header className="mt-3 flex items-center gap-4">
+        <Brand name={integration.id} large />
+        <div className="min-w-0 flex-1">
+          <h2 ref={title} tabIndex={-1} className="text-xl font-semibold tracking-tight outline-0">{integration.name}</h2>
+          <p className="text-mute">{t.madeBy(integration.maker)} · {t.categories[integration.category]}</p>
+        </div>
+        <Status integration={integration} connections={connections} />
+      </header>
+      <p className="my-5 max-w-130 text-sm leading-relaxed">{integration.description}</p>
+      {children ?? <p className="mb-5 max-w-130 rounded-xl bg-side p-4 leading-relaxed">{t.plannedText(integration.name)}</p>}
+      <Points title={integration.available ? t.features : t.plannedFeatures} items={integration.features} />
+      <Points title={t.accessAndData} items={integration.access} />
+    </>
+  )
+}
+
+const Steps = ({ items }: { items: string[] }) => (
+  <ol className="mb-5 flex max-w-130 flex-col gap-2.5 leading-relaxed">
+    {items.map((item, index) => (
+      <li key={item} className="flex gap-3"><span aria-hidden="true" className="grid size-5.5 shrink-0 place-items-center rounded-full bg-hover text-xs font-semibold">{index + 1}</span>{item}</li>
+    ))}
+  </ol>
+)
+
+type Props = { state: State; store: Store; /** The integration whose page is open. */ open?: string; onOpen: (id?: string) => void; onMessage: (text: string) => void }
+
+export function Integrations({ state, store, open, onOpen, onMessage }: Props) {
+  const last = useRef<string>(undefined)
+  const integration = CATALOG.find((one) => one.id === open)
+  useEffect(() => {
+    if (integration) last.current = integration.id
+  }, [integration])
+  if (!integration) return <Overview connections={state.connections} last={last.current} onOpen={onOpen} />
+  return (
+    <Detail key={integration.id} integration={integration} connections={state.connections} onBack={() => onOpen(undefined)}>
+      {integration.id === "icloud" ? <Connections state={state} store={store} guide={<Steps items={integration.steps} />} onMessage={onMessage} /> : undefined}
+    </Detail>
+  )
+}

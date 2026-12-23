@@ -17,7 +17,7 @@ import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer, type Slot } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
-import { Connections } from "./parts/Connections"
+import { Integrations } from "./parts/Integrations"
 import { Editor, endsBeforeStart } from "./parts/Editor"
 import { EventCard } from "./parts/EventCard"
 import { EventMenu, type MenuEntry } from "./parts/EventMenu"
@@ -162,6 +162,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const [dialog, setDialog] = useState<"palette">()
   const [area, setArea] = useState<Area>("calendar")
   const [section, setSection] = useState<Section>("general")
+  const [integration, setIntegration] = useState<string>()
   /** Counts how often the editor opened, so each time finds its place anew. */
   const [opened, setOpened] = useState(0)
 
@@ -758,7 +759,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         open={askDelete} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} connections={<Connections state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={setSection} onChange={setSettings} />}
+      {area === "settings" && <Preferences settings={settings} hasShell={shell !== undefined} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => setAskDelete(true)} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
+        setIntegration(undefined)
+        setSection(next)
+      }} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
@@ -770,8 +774,9 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           onSet={showSet}
           onSave={saveCalendar}
           onDelete={deleteCalendar}
-          onConnections={() => {
-            setSection("accounts")
+          onConnections={(id) => {
+            setIntegration(id)
+            setSection("integrations")
             go("settings")
           }}
         />

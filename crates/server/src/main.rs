@@ -33,7 +33,8 @@ async fn main() -> Result<(), Failure> {
 
 async fn run(identity: impl Identity, store: PgStore) -> Result<(), Failure> {
     // The development identity is only safe on this computer.
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 4870)).await?;
+    let port = env::var("CALENDAR_PORT").map_or(Ok(4870), |port| port.parse::<u16>())?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
     let service = Arc::new(Service::new(identity, store, CalDav::new(icloud()?)?));
     tokio::spawn(service.clone().sync_forever());
