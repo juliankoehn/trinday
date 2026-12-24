@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use common::provider::{AUDIENCE, Provider};
 use common::{database, master, nowhere, send};
 use google::{Google, Keys, SCOPES};
+use microsoft::Microsoft;
 use serde_json::{Value, json};
 use server::{Providers, Web, router_with};
 use store_pg::PgStore;
@@ -203,6 +204,11 @@ async fn the_key_of_a_cookie_is_no_token_and_is_not_stored() {
 struct Asked(Arc<Mutex<Vec<String>>>);
 
 async fn google_site(provider: &Provider, asked: &Asked) -> Router {
+    let (service, web) = google_service(provider, asked).await;
+    router_with(service, Some(web))
+}
+
+async fn google_service(provider: &Provider, asked: &Asked) -> (Arc<Service<impl app::Identity, PgStore, Providers>>, Web) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let notes = asked.clone();
@@ -211,21 +217,30 @@ async fn google_site(provider: &Provider, asked: &Asked) -> Router {
         notes.0.lock().unwrap().push(format!("{} {body}", uri.path()));
         match uri.path() {
             "/token" if body.contains("code=other") => (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" }))),
+            "/token" if body.contains("client_id=office") => {
+                // Microsoft gives a new refresh token each time and does not list the scope for it.
+                let next = if body.contains("refresh_token=first") { "second" } else { "first" };
+                let scope = if body.contains("code=half") { "User.Read" } else { "Calendars.ReadWrite User.Read" };
+                (StatusCode::OK, Json(json!({ "access_token": "short", "refresh_token": next, "expires_in": 3600, "scope": scope })))
+            }
             "/token" => {
                 let scope = if body.contains("code=half") { SCOPES[1].to_owned() } else { SCOPES.join(" ") };
                 (StatusCode::OK, Json(json!({ "access_token": "short", "refresh_token": "1//lasting", "expires_in": 3600, "scope": scope })))
             }
             "/v3/users/me/calendarList" => (StatusCode::OK, Json(json!({ "items": [{ "id": "ada@example.com", "summary": "Ada", "primary": true, "accessRole": "owner" }] }))),
+            "/v1.0/me/calendars" => (StatusCode::OK, Json(json!({ "value": [{ "id": "main", "name": "Büro", "isDefaultCalendar": true, "canEdit": true, "owner": { "address": "ada@example.com" } }] }))),
+            "/v1.0/me/calendars/main/events" => (StatusCode::OK, Json(json!({ "value": [] }))),
             _ => (StatusCode::OK, Json(json!({}))),
         }
     };
     let app = Router::new().fallback(answer);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let keys = Keys { token_url: format!("{address}/token"), revoke_url: format!("{address}/revoke"), api: format!("{address}/v3"), ..Keys::new("calendar".into(), "hidden".into()) };
+    let office = microsoft::Keys { token_url: format!("{address}/token"), api: format!("{address}/v1.0"), ..microsoft::Keys::new("office".into(), "hidden".into(), "common") };
     let store = PgStore::connect(&database(), master()).await.unwrap();
-    let web = Web::new(SITE, provider.issuer.clone(), "web".into(), AUDIENCE.into()).unwrap().with_google(keys.clone());
-    let providers = Providers { caldav: nowhere(), google: Some(Google::new(keys).unwrap()) };
-    router_with(Arc::new(Service::new(provider.identity(), store, providers)), Some(web))
+    let web = Web::new(SITE, provider.issuer.clone(), "web".into(), AUDIENCE.into()).unwrap().with_google(&keys).with_microsoft(&office);
+    let providers = Providers { caldav: nowhere(), google: Some(Google::new(keys).unwrap()), microsoft: Some(Microsoft::new(office).unwrap()) };
+    (Arc::new(Service::new(provider.identity(), store, providers)), web)
 }
 
 async fn tell(api: &Router, path: &str, cookie: &str, from: Option<&str>, body: Value) -> (StatusCode, HeaderMap, Value) {
@@ -285,6 +300,44 @@ async fn google_calendars_are_connected_and_given_back() {
 }
 
 #[tokio::test]
+async fn microsoft_calendars_are_connected() {
+    let provider = Provider::start().await;
+    let asked = Asked::default();
+    let (service, web) = google_service(&provider, &asked).await;
+    let api = router_with(service.clone(), Some(web));
+    let session = sign_in(&api, &provider, &someone()).await;
+    let ws = workspace(&api, &session).await;
+    for (code, expected) in [("half", 403), ("one", 200)] {
+        let (status, headers, body) = tell(&api, "/auth/calendar/microsoft", &session, OWN, json!({ "workspace": ws })).await;
+        assert_eq!(status, 200);
+        let url = reqwest::Url::parse(body["url"].as_str().unwrap()).unwrap();
+        assert_eq!((url.host_str(), url.path()), (Some("login.microsoftonline.com"), "/common/oauth2/v2.0/authorize"));
+        let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!((query["redirect_uri"].as_str(), query["scope"].as_str()), ("https://app.example.com/auth/calendar/microsoft/callback", "https://graph.microsoft.com/Calendars.ReadWrite offline_access"));
+        let begun = sent(&headers, "__Host-grant");
+        let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/microsoft/callback?code={code}&state={}", query["state"]), &begun, Some("cross-site")).await;
+        assert_eq!(to(&headers), "/settings/integrations/microsoft365?connect=finish");
+        let both = format!("{session}; {}", sent(&headers, "__Host-grant"));
+        let (status, _, body) = tell(&api, "/auth/calendar/microsoft/finish", &both, OWN, json!({ "workspace": ws, "tz": "Europe/Berlin" })).await;
+        assert_eq!(status, expected, "{body}");
+    }
+    let snapshot = ask(&api, "GET", &format!("/api/workspaces/{ws}/snapshot"), &session, OWN).await.2;
+    assert_eq!((&snapshot["connections"][0]["provider"], &snapshot["connections"][0]["account"]), (&json!("microsoft365"), &json!("ada@example.com")));
+    assert!(snapshot["calendars"].as_array().unwrap().iter().any(|calendar| calendar["name"] == "Büro"));
+    // Microsoft replaces what opens the account with each use, so the next start of the server needs the new one.
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    for (server, used) in [(&service, "refresh_token=first"), (&google_service(&provider, &asked).await.0, "refresh_token=second")] {
+        sqlx::query("update sync_job set due_at = case when workspace_id = $1 then now() else 'infinity' end").bind(ws.parse::<Uuid>().unwrap()).execute(store.pool()).await.unwrap();
+        server.sync_due().await.unwrap();
+        let last = asked.0.lock().unwrap().iter().rfind(|one| one.contains("client_id=office") && one.contains("refresh_token=")).cloned().unwrap();
+        assert!(last.contains(used), "{last}");
+    }
+    let snapshot = ask(&api, "GET", &format!("/api/workspaces/{ws}/snapshot"), &session, OWN).await.2;
+    assert_eq!(snapshot["connections"][0]["state"], "ready");
+    assert_eq!(tell(&api, "/auth/calendar/elsewhere", &session, OWN, json!({ "workspace": ws })).await.0, 404);
+}
+
+#[tokio::test]
 async fn half_of_the_access_connects_nothing() {
     let provider = Provider::start().await;
     let api = google_site(&provider, &Asked::default()).await;
@@ -318,7 +371,11 @@ async fn nobody_gets_calendars_of_others_slipped_in() {
         assert!(cookies(&headers)[0].contains("Max-Age=0"), "{query}");
     }
 
+    // What began at one provider does not go on at another.
+    let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/microsoft/callback?code=one&state={state}"), &begun, Some("cross-site")).await;
+    assert_eq!(to(&headers), "/settings/integrations/microsoft365?connect=failed");
     let finish = json!({ "workspace": ws, "tz": "Europe/Berlin" });
+    assert_eq!(tell(&api, "/auth/calendar/microsoft/finish", &format!("{session}; {begun}.one"), OWN, finish.clone()).await.0, 403);
     let path = "/auth/calendar/google/finish";
     let both = |code: &str| format!("{session}; {begun}.{code}");
     assert_eq!(tell(&api, path, &both("one"), Some("cross-site"), finish.clone()).await.0, 401);

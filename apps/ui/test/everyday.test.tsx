@@ -230,6 +230,18 @@ describe("the card of an event", () => {
     rest(document.querySelector<HTMLElement>("[data-scroll]")!)
     await waitFor(() => expect(card()).toBeUndefined())
   })
+  test("stays open when the pointer leaves the calendar for the card", async () => {
+    await two()
+    rest(/^One/)
+    await waitFor(() => expect(card()).toBe("One"))
+    // React makes the leaving and entering of both elements out of this one event.
+    const content = document.querySelector("[data-slot=hover-card-content]")!
+    fireEvent.pointerOut(screen.getByRole("button", { name: /^One/ }), { relatedTarget: content, pointerType: "mouse" })
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    expect(card()).toBe("One")
+    fireEvent.pointerOut(content, { relatedTarget: document.body, pointerType: "mouse" })
+    await waitFor(() => expect(card()).toBeUndefined())
+  })
   test("edits and deletes the event", async () => {
     await two()
     rest(/^One/)

@@ -75,7 +75,7 @@ function SignInForm({ provider, known, disabled, onConnect }: FormProps) {
 }
 
 /** Providers where the user signs in themselves, so no password comes through here. */
-const GRANTED = ["googleCalendar"]
+const GRANTED = ["googleCalendar", "microsoft365"]
 
 type GrantProps = { provider: string; again?: boolean; disabled: boolean; store: Store; grants?: Grants; onConnected: () => void }
 

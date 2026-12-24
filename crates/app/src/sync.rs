@@ -121,6 +121,10 @@ pub trait Provider: Send + Sync + 'static {
     /// Without `etag` only if nothing is there yet.
     fn put(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
     fn delete(&self, place: &Place, path: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
+    /// What takes the place of the password from now on. Some providers replace it again and again.
+    fn renewed(&self, _: &Credential) -> Option<Text> {
+        None
+    }
     /// Gives access back that the user granted at the provider. A password has nothing to give back.
     fn leave(&self, _: &Credential) -> impl Future<Output = ()> + Send {
         async {}
@@ -252,6 +256,8 @@ pub trait SyncStore: Send + Sync + 'static {
     fn disconnect(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     /// Notes each access and what it is for.
     fn credential(&self, access: Access, connection: Uuid, purpose: &'static str) -> impl Future<Output = Result<Credential, Error>> + Send;
+    /// Takes the new password, unless the user signed in anew meanwhile.
+    fn renew(&self, access: Access, connection: Uuid, old: &Text, new: &Text) -> impl Future<Output = Result<(), Error>> + Send;
     /// Where the calendars are, and whose they are.
     fn origin(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(Option<String>, Owner), Error>> + Send;
     /// Makes the calendars here the ones that the account has. Also tells whether that changed something.
@@ -532,6 +538,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Err(Fault::Missing) if home.is_some() => self.provider.find(&credential, None).await?,
             found => found?,
         };
+        if let Some(new) = self.provider.renewed(&credential) {
+            self.store.renew(access, connection, &credential.password, &new).await?;
+        }
         let (links, linked) = self.store.link(access, connection, &found).await?;
         let (_, owner) = self.store.origin(access, connection).await?;
         *changed |= linked;
@@ -725,7 +734,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         match self.provider.put(run.place, &paths[0], &text, etag.as_deref()).await {
             Ok(()) => {
                 let news = self.look(run, &item.calendar_path, &paths).await?;
-                if !matches!(news[..], [News::Is(_)]) {
+                // An invitation can leave the calendar once it is declined.
+                let left = !new && event.locked == Some(Lock::Invitation);
+                if !left && !matches!(news[..], [News::Is(_)]) {
                     return Err(Fault::Later(None).into());
                 }
                 // Providers may rewrite what they get, so this is what counts from now on.

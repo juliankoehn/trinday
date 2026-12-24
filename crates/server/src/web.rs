@@ -13,6 +13,7 @@ use oauth::{SignInError, Start, Website, random};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::grant::Grantor;
 use crate::{Failure, Reply};
 
 /// Browsers accept these names only from the site itself, encrypted and for the whole site.
@@ -22,7 +23,7 @@ const KEPT: u32 = 30 * 24 * 3600;
 
 pub struct Web {
     website: Website,
-    pub(crate) google: Option<google::Keys>,
+    grantors: Vec<Grantor>,
     pub(crate) site: String,
 }
 
@@ -32,12 +33,22 @@ impl Web {
         if !oauth::is_safe(site) || site.ends_with('/') {
             return Err("CALENDAR_WEB_URL needs https and no slash at the end");
         }
-        Ok(Self { website: Website::new(issuer, client_id, audience, format!("{site}/auth/callback")), google: None, site: site.to_owned() })
+        Ok(Self { website: Website::new(issuer, client_id, audience, format!("{site}/auth/callback")), grantors: vec![], site: site.to_owned() })
     }
 
     /// People can connect their Google calendars.
-    pub fn with_google(self, keys: google::Keys) -> Self {
-        Self { google: Some(keys), ..self }
+    pub fn with_google(mut self, keys: &google::Keys) -> Self {
+        self.grantors.push(Grantor { path: "google", provider: google::GOOGLE, config: keys.config(), needed: google::SCOPES.into() });
+        self
+    }
+    /// People can connect their calendars at Microsoft 365.
+    pub fn with_microsoft(mut self, keys: &microsoft::Keys) -> Self {
+        // Microsoft does not list the one for staying signed in.
+        self.grantors.push(Grantor { path: "microsoft", provider: microsoft::MICROSOFT, config: keys.config(), needed: vec![microsoft::SCOPES[0]] });
+        self
+    }
+    pub(crate) fn grantor(&self, path: &str) -> Option<&Grantor> {
+        self.grantors.iter().find(|grantor| grantor.path == path)
     }
 }
 

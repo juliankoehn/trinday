@@ -25,7 +25,7 @@ const entry = (id: BrandName & keyof typeof t.catalog, name: string, maker: stri
 export const CATALOG: Integration[] = [
   entry("icloud", "iCloud", "Apple", "calendars", true),
   entry("googleCalendar", "Google Calendar", "Google", "calendars", true),
-  entry("microsoft365", "Microsoft 365", "Microsoft", "calendars", false),
+  entry("microsoft365", "Microsoft 365", "Microsoft", "calendars", true),
   entry("nextcloud", "Nextcloud", "Nextcloud", "calendars", true),
   entry("caldav", "CalDAV", "IETF", "calendars", true),
   entry("googleMeet", "Google Meet", "Google", "meetings", false),

@@ -10,9 +10,11 @@ app = { path = "../app" }
 axum = "0.8"
 caldav = { path = "../caldav" }
 futures-util = { version = "0.3", default-features = false }
+domain = { path = "../domain" }
 google = { path = "../google" }
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 mail = { path = "../mail" }
+microsoft = { path = "../microsoft" }
 oauth = { path = "../oauth" }
 reqwest = { version = "0.13", features = ["json"] }
 serde = { version = "1", features = ["derive"] }

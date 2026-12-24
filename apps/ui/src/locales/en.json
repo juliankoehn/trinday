@@ -966,10 +966,19 @@
     "microsoft365": {
       "summary": "Outlook calendars from work and home.",
       "description": "Brings your Outlook calendars here and keeps changes the same on both sides.",
+      "steps": [
+        "Click “Connect with Microsoft 365” and choose your Microsoft account.",
+        "Allow access to your calendars.",
+        "Then you come back here, and your events are loaded."
+      ],
       "features": [
         "Create, change and delete events",
-        "Sign in directly at Microsoft, without a password in the app",
-        "A Teams link when you create an event"
+        "Sign in directly at Microsoft, without a password in the app"
+      ],
+      "access": [
+        "The app reads and changes your calendars and events. It does not see mail, contacts or files.",
+        "The app never sees your Microsoft password. The access is stored encrypted on the server, and you can end it at Microsoft at any time.",
+        "If you disconnect the account, access and events disappear here. At Microsoft your events stay."
       ]
     },
     "nextcloud": {

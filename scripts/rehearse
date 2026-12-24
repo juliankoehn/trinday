@@ -44,6 +44,7 @@ TRINDAY_APP=app.localhost
 TRINDAY_SIGNIN=auth.localhost
 TRINDAY_GOOGLE_CLIENT_ID=rehearsal
 TRINDAY_CALENDAR_CLIENT_ID=rehearsal-calendar
+TRINDAY_MICROSOFT_CLIENT_ID=rehearsal-microsoft
 TRINDAY_SSH_KEY=$tmp/ssh
 CALENDAR_AUDIENCE=https://api.example.com
 TRINDAY_MAIL_ADDRESS=post@example.com
@@ -189,9 +190,10 @@ again
 is "the server runs with a mailbox it cannot reach" "$(health)" '{"ok":true}'
 
 echo 'CALENDAR_GOOGLE_CLIENT_SECRET=abc_DEF-456' | op secret
+echo 'CALENDAR_MICROSOFT_CLIENT_SECRET=~a8Q.b_c-D' | op secret
 sleep 4
 again
-is "the server runs with access to Google calendars" "$(health) $(op logs | grep -oE 'without access to Google|listening on' | tail -1)" '{"ok":true} listening on'
+is "the server runs with access to Google and Microsoft calendars" "$(health) $(op logs | grep -oE 'without access to (Google|Microsoft)|listening on' | tail -1)" '{"ok":true} listening on'
 is "the address of the API leads to pages of the website" "$(page -o /dev/null -w '%{redirect_url}' "https://localhost:$https/settings/integrations/googleCalendar")" https://app.localhost/settings/integrations/googleCalendar
 
 step "power cut and a new image"
