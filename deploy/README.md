@@ -69,7 +69,11 @@ Security updates of the system arrive the same way: raise the tags in `deploy/im
 
 ## Signing in
 
-FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People see only our page on `TRINDAY_SIGNIN`; Caddy passes on what signing in needs and nothing that manages FerrisKey. There are no passwords, because without a mail service nobody could reset one.
+FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People see only our page on `TRINDAY_SIGNIN`; Caddy passes on what signing in needs and nothing that manages FerrisKey. There are no passwords. People come in with Google or with a link by mail, which works for ten minutes, once, and only in the browser that asked for it.
+
+The link needs the mailbox of step 6. FerrisKey makes and checks it, but hands its mail to our server on the same computer (port 4881), which writes its own mail in the language of the person and sends it. FerrisKey never gets the password of the mailbox. Without a mailbox the page offers only Google.
+
+People without an account get a link only with `TRINDAY_SIGNUP=open`. Then anyone can sign up, so it is off unless you set it. Accounts that nobody ever used are removed after two days.
 
 FerrisKey keeps the IP address of each sign-in. It refuses a second Google account with the same mail address.
 

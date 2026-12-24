@@ -402,6 +402,14 @@ fn host_letter(draft: &Draft, [subject, lead]: &Pair, when: (DateTime<Utc>, Date
     })
 }
 
+/// Lets whoever has this mailbox in. `link` counts once and only for a short time.
+pub fn sign_in_letter(to: String, lang: &Lang, link: &str) -> Letter {
+    let w = words(lang);
+    let [subject, lead] = &w.sign_in;
+    let (text, html) = write(lang, lead, &[], None, Some(&(w.sign_in_now.as_str(), link.to_owned())), &w.sign_in_foot);
+    Letter { to, from: "Trinday".into(), reply_to: None, id: format!("sign-in-{}", Uuid::new_v4()), subject: subject.clone(), text, html, invite: None }
+}
+
 /// Only about what the visitor did. The user knows what they did themselves.
 fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
     if !draft.by_guest {

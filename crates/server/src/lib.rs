@@ -3,6 +3,7 @@
 mod booking;
 mod ferriskey;
 mod grant;
+pub mod link;
 mod oidc;
 pub mod post;
 mod providers;

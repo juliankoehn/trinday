@@ -48,6 +48,9 @@ pub(crate) struct Words {
     pub guest_cancelled: Pair,
     pub guest_wrote: Pair,
     pub declined_but_kept: String,
+    pub sign_in: Pair,
+    pub sign_in_now: String,
+    pub sign_in_foot: String,
     /// The title of a copy that shows no other. It must not be empty.
     pub busy: String,
 }
