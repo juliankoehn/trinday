@@ -43,6 +43,10 @@ export const signOfProvider = (provider: string): SignName => (isBrand(provider)
 export const signOfService = (service: Service): BrandName => (service === "meet" ? "googleMeet" : service)
 
 const HOSTS: [RegExp, BrandName][] = [[/^meet\.google\.com$/, "googleMeet"], [/^teams\.(microsoft|live|cloud\.microsoft)(\.com)?$/, "teams"], [/(^|\.)zoom\.us$/, "zoom"], [/^meet\.jit\.si$/, "jitsi"]]
+const SERVICES: Partial<Record<SignName, Service>> = { googleMeet: "meet", teams: "teams", zoom: "zoom", jitsi: "jitsi" }
+/** The service a link leads to, if it is a known one. */
+export const serviceOfPlace = (place: string) => SERVICES[signOfPlace(place)]
+
 /** For places as guests and hosts see them. */
 export function signOfPlace(place: string): SignName {
   if (!/^https?:\/\/\S+$/.test(place) || !URL.canParse(place)) return "pin"

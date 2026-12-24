@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import type { Ticket } from "../booking/api"
 import { inTz, longDay, w } from "../booking/words"
 import { formatTime, t } from "../i18n"
-import { Sign, type SignName, signOfPlace, signOfService } from "../parts/brands"
+import { Sign, type SignName, serviceOfPlace, signOfPlace, signOfService } from "../parts/brands"
 import { cityOf } from "../zones"
 import { icsOf } from "./ics"
 import { calendarLinks, isSafe } from "./links"
@@ -21,6 +21,7 @@ export function Summary({ ticket, zone, title, over }: { ticket: Ticket; zone: s
   const [start, end] = [inTz(ticket.start, zone), inTz(ticket.end, zone)]
   const counts = ticket.status === "accepted" || ticket.status === "pending"
   const link = /^https?:\/\/\S+$/.test(ticket.location)
+  const service = serviceOfPlace(ticket.location)
   const chip = "button h-9 border border-edge/60"
   return (
     <>
@@ -33,7 +34,7 @@ export function Summary({ ticket, zone, title, over }: { ticket: Ticket; zone: s
         <Fact icon="clock">{formatTime(start)}–{formatTime(end)} <span className="text-mute">({cityOf(zone)})</span></Fact>
         <Fact icon="user">{ticket.title}, {ticket.host}</Fact>
         {ticket.call && <Fact icon={signOfService(ticket.call)}>{w.callSoon(t.services[ticket.call])}</Fact>}
-        {ticket.location && <Fact icon={signOfPlace(ticket.location)}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{ticket.location}</a> : ticket.location}</Fact>}
+        {ticket.location && <Fact icon={signOfPlace(ticket.location)}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{service ? t.joinWith(t.services[service]) : ticket.location}</a> : ticket.location}</Fact>}
       </ul>
       {ticket.status === "accepted" && !over && (
         <section aria-label={w.addToCalendar} className="mb-6">
