@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 export const APP = "https://app.trinday.com"
 export const CODE = "https://github.com/juliankoehn/trinday"
 export const LINUX = `${CODE}/releases/latest`
+const INSTALL = "curl -fsSL https://trinday.com/install.sh | sh"
 
 // The marks of the services are those of the app, so they are kept in one place.
 const brands = readFileSync(new URL("../../apps/ui/src/parts/brands.tsx", import.meta.url), "utf8")
@@ -88,7 +89,7 @@ export const parts = (t, lang) => {
 
   const questions = ({ title, list }) => `<section class="wrap part ask"><h2>${title}</h2><div>${list.map(([question, answer]) => `<details><summary>${question}</summary><p>${answer}</p></details>`).join("")}</div></section>`
 
-  const end = (lines = t.end) => `<section class="wrap part end"><h2 class="bars">${lines.map((line, i) => `<span class="bar ${["fam", "job", "own"][i]}">${line}</span>`).join(" ")}</h2><div class="acts"><a class="btn main" href="${APP}">${t.start}</a><a class="btn" href="${LINUX}">${t.linux}</a><p class="fine">${t.noCard}</p></div></section>`
+  const end = (lines = t.end) => `<section class="wrap part end"><h2 class="bars">${lines.map((line, i) => `<span class="bar ${["fam", "job", "own"][i]}">${line}</span>`).join(" ")}</h2><div class="acts"><a class="btn main" href="${APP}">${t.start}</a><a class="btn" href="${LINUX}">${t.linux}</a><p class="fine">${t.noCard}</p></div><p class="fine shell">${t.terminal} <code>${INSTALL}</code></p></section>`
 
   const plans = () => `<fieldset class="term" aria-label="${t.prices.term}"><label><input type="radio" name="term" value="month" checked>${t.prices.monthly}</label><label><input type="radio" name="term" value="year">${t.prices.yearly}</label></fieldset>
   <div class="plans">${t.prices.plans.map(([name, text, action, points], i) => {

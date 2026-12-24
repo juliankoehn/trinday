@@ -28,7 +28,9 @@ jobs:
       - name: Controls
         run: scripts/check-controls
       - name: Website
-        run: node site/build.mjs
+        run: |
+          node site/build.mjs
+          scripts/install.test.sh
       - name: Rust
         run: |
           scripts/dev-setup

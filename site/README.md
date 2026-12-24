@@ -34,6 +34,10 @@ Titles and descriptions for search engines are `meta` and `description` of each 
 - The build reads the word `busy` from `crates/app/locales` and stops without it, so a new language needs it in the app first.
 - `imprint` and `privacy` are `unlisted` in `src/pages.mjs`: search engines leave them out.
 
+## install.sh
+
+`src/assets/install.sh` installs the desktop app. It holds the public key that the app checks its updates with; if that key ever changes in `apps/desktop/tauri.package.json`, change it there too. `scripts/install.test.sh` tries it with the newest release and with damaged ones, without installing anything. When the package is built on a newer Ubuntu, raise the version of glibc that the script asks for.
+
 ## Publishing
 
 The website has versions of its own. release-please collects the changes under `site/` in a pull request, and merging it uploads the site: the job `website` in `.github/workflows/main.yml` replaces the folder `public_html/trinday` on the web space at Hetzner and nothing else there. The release is never marked as the latest one, because the app and the server look there for their updates.

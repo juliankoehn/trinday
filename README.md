@@ -9,7 +9,13 @@ A calendar for Linux and the browser that connects iCloud, Google Calendar, Micr
 
 ## Install
 
-Download the `.deb` from the [latest release](https://github.com/juliankoehn/trinday/releases/latest) and open it, for Ubuntu 24.04 or newer. The app tells you when there is a new version and installs it once you agree. In a browser it runs at [app.trinday.com](https://app.trinday.com).
+On Ubuntu 24.04, Debian 13 or newer, on a 64-bit PC:
+
+```bash
+curl -fsSL https://trinday.com/install.sh | sh
+```
+
+[The script](site/src/assets/install.sh) checks the signature of the package before it installs it. You can also download the `.deb` from the [latest release](https://github.com/juliankoehn/trinday/releases/latest) and open it. The app tells you when there is a new version and installs it once you agree. In a browser it runs at [app.trinday.com](https://app.trinday.com).
 
 ## Development
 

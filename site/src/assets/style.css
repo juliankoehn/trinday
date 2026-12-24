@@ -233,7 +233,9 @@ details p { padding: 0 40px 24px 0; color: var(--mute); }
 .bar:nth-child(1) { width: 74%; } .bar:nth-child(2) { width: 82%; margin-left: 18%; } .bar:nth-child(3) { width: 58%; }
 .bar { min-width: fit-content; white-space: nowrap; }
 .end .acts { margin-top: clamp(30px, 4vw, 56px); align-items: center; }
-.end .fine { margin-left: 12px; }
+.end .acts .fine { margin-left: 12px; }
+.shell { margin-top: 28px; }
+.shell code { display: block; width: fit-content; max-width: 100%; margin-top: 8px; padding: 7px 12px; border-radius: 8px; background: var(--side); color: var(--ink); font: 14px/1.5 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
 
 footer { border-top: 1px solid var(--line); font-size: 16px; }
 footer .wrap { display: grid; grid-template-columns: 1.5fr repeat(5, auto); gap: 36px 24px; padding-block: 60px 72px; }
@@ -306,7 +308,7 @@ mark { padding: 1px 6px; border-radius: 5px; background: #fde6cf; color: #7d4208
   .first .fine { margin-top: 14px; }
   .marks span { width: 62px; height: 62px; }
   .zones div { padding: 12px 10px; }
-  .end .fine { margin-left: 0; }
+  .end .acts .fine { margin-left: 0; }
   th, td { padding: 13px 6px; font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
