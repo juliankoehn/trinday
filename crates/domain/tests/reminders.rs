@@ -45,7 +45,7 @@ fn changing_the_reminder_of_one_date_leaves_the_others() {
     let mut details = event.details.clone();
     details.when = domain::When::timed("2026-12-22T09:00", "2026-12-22T10:00", "Europe/Berlin").unwrap();
     details.reminders = vec![30];
-    let edit = Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id, task: None, own_zone: false };
+    let edit = Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id, task: None, call: None, own_zone: false };
     let range = ("2026-12-20T00:00:00Z", "2026-12-28T00:00:00Z");
     let one = change(&event, Some("2026-12-22T09:00"), Scope::This, edit.clone(), Uuid::from_u128(2)).unwrap();
     assert_eq!(moments(&one.upsert[0], range.0, range.1, "Europe/Berlin"), ["21T07:50", "22T07:30", "23T07:50"]);

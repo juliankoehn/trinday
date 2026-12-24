@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, taken_at, valid_slug};
+use domain::{Answer, Answered, Ask, Call, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, taken_at, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -88,6 +88,8 @@ pub struct Booking {
     /// What was agreed on. Once there is an event, its location counts.
     pub place: Text,
     pub place_by_guest: bool,
+    /// Instead of a place, until the event has the link.
+    pub call: Option<Call>,
     pub answers: Vec<Answered>,
 }
 impl Booking {
@@ -260,6 +262,8 @@ pub struct Ticket {
     title: Text,
     location: Text,
     place_by_guest: bool,
+    /// Its link is still to come.
+    call: Option<Call>,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     status: Status,
@@ -326,7 +330,7 @@ pub(crate) struct Counter {
     turns: [Mutex<()>; 64],
 }
 impl Counter {
-    fn turn(&self, workspace: Uuid) -> &Mutex<()> {
+    pub(crate) fn turn(&self, workspace: Uuid) -> &Mutex<()> {
         &self.turns[usize::from(workspace.as_bytes()[15]) % self.turns.len()]
     }
 }
@@ -364,7 +368,7 @@ impl Ledger {
         };
         let there = match picked.map(|place| (place.kind, &place.text)) {
             None => return Ok((Reach::Unasked, None)),
-            Some((PlaceKind::Online | PlaceKind::Phone, _)) => return Ok((Reach::Fine, None)),
+            Some((PlaceKind::Online | PlaceKind::Meet | PlaceKind::Teams | PlaceKind::Phone, _)) => return Ok((Reach::Fine, None)),
             Some((PlaceKind::Address, text)) => locate(text, Some(&home)),
             Some((PlaceKind::Guest, _)) if detail.expose().trim().is_empty() => return Ok((Reach::Unasked, None)),
             Some((PlaceKind::Guest, _)) => locate(detail, Some(&home)).map(Spot::vague),
@@ -468,7 +472,7 @@ impl Ledger {
             answer: None,
             when: when(booking, tz)?,
         };
-        let event = Event { id: Uuid::new_v4(), calendar_id: offer.calendar_id.ok_or(Error::NotFound)?, details, rule: None, exceptions: vec![], task: None, locked: None, organizer: None, version: 0 };
+        let event = Event { id: Uuid::new_v4(), calendar_id: offer.calendar_id.ok_or(Error::NotFound)?, details, rule: None, exceptions: vec![], task: None, locked: None, organizer: None, call: booking.call, version: 0 };
         domain::validate(&event).map_err(|_| Error::Invalid)?;
         Ok(event)
     }
@@ -492,6 +496,11 @@ impl Ledger {
             title: booking.title.clone(),
             location: location.unwrap_or_default(),
             place_by_guest: booking.place_by_guest,
+            call: match booking.status {
+                Status::Accepted => self.event_of(booking).and_then(|event| event.call),
+                Status::Pending => booking.call,
+                _ => None,
+            },
             start: booking.start,
             end: booking.end,
             status: booking.status,
@@ -566,6 +575,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Command::Cancel { id, reason: why } => self.decide(access, id, Status::Cancelled, reason(why)?).await?,
             setup => {
                 let _turn = self.counter.turn(workspace_id).lock().await;
+                if let Command::SaveOffer { offer, .. } = &setup {
+                    self.may_offer(access, offer).await?;
+                }
                 if !self.ways_known(access, &setup).await? {
                     return Err(Error::Invalid);
                 }
@@ -754,6 +766,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             said: Text::default(),
             place: agreed.location,
             place_by_guest: agreed.by_guest,
+            call: agreed.call,
             answers: agreed.answers,
         };
         let event = if offer.confirm { None } else { Some(ledger.event_for(offer, &booking)?) };
@@ -855,7 +868,7 @@ mod tests {
         for hour in 22..28 {
             let start = "2026-10-24T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::hours(hour);
             let booking = Booking {
-                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, answers: vec![],
+                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, call: None, answers: vec![],
             };
             assert_eq!(domain::moments(&when(&booking, "Europe/Berlin").unwrap()), Some((booking.start, booking.end)), "{hour}");
         }

@@ -1,11 +1,13 @@
 //! Sends mail through any SMTP service and reads the answers from any IMAP mailbox. Knows nothing about what they say.
 
 mod inbox;
+mod letterbox;
 
 use std::fmt;
 use std::time::Duration;
 
 pub use inbox::{Inbox, Received, Verdict, read};
+pub use letterbox::receive;
 
 use lettre::message::header::{ContentType, Header, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};

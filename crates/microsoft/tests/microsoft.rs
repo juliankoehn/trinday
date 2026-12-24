@@ -17,6 +17,7 @@ const CALENDAR: &str = "main/";
 
 #[derive(Default)]
 struct Data {
+    no_calls: bool,
     events: Vec<Value>,
     tokens: u32,
     revoked: bool,
@@ -78,15 +79,24 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
     if path.len() > 1 && let Some(status) = data.trouble.take() {
         return fail(status);
     }
+    if data.no_calls && sent["isOnlineMeeting"] == true {
+        return fail(StatusCode::BAD_REQUEST);
+    }
     data.version += 1;
     let version = json!(format!("v{}", data.version));
     match path[..] {
-        [] => Json(json!({ "value": [main, { "id": "team", "name": "Team", "canEdit": false, "hexColor": "#A6D1F5", "owner": { "address": "lee@example.com" } }] })).into_response(),
+        [] => Json(json!({ "value": [main, { "id": "team", "name": "Team", "canEdit": false, "hexColor": "#A6D1F5", "owner": { "address": "lee@example.com" } }, { "id": "days", "name": "Birthdays", "canEdit": false, "hexColor": "", "color": "auto", "owner": { "address": "kim@example.com" } }] })).into_response(),
         [_] => Json(main).into_response(),
         [_, "events"] if method == Method::POST => {
             let mut event = sent;
             event["id"] = json!(format!("made{}", data.events.len()));
             event["changeKey"] = version;
+            if event["isOnlineMeeting"] == true {
+                event["onlineMeeting"] = json!({ "joinUrl": "https://teams.microsoft.com/l/meetup-join/x" });
+                if event["location"]["displayName"].as_str().unwrap_or_default().is_empty() {
+                    event["location"] = json!({ "displayName": "Microsoft Teams-Besprechung" });
+                }
+            }
             data.events.push(event.clone());
             (StatusCode::CREATED, Json(event)).into_response()
         }
@@ -121,7 +131,14 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
                 }
                 data.events[at]["changeKey"] = version;
             }
-            Json(data.events[at].clone()).into_response()
+            // Only what was asked for comes back, also for the changed dates of a series.
+            let mut event = data.events[at].clone();
+            if let Some(select) = query.get("$select") {
+                let only = |event: &mut Value| event.as_object_mut().unwrap().retain(|name, _| name == "id" || name == "singleValueExtendedProperties" || select.split(',').any(|one| one == name));
+                only(&mut event);
+                event["exceptionOccurrences"].as_array_mut().into_iter().flatten().for_each(only);
+            }
+            Json(event).into_response()
         }
         _ => panic!("{uri}"),
     }
@@ -164,8 +181,8 @@ fn path(name: &str) -> String {
 async fn finds_the_calendars_and_whose_they_are() {
     let found = Fake::default().start().await.find(&credential(), None).await.unwrap();
     assert_eq!((found.home.as_str(), found.addresses, found.complete), ("microsoft:kim@example.com", Some(vec!["kim@example.com".into()]), true));
-    let all: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.color.as_deref(), one.writable, one.shared)).collect();
-    assert_eq!(all, [("main/", Some("#87d28e"), true, false), ("team/", Some("#a6d1f5"), false, true)]);
+    let all: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.color.as_deref(), one.writable, one.shared, one.wanted)).collect();
+    assert_eq!(all, [("main/", Some("#87d28e"), true, false, true), ("team/", Some("#a6d1f5"), false, true, false), ("days/", None, false, false, false)]);
 }
 
 #[tokio::test]
@@ -368,6 +385,61 @@ async fn an_online_meeting_keeps_its_way_in() {
     assert!(raw.contains("LOCATION:https://teams.microsoft.com/l/x"));
     assert_eq!(microsoft.put(&place(), &path("o"), &raw.replace("Join here", "Gone"), Some(&etag)).await, Err(Fault::Refused));
     assert_eq!(fake.writes(), []);
+}
+
+#[tokio::test]
+async fn the_name_microsoft_gives_a_meeting_is_no_place() {
+    let link = "https://teams.microsoft.com/l/x";
+    let fake = Fake::default();
+    for (id, name, link) in [("made", "Réunion Microsoft Teams", link), ("waits", "Microsoft Teams Meeting", ""), ("room", "Microsoft Teams Meeting; Raum Elbe", link)] {
+        let mut online = event(id);
+        online["isOnlineMeeting"] = json!(true);
+        online["onlineMeetingProvider"] = json!("teamsForBusiness");
+        online["location"] = json!({ "displayName": name });
+        online["onlineMeeting"] = json!({ "joinUrl": link });
+        fake.add(online);
+    }
+    let mut plain = event("plain");
+    plain["location"] = json!({ "displayName": "Microsoft Teams Meeting" });
+    fake.add(plain);
+    let microsoft = fake.start().await;
+    let (made, etag) = fetched(&microsoft, "made").await;
+    assert!(made.contains(&format!("LOCATION:{link}")) && !made.contains("X-JK-CALL"));
+    let (waits, _) = fetched(&microsoft, "waits").await;
+    assert!(waits.contains("X-JK-CALL:teams") && !waits.contains("LOCATION"));
+    assert!(fetched(&microsoft, "room").await.0.contains("Raum Elbe"));
+    assert!(fetched(&microsoft, "plain").await.0.contains("LOCATION:Microsoft Teams Meeting"));
+    // Events read by an older version still have the name.
+    let old = made.replace(link, "Réunion Microsoft Teams").replace("Plan", "Neu");
+    microsoft.put(&place(), &path("made"), &old, Some(&etag)).await.unwrap();
+    assert_eq!(fake.writes(), [("PATCH events/made".to_owned(), json!({ "subject": "Neu; B" }))]);
+}
+
+#[tokio::test]
+async fn a_call_is_made_with_the_event_or_later() {
+    let fake = Fake::default();
+    fake.add(event("e"));
+    let microsoft = fake.start().await;
+    let (raw, etag) = fetched(&microsoft, "e").await;
+    let asks = raw.replace("SUMMARY:", "X-JK-CALL:teams\r\nSUMMARY:");
+    microsoft.put(&place(), &path("e"), &asks, Some(&etag)).await.unwrap();
+    assert_eq!(fake.writes(), [("PATCH events/e".to_owned(), json!({ "isOnlineMeeting": true, "onlineMeetingProvider": "teamsForBusiness" }))]);
+    // Microsoft has not made it yet, and nobody asks twice.
+    let (waits, etag) = fetched(&microsoft, "e").await;
+    assert!(waits.contains("X-JK-CALL:teams"));
+    microsoft.put(&place(), &path("e"), &waits.replace("Plan", "Neu"), Some(&etag)).await.unwrap();
+    assert_eq!(fake.writes(), [("PATCH events/e".to_owned(), json!({ "subject": "Neu; B" }))]);
+
+    microsoft.put(&place(), &path(NAME), &asks, None).await.unwrap();
+    let (made, _) = fetched(&microsoft, NAME).await;
+    assert!(made.contains("LOCATION:https://teams.microsoft.com/l/meetup-join/x") && !made.contains("X-JK-CALL"));
+
+    // Where calls are not allowed the event still arrives.
+    let other = NAME.replace("7f1c", "8f1c");
+    fake.data().no_calls = true;
+    microsoft.put(&place(), &path(&other), &asks, None).await.unwrap();
+    let (made, _) = fetched(&microsoft, &other).await;
+    assert!(made.contains("SUMMARY:Plan") && !made.contains("LOCATION") && !made.contains("X-JK-CALL"));
 }
 
 #[tokio::test]

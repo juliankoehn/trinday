@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
 import { formatTime, locale } from "../i18n"
+import { Sign, signOfPlace } from "../parts/brands"
 import { Icon, type IconName } from "../parts/icons"
 import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection } from "../route"
 import type { State, Store } from "../store"
@@ -19,13 +20,13 @@ const AGREED = "✓"
 type Where = { tab: BookingTab; item?: string; section?: OfferSection }
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
-export type Part = { setup: Setup; state: State; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
+export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
-type Props = { state: State; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
+type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
 
 const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone" }
 
-export function Bookings({ state, store, route, name, onRoute, onMessage, confirm }: Props) {
+export function Bookings({ state, home, store, route, name, onRoute, onMessage, confirm }: Props) {
   const [setup, setSetup] = useState<Setup>()
   const [failed, setFailed] = useState(false)
   const [again, setAgain] = useState(0)
@@ -69,7 +70,7 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
   if (tab !== "offers" || !route.item) editor.current = undefined
   else if (found && editor.current?.item !== found) editor.current = { item: found, key: ++count.current }
   const item = found ?? (route.item === editor.current?.item ? route.item : undefined)
-  const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
+  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
   const editing = part?.setup.page && tab === "offers" && item
   return (
     <>
@@ -181,7 +182,7 @@ function List({ setup, run, onMessage }: Part) {
                   <div>
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
-                  {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Icon name={/^https?:/.test(one.place) ? "video" : "pin"} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
+                  {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Sign name={signOfPlace(one.place)} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
                   </div>
                   <div className="max-w-160">
                   {one.answers.length > 0 && <dl className="mt-1.5 flex flex-col gap-1">{one.answers.map(({ question, answer }, i) => <div key={i} className={answer === AGREED ? "flex flex-row-reverse justify-end gap-1.5" : ""}><dt className="text-mute wrap-anywhere">{question}</dt><dd className="whitespace-pre-wrap wrap-anywhere">{answer}</dd></div>)}</dl>}

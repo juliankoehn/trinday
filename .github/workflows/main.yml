@@ -33,6 +33,8 @@ jobs:
           scripts/build-ui
           pnpm exec tsc --noEmit -p apps/ui
           pnpm exec vitest run --config apps/ui/vite.config.ts
+      - name: Website
+        run: node site/build.mjs
       - name: Rust
         run: |
           scripts/dev-setup
@@ -52,6 +54,8 @@ jobs:
     outputs:
       created: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
+      site_created: ${{ steps.release.outputs['site--release_created'] }}
+      site_tag: ${{ steps.release.outputs['site--tag_name'] }}
     steps:
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
@@ -121,5 +125,44 @@ jobs:
       # The release is a draft until everything is there, so neither the app nor the server finds half of it.
       - name: Publish
         run: scripts/publish "$TAG" package/*.deb image/*.img.zst
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  website:
+    needs: release-please
+    if: needs.release-please.outputs.site_created == 'true'
+    runs-on: ubuntu-24.04
+    environment: website
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.site_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - run: node site/build.mjs
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lftp
+      # Only this folder is replaced, the rest of the web space stays as it is.
+      # Hetzner may keep its redirect and the proof for the certificate in there.
+      - name: Upload
+        run: |
+          echo 'www709.your-server.de ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIENyDeI1mqvqudv/gf/A6ovT7DC1T3b4JdtcJuIadSFV' > "$RUNNER_TEMP/known_hosts"
+          lftp -c "
+            set cmd:fail-exit yes
+            set net:max-retries 3
+            set net:timeout 20
+            set sftp:auto-confirm no
+            set sftp:connect-program 'ssh -a -x -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts'
+            open --env-password -u '$SFTP_USER' sftp://www709.your-server.de
+            mirror --reverse --delete --no-perms --verbose --exclude-glob .htaccess --exclude-glob .well-known/acme-challenge/ site/dist public_html/trinday
+          "
+        env:
+          SFTP_USER: ${{ secrets.SITE_SFTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.SITE_SFTP_PASSWORD }}
+      # Never the latest release: there the app and the server look for their updates.
+      - name: Publish
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
         env:
           GH_TOKEN: ${{ github.token }}

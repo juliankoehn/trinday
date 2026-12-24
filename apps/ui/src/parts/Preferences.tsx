@@ -1,7 +1,6 @@
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import type { ReactNode } from "react"
 import { languages, t } from "../i18n"
-import { ALL_DAY, describeMinutes, TIMED } from "../reminders"
 import type { Section } from "../route"
 import type { Settings } from "../settings"
 import { Choice } from "./Choice"
@@ -12,7 +11,7 @@ import { Toggle } from "./Toggle"
 import { type UpdateState, VersionRow } from "./Updates"
 import { ZonePicker } from "./ZonePicker"
 
-type Props = { settings: Settings; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
+type Props = { settings: Settings; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about calendars and new events. */ events: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; /** The section about the plan, where there are any. */ plan?: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (
   <div className="flex min-h-14 items-center gap-6 border-t border-line py-2.5 first:border-t-0 phone:flex-wrap phone:gap-y-2">
@@ -29,9 +28,9 @@ const nameOf = (tag: string) => {
   const name = new Intl.DisplayNames([tag], { type: "language" }).of(tag) ?? tag
   return name.charAt(0).toLocaleUpperCase(tag) + name.slice(1)
 }
-const ICONS: Record<Section, IconName> = { general: "settings", place: "pin", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
+const ICONS: Record<Section, IconName> = { general: "settings", place: "pin", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", plan: "check", account: "user" }
 
-export function Preferences({ settings, hasShell, updates, account, integrations, mirrors, section, onSection, onChange }: Props) {
+export function Preferences({ settings, hasShell, updates, account, integrations, events, mirrors, plan, section, onSection, onChange }: Props) {
   const toggle = (name: "preview" | "notify" | "background" | "weekends", title: string, text: string) => (
     <Row title={title} text={text}>
       <Toggle label={title} checked={settings[name]} onChange={(on) => onChange({ [name]: on })} />
@@ -41,7 +40,7 @@ export function Preferences({ settings, hasShell, updates, account, integrations
     <>
       <nav aria-label={t.settings} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]">
         <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{t.settings}</h1>
-        {(Object.keys(ICONS) as Section[]).filter((name) => name !== "account" || account).map((name) => (
+        {(Object.keys(ICONS) as Section[]).filter((name) => (name !== "account" || account) && (name !== "plan" || plan)).map((name) => (
           <button key={name} type="button" aria-current={section === name ? "page" : undefined} onClick={() => onSection(name)} className={`${name === "keys" ? "phone:hidden" : ""} flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold`}>
             <Icon name={ICONS[name]} />{t.sections[name]}
           </button>
@@ -63,6 +62,7 @@ export function Preferences({ settings, hasShell, updates, account, integrations
                 <span className="w-48"><Choice label={t.language} value={settings.language ?? "auto"} items={[{ value: "auto", label: t.languageAuto }, ...languages.map((tag) => ({ value: tag, label: nameOf(tag) }))]} onChange={(tag) => onChange({ language: tag === "auto" ? null : tag })} /></span>
               </Row>
               {toggle("weekends", t.weekends, t.weekendsText)}
+              {toggle("preview", t.previewSetting, t.previewText)}
               <Row title={t.zones} text={t.zonesText}>
                 <div className="flex w-56 flex-col gap-1.5">
                   {settings.zones.map((zone) => (
@@ -80,33 +80,10 @@ export function Preferences({ settings, hasShell, updates, account, integrations
             </>
           )}
           {section === "place" && <PlaceSettings settings={settings} onChange={onChange} />}
-          {section === "events" && (
-            <>
-              <Row title={t.defaultReminder} text={t.defaultReminderText}>
-                <span className="w-48">
-                  <Choice
-                    label={t.defaultReminder}
-                    value={String(settings.remind ?? "none")}
-                    items={[{ value: "none", label: t.noReminder }, ...TIMED.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, false) }))]}
-                    onChange={(next) => onChange({ remind: next === "none" ? null : Number(next) })}
-                  />
-                </span>
-              </Row>
-              <Row title={t.allDayReminder} text={t.allDayReminderText}>
-                <span className="w-48">
-                  <Choice
-                    label={t.allDayReminder}
-                    value={String(settings.remindAllDay ?? "none")}
-                    items={[{ value: "none", label: t.noReminder }, ...ALL_DAY.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, true) }))]}
-                    onChange={(next) => onChange({ remindAllDay: next === "none" ? null : Number(next) })}
-                  />
-                </span>
-              </Row>
-              {toggle("preview", t.previewSetting, t.previewText)}
-            </>
-          )}
+          {section === "events" && events}
           {section === "integrations" && integrations}
           {section === "mirrors" && mirrors}
+          {section === "plan" && plan}
           {section === "account" && account}
           {section === "keys" && (
             <dl>

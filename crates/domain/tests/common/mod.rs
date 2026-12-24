@@ -16,6 +16,7 @@ pub fn event(when: When, rule: Option<&str>) -> Event {
         task: None,
         locked: None,
         organizer: None,
+        call: None,
         version: 3,
     }
 }

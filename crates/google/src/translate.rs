@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
-use domain::{COPY, Component, Property, parse};
+use domain::{CALL, COPY, Component, Property, parse};
 use serde_json::{Map, Value, json};
 
 const TIME: &str = "%Y%m%dT%H%M%S";
@@ -10,8 +10,11 @@ const DAY: &str = "%Y%m%d";
 const LOCAL: &str = "%Y-%m-%dT%H:%M:%S";
 /// Where a copy keeps its mark at Google.
 const MARK: &str = "trindayCopy";
+/// The colours of the app and those that events can have at Google. Only copies are sent with theirs.
+const COLORS: [(&str, &str); 8] = [("blue", "9"), ("green", "10"), ("orange", "6"), ("purple", "3"), ("red", "11"), ("teal", "7"), ("pink", "4"), ("gray", "8")];
 /// All reminders of an event with some that Google does not take.
 const REMINDERS: &str = "trindayReminders";
+pub const CONFERENCE: &str = "conferenceData";
 /// Secondary calendars have such an address, and nobody knows it as a person.
 const GROUP: &str = "@group.calendar.google.com";
 
@@ -142,6 +145,14 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra) -> Option<()>
     }
     if let Some(mark) = item["extendedProperties"]["private"][MARK].as_str().filter(|_| !single) {
         add(format!("{COPY}:{}", quoted(mark)));
+        if let Some((color, _)) = COLORS.iter().find(|(_, id)| *id == string(item, "colorId")) {
+            add(format!("COLOR:{color}"));
+        }
+    }
+    let place = [string(item, "location"), string(item, "hangoutLink")].into_iter().find(|place| !place.is_empty()).unwrap_or_default();
+    // Google makes it in its own time.
+    if place.is_empty() && !single && item["conferenceData"]["createRequest"]["status"]["statusCode"] == "pending" {
+        add(format!("{CALL}:meet"));
     }
     let guests: Vec<_> = item["attendees"].as_array().into_iter().flatten().filter(|guest| guest["resource"] != true).collect();
     if !guests.is_empty() {
@@ -162,7 +173,6 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra) -> Option<()>
     }
     add(format!("SUMMARY:{}", escape(string(item, "summary"))));
     // Shown as the place when there is no other, so people can join from here.
-    let place = if string(item, "location").is_empty() { string(item, "hangoutLink") } else { string(item, "location") };
     for (kind, text) in [("LOCATION", place), ("DESCRIPTION", string(item, "description"))] {
         if !text.is_empty() {
             add(format!("{kind}:{}", escape(text)));
@@ -239,9 +249,12 @@ fn fields(date: &Component) -> Option<Map<String, Value>> {
     let mut private = json!({ REMINDERS: all });
     if date.get("RECURRENCE-ID").is_none() {
         let lines = ["RRULE", "RDATE", "EXDATE"].iter().flat_map(|kind| date.all(kind)).map(Property::line);
+        set("call", date.value(CALL).unwrap_or_default().into());
         set("recurrence", lines.collect::<Vec<_>>().into());
         if let Some(mark) = date.value(COPY) {
             private[MARK] = mark.into();
+            let color = date.value("COLOR").and_then(|color| COLORS.iter().find(|(name, _)| *name == color.trim()));
+            set("colorId", color.map(|(_, id)| *id).into());
         }
     }
     set("extendedProperties", json!({ "private": private }));
@@ -313,9 +326,19 @@ pub fn changes(items: &[Value], name: &str, extra: &Extra, new: &str) -> Option<
     if event.get("location").is_some_and(|place| place == &item["hangoutLink"] && !place.is_null()) {
         event.remove("location");
     }
+    let call = event.remove("call").is_some_and(|call| call == "meet");
+    let link = string(item, "hangoutLink");
+    if call && link.is_empty() {
+        // The same name twice counts as one request, so another attempt makes no second call.
+        let request: String = name.chars().chain(string(item, "etag").chars()).filter(char::is_ascii_alphanumeric).collect();
+        event.insert(CONFERENCE.into(), json!({ "createRequest": { "requestId": request, "conferenceSolutionKey": { "type": "hangoutsMeet" } } }));
+    } else if !call && !link.is_empty() && string(item, "location").is_empty() && event.get("location").is_some_and(|place| place == "") {
+        // It stood in for the place, and the user took it away.
+        event.insert(CONFERENCE.into(), Value::Null);
+    }
     with_known(&mut event, item, extra);
     if items.is_empty() {
-        event.retain(|_, value| !(value == "" || value.as_array().is_some_and(Vec::is_empty)));
+        event.retain(|_, value| !(value.is_null() || value == "" || value.as_array().is_some_and(Vec::is_empty)));
         for name in ["start", "end"] {
             event[name].as_object_mut()?.retain(|_, value| !value.is_null());
         }
@@ -378,7 +401,7 @@ fn start_of(original: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use domain::{Answer, Event, Lock, Owner, Reading, When, read, write};
+    use domain::{Answer, Call, Event, Lock, Owner, Reading, When, read, write};
     use uuid::Uuid;
 
     use super::*;
@@ -575,6 +598,32 @@ mod tests {
     }
 
     #[test]
+    fn a_call_is_asked_for_once_and_taken_away() {
+        let call = |event: &mut Event| event.call = Some(Call::Meet);
+        let asked = sent(&[plain()], call);
+        assert_eq!(asked.event[CONFERENCE]["createRequest"], json!({ "requestId": "7f1c0f5e6f0b4a0e9a530d0c1b2a3f4e1", "conferenceSolutionKey": { "type": "hangoutsMeet" } }));
+        assert_eq!(asked.event.len(), 1);
+        // The request was heard, and the link comes later.
+        let request = |status: &str| json!({ "conferenceData": { "createRequest": { "requestId": "x", "status": { "statusCode": status } } } });
+        let waiting = [with(plain(), request("pending"))];
+        assert_eq!(event(&waiting).call, Some(Call::Meet));
+        assert!(!sent(&waiting, |event| event.details.title = "Neu".into()).event.contains_key(CONFERENCE));
+        assert_eq!(event(&[with(plain(), request("failure"))]).call, None);
+
+        let there = [with(plain(), json!({ "hangoutLink": "https://meet.google.com/abc-defg-hij" }))];
+        assert_eq!(event(&there).call, None);
+        assert_eq!(sent(&there, |event| event.details.location = "".into()).event[CONFERENCE], Value::Null);
+        assert!(!sent(&there, |event| event.details.location = "Büro".into()).event.contains_key(CONFERENCE));
+        // Behind a place there is a link already.
+        let hidden = [with(plain(), json!({ "location": "Büro", "hangoutLink": "https://meet.google.com/abc-defg-hij" }))];
+        let shown = sent(&hidden, |event| {
+            event.details.location = "".into();
+            event.call = Some(Call::Meet);
+        });
+        assert_eq!(shown.event, json!({ "location": "" }).as_object().unwrap().clone());
+    }
+
+    #[test]
     fn a_new_event_and_a_copy() {
         let mut new = event(&[plain()]);
         let raw = write(&new, None, Some(NAME), &owner(), DateTime::UNIX_EPOCH).unwrap();
@@ -587,6 +636,19 @@ mod tests {
         let made = changes(&[], NAME, &extra(), &raw).unwrap();
         let there = with(plain(), json!({ "extendedProperties": made.event["extendedProperties"] }));
         assert_eq!(event(std::slice::from_ref(&there)).locked, Some(Lock::Copy));
+        assert!(!made.event.contains_key("colorId"));
+
+        new.details.color = Some("gray".into());
+        let gray = write(&new, None, Some(NAME), &owner(), DateTime::UNIX_EPOCH).unwrap();
+        assert_eq!(changes(&[], NAME, &extra(), &gray).unwrap().event["colorId"], "8");
+        let sent = changes(std::slice::from_ref(&there), NAME, &extra(), &gray).unwrap();
+        assert_eq!(Value::from(sent.event), json!({ "colorId": "8" }));
+        let colored = with(there.clone(), json!({ "colorId": "8" }));
+        assert_eq!(event(std::slice::from_ref(&colored)).details.color.as_deref(), Some("gray"));
+        let back = changes(std::slice::from_ref(&colored), NAME, &extra(), &raw).unwrap();
+        assert_eq!(Value::from(back.event), json!({ "colorId": null }));
+        // Events that are no copies keep what they have there, and say nothing about it here.
+        assert_eq!(event(&[with(plain(), json!({ "colorId": "8" }))]).details.color, None);
         // Someone who duplicates it gets an event of their own.
         let other = text(&[there], "other", &extra()).unwrap();
         assert!(matches!(read(&other, Uuid::nil(), Uuid::nil(), &owner()), Reading::Event(event) if event.locked.is_none()));

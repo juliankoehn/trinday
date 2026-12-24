@@ -3,6 +3,7 @@ import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import type { Calendar, Connection } from "../api"
+import { type Call, firstHome, CALLS, MAKERS } from "../calls"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
 import type { Contact } from "../guests"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
@@ -14,12 +15,14 @@ import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
 import { GuestField } from "./Guests"
+import { Sign, signOfService } from "./brands"
+import { JoinButton } from "./JoinButton"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
 import { nameOf as serviceName } from "../catalog"
-import { joinMeeting, placeOf, showOnMap } from "../shell"
+import { placeOf, showOnMap } from "../shell"
 import { cityOf, zoneOf } from "../zones"
 
 type Props = {
@@ -116,6 +119,16 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
   const meeting = meetingOf(edit.location, edit.notes)
   const place = placeOf(edit.location)
   const locationId = useId()
+  const makesCalls = (call: Call, calendar: Calendar) => connections.some((one) => one.id === calendar.connection && one.provider === MAKERS[call])
+  /** Where the call can be made. An event that exists stays in its calendar. */
+  const homeOf = (call: Call) => {
+    const able = calendars.filter((calendar) => makesCalls(call, calendar) && (isNew || calendar.id === edit.calendarId))
+    return able.find((calendar) => calendar.id === edit.calendarId) ?? firstHome(able)
+  }
+  /** Microsoft keeps the way into the call in the notes and refuses to change them. */
+  const notesFixed = !isNew && connection?.provider === MAKERS.teams && meeting?.service === "teams" && meetingOf("", edit.notes)?.service === "teams"
+  const calls = edit.location || edit.task || original ? [] : CALLS.filter(homeOf)
+  const moveTo = (calendarId: string): Partial<Edit> => ({ calendarId, reminders: untouched ? defaults(calendarId, allDay) : edit.reminders })
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
   const setStart = (day: string, time: string) => set({ when: withStart(when, day, time), rule: isNew ? follow(chosen.rule, chosen.day, day, zoneOf(when)) : edit.rule })
   const setRule = (rule: string | null) => {
@@ -148,9 +161,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
         className="-mx-1 h-9 rounded-[7px] px-1 text-[17px] font-semibold outline-0 placeholder:font-medium"
       />
       {meeting && (
-        <button type="button" onClick={() => joinMeeting(meeting.url)} className="button justify-center bg-side">
-          <Icon name="video" /> {t.join} <span className="font-normal text-mute">{t.services[meeting.service]}</span>
-        </button>
+        <JoinButton meeting={meeting} wide />
       )}
       <div role="group" aria-label={t.from} className={row}>
         <span className={label}>{t.from}</span>
@@ -205,7 +216,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           label={t.calendar}
           value={edit.calendarId}
           items={calendars.filter((calendar) => !announced || calendar.id === edit.calendarId).map((calendar) => ({ value: calendar.id, label: nameOf(calendar), mark: <Swatch color={calendar.color} /> }))}
-          onChange={(calendarId) => set({ calendarId, reminders: untouched ? defaults(calendarId, allDay) : edit.reminders })}
+          onChange={(calendarId) => set({ ...moveTo(calendarId), call: edit.call && makesCalls(edit.call, calendars.find((one) => one.id === calendarId)!) ? edit.call : null })}
         />
       </div>
       {!edit.task && (
@@ -230,17 +241,29 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           <Choice label={t.visibility} value={edit.private ? "private" : "normal"} items={[{ value: "normal", label: t.normal }, { value: "private", label: t.private }]} onChange={(next) => set({ private: next === "private" })} />
         </span>
       </div>
-      <div className={row}>
-        <label htmlFor={locationId} className={label}>{t.location}</label>
-        <span className="flex gap-1.5">
+      {edit.call ? (
+        <div role="group" aria-label={t.location} className={row}>
+          <span className={label}>{t.location}</span>
+          <span className="flex items-center gap-1.5">
+            <span className="field flex h-auto min-h-8 items-center gap-2 py-1"><Sign name={signOfService(edit.call)} /><span className="min-w-0">{t.services[edit.call]} <span className="text-mute">{t.callComes}</span></span></span>
+            {!original && <button type="button" aria-label={t.removeCall} title={t.removeCall} onClick={() => set({ call: null })} className="icon-button"><Icon name="close" /></button>}
+          </span>
+        </div>
+      ) : <div className={`${row} items-start`}>
+        <label htmlFor={locationId} className={`${label} pt-1.5`}>{t.location}</label>
+        <span className="flex flex-wrap gap-1.5">
           <input id={locationId} value={edit.location} maxLength={1000} onChange={(event) => set({ location: event.target.value })} className="field" />
           {place && <button type="button" aria-label={t.showOnMap} title={t.showOnMap} onClick={() => showOnMap(place)} className="icon-button"><Icon name="pin" /></button>}
+          {calls.map((call) => (
+            <button key={call} type="button" aria-label={t.addCall(t.services[call])} onClick={() => set({ ...moveTo(homeOf(call)!.id), call })} className="button bg-side px-2"><Sign name={signOfService(call)} /> {t.services[call]}</button>
+          ))}
         </span>
-      </div>
+      </div>}
       <label className={`${row} items-start`}>
         <span className={`${label} pt-1.5`}>{t.notes}</span>
-        <textarea value={edit.notes} rows={3} maxLength={20_000} onChange={(event) => set({ notes: event.target.value })} className="field h-auto resize-none py-1.5" />
+        <textarea value={edit.notes} rows={3} maxLength={20_000} readOnly={notesFixed} title={notesFixed ? t.notesFixed : undefined} onChange={(event) => set({ notes: event.target.value })} className="field h-auto resize-none py-1.5" />
       </label>
+      {notesFixed && <p className="text-mute">{t.notesFixed}</p>}
       {announced && <p className="text-mute">{t.guestsStay}</p>}
       {(early || unsent || noAddress || error) && <p role="alert" className="text-danger">{early ? t.endBeforeStart : unsent ? t.guestsNeedCalendar : noAddress ? t.noAddress(guestText.trim()) : error}</p>}
       <div className="mt-1 flex items-center justify-end gap-1.5 phone:sticky phone:top-0 phone:z-10 phone:order-first phone:-mx-4 phone:mt-0 phone:border-b phone:border-line phone:bg-paper phone:px-2 phone:py-2">

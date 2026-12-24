@@ -8,7 +8,7 @@ mod vault;
 use std::collections::HashMap;
 
 use app::{Access, Calendar, ChangeSet, Error, Login, Profile, Session, Snapshot, Store, Subject};
-use domain::{Answer, Details, Event, Exception, Guest, Lock, Person, Task, Text, When};
+use domain::{Answer, Call, Details, Event, Exception, Guest, Lang, Lock, Person, Plan, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
@@ -113,6 +113,11 @@ impl Store for PgStore {
         Ok(Session { user_id, workspace_id: row.get(0) })
     }
 
+    async fn speak(&self, user_id: Uuid, lang: &Lang, chosen: bool) -> Result<bool, Error> {
+        let save = sqlx::query("update app_user set lang = $2 where id = $1 and (lang is null or $3) and lang is distinct from $2");
+        Ok(save.bind(user_id).bind(lang.as_str()).bind(chosen).execute(&self.pool).await.map_err(hide)?.rows_affected() == 1)
+    }
+
     async fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin(user_id, Uuid::nil()).await?;
         let row = sqlx::query("select 1 from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.id = $2 and w.kind = 'personal'")
@@ -122,6 +127,17 @@ impl Store for PgStore {
             .await
             .map_err(hide)?;
         Ok(row.is_some())
+    }
+
+    async fn plan(&self, access: Access) -> Result<Plan, Error> {
+        let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        let row = sqlx::query("select plan from workspace where id = $1").bind(access.workspace_id()).fetch_optional(&mut *tx).await.map_err(hide)?;
+        match row.ok_or(Error::NotFound)?.get::<&str, _>(0) {
+            "personal" => Ok(Plan::Personal),
+            "pro" => Ok(Plan::Pro),
+            "team" => Ok(Plan::Team),
+            _ => Err(Error::Storage("unknown plan")),
+        }
     }
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {
@@ -345,9 +361,15 @@ async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(
 }
 
 async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> {
-    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)";
-    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15, locked = $16, guests = $17, answer = $18, organizer = $19 where workspace_id = $1 and id = $2 and version = $3";
-    let done = sqlx::query(if event.version == 0 { insert } else { update })
+    let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer, call) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning false";
+    let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15, locked = $16, guests = $17, answer = $18, organizer = $19, call = $20 where workspace_id = $1 and id = $2 and version = $3 returning old.call is not null and new.call is null and new.location <> ''";
+    // No other provider could ever make the call.
+    let made = sqlx::query("select 1 from calendar c join connection n on n.workspace_id = c.workspace_id and n.id = c.connection_id where c.workspace_id = $1 and c.id = $2 and n.provider = $3");
+    let call = match event.call {
+        Some(call) => made.bind(ws).bind(event.calendar_id).bind(app::sync::maker_of(call)).fetch_optional(&mut **tx).await.map_err(hide)?.map(|_| call.name()),
+        None => None,
+    };
+    let row = sqlx::query(if event.version == 0 { insert } else { update })
         .bind(ws)
         .bind(event.id)
         .bind(event.version)
@@ -378,16 +400,18 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
             Answer::Declined => "declined",
         }))
         .bind(event.organizer.as_ref().map(Json))
-        .execute(&mut **tx)
+        .bind(call)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(hide)?;
-    written(done.rows_affected())?;
-    booking::follow(tx, ws, event.id, &event.details.when).await
+    // Whoever booked waits for the link, and only for that.
+    let linked = row.ok_or(Error::Stale)?.get(0);
+    booking::follow(tx, ws, event.id, &event.details.when, linked).await
 }
 
 /// Everything in the workspace, or only the rows with the given ids.
 async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot, Error> {
-    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
+    let events = sqlx::query("select id, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer, call, version from event where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
@@ -460,6 +484,7 @@ fn to_event(row: &PgRow) -> Result<Event, sqlx::Error> {
             _ => Lock::Format,
         }),
         organizer: row.try_get::<Option<Json<Person>>, _>("organizer")?.map(|person| person.0),
+        call: row.try_get::<Option<&str>, _>("call")?.and_then(Call::named),
         version: row.try_get("version")?,
     })
 }

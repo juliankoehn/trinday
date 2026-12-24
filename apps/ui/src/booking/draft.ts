@@ -1,3 +1,5 @@
+import { type Call, CALLS } from "../calls"
+import { t } from "../i18n"
 import type { OfferSection } from "../route"
 import type { Offer, Place, Question, Setup, Shown } from "./api"
 import { isSlug, slugOf } from "./hours"
@@ -11,6 +13,7 @@ export const newOffer = (setup: Setup, calendarId: string | null): Offer => {
   }
 }
 export const hasOwnText = ({ kind }: Pick<Place, "kind">) => kind === "address" || kind === "online"
+export const callsOf = ({ places }: Pick<Offer, "places">) => places.flatMap(({ kind }) => CALLS.filter((call) => call === kind))
 export const hasOptions = ({ kind }: Pick<Question, "kind">) => kind === "one" || kind === "many"
 
 /** Whatever order the server and this app put the fields in. */
@@ -30,7 +33,7 @@ export const cleaned = (offer: Offer): Offer => ({
 })
 
 /** What keeps a cleaned one from being saved, and where that is. */
-export function problemOf(offer: Offer, setup: Setup, writable: (calendar: string | null) => boolean): { section: OfferSection; text: string } | undefined {
+export function problemOf(offer: Offer, setup: Setup, writable: (calendar: string | null) => boolean, makes: (call: Call, calendar: string | null) => boolean): { section: OfferSection; text: string } | undefined {
   const at = (section: OfferSection, text: string) => ({ section, text })
   if (!offer.title) return at("setup", w.titleMissing)
   if (!isSlug(offer.slug)) return at("setup", w.slugWrong)
@@ -39,6 +42,8 @@ export function problemOf(offer: Offer, setup: Setup, writable: (calendar: strin
   if (offer.places.some(({ kind, text }) => kind === "online" && !isLink(text))) return at("setup", w.linkMissing)
   if (offer.travel && offer.places.some(({ kind, text }) => kind === "address" && !hasPostcode(text))) return at("setup", w.placeCode)
   if (offer.active && !writable(offer.calendarId)) return at("setup", w.needsCalendar)
+  const call = callsOf(offer).find((one) => !makes(one, offer.calendarId))
+  if (offer.active && call) return at("setup", w.callCalendar(t.services[call]))
   for (const { label, options, ...question } of offer.questions) {
     if (!label) return at("form", w.questionEmpty)
     if (hasOptions(question) && !options.length) return at("form", w.optionsEmpty(label))

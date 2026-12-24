@@ -70,13 +70,23 @@
 	handle @long {
 		respond 414
 	}
-	@signin path /realms/trinday/.well-known/openid-configuration /realms/trinday/protocol/openid-connect/auth /realms/trinday/protocol/openid-connect/token /realms/trinday/protocol/openid-connect/jwks.json /realms/trinday/protocol/openid-connect/revoke
+	@signin path /realms/trinday/.well-known/openid-configuration /realms/trinday/protocol/openid-connect/auth /realms/trinday/protocol/openid-connect/token /realms/trinday/protocol/openid-connect/jwks.json /realms/trinday/protocol/openid-connect/revoke /realms/trinday/login-actions/verify-magic-link
 	handle @signin {
 		request_body {
 			max_size 16KB
 		}
 		reverse_proxy 127.0.0.1:4880 {
 			header_up Host {$SIGNIN}
+			lb_try_duration 10s
+			lb_try_interval 250ms
+		}
+	}
+	# A link by mail. Our server makes the account and writes the mail.
+	handle /signin/link {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:4870 {
 			lb_try_duration 10s
 			lb_try_interval 250ms
 		}
@@ -100,8 +110,10 @@
 		root * /srv-signin
 		@login path /realms/trinday/authentication/login
 		rewrite @login /login.html
+		@link path /realms/trinday/authentication/magic-link
+		rewrite @link /link.html
 		rewrite /failed /failed.html
-		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		header Cross-Origin-Opener-Policy same-origin
 		file_server
 	}

@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.1.14](https://github.com/juliankoehn/trinday/compare/v0.1.13...v0.1.14) (2026-12-24)
+
+
+### Features
+
+* sign in with a link by mail, without Google ([#41](https://github.com/juliankoehn/trinday/issues/41)) ([70d8291](https://github.com/juliankoehn/trinday/commit/70d829164a18a8bda47c67ab4abe0c0c5cdd95d5))
+
+## [0.1.13](https://github.com/juliankoehn/trinday/compare/v0.1.12...v0.1.13) (2026-12-24)
+
+
+### Bug Fixes
+
+* leave out what guests know anyway on the booking page ([#37](https://github.com/juliankoehn/trinday/issues/37)) ([305b7bf](https://github.com/juliankoehn/trinday/commit/305b7bf47309767e8f5749f30817b1bf7b72c0ed))
+
+## [0.1.12](https://github.com/juliankoehn/trinday/compare/v0.1.11...v0.1.12) (2026-12-24)
+
+
+### Features
+
+* check on the server what a plan includes, where plans are on ([9bdd2af](https://github.com/juliankoehn/trinday/commit/9bdd2afc7ee983e7ca5439d69934288b4af4bb3e))
+* choose the colour of synced events ([#34](https://github.com/juliankoehn/trinday/issues/34)) ([17cdaf4](https://github.com/juliankoehn/trinday/commit/17cdaf47de6d9e402437bf2c66a1d043ab111d40))
+* name copies in the language of the user ([6051a38](https://github.com/juliankoehn/trinday/commit/6051a387cf649f56adbe76050cccefb43c251235))
+* say in one place what each plan includes ([2121a58](https://github.com/juliankoehn/trinday/commit/2121a5890de46ad4b0cdaf8b754f375728c4f6ec))
+* show what the plan includes, and say so where it ends ([1365b42](https://github.com/juliankoehn/trinday/commit/1365b42f09cbf2da437dd0fb0fa0fae7ae2598e3))
+
+## [0.1.11](https://github.com/juliankoehn/trinday/compare/v0.1.10...v0.1.11) (2026-12-24)
+
+
+### Features
+
+* set up the calendar sync in a dialog, and name the calendar in copied titles ([#33](https://github.com/juliankoehn/trinday/issues/33)) ([a0f8397](https://github.com/juliankoehn/trinday/commit/a0f8397f405b6b29aaa12ea5ecf7d40ef3857cb4))
+
+## [0.1.10](https://github.com/juliankoehn/trinday/compare/v0.1.9...v0.1.10) (2026-12-24)
+
+
+### Bug Fixes
+
+* show guests the link of their call without a reload ([#30](https://github.com/juliankoehn/trinday/issues/30)) ([5ca9fef](https://github.com/juliankoehn/trinday/commit/5ca9fef5aef8bc23154d4f7dadd3ad48fdaf4d3f))
+
+## [0.1.9](https://github.com/juliankoehn/trinday/compare/v0.1.8...v0.1.9) (2026-12-24)
+
+
+### Features
+
+* one page for calendars, with a default calendar for new events ([#28](https://github.com/juliankoehn/trinday/issues/28)) ([9aea56b](https://github.com/juliankoehn/trinday/commit/9aea56b9c9ffdb6cbe554fe03c2a97cc44ae17b3))
+
+## [0.1.8](https://github.com/juliankoehn/trinday/compare/v0.1.7...v0.1.8) (2026-12-24)
+
+
+### Bug Fixes
+
+* put calls into the user's own calendar and tell guests the way into Teams ([#26](https://github.com/juliankoehn/trinday/issues/26)) ([2f1a76d](https://github.com/juliankoehn/trinday/commit/2f1a76d2c5df1fc3e5c1fa597c577b48866606f1))
+
+## [0.1.7](https://github.com/juliankoehn/trinday/compare/v0.1.6...v0.1.7) (2026-12-24)
+
+
+### Features
+
+* choose which calendars of an account show up ([#22](https://github.com/juliankoehn/trinday/issues/22)) ([cea7cbd](https://github.com/juliankoehn/trinday/commit/cea7cbdf9c9ce03c2cb1c49b87b1e84cbdd4d600))
+* create events and bookings with a Google Meet or Teams call ([#23](https://github.com/juliankoehn/trinday/issues/23)) ([0d3ab00](https://github.com/juliankoehn/trinday/commit/0d3ab003c502d481ef38a4e9599f662175d346f2))
+* sync calendars with their titles ([#24](https://github.com/juliankoehn/trinday/issues/24)) ([40c6279](https://github.com/juliankoehn/trinday/commit/40c6279cd7e6763e11171c229380a423b762f5f5))
+
 ## [0.1.6](https://github.com/juliankoehn/trinday/compare/v0.1.5...v0.1.6) (2026-12-24)
 
 

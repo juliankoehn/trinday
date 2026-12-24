@@ -10,6 +10,7 @@ import { type Fixed, fixedBy, isOwn } from "./connections"
 import { BookingArea } from "./booking/Area"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
+import { firstHome, CALLS, MAKERS } from "./calls"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
 import { Agenda } from "./grid/Agenda"
@@ -19,15 +20,18 @@ import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer, type Slot } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
+import { CalendarSettings } from "./parts/CalendarSettings"
 import { Mirrors } from "./parts/Mirrors"
 import { Integrations } from "./parts/Integrations"
 import { Editor, endsBeforeStart } from "./parts/Editor"
+import { Sign, signOfService } from "./parts/brands"
 import { EventCard } from "./parts/EventCard"
 import { EventMenu, type MenuEntry } from "./parts/EventMenu"
 import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
 import { EventSheet, PhoneHeader, PhoneNav, SideDrawer, useSwipe } from "./parts/Phone"
+import { PlanSettings, useIncluded } from "./parts/PlanSettings"
 import { Preferences } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { UpdateNotice, useUpdates } from "./parts/Updates"
@@ -85,9 +89,9 @@ function ownWhen(o: Occurrence, event: CalendarEvent): When {
   const own = expand([event], addDays(day, -2), addDays(day, 3), tz).occurrences.find((other) => other.original === o.original)
   return own ? whenOf(own, tz) : inZone(whenOf(o), tz)
 }
-const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, guests: o.guests, answer: o.answer, calendarId: o.calendarId, rule: event.rule, task: event.task, when: ownWhen(o, event) })
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, guests: o.guests, answer: o.answer, calendarId: o.calendarId, rule: event.rule, task: event.task, call: event.call, when: ownWhen(o, event) })
 
-const occurrenceOf = ({ when, rule: _, task, ownZone: __, ...edit }: Edit): Occurrence => ({
+const occurrenceOf = ({ when, rule: _, task, call: ___, ownZone: __, ...edit }: Edit): Occurrence => ({
   ...edit, eventId: NEW, original: null, start: inView(when).start, end: inView(when).end, allDay: when.kind === "allDay", done: task ? task.done : null, meeting: meetingOf(edit.location, edit.notes),
 })
 
@@ -486,7 +490,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
 
   /** Where new events go. */
-  const homeOf = () => writable.find((calendar) => calendar.visible) ?? writable[0]
+  const homeOf = (): Calendar | undefined => writable.find(({ id }) => id === settings.homeCalendar) ?? firstHome(writable)
   /** A copy is a single event of its own, even when it comes from a series. */
   const [clipboard, setClipboard] = useState<Edit>()
   const copyOf = (key?: string): Edit | undefined => {
@@ -635,6 +639,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const next = { view, day, count: Number(count), ...part }
     navigate({ area: "calendar", view: next.view, count: next.count, ...(next.day !== today && { day: next.day }) }, replace)
   }
+  const included = useIncluded(store, state.status === "ready" && route.area === "settings")
   const configure = (section: Section, integration?: string) => {
     calm()
     setDrawer(false)
@@ -643,8 +648,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   function create(when: When) {
     if (occupied(() => latest.current!.create(when))) return
-    const edit = blank(when)
-    if (!edit) return
+    const { kind, text } = settings.usualPlace
+    const usual = when.kind === "timed" ? kind : "none"
+    const call = CALLS.find((one) => one === usual)
+    const able = writable.filter((calendar) => call && state.connections.some((one) => one.id === calendar.connection && one.provider === MAKERS[call]))
+    const home = able.find(({ id }) => id === homeOf()?.id) ?? firstHome(able)
+    const plain = blank(when, home)
+    if (!plain) return
+    const edit = { ...plain, ...(home && { call }), ...(usual === "text" && { location: text.trim() }) }
     setPreview(undefined)
     setOpened((n) => n + 1)
     setEditor({ key: NEW, original: null, initial: edit, edit })
@@ -948,7 +959,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   )
   const joinButton = running?.meeting && (
     <button type="button" onClick={joinRunning} aria-label={t.joinNamed(running.title || t.untitled)} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 shrink-0 bg-side">
-      <Icon name="video" /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
+      <Sign name={signOfService(running.meeting.service)} /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
     </button>
   )
   /** Beside the calendar, or over it on a phone. */
@@ -973,14 +984,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       />
       {route.area === "bookings" && (
         <BookingArea
-          key={state.owner} state={state} store={store} route={route} name={user?.name ?? undefined}
+          key={state.owner} state={state} home={homeOf()?.id} store={store} route={route} name={user?.name ?? undefined}
           onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
         />
       )}
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
-      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={route.section === "account" && !shell?.account ? "general" : route.section} onSection={configure} onChange={setSettings} />}
+      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onConnect={() => configure("integrations")} onMessage={(text) => toaster(text)} />} plan={included && <PlanSettings included={included} />} section={(route.section === "account" && !shell?.account) || (route.section === "plan" && !included) ? "general" : route.section} onSection={configure} onChange={setSettings} />}
       {area === "calendar" && (phone || sidebar === "open") && beside(
         <Sidebar
           day={day}

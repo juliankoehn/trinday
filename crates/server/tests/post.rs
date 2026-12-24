@@ -312,6 +312,62 @@ async fn a_request_becomes_an_invitation_with_the_yes() {
     assert!(guest[0].text.contains("Urlaub") && guest[0].invite.is_none());
 }
 
+/// Says that the calendar of the host is one of this provider.
+async fn belongs_to(world: &World, host: &Host<'_>, provider: &str) {
+    let mut tx = world.store.pool().begin().await.unwrap();
+    let workspace: Uuid = host.user.workspace.parse().unwrap();
+    let user: Uuid = sqlx::query_scalar("select id from app_user where subject = $1").bind(&world.token).fetch_one(&mut *tx).await.unwrap();
+    sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true)").bind(user.to_string()).bind(workspace.to_string()).execute(&mut *tx).await.unwrap();
+    let connection = Uuid::new_v4();
+    let connect = "insert into connection (workspace_id, id, user_id, provider, account, tz) values ($1, $2, $3, $4, 'ada@example.org', 'UTC')";
+    sqlx::query(connect).bind(workspace).bind(connection).bind(user).bind(provider).execute(&mut *tx).await.unwrap();
+    let calendar: Uuid = host.user.calendar.parse().unwrap();
+    let joined = sqlx::query("update calendar set connection_id = $3, path = 'main' where workspace_id = $1 and id = $2").bind(workspace).bind(calendar).bind(connection).execute(&mut *tx).await.unwrap();
+    assert_eq!(joined.rows_affected(), 1);
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_mail_waits_for_the_link_of_the_call() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    let meet = json!([{ "id": Uuid::new_v4(), "kind": "meet" }]);
+    let mut offer = host.offer.clone();
+    offer["places"] = meet.clone();
+    assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": offer })).await.0, 422, "nobody makes calls for this calendar");
+    belongs_to(&world, &host, "googleCalendar").await;
+    host.save(json!({ "places": meet })).await;
+
+    let (status, booked) = host.book("10:00").await;
+    assert_eq!((status.as_u16(), &booked["ticket"]["call"], &booked["ticket"]["location"]), (200, &json!("meet"), &json!("")));
+    let mut event = host.events().await.remove(0);
+    assert_eq!(event["call"], "meet");
+    assert_eq!(world.sent().await.0.len(), 0, "the link is not there yet");
+    // As when the provider answers.
+    event["call"] = Value::Null;
+    event["location"] = json!("https://meet.google.com/abc-defg-hij");
+    assert_eq!(host.user.change(json!({ "events": { "upsert": [event] } })).await.0, 200);
+    let (guest, own) = world.sent().await;
+    assert_eq!((guest.len(), own.len()), (1, 1));
+    assert!(ics(&guest[0]).1.contains("https://meet.google.com/abc-defg-hij"));
+    let shown = host.wish(&booked["key"], json!({ "action": "show" })).await.1;
+    assert_eq!((&shown["call"], &shown["location"]), (&Value::Null, &json!("https://meet.google.com/abc-defg-hij")));
+
+    // A link that never comes keeps nobody waiting for long.
+    host.book("12:00").await;
+    world.hurry().await;
+    assert_eq!(world.sent().await.0.len(), 1);
+
+    // Asked first, the call comes with the yes.
+    host.save(json!({ "confirm": true })).await;
+    let (_, asked) = host.book("14:00").await;
+    assert_eq!((&asked["ticket"]["status"], &asked["ticket"]["call"]), (&json!("pending"), &json!("meet")));
+    let pending = host.bookings().await.into_iter().find(|booking| booking["status"] == "pending").unwrap();
+    host.ask(json!({ "action": "accept", "id": pending["id"] })).await;
+    let calls = host.events().await.iter().filter(|event| event["call"] == "meet").count();
+    assert_eq!(calls, 2);
+}
+
 #[tokio::test]
 async fn trouble_with_the_mail_service_loses_nothing() {
     let world = World::new().await;

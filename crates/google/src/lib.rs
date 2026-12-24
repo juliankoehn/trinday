@@ -15,7 +15,7 @@ use reqwest::header::{IF_MATCH, RETRY_AFTER};
 use reqwest::{Client, Method, Url};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use translate::{Extra, changes, text};
+use translate::{CONFERENCE, Extra, changes, text};
 use uuid::Uuid;
 
 pub use access::{Keys, SCOPES};
@@ -265,15 +265,18 @@ impl Provider for Google {
         let shown = items.iter().filter(|item| item["deleted"] != true && ["owner", "writer", "reader"].contains(&string(item, "accessRole")));
         // A slash would end the id in a path.
         let calendars = shown.filter(|item| !string(item, "id").contains('/')).take(MOST_CALENDARS).map(|item| {
-            let (id, own) = (string(item, "id"), item["accessRole"] == "owner");
+            let (id, owner) = (string(item, "id"), item["accessRole"] == "owner");
+            // Administrators own the calendars of others too. Those have an address as their id.
+            let own = item["primary"] == true || owner && id.ends_with("@group.calendar.google.com");
             self.remember(&credential, id, extra_of(&credential, id, item));
             let name = if string(item, "summaryOverride").is_empty() { string(item, "summary") } else { string(item, "summaryOverride") };
             Offered {
                 path: format!("{id}/"),
                 name: name.into(),
                 color: Some(string(item, "backgroundColor")).filter(|color| color.len() == 7 && color.starts_with('#')).map(str::to_lowercase),
-                writable: own || item["accessRole"] == "writer",
+                writable: owner || item["accessRole"] == "writer",
                 shared: !own,
+                wanted: own,
                 // Google does not say here whether anything changed, so every sync asks.
                 marker: None,
             }
@@ -378,7 +381,28 @@ fn tell(guests: bool) -> Vec<(&'static str, String)> {
     vec![("sendUpdates", if guests { "all" } else { "none" }.to_owned())]
 }
 
+/// Google leaves video calls alone unless it is told that this is about one.
+fn with_call(mut query: Vec<(&'static str, String)>, event: &Map<String, Value>) -> Vec<(&'static str, String)> {
+    if event.contains_key(CONFERENCE) {
+        query.push(("conferenceDataVersion", "1".into()));
+    }
+    query
+}
+
 impl Google {
+    /// Where nobody may have a call, the event matters more.
+    async fn save(&self, credential: &Credential, method: Method, path: &[&str], query: Vec<(&'static str, String)>, etag: Option<&str>, mut event: Map<String, Value>) -> Result<(), Fault> {
+        let call = Call { method: method.clone(), path, query: with_call(query.clone(), &event), etag, body: Some(event.clone().into()) };
+        match self.send(credential, call).await {
+            Err(Fault::Refused) if event.remove(CONFERENCE).is_some() => {}
+            done => return done.map(drop),
+        }
+        if event.is_empty() {
+            return Ok(());
+        }
+        self.send(credential, Call { method, path, query, etag, body: Some(event.into()) }).await.map(drop)
+    }
+
     async fn write(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> Result<(), Fault> {
         let (calendar, name) = split(path).ok_or(Fault::Refused)?;
         let (credential, id) = (&place.credential, id_of(name));
@@ -388,8 +412,7 @@ impl Google {
             let made = changes(&[], name, &extra, raw).ok_or(Fault::Refused)?;
             let mut event = made.event;
             event.insert("id".into(), id.clone().into());
-            let query = tell(made.tell);
-            self.send(credential, Call { method: Method::POST, path: &events, query, etag: None, body: Some(event.into()) }).await?;
+            self.save(credential, Method::POST, &events, tell(made.tell), None, event).await?;
             return self.dates(credential, calendar, &id, made.dates, made.tell).await;
         };
         let items = self.group(credential, calendar, name).await?;
@@ -405,7 +428,7 @@ impl Google {
         if !changed.event.is_empty() {
             let known = items.iter().find(|item| is_main(item)).map(|item| string(item, "etag"));
             let path = ["calendars", calendar, "events", &id];
-            self.send(credential, Call { method: Method::PATCH, path: &path, query: tell(changed.tell), etag: known, body: Some(changed.event.into()) }).await?;
+            self.save(credential, Method::PATCH, &path, tell(changed.tell), known, changed.event).await?;
         }
         // Google decides what becomes of changed dates when their series changes, so what is there now counts.
         if moved && items.len() > 1 {

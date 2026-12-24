@@ -5,6 +5,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::meeting::Call;
 use crate::guests::{self, Answer, Guest, Person};
 use crate::recur::{Series, to_local, to_utc};
 
@@ -42,7 +43,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// Personal content. `Debug` never shows it.
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Text(String);
 
@@ -276,6 +277,9 @@ pub struct Event {
     /// Who invited the user. Set by the server only.
     #[serde(default)]
     pub organizer: Option<Person>,
+    /// Asked for, and gone once the event has the link. Never together with a place.
+    #[serde(default)]
+    pub call: Option<Call>,
     /// Counted by the server; 0 for an event it has not seen yet.
     #[serde(default)]
     pub version: i64,
@@ -283,6 +287,9 @@ pub struct Event {
 
 pub fn validate(event: &Event) -> Result<(), Error> {
     event.details.validate()?;
+    if event.call.is_some() && (event.task.is_some() || !event.details.location.expose().is_empty()) {
+        return Err(Error::InvalidMark);
+    }
     if let Some(task) = &event.task {
         if event.rule.is_some() {
             return Err(Error::InvalidRule);

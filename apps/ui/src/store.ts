@@ -56,7 +56,7 @@ const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) 
 const result = <T>({ mine, merged }: ItemEdit<T>) => (merged === undefined ? mine : merged)
 
 /** Events kept by an older version lack the later fields. */
-const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, guests: [], answer: null, task: null, locked: null, organizer: null, ...(event as Partial<CalendarEvent>), version: 0 })
+const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, guests: [], answer: null, task: null, locked: null, organizer: null, call: null, ...(event as Partial<CalendarEvent>), version: 0 })
 export function sameEvent(a?: CalendarEvent | null, b?: CalendarEvent | null) {
   return a && b ? plainEvent(a) === plainEvent(b) : !a && !b
 }
@@ -301,9 +301,13 @@ export class Store {
     await this.#api.disconnect(this.#workspace!, connection, anyway)
     await this.refresh()
   }
-  async mirror(target: string, sources: string[]) {
-    await this.#api.mirror(this.#workspace!, target, sources)
+  async mirror(target: string, sources: string[], titled: string[], colors: Record<string, string>) {
+    await this.#api.mirror(this.#workspace!, target, sources, titled, colors)
     await this.refresh()
+  }
+
+  included() {
+    return this.#api.included(this.#workspace!)
   }
 
   /** Everything about being booked. It stays on the server. */

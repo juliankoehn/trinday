@@ -151,13 +151,27 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>,
     let people = |out: &mut Lines, details: &Details| -> Result<(), Error> {
         if let Some(owner) = owner.filter(|_| event.locked == Some(Lock::Copy)) {
             out.add(COPY, &format!("{}/{}/{uid}", owner.mark, event.calendar_id));
+            // The names are those of CSS, as RFC 7986 wants them.
+            if let Some(color) = &event.details.color {
+                out.add("COLOR", color);
+            }
         }
         for (name, params, value) in invite(details, event.organizer.as_ref(), owner)? {
             out.add(&format!("{name}{params}"), &value);
         }
         Ok(())
     };
-    let Some(rule) = &event.rule else { return date(out, uid, details, now, |out| people(out, details)) };
+    let call = |out: &mut Lines| {
+        if let Some(call) = event.call.filter(|_| owner.is_some()) {
+            out.add(CALL, call.name());
+        }
+    };
+    let Some(rule) = &event.rule else {
+        return date(out, uid, details, now, |out| {
+            call(out);
+            people(out, details)
+        });
+    };
 
     let (when, rule) = series(&details.when, rule)?;
     let master = Details { when, ..details.clone() };
@@ -166,6 +180,7 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>,
         cancelled.push(details.when.parse_key(&exception.original)?);
     }
     date(out, uid, &master, now, |out| {
+        call(out);
         out.add("RRULE", &rule);
         for original in &cancelled {
             out.time("EXDATE", *original, &details.when);
@@ -229,6 +244,8 @@ fn date(out: &mut Lines, uid: &str, details: &Details, now: DateTime<Utc>, more:
 
 /// Marks a copy at the provider and says whose it is, so nobody copies it again.
 pub const COPY: &str = "X-JK-COPY";
+/// Asks the provider for a video call, or says that it is still making one.
+pub const CALL: &str = "X-JK-CALL";
 
 /// Name, parameters and value of each line about people.
 type Line = (&'static str, String, String);

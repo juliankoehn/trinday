@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
+import { LANGUAGE_CHOSEN } from "./api"
+import type { Call } from "./calls"
 import { setViewTz } from "./dates"
 import { guessPlace, type Place } from "./holidays"
 
@@ -12,6 +14,10 @@ export type Settings = {
   remind: number | null
   /** The same for a whole day. */
   remindAllDay: number | null
+  /** The calendar for new events; `null` or one that is gone leaves it to the app. */
+  homeCalendar: string | null
+  /** Where a new event with a time takes place. `text` only counts for `text`. */
+  usualPlace: { kind: "none" | "text" | Call; text: string }
   /** Shown beside the own time. */
   zones: string[]
   weekends: boolean
@@ -28,7 +34,7 @@ export type Settings = {
   /** `null` follows the system. Read by `i18n` before anything is drawn. */
   language: string | null
 }
-const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null, language: null }
+const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, homeCalendar: null, usualPlace: { kind: "none", text: "" }, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null, language: null }
 
 /** A zone this system does not know would break every time on screen. */
 function known(tz: string | null) {
@@ -63,7 +69,9 @@ export function useSettings() {
   useEffect(() => localStorage.setItem("settings", JSON.stringify(settings)), [settings])
   const [language] = useState(settings.language)
   useEffect(() => {
-    if (settings.language !== language) location.reload()
+    if (settings.language === language) return
+    localStorage.setItem(LANGUAGE_CHOSEN, "true")
+    location.reload()
   }, [settings.language])
   useEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)")

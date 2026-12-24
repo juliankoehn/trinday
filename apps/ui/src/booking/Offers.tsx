@@ -22,7 +22,11 @@ export function Offers(part: Part) {
               {!writable(offer.calendarId) && <span className="block text-danger">{w.needsCalendar}</span>}
             </button>
             <button type="button" aria-label={`${w.copyLink}: ${offer.title}`} title={w.copyLink} onClick={() => void copyLink(link(offer), onMessage)} className="icon-button"><Icon name="copy" /></button>
-            <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => active && !writable(offer.calendarId) ? onMessage(w.needsCalendar) : void ((await run({ action: "saveOffer", offer: { ...offer, active }, was: offer })) && onMessage(w.failed))} />
+            <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => {
+              if (active && !writable(offer.calendarId)) return onMessage(w.needsCalendar)
+              const failure = await run({ action: "saveOffer", offer: { ...offer, active }, was: offer })
+              if (failure) onMessage(failure === "plan" ? w.planLimit : w.failed)
+            }} />
           </li>
         ))}
       </ul>

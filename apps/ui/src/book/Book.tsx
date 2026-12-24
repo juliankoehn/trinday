@@ -137,6 +137,9 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
   )
 }
 
+/** The provider makes the link of a call within seconds. After the last look, the mail has it. */
+const LOOKS = [3000, 3000, 5000, 10_000, 20_000, 40_000]
+
 function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   const { value: ticket, trouble, set, retry } = useLoaded(() => api.show(secret))
   const [mode, setMode] = useState<"move" | "cancel">()
@@ -150,6 +153,23 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   const [copied, setCopied] = useState<string>()
   const load = useCallback((range: Range) => api.slots(secret, range), [api, secret])
   useEffect(() => head.current?.focus(), [mode, slot])
+  const [looks, setLooks] = useState(0)
+  const waits = ticket?.status === "accepted" && Boolean(ticket.call) && !mode && !busy
+  useEffect(() => {
+    if (!waits || looks >= LOOKS.length) return
+    let live = true
+    const timer = setTimeout(() => {
+      const next = () => live && setLooks(looks + 1)
+      api.show(secret).then((fresh) => {
+        if (live) set(fresh)
+        next()
+      }, next)
+    }, LOOKS[looks])
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [waits, looks])
   if (trouble) return <Failed kind={trouble} onRetry={retry} />
   if (!ticket) return <Frame><p className="text-mute">{w.loading}</p></Frame>
   const zone = tz ?? ticket.visitor.tz

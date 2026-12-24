@@ -43,6 +43,14 @@ pub async fn api() -> (Router, String, String) {
     (router(Arc::new(Service::new(identity, store, nowhere()))), a, b)
 }
 
+/// As on our own service, where people pay.
+pub async fn api_with_plans() -> (Router, String) {
+    let a = Uuid::new_v4().to_string();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let identity = DevIdentity::new([(a.clone(), a.clone())]);
+    (router(Arc::new(Service::new(identity, store, nowhere()).with_plans())), a)
+}
+
 pub async fn send(api: &Router, token: Option<&str>, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut request = Request::builder().method(method).uri(path).header("content-type", "application/json");
     if let Some(token) = token {

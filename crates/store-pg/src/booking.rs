@@ -1,7 +1,8 @@
 use app::booking::{Booking, BookingStore, Command, Entry, Ledger, Page, Setup, Status, Visit, first_schedule};
+use app::sync::maker_of;
 use app::{Access, Error};
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
-use domain::{Answer, Lang, Offer, Schedule, When, moments};
+use domain::{Answer, Call, Lang, Offer, Schedule, When, moments};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -11,7 +12,7 @@ use crate::post::plan;
 use crate::vault::seal;
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
 
-pub(crate) const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.answers";
+pub(crate) const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.call, b.answers";
 
 impl BookingStore for PgStore {
     async fn booking_setup(&self, access: Access) -> Result<Setup, Error> {
@@ -55,6 +56,15 @@ impl BookingStore for PgStore {
                 if let Some(calendar) = offer.calendar_id {
                     let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(calendar);
                     if known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get::<bool, _>(0) && offer.active {
+                        return Err(Error::Invalid);
+                    }
+                }
+                let makers: Vec<&str> = offer.places.iter().filter_map(|place| place.kind.call()).map(maker_of).collect();
+                if offer.active && !makers.is_empty() {
+                    let provider = sqlx::query("select n.provider from calendar c join connection n on n.workspace_id = c.workspace_id and n.id = c.connection_id where c.workspace_id = $1 and c.id = $2");
+                    let provider = provider.bind(ws).bind(offer.calendar_id).fetch_optional(&mut *tx).await.map_err(hide)?;
+                    // Another calendar never gets a link.
+                    if !provider.is_some_and(|row| makers.iter().all(|maker| *maker == row.get::<&str, _>(0))) {
                         return Err(Error::Invalid);
                     }
                 }
@@ -120,14 +130,14 @@ impl BookingStore for PgStore {
             Status::Cancelled => "cancelled",
         };
         let write = if key.is_some() {
-            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers) values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, sha256(convert_to($12, 'UTF8')), $13, $14, $15, $16)"
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call) values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, sha256(convert_to($12, 'UTF8')), $13, $14, $15, $16, $17)"
         } else {
             "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
         let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by_guest);
         if let Some(key) = key {
             let secret = seal(&self.user_key(&mut tx, visit.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
-            query = query.bind(booking.offer_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret).bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers));
+            query = query.bind(booking.offer_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret).bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers)).bind(booking.call.map(Call::name));
         }
         query.execute(&mut *tx).await.map_err(hide)?;
         let (mut events, mut calendars) = (vec![], vec![]);
@@ -217,12 +227,13 @@ pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
         said: text(row, "said")?,
         place: text(row, "place")?,
         place_by_guest: row.try_get("place_by_guest")?,
+        call: row.try_get::<Option<&str>, _>("call")?.and_then(Call::named),
         answers: row.try_get::<Json<_>, _>("answers")?.0,
     })
 }
 
 /// Keeps the time of a booking the same as that of its event. An event that comes back brings its booking back.
-pub(crate) async fn follow(tx: &mut Tx, ws: Uuid, event: Uuid, when: &When) -> Result<(), Error> {
+pub(crate) async fn follow(tx: &mut Tx, ws: Uuid, event: Uuid, when: &When, linked: bool) -> Result<(), Error> {
     let midnight = |day: chrono::NaiveDate| day.and_time(NaiveTime::MIN).and_utc();
     let (start, end) = match when {
         When::AllDay { start, end } => (midnight(*start), midnight(*end)),
@@ -232,7 +243,7 @@ pub(crate) async fn follow(tx: &mut Tx, ws: Uuid, event: Uuid, when: &When) -> R
          where workspace_id = $1 and event_id = $2 and status = 'accepted' and (starts_at <> $3 or ends_at <> $4 or gone_at is not null)");
     follow.bind(ws).bind(event).bind(start).bind(end).execute(&mut **tx).await.map_err(hide)?;
     // The place may be another one too. Whoever drags an event around is not done at once.
-    post(tx, ws, event, 60).await
+    post(tx, ws, event, if linked { 0 } else { 60 }).await
 }
 
 /// Someone deleted the event.
@@ -275,7 +286,7 @@ pub(crate) async fn find_again(tx: &mut Tx, ws: Uuid) -> Result<(), Error> {
          returning e.id, e.time",
     );
     for row in found.bind(ws).fetch_all(&mut **tx).await.map_err(hide)? {
-        follow(tx, ws, row.get(0), &row.get::<Json<When>, _>(1).0).await?;
+        follow(tx, ws, row.get(0), &row.get::<Json<When>, _>(1).0, false).await?;
     }
     Ok(())
 }

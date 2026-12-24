@@ -41,7 +41,7 @@ const OVERLAP: usize = 20;
 /// Tells names of this app from those of others.
 const HOME: &str = "microsoft:";
 const OURS: &str = "trinday-";
-const FIELDS: &str = "id,changeKey,transactionId,type,subject,body,start,end,originalStartTimeZone,location,isAllDay,showAs,sensitivity,isReminderOn,reminderMinutesBeforeStart,attendees,organizer,isOrganizer,responseStatus,recurrence,isCancelled,isOnlineMeeting,onlineMeeting,lastModifiedDateTime";
+const FIELDS: &str = "id,changeKey,transactionId,type,subject,body,start,end,originalStartTimeZone,location,isAllDay,showAs,sensitivity,isReminderOn,reminderMinutesBeforeStart,attendees,organizer,isOrganizer,responseStatus,recurrence,isCancelled,isOnlineMeeting,onlineMeetingProvider,onlineMeeting,lastModifiedDateTime";
 
 pub struct Microsoft {
     api: Url,
@@ -224,9 +224,9 @@ impl Microsoft {
         Ok(self.lock().ids.get(&key).cloned())
     }
 
-    /// An event with all its changed and cancelled dates.
+    /// An event with all its changed and cancelled dates. What is selected holds for the changed dates too.
     async fn event(&self, credential: &Credential, calendar: &str, id: &str) -> Result<Option<Value>, Fault> {
-        let query = [("$select", format!("{FIELDS},cancelledOccurrences,exceptionOccurrences")), ("$expand", format!("exceptionOccurrences,{}", own_properties()))];
+        let query = [("$select", format!("{FIELDS},occurrenceId,originalStart,cancelledOccurrences,exceptionOccurrences")), ("$expand", format!("exceptionOccurrences,{}", own_properties()))];
         match self.get(credential, &["calendars", calendar, "events", id], &query).await {
             Err(Fault::Missing) => Ok(None),
             item => item.map(Some),
@@ -284,6 +284,8 @@ impl Provider for Microsoft {
                 color: color(item),
                 writable: item["canEdit"] == true,
                 shared: !extra.main,
+                // Birthdays and holidays are the own ones of everyone too, but nobody can change them.
+                wanted: extra.main && item["canEdit"] == true,
                 // Microsoft does not say here whether anything changed, so every sync asks.
                 marker: None,
             }
@@ -349,7 +351,7 @@ impl Provider for Microsoft {
             self.answer(credential, &event, answer, true).await?;
         }
         if !changed.event.is_empty() {
-            self.send(credential, Method::PATCH, &event, &[], Some(std::mem::take(&mut changed.event).into())).await?;
+            self.save(credential, Method::PATCH, &event, std::mem::take(&mut changed.event)).await?;
         }
         // Microsoft forgets changed dates when their series is planned anew, so what is there now counts.
         if moved {
@@ -425,6 +427,19 @@ impl Microsoft {
         self.send(credential, Method::POST, &path, &[], Some(json!({ "sendResponse": tell }))).await.map(drop)
     }
 
+    /// Where nobody may have a call, the event matters more.
+    async fn save(&self, credential: &Credential, method: Method, path: &[&str], mut event: Map<String, Value>) -> Result<Value, Fault> {
+        match self.send(credential, method.clone(), path, &[], Some(event.clone().into())).await {
+            Err(Fault::Refused) if event.remove("isOnlineMeeting").is_some() => {}
+            done => return done,
+        }
+        event.remove("onlineMeetingProvider");
+        if event.is_empty() {
+            return Ok(Value::Null);
+        }
+        self.send(credential, method, path, &[], Some(event.into())).await
+    }
+
     async fn create(&self, credential: &Credential, calendar: &str, name: &str, extra: &Extra, raw: &str) -> Result<(), Fault> {
         let own = Uuid::try_parse(name).map_err(|_| Fault::Refused)?;
         // An earlier attempt came through although nobody heard back.
@@ -434,7 +449,7 @@ impl Microsoft {
         let made = changes(&Value::Null, name, extra, raw).ok_or(Fault::Refused)?;
         let mut event: Map<String, Value> = made.event;
         event.insert("transactionId".into(), format!("{OURS}{own}").into());
-        let item = self.send(credential, Method::POST, &["calendars", calendar, "events"], &[], Some(event.into())).await?;
+        let item = self.save(credential, Method::POST, &["calendars", calendar, "events"], event).await?;
         let id = Some(string(&item, "id")).filter(|id| !id.is_empty()).ok_or(Fault::Later(None))?.to_owned();
         self.remember(credential, calendar, own, &id);
         if made.dates.is_empty() {

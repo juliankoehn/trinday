@@ -53,7 +53,7 @@ Every release on GitHub carries a server image, built and rehearsed by `.github/
 
 So a merged release pull request is all it takes. GitHub cannot reach the server, it only offers the image. Two cases need an image written in the rescue system, as for the first start: the power fails in the seconds while the disk is written, or the new system does not even get as far as its services. The second is why the same build starts in a virtual machine before anything is published. After a failure of any other kind the server tries again six hours later.
 
-Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
+Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. It cannot read new values in old fields either: before going back by hand to a version without calls (0.1.6 or older), take Google Meet and Microsoft Teams out of the booking types. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
 
 `scripts/deploy update` has the server look right away. This only works for the address in `deploy/official.env`. For a server of your own leave `TRINDAY_UPDATES` empty, or publish images of your own.
 
@@ -69,7 +69,11 @@ Security updates of the system arrive the same way: raise the tags in `deploy/im
 
 ## Signing in
 
-FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People see only our page on `TRINDAY_SIGNIN`; Caddy passes on what signing in needs and nothing that manages FerrisKey. There are no passwords, because without a mail service nobody could reset one.
+FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People see only our page on `TRINDAY_SIGNIN`; Caddy passes on what signing in needs and nothing that manages FerrisKey. There are no passwords. People come in with Google or with a link by mail, which works for ten minutes, once, and only in the browser that asked for it.
+
+The link needs the mailbox of step 6. FerrisKey makes and checks it, but hands its mail to our server on the same computer (port 4881), which writes its own mail in the language of the person and sends it. FerrisKey never gets the password of the mailbox. Without a mailbox the page offers only Google.
+
+People without an account get a link only with `TRINDAY_SIGNUP=open`. Then anyone can sign up, so it is off unless you set it. Accounts that nobody ever used are removed after two days.
 
 FerrisKey keeps the IP address of each sign-in. It refuses a second Google account with the same mail address.
 

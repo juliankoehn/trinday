@@ -1,9 +1,9 @@
 //! Connected accounts and what they have in common with their provider.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use app::sync::{Connection, Credential, Found, Job, Known, Link, Outcome, Outgoing, Remote, Settled, State, SyncStore, Write, nearest_color};
+use app::sync::{Choice, Offered, Connection, Credential, Found, Job, Known, Link, Outcome, Outgoing, Remote, Settled, State, SyncStore, Write, nearest_color};
 use app::{Access, Error};
 use domain::{Event, Owner, Text};
 use sqlx::Row;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::vault::{Key, new_key, open, seal};
 use crate::{PgStore, Tx, delete_event, hide, text, to_event, write_event};
 
-pub(crate) const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.version";
+pub(crate) const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.call, e.version";
 
 impl PgStore {
     /// The key of the user, made when it is needed first.
@@ -149,22 +149,39 @@ impl SyncStore for PgStore {
         }
         let paths: Vec<_> = found.calendars.iter().map(|calendar| calendar.path.as_str()).collect();
         let mut changed = false;
+        for calendar in &found.calendars {
+            let saved = sqlx::query(
+                "insert into calendar_choice (workspace_id, id, connection_id, path, name, shared, chosen)
+                 values ($1, $2, $3, $4, $5, $6, $7 or exists (select 1 from calendar where workspace_id = $1 and connection_id = $3 and path = $4))
+                 on conflict (workspace_id, connection_id, path) do update set name = excluded.name, shared = excluded.shared, missing = 0
+                 where (calendar_choice.name, calendar_choice.shared, calendar_choice.missing) is distinct from (excluded.name, excluded.shared, 0)",
+            );
+            let saved = saved.bind(ws).bind(Uuid::new_v4()).bind(connection).bind(&calendar.path).bind(name_of(calendar)).bind(calendar.shared).bind(calendar.wanted);
+            changed |= saved.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
+        }
         if found.complete {
+            let missing = sqlx::query("update calendar_choice set missing = missing + 1 where workspace_id = $1 and connection_id = $2 and path <> all($3)").bind(ws).bind(connection).bind(&paths);
+            missing.execute(&mut *tx).await.map_err(hide)?;
+            let gone = sqlx::query("delete from calendar_choice where workspace_id = $1 and connection_id = $2 and missing >= 3").bind(ws).bind(connection);
+            changed |= gone.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
             let missing = sqlx::query("update calendar set missing = missing + 1 where workspace_id = $1 and connection_id = $2 and path <> all($3)").bind(ws).bind(connection).bind(&paths);
             missing.execute(&mut *tx).await.map_err(hide)?;
             let gone = sqlx::query("delete from calendar where workspace_id = $1 and connection_id = $2 and missing >= 3").bind(ws).bind(connection);
-            changed = gone.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
+            changed |= gone.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
         }
-        for calendar in &found.calendars {
-            let name: String = calendar.name.expose().chars().filter(|c| !c.is_control()).take(100).collect();
-            let name = if name.trim().is_empty() { "Kalender" } else { name.trim() };
+        // A sync that began before the user decided could have brought one back.
+        let unwanted = sqlx::query("delete from calendar c using calendar_choice o where c.workspace_id = $1 and c.connection_id = $2 and o.workspace_id = $1 and o.connection_id = $2 and o.path = c.path and not o.chosen");
+        changed |= unwanted.bind(ws).bind(connection).execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
+        let chosen = sqlx::query_scalar("select path from calendar_choice where workspace_id = $1 and connection_id = $2 and chosen").bind(ws).bind(connection);
+        let chosen: HashSet<String> = chosen.fetch_all(&mut *tx).await.map_err(hide)?.into_iter().collect();
+        for calendar in found.calendars.iter().filter(|calendar| chosen.contains(&calendar.path)) {
             // Name and colour are the user's from then on.
             let saved = sqlx::query(
                 "insert into calendar (workspace_id, id, name, color, visible, connection_id, path, read_only, shared) values ($1, $2, $3, $4, true, $5, $6, $7, $8)
                  on conflict (workspace_id, connection_id, path) do update set read_only = excluded.read_only, shared = excluded.shared, missing = 0
                  where (calendar.read_only, calendar.shared, calendar.missing) is distinct from (excluded.read_only, excluded.shared, 0)",
             );
-            let saved = saved.bind(ws).bind(Uuid::new_v4()).bind(name).bind(calendar.color.as_deref().map_or("blue", nearest_color)).bind(connection);
+            let saved = saved.bind(ws).bind(Uuid::new_v4()).bind(name_of(calendar)).bind(calendar.color.as_deref().map_or("blue", nearest_color)).bind(connection);
             let saved = saved.bind(&calendar.path).bind(!calendar.writable).bind(calendar.shared);
             changed |= saved.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
         }
@@ -173,6 +190,35 @@ impl SyncStore for PgStore {
         tx.commit().await.map_err(hide)?;
         let link = |row: &PgRow| Link { calendar: row.get("id"), path: row.get("path"), marker: row.get("marker"), read_only: row.get("read_only") };
         Ok((rows.iter().map(link).collect(), changed))
+    }
+
+    async fn choose(&self, access: Access, connection: Uuid, calendar: Uuid, chosen: bool) -> Result<(), Error> {
+        let waiting = if chosen { vec![] } else { self.outgoing(access, connection).await? };
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        let path = sqlx::query_scalar("update calendar_choice set chosen = $4 where workspace_id = $1 and connection_id = $2 and id = $3 returning path");
+        let path: String = path.bind(ws).bind(connection).bind(calendar).bind(chosen).fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
+        if !chosen {
+            let used = sqlx::query(
+                "select exists (select 1 from booking_offer where workspace_id = $1 and calendar_id = c.id) or exists (select 1 from mirror_source where workspace_id = $1 and target_id = c.id)
+                   or exists (select 1 from remote where workspace_id = $1 and calendar_id = c.id and copy), c.id
+                 from calendar c where c.workspace_id = $1 and c.connection_id = $2 and c.path = $3",
+            );
+            if let Some(row) = used.bind(ws).bind(connection).bind(&path).fetch_optional(&mut *tx).await.map_err(hide)? {
+                if row.get(0) {
+                    return Err(Error::Refused);
+                }
+                let id: Uuid = row.get(1);
+                if waiting.iter().any(|item| item.calendar == id) {
+                    return Err(Error::Stale);
+                }
+                sqlx::query("delete from calendar where workspace_id = $1 and id = $2").bind(ws).bind(id).execute(&mut *tx).await.map_err(hide)?;
+            }
+        }
+        // Without working credentials it has to wait.
+        let due = sqlx::query("update sync_job set due_at = now() where workspace_id = $1 and connection_id = $2 and due_at <> 'infinity'").bind(ws).bind(connection);
+        due.execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
     }
 
     async fn lost(&self, access: Access) -> Result<Vec<(Uuid, Owner, Known)>, Error> {
@@ -451,7 +497,18 @@ pub(crate) async fn touch(tx: &mut Tx, ws: Uuid, events: &[Uuid], calendars: &[U
     .map_err(hide)
 }
 
+fn name_of(calendar: &Offered) -> String {
+    let name: String = calendar.name.expose().chars().filter(|c| !c.is_control()).take(100).collect();
+    if name.trim().is_empty() { "Kalender".into() } else { name.trim().into() }
+}
+
 pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>, Error> {
+    let choices = sqlx::query("select connection_id, id, name, shared, chosen from calendar_choice where workspace_id = $1 order by shared, lower(name), id");
+    let mut calendars: HashMap<Uuid, Vec<Choice>> = HashMap::new();
+    for row in choices.bind(ws).fetch_all(&mut **tx).await.map_err(hide)? {
+        let choice = Choice { id: row.get("id"), name: text(&row, "name").map_err(hide)?, shared: row.get("shared"), chosen: row.get("chosen") };
+        calendars.entry(row.get("connection_id")).or_default().push(choice);
+    }
     let rows = sqlx::query(
         "select n.id, n.provider, n.server, n.account, n.state, extract(epoch from n.synced_at)::bigint as synced_at,
            array(select e.id from calendar c join remote r on r.workspace_id = $1 and r.calendar_id = c.id join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = c.id
@@ -459,9 +516,11 @@ pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>
            (select count(*) from calendar c join remote r on r.workspace_id = $1 and r.calendar_id = c.id where c.workspace_id = $1 and c.connection_id = n.id and r.unreadable) as unreadable
          from connection n where n.workspace_id = $1 order by n.created_at, n.id",
     );
-    let connection = |row: &PgRow| {
+    let mut connection = |row: &PgRow| {
+        let id = row.try_get("id")?;
         Ok(Connection {
-            id: row.try_get("id")?,
+            id,
+            calendars: calendars.remove(&id).unwrap_or_default(),
             provider: row.try_get("provider")?,
             server: row.try_get("server")?,
             account: text(row, "account")?,
@@ -476,7 +535,7 @@ pub(crate) async fn connections(tx: &mut Tx, ws: Uuid) -> Result<Vec<Connection>
             unreadable: row.try_get("unreadable")?,
         })
     };
-    rows.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(connection).collect::<Result<_, _>>().map_err(hide)
+    rows.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?.iter().map(&mut connection).collect::<Result<_, _>>().map_err(hide)
 }
 
 /// The name of the account is an address too, and serves until the provider names others.

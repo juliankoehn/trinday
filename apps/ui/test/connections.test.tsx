@@ -215,32 +215,118 @@ test("the export names the accounts", () => {
   expect(JSON.parse(files.at(-1)!.text).connections).toEqual([{ id: CLOUD, provider: "icloud", account: "a@example.com" }])
 })
 
-test("busy copies are set up per calendar and ended again", async () => {
-  link()
+const syncPage = async () => {
   show()
   await accounts()
-  await user.click(await button("Busy copies"))
-  await user.click(await screen.findByRole("combobox", { name: "Choose a calendar" }))
-  await user.click(await screen.findByRole("option", { name: "Familie" }))
-  const family = await screen.findByRole("region", { name: "Busy times in Familie" })
-  expect(within(family).queryByRole("checkbox", { name: "Familie" })).toBeNull()
-  await user.click(within(family).getByRole("checkbox", { name: "Persönlich" }))
-  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [HOME], refused: 0 }]))
-  await waitFor(() => expect(within(family).getByRole("checkbox", { name: "Persönlich" }).getAttribute("aria-checked")).toBe("true"))
-  expect(document.activeElement).toBe(within(family).getByRole("checkbox", { name: "Persönlich" }))
-  await user.click(within(family).getByRole("button", { name: "Stop: Familie" }))
-  await waitFor(() => expect(api.mirrors).toEqual([]))
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Busy times in Familie" })).toBeNull())
+  await user.click(await button("Calendar sync"))
+  await screen.findByRole("region", { name: "Synced calendars" })
+}
+const row = (name: string) => screen.findByRole("listitem", { name })
+
+test("a calendar is synced into others with a dialog", async () => {
+  link()
+  api.connections = [cloud({ provider: "googleCalendar" })]
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
+  api.mirrors = [{ target: FAMILY, sources: [SPORT], refused: 1 }]
+  await syncPage()
+  await row("Sport shows up in Familie")
+  within(await screen.findByRole("region", { name: "Familie" })).getByText(/refused one copy/)
+  await user.click(await button("Sync a calendar"))
+  const dialog = within(await screen.findByRole("dialog", { name: "Sync a calendar" }))
+  expect(dialog.getByRole("button", { name: "Start syncing" }).hasAttribute("disabled")).toBe(true)
+  await user.click(dialog.getByRole("combobox", { name: "From this calendar" }))
+  await user.click(await screen.findByRole("option", { name: /^Persönlich/ }))
+  expect(dialog.queryByRole("checkbox", { name: "Persönlich" })).toBeNull()
+  // Only where it is of use.
+  expect(dialog.queryByRole("radio", { name: "Grey" })).toBeNull()
+  await user.click(dialog.getByRole("checkbox", { name: "Familie" }))
+  await user.click(dialog.getByRole("checkbox", { name: "Sport" }))
+  await user.click(dialog.getByRole("radio", { name: "Grey" }))
+  await user.click(dialog.getByRole("button", { name: "Start syncing" }))
+  // What came from elsewhere stays.
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [], colors: { [HOME]: "gray" }, refused: 0 }, { target: SPORT, sources: [HOME], titled: [], colors: { [HOME]: "gray" }, refused: 0 }]))
+  await row("Persönlich shows up in Sport")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
 
-test("a calendar that can only be read takes no busy copies", async () => {
+test("a failed sync keeps the dialog open", async () => {
+  link()
+  await syncPage()
+  await screen.findByText("Nothing is synced yet")
+  await user.click(await button("Sync a calendar"))
+  const dialog = within(await screen.findByRole("dialog", { name: "Sync a calendar" }))
+  await user.click(dialog.getByRole("combobox", { name: "From this calendar" }))
+  await user.click(await screen.findByRole("option", { name: /^Persönlich/ }))
+  // The only one there is needs no choice.
+  expect(dialog.getByRole("checkbox", { name: "Familie" }).getAttribute("aria-checked")).toBe("true")
+  api.fail = "unavailable"
+  await user.click(dialog.getByRole("button", { name: "Start syncing" }))
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Start syncing" }).hasAttribute("disabled")).toBe(false))
+  expect(api.mirrors).toEqual([])
+})
+
+test("titles come along where the user wants it, and syncing ends", async () => {
+  link()
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
+  api.mirrors = [{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT], colors: { [SPORT]: "red" }, refused: 0 }]
+  await syncPage()
+  within(await row("Persönlich shows up in Familie")).getByText("Only “Busy”")
+  await user.click(await button("Edit: Persönlich shows up in Familie"))
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit calendar sync" }))
+  dialog.getByText(/may also see the title/)
+  await user.click(dialog.getByRole("radio", { name: "With title, private" }))
+  await user.click(dialog.getByRole("button", { name: "Save" }))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT, HOME], colors: { [SPORT]: "red" }, refused: 0 }]))
+  await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Edit: Persönlich shows up in Familie"))
+  await user.click(await button("Edit: Persönlich shows up in Familie"))
+  await user.click(await button("Stop syncing"))
+  // The choice of the other one stays.
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT], titled: [SPORT], colors: { [SPORT]: "red" }, refused: 0 }]))
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Persönlich shows up in Familie" })).toBeNull())
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Sync a calendar"))
+})
+
+test("a calendar that can only be read takes no new copies", async () => {
   link(true)
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
+  api.mirrors = [{ target: FAMILY, sources: [SPORT], refused: 0 }]
+  await syncPage()
+  await user.click(await button("Sync a calendar"))
+  const dialog = within(await screen.findByRole("dialog", { name: "Sync a calendar" }))
+  await user.click(dialog.getByRole("combobox", { name: "From this calendar" }))
+  await user.click(await screen.findByRole("option", { name: /^Persönlich/ }))
+  dialog.getByRole("checkbox", { name: "Sport" })
+  expect(dialog.queryByRole("checkbox", { name: "Familie" })).toBeNull()
+  await user.click(dialog.getByRole("button", { name: "Cancel" }))
+  // One from before can be taken away, and nothing else.
+  await user.click(await button("Edit: Sport shows up in Familie"))
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull()
+  await user.click(await button("Stop syncing"))
+  await waitFor(() => expect(api.mirrors).toEqual([]))
+})
+
+test("the user chooses which calendars of an account show up", async () => {
+  link()
+  const calendars = [{ id: "c1", name: "Ich", shared: false, chosen: true }, { id: "c2", name: "Ben", shared: true, chosen: true }]
+  api.connections = [cloud({ calendars })]
   show()
   await accounts()
-  await user.click(await button("Busy copies"))
-  await user.click(await screen.findByRole("combobox", { name: "Choose a calendar" }))
-  await screen.findByRole("option", { name: "Persönlich" })
-  expect(screen.queryByRole("option", { name: "Familie" })).toBeNull()
+  await user.click(await button(/^iCloud Connected/))
+  const list = await screen.findByRole("group", { name: "Your calendars" })
+  const ben = within(list).getByRole("switch", { name: "Ben" })
+  await user.click(ben)
+  await waitFor(() => expect(ben.getAttribute("aria-checked")).toBe("false"))
+  expect(document.activeElement).toBe(ben)
+  expect(api.commands).toEqual([{ action: "choose", calendar: "c2", chosen: false }])
+  for (const [fail, text] of [["refused", /^Bookings or events from the calendar sync go to this calendar/], ["stale", /^The provider does not have all changes/]] as const) {
+    api.fail = fail
+    await user.click(within(list).getByRole("switch", { name: "Ich" }))
+    await screen.findByText(text)
+    api.fail = undefined
+  }
+  expect(within(list).getByRole("switch", { name: "Ich" }).getAttribute("aria-checked")).toBe("true")
+  await user.click(ben)
+  await waitFor(() => expect(ben.getAttribute("aria-checked")).toBe("true"))
 })
 
 test("disconnecting asks again when copies stay at the provider", async () => {
@@ -260,8 +346,8 @@ test("copies that could not be deleted are named after the end", async () => {
   api.mirrors = [{ target: FAMILY, sources: [], refused: 2 }]
   show()
   await accounts()
-  await user.click(await button("Busy copies"))
-  const family = await screen.findByRole("region", { name: "Busy times in Familie" })
+  await user.click(await button("Calendar sync"))
+  const family = await screen.findByRole("region", { name: "Remaining copies in Familie" })
   within(family).getByText(/2 copies cannot be deleted/)
   expect(within(family).queryByRole("button", { name: /^Stop/ })).toBeNull()
 })
@@ -333,4 +419,21 @@ test("the website goes to the provider that was picked", async () => {
   expect(asked).toEqual(["/auth/calendar/microsoft", "/auth/calendar/microsoft/finish", "/auth/calendar/google"])
   expect(leave).toHaveBeenCalledWith("https://login.example.com")
   vi.unstubAllGlobals()
+})
+
+test("the plan is shown only where there are plans", async () => {
+  api.plan = { plan: "personal", set: { buffers: false, travel: false, questions: false, teams: false, syncedCalendars: 2, offers: 1 } }
+  show()
+  await accounts()
+  await user.click(await button("Plan"))
+  const panel = within(await screen.findByRole("region", { name: "Personal" }))
+  expect(panel.getByText("Active booking types").nextSibling?.textContent).toBe("1")
+  expect(panel.getByText("Travel times").nextSibling?.textContent).toBe("Not included")
+})
+
+test("without plans nobody hears of them", async () => {
+  show()
+  await accounts()
+  await button("Calendar sync")
+  expect(screen.queryByRole("button", { name: "Plan" })).toBeNull()
 })

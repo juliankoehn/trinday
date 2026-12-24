@@ -51,6 +51,11 @@ pub(crate) struct Words {
     pub invited: Pair,
     pub see_invitation: String,
     pub invited_foot: String,
+    pub sign_in: Pair,
+    pub sign_in_now: String,
+    pub sign_in_foot: String,
+    /// The title of a copy that shows no other. It must not be empty.
+    pub busy: String,
 }
 
 static ALL: LazyLock<HashMap<&str, Words>> = LazyLock::new(|| FILES.into_iter().map(|(lang, text)| (lang, serde_json::from_str(text).expect("tested"))).collect());
@@ -59,6 +64,11 @@ static ALL: LazyLock<HashMap<&str, Words>> = LazyLock::new(|| FILES.into_iter().
 pub(crate) fn words(lang: &Lang) -> &'static Words {
     let tag = lang.as_str();
     ALL.get(tag).or_else(|| ALL.get(tag.split('-').next()?)).unwrap_or_else(|| &ALL[FALLBACK])
+}
+
+/// Whether it is the title of a copy in any language.
+pub(crate) fn says_busy(title: &str) -> bool {
+    ALL.values().any(|words| words.busy == title)
 }
 
 /// Puts values in place of `{names}`. What is in a value is never looked at again.

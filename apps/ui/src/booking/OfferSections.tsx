@@ -1,9 +1,12 @@
 import { useState } from "react"
 import type { Calendar } from "../api"
+import { type Call, firstHome, CALLS } from "../calls"
 import { now } from "../dates"
 import { Choice, Swatch } from "../parts/Choice"
 import { DateField } from "../parts/DateField"
+import { Sign } from "../parts/brands"
 import { Icon } from "../parts/icons"
+import { PLACE_SIGNS } from "./places"
 import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
 import type { Ask, Offer, Place, PlaceKind, Schedule } from "./api"
@@ -15,7 +18,7 @@ import { Questions } from "./Questions"
 import { dayName, hoursText, week } from "./Schedules"
 import { w } from "./words"
 
-export type SectionProps = Part & { draft: Offer; /** It is saved already, so its link may be out there. */ known: boolean; calendars: Calendar[]; set: (change: Partial<Offer>) => void }
+export type SectionProps = Part & { draft: Offer; /** It is saved already, so its link may be out there. */ known: boolean; calendars: Calendar[]; makes: (call: Call, calendar?: Calendar) => boolean; set: (change: Partial<Offer>) => void }
 
 const today = () => now().slice(0, 10)
 const BUFFERS = [0, 5, 10, 15, 30, 45, 60, 90, 120]
@@ -23,15 +26,22 @@ const NOTICES = [0, 60, 120, 240, 720, 1440, 2880, 10080]
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120]
 const MOST = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20]
 const LENGTHS = [15, 30, 45, 60, 90]
-const PLACES: PlaceKind[] = ["address", "online", "phone", "guest"]
+const PLACES: PlaceKind[] = ["address", "meet", "teams", "online", "phone", "guest"]
 const ASKS: Ask[] = ["no", "optional", "required"]
 const chip = "button bg-side px-2.5 aria-pressed:bg-ink aria-pressed:text-paper"
 const Narrow = ({ children }: { children: React.ReactNode }) => <span className="w-48 phone:w-full">{children}</span>
 
-export function SetUp({ draft, known, calendars, set, setup }: SectionProps) {
+export function SetUp({ draft, known, calendars, makes, set, setup }: SectionProps) {
   // The link follows the title until someone types one.
   const [ownSlug, setOwnSlug] = useState(known || draft.slug !== slugOf(draft.title))
   const place = (id: string, change: Partial<Place>) => set({ places: draft.places.map((one) => (one.id === id ? { ...one, ...change } : one)) })
+  /** A call needs a calendar of its service, so that one comes along. */
+  const pick = (id: string, kind: PlaceKind) => {
+    const call = CALLS.find((one) => one === kind)
+    const able = call && !makes(call, calendars.find((one) => one.id === draft.calendarId)) ? firstHome(calendars.filter((one) => makes(call, one))) : undefined
+    set({ places: draft.places.map((one) => (one.id === id ? { ...one, kind } : one)), ...(able && { calendarId: able.id }) })
+  }
+  const kinds = PLACES.filter((kind) => CALLS.every((call) => call !== kind || calendars.some((one) => makes(call, one)) || draft.places.some((one) => one.kind === kind)))
   const target = calendars.some(({ id }) => id === draft.calendarId)
   return (
     <>
@@ -53,7 +63,7 @@ export function SetUp({ draft, known, calendars, set, setup }: SectionProps) {
         <ul className="flex flex-col gap-2">
           {draft.places.map((one, i) => (
             <li key={one.id} className="flex items-center gap-1.5 phone:flex-wrap">
-              <span className="w-32 shrink-0 phone:flex-1"><Choice label={w.placeKind(i + 1)} value={one.kind} items={PLACES.map((kind) => ({ value: kind, label: w.placeKinds[kind] }))} onChange={(kind) => place(one.id, { kind: kind as PlaceKind })} /></span>
+              <span className="w-38 shrink-0 phone:flex-1"><Choice label={w.placeKind(i + 1)} value={one.kind} items={kinds.map((kind) => ({ value: kind, label: w.placeKinds[kind], mark: <Sign name={PLACE_SIGNS[kind]} /> }))} onChange={(kind) => pick(one.id, kind as PlaceKind)} /></span>
               <span className="min-w-0 flex-1 phone:order-last phone:basis-full">
                 {hasOwnText(one) ? <input aria-label={w.placeInput(i + 1)} value={one.text} maxLength={500} placeholder={w.placeInputs[one.kind]} onChange={(event) => place(one.id, { text: event.target.value })} className="field" /> : <span className="px-2 text-mute">{w.placeInputs[one.kind]}</span>}
               </span>

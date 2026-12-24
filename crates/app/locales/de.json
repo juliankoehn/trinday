@@ -31,5 +31,9 @@
   "declinedButKept": "[Abgesagt. Du hast den Termin geändert, deshalb steht er noch in deinem Kalender. Bitte lösch ihn selbst.]",
   "invited": ["Einladung ins Team {team}", "{name} lädt dich ein, im Team {team} mitzumachen."],
   "seeInvitation": "Einladung ansehen",
-  "invitedFoot": "Der Link gilt sieben Tage und nur einmal. Hast du die Einladung nicht erwartet, brauchst du nichts zu tun."
+  "invitedFoot": "Der Link gilt sieben Tage und nur einmal. Hast du die Einladung nicht erwartet, brauchst du nichts zu tun.",
+  "signIn": ["Bei Trinday anmelden", "Mit diesem Link meldest du dich bei Trinday an."],
+  "signInNow": "Anmelden",
+  "signInFoot": "Der Link gilt zehn Minuten, nur einmal und nur in dem Browser, in dem du ihn angefordert hast. Warst du das nicht, kannst du diese Mail löschen.",
+  "busy": "Belegt"
 }

@@ -24,6 +24,7 @@ struct Data {
     revoked: bool,
     /// Answers the next request about events with this.
     trouble: Option<(StatusCode, Value)>,
+    no_calls: bool,
     /// Method, path and query of what changed something.
     writes: Vec<(String, HashMap<String, String>, Value)>,
     asked: Vec<String>,
@@ -76,6 +77,8 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
         return Json(json!({ "items": [
             { "id": "Kim@example.com", "summary": "Kim", "primary": true, "accessRole": "owner", "backgroundColor": "#9FE1E7", "defaultReminders": [{ "method": "popup", "minutes": 10 }] },
             { "id": "team@group.calendar.google.com", "summary": "Team", "summaryOverride": "Wir", "accessRole": "reader" },
+            { "id": "colleague@example.com", "summary": "Ben", "accessRole": "owner" },
+            { "id": "sport@group.calendar.google.com", "summary": "Sport", "accessRole": "owner" },
             { "id": "busy@example.com", "summary": "Nur belegt", "accessRole": "freeBusyReader" }
         ] })).into_response();
     }
@@ -92,6 +95,9 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
     }
     data.version += 1;
     let etag = json!(format!("\"{}\"", data.version));
+    if data.no_calls && !sent["conferenceData"].is_null() {
+        return fail(StatusCode::BAD_REQUEST);
+    }
     if rest.is_empty() && method == Method::POST {
         if data.events.iter().any(|event| event["id"] == sent["id"]) {
             return fail(StatusCode::CONFLICT);
@@ -100,6 +106,9 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
         // Google adds how far the clock is from UTC.
         for name in ["start", "end"] {
             event[name]["dateTime"] = json!(format!("{}+01:00", event[name]["dateTime"].as_str().unwrap()));
+        }
+        if !event["conferenceData"].is_null() && query.get("conferenceDataVersion").is_some_and(|version| version == "1") {
+            event["hangoutLink"] = json!("https://meet.google.com/abc-defg-hij");
         }
         event["etag"] = etag;
         event["iCalUID"] = json!(format!("{}@google.com", event["id"].as_str().unwrap()));
@@ -166,9 +175,9 @@ async fn calendars_are_found() {
     let found = google.find(&credential(), None).await.unwrap();
     assert_eq!(found.addresses.unwrap(), ["kim@example.com"]);
     assert_eq!(found.home, "google:kim@example.com");
-    let calendars: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.name.expose(), one.writable, one.shared)).collect();
+    let calendars: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.name.expose(), one.writable, one.shared, one.wanted)).collect();
     // Where only busy times are visible there is nothing to show.
-    assert_eq!(calendars, [("Kim@example.com/", "Kim", true, false), ("team@group.calendar.google.com/", "Wir", false, true)]);
+    assert_eq!(calendars, [("Kim@example.com/", "Kim", true, false, true), ("team@group.calendar.google.com/", "Wir", false, true, false), ("colleague@example.com/", "Ben", true, true, false), ("sport@group.calendar.google.com/", "Sport", true, false, true)]);
     assert_eq!(found.calendars[0].color.as_deref(), Some("#9fe1e7"));
     assert!(found.complete);
 }
@@ -228,6 +237,30 @@ async fn an_event_is_made_changed_and_deleted() {
     google.delete(&place(), PATH, Some(&there.etag)).await.unwrap();
     assert!(matches!(google.fetch(&place(), CALENDAR, &[PATH.to_owned()]).await.unwrap()[..], [Look::Gone]));
     assert_eq!(google.delete(&place(), PATH, None).await, Err(Fault::Missing));
+}
+
+#[tokio::test]
+async fn a_new_event_gets_its_call() {
+    let fake = Fake::default();
+    let google = fake.start().await;
+    let raw = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART;TZID=Europe/Berlin:20270115T100000\r\nDTEND;TZID=Europe/Berlin:20270115T110000\r\nX-JK-CALL:meet\r\nSUMMARY:Neu\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    google.put(&place(), PATH, raw, None).await.unwrap();
+    let there = read(&google, PATH).await;
+    assert!(there.raw.expose().contains("LOCATION:https://meet.google.com/abc-defg-hij") && !there.raw.expose().contains("X-JK-CALL"));
+    // Other changes do not touch it.
+    google.put(&place(), PATH, &there.raw.expose().replace("SUMMARY:Neu", "SUMMARY:Anders"), Some(&there.etag)).await.unwrap();
+    let data = fake.data();
+    let (_, query, sent) = data.writes.last().unwrap();
+    assert!(!query.contains_key("conferenceDataVersion"));
+    assert_eq!(*sent, json!({ "summary": "Anders" }));
+    drop(data);
+
+    // Where calls are not allowed the event still arrives.
+    let other = PATH.replace("7f1c", "8f1c");
+    fake.data().no_calls = true;
+    google.put(&place(), &other, raw, None).await.unwrap();
+    let there = read(&google, &other).await;
+    assert!(there.raw.expose().contains("SUMMARY:Neu") && !there.raw.expose().contains("LOCATION") && !there.raw.expose().contains("X-JK-CALL"));
 }
 
 #[tokio::test]

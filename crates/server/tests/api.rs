@@ -52,7 +52,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             Endpoint::Team => vec![("GET", None), ("POST", Some(json!({ "action": "leave" })))],
             Endpoint::Invitation => vec![("POST", Some(json!({ "key": "a" })))],
             Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
-            Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
+            Endpoint::Snapshot | Endpoint::Live | Endpoint::Plan => vec![("GET", None)],
             Endpoint::Changes => vec![
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } }))),
                 ("POST", Some(json!({ "id": Uuid::new_v4(), "events": { "delete": [{ "id": event["id"], "version": 1 }] } }))),

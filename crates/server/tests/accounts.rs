@@ -813,12 +813,19 @@ impl World {
         self.event("Therapie").await
     }
     async fn mirror(&self, target: &str, sources: &[&str]) -> u16 {
+        self.mirror_titled(target, sources, &[]).await
+    }
+    async fn mirror_titled(&self, target: &str, sources: &[&str], titled: &[&str]) -> u16 {
         let mut ids = vec![];
         for source in sources {
             ids.push(self.calendar(source).await["id"].clone());
         }
+        let mut shown = vec![];
+        for source in titled {
+            shown.push(self.calendar(source).await["id"].clone());
+        }
         let path = format!("/api/workspaces/{}/mirrors/{}", self.workspace, self.calendar(target).await["id"].as_str().unwrap());
-        send(&self.api, Some(&self.token), "POST", &path, Some(json!({ "sources": ids }))).await.0.as_u16()
+        send(&self.api, Some(&self.token), "POST", &path, Some(json!({ "sources": ids, "titled": shown }))).await.0.as_u16()
     }
     /// The copies at the provider.
     fn copies(&self) -> Vec<(String, String)> {
@@ -873,6 +880,62 @@ async fn others_see_only_that_the_time_is_taken() {
 }
 
 #[tokio::test]
+async fn titles_come_along_where_the_user_wants_it() {
+    let world = World::connected().await;
+    let mut event = world.with_private_event().await;
+    assert_eq!(world.mirror_titled("Privat", &["Persönlich"], &["Familie"]).await, 422);
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    let path = world.copies().remove(0).0;
+
+    assert_eq!(world.mirror_titled("Privat", &["Persönlich"], &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    let copies = world.copies();
+    assert_eq!((copies.len(), &copies[0].0), (1, &path));
+    let raw = &copies[0].1;
+    assert!(raw.contains("SUMMARY:[Persönlich] Therapie") && raw.contains("CLASS:PRIVATE") && !raw.contains("Geheim"), "{raw}");
+    assert_eq!(world.snapshot().await["mirrors"][0]["titled"], json!([world.calendar("Persönlich").await["id"]]));
+
+    event["title"] = json!("Zahnarzt");
+    assert_eq!(world.save(&event).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies()[0].1.contains("SUMMARY:[Persönlich] Zahnarzt"));
+    let before = world.puts();
+    world.sync().await;
+    assert_eq!(world.puts(), before, "once is enough");
+
+    // Taken back, nothing of it stays.
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    let copies = world.copies();
+    assert!(copies.len() == 1 && copies[0].1.contains("SUMMARY:Belegt") && !copies[0].1.contains("Zahnarzt"));
+}
+
+#[tokio::test]
+async fn copies_get_the_color_the_user_wants() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let (target, source) = (world.calendar("Privat").await["id"].clone(), world.calendar("Persönlich").await["id"].clone());
+    let path = format!("/api/workspaces/{}/mirrors/{}", world.workspace, target.as_str().unwrap());
+    let paint = async |colors: Value| send(&world.api, Some(&world.token), "POST", &path, Some(json!({ "sources": [source], "colors": colors }))).await.0.as_u16();
+    let of = |color: &str| json!({ source.as_str().unwrap(): color });
+    assert_eq!(paint(of("#ff0000")).await, 422);
+    assert_eq!(paint(json!({ target.as_str().unwrap(): "gray" })).await, 422);
+
+    assert_eq!(paint(of("gray")).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.snapshot().await["mirrors"][0]["colors"], of("gray"));
+    assert!(world.copies()[0].1.contains("COLOR:gray"));
+    let before = world.puts();
+    world.sync().await;
+    assert_eq!(world.puts(), before, "once is enough");
+
+    assert_eq!(paint(json!({})).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies().len() == 1 && !world.copies()[0].1.contains("COLOR"));
+}
+
+#[tokio::test]
 async fn copies_come_back_as_they_were() {
     let world = World::connected().await;
     world.with_private_event().await;
@@ -890,6 +953,47 @@ async fn copies_come_back_as_they_were() {
     world.sync().await;
     world.service.sync_due().await.unwrap();
     assert_eq!(world.copies().len(), 1);
+}
+
+#[tokio::test]
+async fn copies_speak_the_language_of_the_user() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let titles = world.titles().await;
+    let speak = async |query: &str| {
+        assert_eq!(send(&world.api, Some(&world.token), "GET", &format!("/api/session?{query}"), None).await.0, 200);
+        world.service.sync_due().await.unwrap();
+        world.sync().await;
+        let copies = world.copies();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(world.titles().await, titles, "a copy is one whatever it is called");
+        let summary = copies[0].1.lines().find_map(|line| line.trim_end().strip_prefix("SUMMARY:")).unwrap().to_owned();
+        (copies[0].0.clone(), summary)
+    };
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    // Nobody said a language yet.
+    let (path, title) = speak("").await;
+    assert_eq!(title, "Belegt");
+    assert_eq!(speak("lang=en-GB").await, (path.clone(), "Busy".into()));
+
+    // Another device in another language does not rename everything, only a choice does.
+    let before = world.puts();
+    assert_eq!(speak("lang=de").await, (path.clone(), "Busy".into()));
+    assert_eq!(world.puts(), before);
+    assert_eq!(speak("lang=de&chosen=true").await, (path.clone(), "Belegt".into()));
+    // Without texts for it, it is English like everything else the server writes.
+    assert_eq!(speak("lang=xx&chosen=true").await, (path, "Busy".into()));
+}
+
+#[tokio::test]
+async fn a_german_user_gets_german_copies() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let (status, _) = send(&world.api, Some(&world.token), "GET", "/api/session?lang=de-AT", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies()[0].1.contains("SUMMARY:Belegt"));
 }
 
 #[tokio::test]
@@ -974,6 +1078,13 @@ async fn not_every_calendar_can_be_copied_to() {
     let world = World::connected().await;
     assert_eq!(world.mirror("Schule", &["Persönlich"]).await, 422);
     assert_eq!(world.mirror("Privat", &["Privat"]).await, 422);
+    // One that became read only can lose sources but not gain any.
+    assert_eq!(world.mirror("Familie", &["Persönlich", "Privat"]).await, 200);
+    world.fake.data().calendars.iter_mut().find(|one| one.name == "Familie").unwrap().writable = false;
+    world.sync().await;
+    assert_eq!(world.mirror("Familie", &["Persönlich", "Schule"]).await, 422);
+    assert_eq!(world.mirror("Familie", &["Persönlich"]).await, 200);
+    assert_eq!(world.mirror("Familie", &[]).await, 200);
     // An own calendar with copies in it can be deleted like any other.
     let id = Uuid::new_v4();
     world.change(json!({ "calendars": { "upsert": [{ "id": id, "name": "Arbeit", "color": "red", "visible": true }] } })).await;
@@ -1168,7 +1279,7 @@ async fn copies_that_stay_after_the_end_are_shown() {
     world.fake.data().fail = Some(("DELETE", Fail::With(403)));
     assert_eq!(world.mirror("Privat", &[]).await, 200);
     world.service.sync_due().await.unwrap();
-    assert_eq!(world.snapshot().await["mirrors"], json!([{ "target": world.calendar("Privat").await["id"], "sources": [], "refused": 1 }]));
+    assert_eq!(world.snapshot().await["mirrors"], json!([{ "target": world.calendar("Privat").await["id"], "sources": [], "titled": [], "colors": {}, "refused": 1 }]));
     // The next day.
     sqlx::query("update mirror_job set done_on = current_date - 1").execute(world.store.pool()).await.unwrap();
     world.service.reflect_due().await.unwrap();
@@ -1253,4 +1364,89 @@ async fn a_booking_outlives_a_disconnected_account_but_not_its_event() {
     world.fake.data().remove(&item);
     world.sync().await;
     assert_eq!(booking_status(&world, &key).await, "cancelled");
+}
+
+impl World {
+    async fn offered(&self) -> Vec<(String, bool)> {
+        let snapshot = self.snapshot().await;
+        let all = snapshot["connections"][0]["calendars"].as_array().unwrap();
+        all.iter().map(|one| (one["name"].as_str().unwrap().to_owned(), one["chosen"] == true)).collect()
+    }
+    async fn choose(&self, name: &str, chosen: bool) -> u16 {
+        let snapshot = self.snapshot().await;
+        let all = snapshot["connections"][0]["calendars"].as_array().unwrap();
+        let id = &all.iter().find(|one| one["name"] == name).unwrap()["id"];
+        self.command(json!({ "action": "choose", "calendar": id, "chosen": chosen })).await
+    }
+    async fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.snapshot().await["calendars"].as_array().unwrap().iter().filter(|c| c["connection"].is_string()).map(|c| c["name"].as_str().unwrap().to_owned()).collect();
+        names.sort();
+        names
+    }
+}
+
+#[tokio::test]
+async fn only_chosen_calendars_come_here() {
+    let world = World::connected().await;
+    world.fake.data().put("/1/calendars/family/z.ics", &event("Z", "Zoo", ""));
+    world.sync().await;
+    let all = |family| vec![("Privat".to_owned(), true), ("Familie".to_owned(), family), ("Schule".to_owned(), true)];
+    assert_eq!(world.offered().await, all(true), "own ones first");
+    let there = world.fake.data().items.clone();
+
+    assert_eq!(world.choose("Familie", false).await, 200);
+    assert_eq!((world.offered().await, world.names().await, world.titles().await), (all(false), vec!["Privat".into(), "Schule".into()], vec!["Arzt".into()]));
+    world.fake.data().requests.clear();
+    for _ in 0..4 {
+        world.sync().await;
+    }
+    assert_eq!((world.offered().await, world.titles().await), (all(false), vec!["Arzt".into()]), "it stays away");
+    assert!(world.fake.data().items == there && !world.fake.data().requests.iter().any(|one| one.contains("family") || one.starts_with("PUT") || one.starts_with("DELETE")));
+
+    assert_eq!(world.choose("Familie", true).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!((world.offered().await, world.titles().await), (all(true), vec!["Arzt".into(), "Zoo".into()]));
+    // Nothing of someone else, and nothing that is not there.
+    assert_eq!(world.command(json!({ "action": "choose", "calendar": Uuid::new_v4(), "chosen": false })).await, 404);
+}
+
+#[tokio::test]
+async fn a_choice_that_a_running_sync_missed_holds() {
+    let world = World::connected().await;
+    world.save(&world.new_event("Kino", "Privat").await).await;
+    world.sync_while(async { assert_eq!(world.choose("Familie", false).await, 200) }).await;
+    // As if that sync had brought it back.
+    let mut tx = world.store.pool().begin().await.unwrap();
+    sqlx::query("select set_config('app.workspace_id', $1, true)").bind(&world.workspace).execute(&mut *tx).await.unwrap();
+    sqlx::query("insert into calendar (workspace_id, id, name, color, visible, connection_id, path) select workspace_id, gen_random_uuid(), name, 'blue', true, connection_id, path from calendar_choice where name = 'Familie'").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    world.sync().await;
+    assert_eq!(world.names().await, ["Privat", "Schule"]);
+}
+
+#[tokio::test]
+async fn a_calendar_in_use_cannot_be_left_out() {
+    let world = World::connected().await;
+    assert_eq!(world.edit("Arzt", "title", "Zahnarzt").await, 200);
+    assert_eq!(world.choose("Privat", false).await, 409, "the change would be lost");
+    world.service.sync_due().await.unwrap();
+    let home = world.snapshot().await["calendars"].as_array().unwrap().iter().find(|c| c["connection"].is_null()).unwrap()["name"].as_str().unwrap().to_owned();
+    assert_eq!(world.mirror("Familie", &[&home]).await, 200);
+    assert_eq!(world.choose("Familie", false).await, 403, "copies would stay there");
+
+    let (key, title) = booked(&world, "Privat").await;
+    world.sync().await;
+    assert_eq!(world.choose("Privat", false).await, 403, "bookings go there");
+    assert_eq!(world.names().await, ["Familie", "Privat", "Schule"]);
+    assert_eq!(booking_status(&world, &key).await, "accepted");
+
+    // Without its booking type the calendar may go. The booking stays as it is, here and there.
+    let path = format!("/api/workspaces/{}/booking", world.workspace);
+    let setup = send(&world.api, Some(&world.token), "GET", &path, None).await.1;
+    let gone = json!({ "action": "deleteOffer", "id": setup["offers"][0]["id"] });
+    assert_eq!(send(&world.api, Some(&world.token), "POST", &path, Some(gone)).await.0, 200);
+    assert_eq!(world.choose("Privat", false).await, 200);
+    world.sync().await;
+    assert_eq!(booking_status(&world, &key).await, "accepted");
+    world.fake.data().with(&title);
 }

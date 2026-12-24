@@ -2,9 +2,10 @@
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
-use domain::{COPY, Component, Property, parse, windows_name, zone_named};
+use domain::{CALL, COPY, Component, Property, parse, windows_name, zone_named};
 use serde_json::{Map, Value, json};
 
+const TEAMS: &str = "teamsForBusiness";
 const TIME: &str = "%Y%m%dT%H%M%S";
 const DAY: &str = "%Y%m%d";
 const LOCAL: &str = "%Y-%m-%dT%H:%M:%S";
@@ -302,6 +303,9 @@ pub fn text(item: &Value, name: &str, extra: &Extra) -> Option<String> {
     if let Some(mark) = property(item, MARK).filter(|mark| !mark.is_empty()) {
         lines.push(format!("{COPY}:{}", quoted(mark)));
     }
+    if item["isOnlineMeeting"] == true && item["onlineMeetingProvider"] == TEAMS && place(item).is_empty() {
+        lines.push(format!("{CALL}:teams"));
+    }
     date(&mut out, item, name, extra, zone, lines)?;
     let mut changed = items(item, "exceptionOccurrences").map(|one| Some((moment(original(one, item)?, zone), one))).collect::<Option<Vec<_>>>()?;
     // The same event must always give the same text.
@@ -311,6 +315,17 @@ pub fn text(item: &Value, name: &str, extra: &Extra) -> Option<String> {
     }
     out.push_str("END:VCALENDAR\r\n");
     Some(out)
+}
+
+/// The way into a meeting is shown as the place when there is no other, so people can join from here.
+fn place(item: &Value) -> &str {
+    let named = string(&item["location"], "displayName");
+    if named.is_empty() || item["isOnlineMeeting"] == true && only_teams(named) { string(&item["onlineMeeting"], "joinUrl") } else { named }
+}
+
+/// Microsoft names a place "Microsoft Teams Meeting", in the language of the user, when there is no other.
+fn only_teams(place: &str) -> bool {
+    place.contains("Microsoft Teams") && place.len() < 80 && !place.contains(|c: char| c.is_ascii_digit() || ";,/:".contains(c))
 }
 
 /// Up to one reminder, and only before the start.
@@ -363,9 +378,7 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra, zone: Tz, lin
         }
     }
     add(format!("SUMMARY:{}", escape(string(item, "subject"))));
-    // Shown as the place when there is no other, so people can join from here.
-    let place = Some(string(&item["location"], "displayName")).filter(|place| !place.is_empty()).unwrap_or(string(&item["onlineMeeting"], "joinUrl"));
-    for (kind, text) in [("LOCATION", place), ("DESCRIPTION", string(&item["body"], "content").trim())] {
+    for (kind, text) in [("LOCATION", place(item)), ("DESCRIPTION", string(&item["body"], "content").trim())] {
         if !text.is_empty() {
             add(format!("{kind}:{}", escape(text)));
         }
@@ -399,7 +412,7 @@ fn time(time: NaiveDateTime, zone: Option<Tz>) -> Value {
     json!({ "dateTime": time.format(LOCAL).to_string(), "timeZone": zone.map_or("UTC", named) })
 }
 
-/// Everything the app knows about one date, almost in the words of Microsoft: `reminders`, `mark` and `answer` are ours.
+/// Everything the app knows about one date, almost in the words of Microsoft: `reminders`, `call`, `mark` and `answer` are ours.
 fn fields(date: &Component, me: &str) -> Option<Map<String, Value>> {
     let (start, zone) = read(date.get("DTSTART")?)?;
     let end = match date.get("DTEND") {
@@ -452,6 +465,7 @@ fn fields(date: &Component, me: &str) -> Option<Map<String, Value>> {
             Some(rule) => recurrence(rule.trim(), start, zone)?,
             None => Value::Null,
         });
+        set("call", date.value(CALL).unwrap_or_default().into());
         set("mark", date.value(COPY).unwrap_or_default().into());
     }
     Some(fields)
@@ -469,6 +483,11 @@ fn spoken(mut changed: Map<String, Value>, item: &Value) -> Option<(Map<String, 
     if changed.contains_key("body") && item["isOnlineMeeting"] == true {
         return None;
     }
+    // Microsoft never takes one away again.
+    if changed.remove("call").is_some_and(|call| call == "teams") && item["isOnlineMeeting"] != true {
+        changed.insert("isOnlineMeeting".into(), true.into());
+        changed.insert("onlineMeetingProvider".into(), TEAMS.into());
+    }
     let answer = match changed.remove("answer").as_ref().and_then(Value::as_str) {
         Some("ACCEPTED") => Some("accept"),
         Some("TENTATIVE") => Some("tentativelyAccept"),
@@ -476,7 +495,8 @@ fn spoken(mut changed: Map<String, Value>, item: &Value) -> Option<(Map<String, 
         _ => None,
     };
     let link = string(&item["onlineMeeting"], "joinUrl");
-    if changed.get("location").is_some_and(|place| !link.is_empty() && place["displayName"] == link) {
+    let named = string(&item["location"], "displayName");
+    if changed.get("location").is_some_and(|place| [link, named].iter().any(|known| !known.is_empty() && place["displayName"] == *known)) {
         changed.remove("location");
     }
     let mut own = vec![];
@@ -530,7 +550,7 @@ fn regular(series: &Map<String, Value>, original: Original) -> Option<Map<String
         }
     };
     let mut date = series.clone();
-    date.retain(|name, _| !["recurrence", "mark"].contains(&name.as_str()));
+    date.retain(|name, _| !["recurrence", "mark", "call"].contains(&name.as_str()));
     date.insert("start".into(), time(start, zone));
     date.insert("end".into(), time(start + length, zone));
     Some(date)
