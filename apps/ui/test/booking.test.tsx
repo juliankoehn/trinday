@@ -445,6 +445,18 @@ const pickDay = async (user: ReturnType<typeof userEvent.setup>, slot: string) =
 }
 
 describe("the page for visitors", () => {
+  it("shows the link of a call as soon as it is there, by its name", async () => {
+    const api = new FakePublic()
+    const url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0?context=%7b%7d"
+    api.ticket = { ...api.ticket, location: "", call: "teams" }
+    visit(api, "/b#secret")
+    await screen.findByText(w.callSoon("Microsoft Teams"))
+    api.ticket = { ...api.ticket, location: url, call: null }
+    const link = await screen.findByRole("link", { name: t.joinWith("Microsoft Teams") }, { timeout: 4000 })
+    expect(link.getAttribute("href")).toBe(url)
+    expect(screen.queryByText(w.callSoon("Microsoft Teams"))).toBeNull()
+  })
+
   it("leads from the page to a booked time", async () => {
     const user = userEvent.setup()
     const api = new FakePublic()
