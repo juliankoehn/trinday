@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/juliankoehn/trinday/compare/site-v0.1.0...site-v0.1.1) (2026-12-24)
+
+
+### Features
+
+* show pictures of the website where people share it ([6ff7a2b](https://github.com/juliankoehn/trinday/commit/6ff7a2b22fea113fb6b271642aa57c2b6f5ae14a))
+
 ## 0.1.0 (2026-12-24)
 
 
