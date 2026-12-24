@@ -119,7 +119,7 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
           <span className="w-56 phone:w-full"><Choice label={w.calendar} value={target ? seat.calendarId! : ""} items={[...(target ? [] : [{ value: "", label: w.noCalendar }]), ...writable.map(({ id, name, color }) => ({ value: id, label: name, mark: <Swatch color={color} /> }))]} onChange={(calendarId) => void sit({ calendarId })} /></span>
         </Row>
       </section>
-      <div className="mb-1 flex items-center gap-4"><h3 className="flex-1 font-semibold">{w.team.people}</h3>{admin && <Invite setup={setup} manage={manage} onDone={setView} onMessage={onMessage} />}</div>
+      <div className="mb-1 flex max-w-250 items-center gap-4"><h3 className="flex-1 font-semibold">{w.team.people}</h3>{admin && <Invite setup={setup} manage={manage} onDone={setView} onMessage={onMessage} />}</div>
       <ul className="max-w-250">
         {(view?.members ?? []).map((one) => {
           const problems = people.find(({ id }) => id === one.id)?.problems ?? []

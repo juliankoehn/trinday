@@ -16,7 +16,7 @@ import { PageForm } from "./PageForm"
 import { Schedules } from "./Schedules"
 import { NewTeam, People, TeamPage } from "./TeamPages"
 import { setupOf, sharedOf, type Team, type TeamBookingCommand, teamCommand, type TeamSetup } from "./team"
-import { inTz, longDay, w } from "./words"
+import { inTz, longDay, reveal, w } from "./words"
 
 /** What an agreement is answered with. */
 const AGREED = "✓"
@@ -122,7 +122,7 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
           </div>
         )}
         {tabs.map((name) => (
-          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => go({ tab: name })} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
+          <button key={name} ref={tab === name ? reveal : undefined} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => go({ tab: name })} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
             <Icon name={ICONS[name]} /><span className="flex-1">{w.tabs[name]}</span>
             {!team && name === "list" && state.requests > 0 && <span aria-label={w.waitingCount(state.requests)} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-paper">{state.requests}</span>}
           </button>

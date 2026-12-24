@@ -12,13 +12,10 @@ import { After, Form, Limits, type SectionProps, SetUp, Times } from "./OfferSec
 import { Preview } from "./Preview"
 import { turnOf } from "./team"
 import { WhoSection } from "./WhoSection"
-import { copyLink, w } from "./words"
+import { copyLink, reveal, w } from "./words"
 
 const ICONS: Record<OfferSection, IconName> = { setup: "settings", times: "clock", form: "notes", after: "check", limits: "lock" }
 const PAGES: Record<OfferSection, (props: SectionProps) => React.ReactNode> = { setup: SetUp, times: Times, form: Form, after: After, limits: Limits }
-
-/** On a phone the pages stand in a row that is wider than the screen. */
-const reveal = (tab: HTMLElement | null) => tab?.scrollIntoView?.({ block: "nearest", inline: "center" })
 
 /** One booking type on several pages, which are saved together, next to what guests see. */
 export function OfferEditor(part: Part & { section: OfferSection; /** Before its address changes. */ onCreated: (id: string) => void }) {
