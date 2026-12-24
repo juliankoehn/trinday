@@ -10,8 +10,8 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::Deserialize;
+use axum::{Extension, Json, Router};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -36,19 +36,31 @@ fn from(headers: &HeaderMap) -> String {
     }
 }
 
-pub(crate) async fn setup<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(workspace): Path<Uuid>, headers: HeaderMap) -> Reply<Setup> {
-    Ok(Json(service.booking_setup(&token(&headers)?, workspace).await?))
+/// The address of the interface, where the public pages are too. Empty during development.
+#[derive(Clone)]
+pub(crate) struct Site(pub String);
+
+#[derive(Serialize)]
+pub(crate) struct Answer {
+    site: String,
+    #[serde(flatten)]
+    setup: Setup,
+}
+
+pub(crate) async fn setup<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Extension(Site(site)): Extension<Site>, Path(workspace): Path<Uuid>, headers: HeaderMap) -> Reply<Answer> {
+    Ok(Json(Answer { site, setup: service.booking_setup(&token(&headers)?, workspace).await? }))
 }
 
 pub(crate) async fn manage<I: Identity, S: Store, P: Provider>(
     State(service): State<Arc<Service<I, S, P>>>,
+    Extension(Site(site)): Extension<Site>,
     Path(workspace): Path<Uuid>,
     headers: HeaderMap,
     body: Result<Json<Command>, JsonRejection>,
-) -> Reply<Setup> {
+) -> Reply<Answer> {
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(service.manage_booking(&token, workspace, command).await?))
+    Ok(Json(Answer { site, setup: service.manage_booking(&token, workspace, command).await? }))
 }
 
 async fn welcome<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(handle): Path<String>, headers: HeaderMap) -> Reply<Welcome> {

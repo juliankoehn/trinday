@@ -20,7 +20,10 @@ const SESSION: &str = "__Host-session";
 const ATTEMPT: &str = "__Host-sign-in";
 const KEPT: u32 = 30 * 24 * 3600;
 
-pub struct Web(Website);
+pub struct Web {
+    website: Website,
+    pub(crate) site: String,
+}
 
 impl Web {
     /// `site` is the address of the interface, without a slash at the end.
@@ -28,7 +31,7 @@ impl Web {
         if !oauth::is_safe(site) || site.ends_with('/') {
             return Err("CALENDAR_WEB_URL needs https and no slash at the end");
         }
-        Ok(Self(Website::new(issuer, client_id, audience, format!("{site}/auth/callback"))))
+        Ok(Self { website: Website::new(issuer, client_id, audience, format!("{site}/auth/callback")), site: site.to_owned() })
     }
 }
 
@@ -68,7 +71,7 @@ fn go(to: &str, cookies: Vec<String>) -> Response {
 
 async fn sign_in(Extension(web): Extension<Arc<Web>>) -> Response {
     let start = Start::new();
-    match web.0.address(&start).await {
+    match web.website.address(&start).await {
         Ok(url) => go(&url, vec![attempt(&format!("{}.{}", start.state, start.verifier), 900)]),
         Err(_) => go("/?signIn=unavailable", vec![]),
     }
@@ -102,7 +105,7 @@ async fn callback<I: Identity, S: Store, P: Provider>(
             tracing::warn!(code, "the sign-in service refused");
         }
         let code = answer.code.as_deref().ok_or("failed")?;
-        let found = web.0.finish(code, verifier).await.map_err(|error| if matches!(error, SignInError::Network) { "unavailable" } else { "failed" })?;
+        let found = web.website.finish(code, verifier).await.map_err(|error| if matches!(error, SignInError::Network) { "unavailable" } else { "failed" })?;
         let key = random();
         let profile = Profile { name: found.name, email: found.email };
         service.sign_in(found.access.expose(), &key, &profile).await.map_err(|error| if error == Error::Unauthenticated { "failed" } else { "unavailable" })?;

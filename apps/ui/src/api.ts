@@ -1,3 +1,4 @@
+import type { BookingCommand, Setup } from "./booking/api"
 import type { CalendarEvent } from "./core"
 import { tauri, webAccount } from "./shell"
 
@@ -32,8 +33,8 @@ export type Login = { provider: string; server?: string; account: string; passwo
 /** The events of `sources` show up as busy in `target`, and nothing else about them. */
 export type Mirror = { target: string; sources: string[]; /** How many copies the provider did not accept. */ refused: number }
 export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string }
-/** `connections` and `mirrors` only come with the whole snapshot. */
-export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[]; mirrors?: Mirror[] }
+/** The last three only come with the whole snapshot. */
+export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[]; mirrors?: Mirror[]; /** Bookings that wait for the user. */ requests?: number }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }
 
@@ -62,6 +63,8 @@ export type Api = {
   disconnect(workspace: string, connection: string, anyway: boolean): Promise<unknown>
   /** Without sources nothing is copied to the calendar any more. */
   mirror(workspace: string, target: string, sources: string[]): Promise<unknown>
+  /** Without a command it only reads. */
+  booking(workspace: string, command?: BookingCommand): Promise<Setup>
   /** Deletes the account with everything in it. Fails with `left` when copies stay at a provider, unless `anyway`. */
   erase(workspace: string, anyway: boolean): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
@@ -157,6 +160,7 @@ export const api: Api = {
   command: (workspace, connection, command) => call("POST", `/api/workspaces/${workspace}/connections/${connection}`, command),
   disconnect: (workspace, connection, anyway) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}${anyway ? "?anyway=true" : ""}`),
   mirror: (workspace, target, sources) => call("POST", `/api/workspaces/${workspace}/mirrors/${target}`, { sources }),
+  booking: (workspace, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/booking`, command),
   erase: (workspace, anyway) => call("DELETE", `/api/workspaces/${workspace}/account${anyway ? "?anyway=true" : ""}`),
   watch,
 }

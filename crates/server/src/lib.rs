@@ -20,7 +20,7 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::json;
@@ -106,12 +106,14 @@ pub fn router<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>
 
 /// With `web` people can also sign in with a browser.
 pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>, web: Option<Web>) -> Router {
+    let site = web.as_ref().map_or(String::new(), |web| web.site.clone());
     let sign_in = web.map_or(Router::new(), web::router);
     Endpoint::ALL
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .route("/health", get(health::<I, S, P>))
         .merge(booking::router())
+        .layer(Extension(booking::Site(site)))
         .merge(sign_in)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))

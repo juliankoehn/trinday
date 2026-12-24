@@ -7,6 +7,8 @@ import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, u
 import { flushSync } from "react-dom"
 import { type Api, ApiError, type Calendar } from "./api"
 import { fixedBy, isOwn } from "./connections"
+import { Bookings } from "./booking/Bookings"
+import { w } from "./booking/words"
 import type { Disk } from "./disk"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
@@ -279,9 +281,11 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** Says how it went. */
   const saveExport = async () => {
     try {
-      const { files, failed } = exportFiles(state, user, new Date())
+      // Only the server has it.
+      const booking = await store.booking().catch(() => undefined)
+      const { files, failed } = exportFiles(state, user, new Date(), booking)
       await shell!.exports!.save(t.exportFolder(today), files)
-      return { saved: true, text: t.exported(failed) }
+      return { saved: true, text: [t.exported(failed), !booking && w.notExported].filter(Boolean).join(" ") }
     } catch {
       return { saved: false, text: t.exportFailed }
     }
@@ -665,7 +669,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     open(wanted)
   }, [wanted, saved, area])
 
-  const go = (next: Area) => (next === "calendar" ? look({}) : configure("general"))
+  const go = (next: Area) => (next === "calendar" ? look({}) : next === "bookings" ? navigate({ area: "bookings", tab: "offers" }) : configure("general"))
   /** Runs something that needs the calendar on screen. */
   const inCalendar = (run: () => void) => () => {
     if (area !== "calendar") flushSync(() => go("calendar"))
@@ -698,7 +702,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
   const showDay = (next: string) => look({ day: next, view: "day" })
 
-  const title = area === "settings" ? t.settings : format(day, { month: "long", year: "numeric" })
+  const title = area === "settings" ? t.settings : area === "bookings" ? w.area : format(day, { month: "long", year: "numeric" })
   useEffect(() => {
     document.title = `${title} · ${t.app}`
   }, [title])
@@ -740,9 +744,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const actions: Record<string, () => void> = {
       n: inCalendar(createNow), j: joinRunning, u: toggleTasks, g: () => go("calendar"),
       "?": () => configure("keys"),
+      b: () => go("bookings"),
       ...(area === "calendar"
         ? { h: () => look({ day: today }), t: () => look({ view: "day" }), w: () => look({ view: "week" }), m: () => look({ view: "month" }), a: () => look({ view: "agenda" }), x: () => look({ view: "two" }), "+": () => setSettings({ hour: zoom(settings.hour, 1) }), "-": () => setSettings({ hour: zoom(settings.hour, -1) }), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
-        : { Escape: () => go("calendar") }),
+        : route.area === "bookings" && route.item ? {} : { Escape: () => go("calendar") }),
     }
     const action = actions[event.key]
     if (!action) return
@@ -888,7 +893,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   return (
     <div className="flex h-full">
-      <Rail area={area} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")}>
+      <Rail area={area} requests={state.requests} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")}>
         {shell?.account && (
           <AccountMenu
             user={user} signedOut={signedOut} onSignIn={signIn?.start} onSignOut={() => setAskSignOut(true)}
@@ -903,6 +908,12 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
+      {route.area === "bookings" && (
+        <Bookings
+          key={state.owner} state={state} store={store} route={route} name={user?.name ?? undefined}
+          onRoute={(tab, item) => navigate({ area: "bookings", tab, item })} onMessage={(text) => void toaster(text)} confirm={askDeletion}
+        />
+      )}
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)

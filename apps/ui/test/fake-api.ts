@@ -1,4 +1,5 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login } from "../src/api"
+import type { BookingCommand, Setup } from "../src/booking/api"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -95,6 +96,30 @@ export class FakeApi implements Api {
     return { signIn: this.signInLeft }
   }
 
+  setup: Setup = { site: "https://app.example.com", page: null, schedules: [], offers: [], bookings: [] }
+  bookingCommands: BookingCommand[] = []
+  async booking(_: string, command?: BookingCommand) {
+    this.#check()
+    const { setup } = this
+    const put = <T extends { id: string }>(all: T[], one: T) => (all.some(({ id }) => id === one.id) ? all.map((old) => (old.id === one.id ? one : old)) : [...all, one])
+    if (command) this.bookingCommands.push(command)
+    if (command?.action === "savePage") {
+      if (command.page.handle === "taken") throw new ApiError("stale")
+      setup.page = command.page
+      if (!setup.schedules.length) setup.schedules = [{ id: "s1", name: "Arbeitszeit", tz: command.tz, weekly: Array.from({ length: 7 }, (_, day) => (day < 5 ? [[540, 1020] as [number, number]] : [])), days: {} }]
+    }
+    if (command?.action === "saveOffer") setup.offers = put(setup.offers, command.offer)
+    if (command?.action === "saveSchedule") setup.schedules = put(setup.schedules, command.schedule)
+    if (command?.action === "deleteOffer") setup.offers = setup.offers.filter(({ id }) => id !== command.id)
+    if (command?.action === "deleteSchedule") setup.schedules = setup.schedules.filter(({ id }) => id !== command.id)
+    const status = { accept: "accepted", decline: "declined", cancel: "cancelled" } as const
+    if (command && command.action in status) {
+      const { id, action, reason = "" } = command as { id: string; action: keyof typeof status; reason?: string }
+      setup.bookings = setup.bookings.map((one) => (one.id === id ? { ...one, status: status[action], reason } : one))
+    }
+    return structuredClone(setup)
+  }
+
   /** What the device said it knows. */
   known?: string
   async session(known?: string) {
@@ -106,7 +131,7 @@ export class FakeApi implements Api {
     this.#check()
     if (workspace !== this.workspace) throw new ApiError("notFound")
     this.loads++
-    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()], connections: this.connections, mirrors: this.mirrors })
+    return structuredClone({ calendars: [...this.calendars.values()], events: [...this.events.values()], connections: this.connections, mirrors: this.mirrors, requests: this.setup.bookings.filter(({ status }) => status === "pending").length })
   }
   async change(_: string, request: ChangeRequest) {
     this.#check()

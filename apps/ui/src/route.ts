@@ -5,9 +5,14 @@ import type { View } from "./dates"
 export const SECTIONS = ["general", "place", "events", "integrations", "mirrors", "keys", "account"] as const
 export type Section = (typeof SECTIONS)[number]
 
+export const BOOKING_TABS = ["offers", "list", "hours", "page"] as const
+export type BookingTab = (typeof BOOKING_TABS)[number]
+/** `item` is the id of what is being edited, or "new". */
+export type BookingRoute = { area: "bookings"; tab: BookingTab; item?: string }
+
 /** What an address shows. Without a `view` it is the last one, and without a `day` it is today. */
 export type CalendarRoute = { area: "calendar"; view?: View; day?: string; /** Only for a number of days. */ count?: number }
-export type Route = CalendarRoute | { area: "settings"; section: Section; /** The one whose page is open. */ integration?: string }
+export type Route = CalendarRoute | BookingRoute | { area: "settings"; section: Section; /** The one whose page is open. */ integration?: string }
 
 const NAMES: Record<Exclude<View, "days">, string> = { day: "day", week: "week", two: "two-weeks", month: "month", agenda: "agenda" }
 
@@ -25,6 +30,10 @@ export function parse(path: string): Route {
     const integration = section === "integrations" ? CATALOG.find(({ id }) => id === third)?.id : undefined
     return { area: "settings", section, ...(integration && { integration }) }
   }
+  if (first === "bookings") {
+    const tab = BOOKING_TABS.find((name) => name === second) ?? "offers"
+    return { area: "bookings", tab, ...((tab === "offers" || tab === "hours") && third && { item: third }) }
+  }
   const day = isDay(second) ? { day: second } : {}
   const count = Number(first?.match(/^([1-9])-days$/)?.[1])
   if (count) return { area: "calendar", view: "days", count, ...day }
@@ -34,6 +43,7 @@ export function parse(path: string): Route {
 
 export function pathOf(route: Route): string {
   if (route.area === "settings") return ["/settings", route.section, route.integration].filter(Boolean).join("/")
+  if (route.area === "bookings") return ["/bookings", route.tab, route.item].filter(Boolean).join("/")
   if (!route.view) return "/"
   const name = route.view === "days" ? `${route.count ?? 3}-days` : NAMES[route.view]
   return `/${[name, route.day].filter(Boolean).join("/")}`

@@ -87,6 +87,7 @@ impl<'a> Host<'a> {
 async fn someone_books_moves_and_cancels() {
     let (api, a, _) = api().await;
     let host = Host::open(&api, &a).await;
+    assert_eq!(host.ask(json!({ "action": "saveOffer", "offer": host.offer })).await["site"], "");
     assert_eq!(host.free().await.len(), 8);
     let (status, booked) = host.book("10:00").await;
     assert_eq!(status, 200, "{booked}");

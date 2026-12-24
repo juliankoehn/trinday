@@ -40,7 +40,9 @@
 		@pages not path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 		header @pages Cache-Control no-cache
-		# The app reads the rest of the address itself.
+		# The pages read the rest of the address themselves. The one for visitors is small and knows nothing of the app.
+		@book path /b /b/*
+		rewrite @book /book.html
 		try_files {path} /index.html
 		file_server
 	}
