@@ -562,14 +562,14 @@
         ],
         [
           "This website",
-          "These pages set no cookies, measure no visits and load nothing from other providers. Font and images come from the same server.",
-          "The pages are hosted by Hetzner Online GmbH in Germany. When you open one, the server logs the time, the address of the page, the amount of data, your browser and your IP address. Hetzner anonymises the IP address in the logs it keeps and deletes logs that are not anonymised after seven days. The basis is our legitimate interest in running the site securely (Art. 6(1)(f) GDPR)."
+          "These pages set no cookies, measure no visits and load nothing from other providers.",
+          "When you open a page, the server processes the time, the address of the page, the amount of data, your browser and your IP address. The basis is our legitimate interest in running the site securely (Art. 6(1)(f) GDPR)."
         ],
         [
           "Account and sign-in",
-          "You sign in with your Google account or with a link by email. Google gives us your name, your email address and the ID of your account, but no access to your calendars. You allow that separately when you connect an account. For the link we only need your email address. It works for ten minutes, and we send it through our mailbox at Hetzner. If you never sign in to a new account, we delete it after two days.",
-          "For each sign-in we store the IP address to detect misuse. This data stays until you delete your account. The basis is our contract with you (Art. 6(1)(b) GDPR) and, for the IP address, our legitimate interest in security (Art. 6(1)(f) GDPR).",
-          "In the browser, the app only sets cookies that are needed to sign in and to connect accounts. The sign-in cookie lasts 30 days or until you sign out. Settings and a copy of your events are also kept on your device, so that the app works offline. This does not require consent (§ 25(2) no. 2 TDDDG)."
+          "You sign in with your Google account or with a link by email. For this we process your email address and, with Google, your name and the ID of your account as well. You allow access to calendars separately. The basis is our contract with you (Art. 6(1)(b) GDPR).",
+          "For each sign-in we store the IP address to detect misuse. The basis is our legitimate interest in security (Art. 6(1)(f) GDPR).",
+          "The app only sets cookies that are needed to sign in and to connect accounts. They last 30 days at most. Settings and a copy of your events are also kept on your device, so that the app works offline. This does not require consent (§ 25(2) no. 2 TDDDG)."
         ],
         [
           "Calendars and events",
@@ -584,28 +584,27 @@
         [
           "Booking pages",
           "Anyone who books an appointment gives their name, their email address and answers to the host’s questions, and an address for appointments in person. The person or team they book with receives these details, and they are part of the event in the host’s calendar.",
-          "We send confirmations and changes by email through a mailbox at Hetzner. Hetzner keeps logs of sent mail for seven days at most. Our server reads replies from guests and then deletes them from the mailbox. It estimates travel times itself from postcodes and asks no other service.",
+          "We send confirmations and changes by email. We process replies from guests to keep the appointment up to date.",
           "The details stay until the host deletes their account. The basis is the arrangement of the appointment (Art. 6(1)(b) GDPR). If a company uses the booking page, it is responsible for this data itself and we process it on its behalf."
         ],
         [
           "Payment",
-          "Using Trinday is free until you choose a paid plan. Paid plans cannot be booked yet. Once they can, the following applies.",
-          "Kopexa GmbH handles the payments for paid plans for us. It uses Stripe for this, namely the Irish company Stripe Payments Europe, Limited. You pay on Stripe’s page. You only enter card and account details there, and we never see them. Kopexa and Stripe receive what they need for the payment and the invoice, such as name, email address, billing address, plan and amount. Stripe tells us whether the payment went through.",
-          "Stripe processes the payments on behalf of Kopexa GmbH. For some purposes, such as preventing fraud, it is itself the controller. Data can reach the USA in the process. Stripe, LLC states that it takes part in the EU-US Data Privacy Framework. <a href=\"https://stripe.com/privacy\">Stripe’s privacy policy</a> says more.",
-          "The basis is our contract with you (Art. 6(1)(b) GDPR). Commercial and tax law require us to keep invoices, even if you delete your account (Art. 6(1)(c) GDPR)."
+          "If you choose a paid plan, Kopexa GmbH handles the payment for us. It uses a payment provider, which you can find in the <a href=\"/en/subprocessors/\">list of subprocessors</a>.",
+          "This involves the details needed for the payment and the invoice, such as name, email address, billing address, plan and amount. You only enter card and account details with the payment provider, and we never see them. For some purposes, such as preventing fraud, the provider is itself the controller.",
+          "The basis is our contract with you (Art. 6(1)(b) GDPR) and, for keeping invoices, our legal obligation (Art. 6(1)(c) GDPR)."
         ],
         [
           "Who receives data",
-          "Hetzner Online GmbH, Gunzenhausen, runs servers, backups and the mailbox on our behalf in Germany.",
-          "Kopexa GmbH and Stripe process payments once there are paid plans, and only those of people who pay. Kopexa also handles data protection requests.",
-          "Google, Microsoft, Apple or your own CalDAV server only receive data if you sign in there or connect a calendar. Data can reach the USA in the process. Google and Microsoft are certified under the EU-US Data Privacy Framework. The privacy notices of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and Apple also apply.",
-          "The desktop app asks GitHub (USA) for new versions. GitHub sees your IP address and the version of the app, but neither your account nor your events. If you click “Show on map”, OpenStreetMap opens with the place of the event.",
-          "The <a href=\"/en/subprocessors/\">list of subprocessors</a> names every service. The <a href=\"/en/security/\">security page</a> explains how we protect data."
+          "We only pass on data if running Trinday requires it or if you initiate it. Recipients are our providers for hosting, sending email, payments and data protection requests, and the services that you connect or open yourself.",
+          "The <a href=\"/en/subprocessors/\">list of subprocessors</a> says who they are, what for and where. We keep it up to date.",
+          "Trinday itself is run in Germany. With some recipients, data can reach countries outside the EU, such as the USA. The basis is an adequacy decision such as the EU-US Data Privacy Framework (Art. 45 GDPR) or, for services that you connect yourself, that the sync you asked for requires it (Art. 49(1)(b) GDPR).",
+          "The <a href=\"/en/security/\">security page</a> explains how we protect data."
         ],
         [
           "How long we keep data",
-          "We keep your data for as long as your account exists. If you delete it in the app, it is removed from the database at once. So that an old backup cannot bring your account back, we remember its ID for another 30 days.",
-          "We delete encrypted backups after 30 days at the latest. Logs of access to stored credentials are kept for 90 days at most."
+          "We keep your data for as long as your account exists. If you delete your account, we delete your data without undue delay.",
+          "This does not apply to data that commercial and tax law require us to keep, such as invoices and payment records (Art. 6(1)(c) GDPR). The same goes for data we still need to bill a subscription or to settle claims (Art. 6(1)(b) and (f) GDPR). We then use it only for that and delete it once the reason no longer applies.",
+          "We delete backups and technical logs after fixed periods, after 90 days at the latest."
         ],
         [
           "Your rights",
@@ -985,7 +984,7 @@
           ],
           [
             "Deleted means deleted",
-            "If you delete your account, your data leaves the database at once, and the backups after 30 days at the latest."
+            "If you delete your account, we delete your data without undue delay, and it is gone from the backups after 30 days at the latest. Only invoices have to be kept longer."
           ]
         ]
       },
@@ -1033,7 +1032,7 @@
       "meta": "Subprocessors and connected services | Trinday",
       "description": "Every service that processes data for Trinday or that you connect yourself, with purpose, data and location.",
       "title": "Who sees your data.",
-      "lead": "Hetzner processes data on our behalf. Kopexa takes care of data protection requests. Once there are paid plans, payments through Kopexa and Stripe join them. All other services only come in when you use them yourself.",
+      "lead": "This page is always up to date. Hetzner runs our servers. Kopexa handles payments through Stripe and takes care of data protection requests. All other services only come in when you use them yourself.",
       "ours": {
         "title": "On our behalf",
         "head": [
@@ -1056,12 +1055,12 @@
           ],
           [
             "Kopexa GmbH",
-            "data protection requests; planned: handling payments",
-            "content of the request; later name, email, billing address, plan and amount",
+            "handling payments, data protection requests",
+            "name, email, billing address, plan and amount; content of the request",
             "Germany"
           ],
           [
-            "Stripe Payments Europe (planned)",
+            "Stripe Payments Europe, Limited",
             "payments for paid plans",
             "name, email, billing address, plan, amount and payment details",
             "Ireland, USA as well"
@@ -1121,7 +1120,7 @@
           ]
         ]
       },
-      "yoursNote": "If you sign in with Google, the Linux app loads your profile picture directly from there.",
+      "yoursNote": "If you sign in with Google, the Linux app loads your profile picture directly from there. Google, Microsoft and Stripe take part in the EU-US Data Privacy Framework. The privacy notices of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and the other providers also apply.",
       "other": {
         "title": "What about the contact address?",
         "text": "Hetzner forwards mail to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> to the operator’s mailbox. It is on a server of their own, also at Hetzner. Requests to <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> go to the data protection mailbox of Kopexa GmbH."
@@ -1136,8 +1135,8 @@
         "All in the open."
       ],
       "stripe": {
-        "title": "Planned: Stripe for payments",
-        "text": "Stripe isn’t in use yet and only concerns people who pay. You enter card and account details on Stripe’s page, and Trinday never sees them. Stripe works on behalf of Kopexa GmbH, which handles the payments for us, but is itself the controller for some purposes, such as protection against fraud. <a href=\"https://stripe.com/privacy\">Privacy at Stripe</a>"
+        "title": "Stripe and your payment details",
+        "text": "Stripe only concerns people who pay. You enter card and account details on Stripe’s page, and Trinday never sees them. Stripe works on behalf of Kopexa GmbH, which handles the payments for us, but is itself the controller for some purposes, such as protection against fraud. <a href=\"https://stripe.com/privacy\">Privacy at Stripe</a>"
       }
     },
     "lost": {
