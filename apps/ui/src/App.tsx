@@ -10,7 +10,7 @@ import { type Fixed, fixedBy, isOwn } from "./connections"
 import { BookingArea } from "./booking/Area"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
-import { callHome, CALLS, MAKERS } from "./calls"
+import { firstHome, CALLS, MAKERS } from "./calls"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
 import { Agenda } from "./grid/Agenda"
@@ -20,6 +20,7 @@ import { MonthGrid } from "./grid/MonthGrid"
 import { cellAt, keyAt, pointer, type Slot } from "./grid/press"
 import { TimeGrid } from "./grid/TimeGrid"
 import { firstDay, format, isoWeek, t } from "./i18n"
+import { CalendarSettings } from "./parts/CalendarSettings"
 import { Mirrors } from "./parts/Mirrors"
 import { Integrations } from "./parts/Integrations"
 import { Editor, endsBeforeStart } from "./parts/Editor"
@@ -488,7 +489,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
 
   /** Where new events go. */
-  const homeOf = () => writable.find((calendar) => calendar.visible) ?? writable[0]
+  const homeOf = (): Calendar | undefined => writable.find(({ id }) => id === settings.homeCalendar) ?? firstHome(writable)
   /** A copy is a single event of its own, even when it comes from a series. */
   const [clipboard, setClipboard] = useState<Edit>()
   const copyOf = (key?: string): Edit | undefined => {
@@ -649,7 +650,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const usual = when.kind === "timed" ? kind : "none"
     const call = CALLS.find((one) => one === usual)
     const able = writable.filter((calendar) => call && state.connections.some((one) => one.id === calendar.connection && one.provider === MAKERS[call]))
-    const home = callHome(able)
+    const home = able.find(({ id }) => id === homeOf()?.id) ?? firstHome(able)
     const plain = blank(when, home)
     if (!plain) return
     const edit = { ...plain, ...(home && { call }), ...(usual === "text" && { location: text.trim() }) }
@@ -981,14 +982,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       />
       {route.area === "bookings" && (
         <BookingArea
-          key={state.owner} state={state} store={store} route={route} name={user?.name ?? undefined}
+          key={state.owner} state={state} home={homeOf()?.id} store={store} route={route} name={user?.name ?? undefined}
           onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
         />
       )}
-      {route.area === "settings" && <Preferences settings={settings} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
+      {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
-      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={route.section === "account" && !shell?.account ? "general" : route.section} onSection={configure} onChange={setSettings} />}
+      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={route.section === "account" && !shell?.account ? "general" : route.section} onSection={configure} onChange={setSettings} />}
       {area === "calendar" && (phone || sidebar === "open") && beside(
         <Sidebar
           day={day}

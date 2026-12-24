@@ -20,13 +20,13 @@ const AGREED = "✓"
 type Where = { tab: BookingTab; item?: string; section?: OfferSection }
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
-export type Part = { setup: Setup; state: State; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
+export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
-type Props = { state: State; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
+type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
 
 const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone" }
 
-export function Bookings({ state, store, route, name, onRoute, onMessage, confirm }: Props) {
+export function Bookings({ state, home, store, route, name, onRoute, onMessage, confirm }: Props) {
   const [setup, setSetup] = useState<Setup>()
   const [failed, setFailed] = useState(false)
   const [again, setAgain] = useState(0)
@@ -70,7 +70,7 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
   if (tab !== "offers" || !route.item) editor.current = undefined
   else if (found && editor.current?.item !== found) editor.current = { item: found, key: ++count.current }
   const item = found ?? (route.item === editor.current?.item ? route.item : undefined)
-  const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
+  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
   const editing = part?.setup.page && tab === "offers" && item
   return (
     <>

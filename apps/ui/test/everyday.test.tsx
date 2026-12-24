@@ -50,7 +50,7 @@ describe("reminders", () => {
     await user.type(await screen.findByRole("textbox", { name: "Title" }), "One{Enter}")
     await waitFor(() => expect([...api.events.values()].map((e) => e.reminders)).toEqual([[10]]))
     await user.keyboard("{Control>},{/Control}")
-    await user.click(await screen.findByRole("button", { name: "Events" }))
+    await user.click(await screen.findByRole("button", { name: "Calendars and events" }))
     await choose("Reminder for new events", "30 min before")
     await user.click(within(screen.getByRole("navigation", { name: "Areas" })).getByRole("button", { name: "Calendar" }))
     await user.keyboard("n")

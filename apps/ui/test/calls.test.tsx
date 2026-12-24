@@ -122,7 +122,7 @@ test("the usual call can be taken away, and needs an account that makes it", asy
 test("the usual place can be any text, chosen in the settings", async () => {
   await open()
   await user.keyboard("{Control>},{/Control}")
-  await user.click(await button("Events"))
+  await user.click(await button("Calendars and events"))
   await user.click(await screen.findByRole("combobox", { name: "Location for new events" }))
   await screen.findByRole("option", { name: "Microsoft Teams" })
   await user.click(await screen.findByRole("option", { name: "Own location" }))
@@ -130,6 +130,32 @@ test("the usual place can be any text, chosen in the settings", async () => {
   await user.click(await button("Calendar"))
   await user.keyboard("n")
   expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "Location" })).value).toBe("Büro")
+})
+
+test("the settings say where new events go and which calendars show up", async () => {
+  const calendars = [{ id: "k1", name: "Outlook", shared: false, chosen: true }, { id: "k2", name: "Birthdays", shared: false, chosen: false }]
+  api.connections = [api.connections[0], { ...api.connections[1], calendars }]
+  await open()
+  await user.keyboard("{Control>},{/Control}")
+  await user.click(await button("Calendars and events"))
+  const home = await screen.findByRole("combobox", { name: "Calendar" })
+  expect(home.textContent).toContain("Persönlich")
+  await user.click(home)
+  await user.click(await screen.findByRole("option", { name: "Outlook (Microsoft 365)" }))
+  const account = screen.getByRole("region", { name: "Microsoft 365, me@example.com" })
+  expect(within(account).getByRole("switch", { name: "Outlook" }).closest("label")!.textContent).toContain("New events")
+  await user.click(within(account).getByRole("switch", { name: "Birthdays" }))
+  await waitFor(() => expect(api.commands).toEqual([{ action: "choose", calendar: "k2", chosen: true }]))
+
+  await user.click(within(screen.getByRole("navigation", { name: "Areas" })).getByRole("button", { name: "Calendar" }))
+  await user.keyboard("n")
+  expect((await screen.findByRole("combobox", { name: "Calendar" })).textContent).toContain("Outlook")
+  await user.keyboard("{Escape}")
+
+  await user.keyboard("{Control>},{/Control}")
+  await user.click(await button("Calendars and events"))
+  await user.click(within(await screen.findByRole("region", { name: "Microsoft 365, me@example.com" })).getByRole("button", { name: /^Manage/ }))
+  await screen.findByRole("heading", { level: 2, name: "Microsoft 365" })
 })
 
 test("accounts in the sidebar carry their logo", async () => {

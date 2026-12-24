@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { Calendar } from "../api"
-import { type Call, callHome, CALLS } from "../calls"
+import { type Call, firstHome, CALLS } from "../calls"
 import { now } from "../dates"
 import { Choice, Swatch } from "../parts/Choice"
 import { DateField } from "../parts/DateField"
@@ -38,7 +38,7 @@ export function SetUp({ draft, known, calendars, makes, set, setup }: SectionPro
   /** A call needs a calendar of its service, so that one comes along. */
   const pick = (id: string, kind: PlaceKind) => {
     const call = CALLS.find((one) => one === kind)
-    const able = call && !makes(call, calendars.find((one) => one.id === draft.calendarId)) ? callHome(calendars.filter((one) => makes(call, one))) : undefined
+    const able = call && !makes(call, calendars.find((one) => one.id === draft.calendarId)) ? firstHome(calendars.filter((one) => makes(call, one))) : undefined
     set({ places: draft.places.map((one) => (one.id === id ? { ...one, kind } : one)), ...(able && { calendarId: able.id }) })
   }
   const kinds = PLACES.filter((kind) => CALLS.every((call) => call !== kind || calendars.some((one) => makes(call, one)) || draft.places.some((one) => one.kind === kind)))
