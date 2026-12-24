@@ -566,7 +566,7 @@
         ],
         [
           "Account and sign-in",
-          "You sign in with your Google account. Google gives us your name, your email address and the ID of your account, but no access to your calendars. You allow that separately when you connect an account.",
+          "You sign in with your Google account or with a link by email. Google gives us your name, your email address and the ID of your account, but no access to your calendars. You allow that separately when you connect an account. For the link we only need your email address. It works for ten minutes, and we send it through our mailbox at Hetzner. If you never sign in to a new account, we delete it after two days.",
           "For each sign-in we store the IP address to detect misuse. This data stays until you delete your account. The basis is our contract with you (Art. 6(1)(b) GDPR) and, for the IP address, our legitimate interest in security (Art. 6(1)(f) GDPR).",
           "In the browser, the app only sets cookies that are needed to sign in and to connect accounts. The sign-in cookie lasts 30 days or until you sign out. Settings and a copy of your events are also kept on your device, so that the app works offline. This does not require consent (§ 25(2) no. 2 TDDDG)."
         ],
@@ -1008,8 +1008,8 @@
             "At first they are on the same server. We copy them to another place by hand, not automatically yet."
           ],
           [
-            "Can I sign in without Google?",
-            "Not yet. Your sign-in is as safe as your Google account. Turn on 2-Step Verification there."
+            "Does Trinday have its own two-step verification?",
+            "No. Your sign-in is as safe as your Google account or, with a link by email, your mailbox. Turn on two-step verification there."
           ],
           [
             "How many people are behind this?",
@@ -1032,7 +1032,7 @@
       "meta": "Subprocessors and connected services | Trinday",
       "description": "Every service that processes data for Trinday or that you connect yourself, with purpose, data and location.",
       "title": "Who sees your data.",
-      "lead": "Hetzner processes data on our behalf. Kopexa takes care of data protection requests. Once there are paid plans, payments through Kopexa and Stripe join them. To sign in, you currently need a Google account. All other services only come in when you use them yourself.",
+      "lead": "Hetzner processes data on our behalf. Kopexa takes care of data protection requests. Once there are paid plans, payments through Kopexa and Stripe join them. All other services only come in when you use them yourself.",
       "ours": {
         "title": "On our behalf",
         "head": [
@@ -1049,8 +1049,8 @@
           ],
           [
             "Hetzner Online GmbH, web hosting",
-            "this website, email about bookings",
-            "access logs; name, email, title, time, place and message of a booking",
+            "this website, email about bookings and for signing in",
+            "access logs; name, email, title, time, place and message of a booking; email address and link for signing in",
             "Germany"
           ],
           [
@@ -1067,7 +1067,7 @@
           ]
         ]
       },
-      "oursNote": "The open source software FerrisKey manages sign-in on our own server. For now, it is always Google that confirms who you are.",
+      "oursNote": "The open source software FerrisKey manages sign-in on our own server. You sign in with Google or with a link by email.",
       "yours": {
         "title": "Only if you use them",
         "head": [
@@ -1120,7 +1120,7 @@
           ]
         ]
       },
-      "yoursNote": "The Linux app loads your profile picture directly from the provider you sign in with, which is Google.",
+      "yoursNote": "If you sign in with Google, the Linux app loads your profile picture directly from there.",
       "other": {
         "title": "What about the contact address?",
         "text": "Hetzner forwards mail to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> to the operator’s mailbox. It is on a server of their own, also at Hetzner. Requests to <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> go to the data protection mailbox of Kopexa GmbH."

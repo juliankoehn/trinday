@@ -566,7 +566,7 @@
         ],
         [
           "Konto und Anmeldung",
-          "Du meldest dich mit deinem Google-Konto an. Wir bekommen von Google deinen Namen, deine E-Mail-Adresse und die Kennung deines Kontos, aber keinen Zugriff auf deine Kalender. Den gibst du getrennt frei, wenn du ein Konto verbindest.",
+          "Du meldest dich mit deinem Google-Konto oder mit einem Link per Mail an. Bei Google bekommen wir deinen Namen, deine E-Mail-Adresse und die Kennung deines Kontos, aber keinen Zugriff auf deine Kalender. Den gibst du getrennt frei, wenn du ein Konto verbindest. Für den Link brauchen wir nur deine E-Mail-Adresse. Er gilt zehn Minuten, und wir verschicken ihn über unser Postfach bei Hetzner. Meldest du dich mit einem neuen Konto nie an, löschen wir es nach zwei Tagen.",
           "Zu jeder Anmeldung speichern wir die IP-Adresse, um Missbrauch zu erkennen. Diese Daten bleiben, bis du dein Konto löschst. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO), für die IP-Adresse unser berechtigtes Interesse an der Sicherheit (Art. 6 Abs. 1 lit. f DSGVO).",
           "Im Browser setzt die App nur Cookies, die für die Anmeldung und das Verbinden von Konten nötig sind. Das Anmelde-Cookie gilt 30 Tage oder bis du dich abmeldest. Einstellungen und eine Kopie deiner Termine liegen zusätzlich auf deinem Gerät, damit die App auch ohne Netz funktioniert. Eine Einwilligung ist dafür nicht nötig (§ 25 Abs. 2 Nr. 2 TDDDG)."
         ],
@@ -1008,8 +1008,8 @@
             "Zunächst auf demselben Server. Kopien an einen anderen Ort holen wir von Hand, noch nicht automatisch."
           ],
           [
-            "Kann ich mich ohne Google anmelden?",
-            "Noch nicht. Deine Anmeldung ist so sicher wie dein Google-Konto. Schalte dort die Bestätigung in zwei Schritten ein."
+            "Gibt es eine eigene Bestätigung in zwei Schritten?",
+            "Nein. Deine Anmeldung ist so sicher wie dein Google-Konto oder, beim Link per Mail, wie dein Postfach. Schalte dort die Bestätigung in zwei Schritten ein."
           ],
           [
             "Wie viele Leute stecken dahinter?",
@@ -1032,7 +1032,7 @@
       "meta": "Subprozessoren und angebundene Dienste | Trinday",
       "description": "Alle Dienste, die für Trinday Daten verarbeiten oder die du selbst verbindest, mit Zweck, Daten und Ort.",
       "title": "Wer deine Daten sieht.",
-      "lead": "Hetzner verarbeitet Daten in unserem Auftrag. Kopexa kümmert sich um Anfragen zum Datenschutz. Mit den bezahlten Tarifen kommen Zahlungen über Kopexa und Stripe dazu. Zum Anmelden brauchst du zurzeit ein Google-Konto. Alle anderen Dienste kommen erst ins Spiel, wenn du sie selbst nutzt.",
+      "lead": "Hetzner verarbeitet Daten in unserem Auftrag. Kopexa kümmert sich um Anfragen zum Datenschutz. Mit den bezahlten Tarifen kommen Zahlungen über Kopexa und Stripe dazu. Alle anderen Dienste kommen erst ins Spiel, wenn du sie selbst nutzt.",
       "ours": {
         "title": "In unserem Auftrag",
         "head": [
@@ -1049,8 +1049,8 @@
           ],
           [
             "Hetzner Online GmbH, Webhosting",
-            "diese Webseite, Mails über Buchungen",
-            "Zugriffsprotokolle; Name, E-Mail, Titel, Zeit, Ort und Nachricht einer Buchung",
+            "diese Webseite, Mails über Buchungen und zum Anmelden",
+            "Zugriffsprotokolle; Name, E-Mail, Titel, Zeit, Ort und Nachricht einer Buchung; E-Mail und Link zum Anmelden",
             "Deutschland"
           ],
           [
@@ -1067,7 +1067,7 @@
           ]
         ]
       },
-      "oursNote": "Die Anmeldung verwaltet die Open-Source-Software FerrisKey auf unserem eigenen Server. Wer du bist, bestätigt dabei zurzeit immer Google.",
+      "oursNote": "Die Anmeldung verwaltet die Open-Source-Software FerrisKey auf unserem eigenen Server. Du meldest dich mit Google oder mit einem Link per Mail an.",
       "yours": {
         "title": "Nur, wenn du sie nutzt",
         "head": [
@@ -1120,7 +1120,7 @@
           ]
         ]
       },
-      "yoursNote": "Das Profilbild lädt die Linux-App direkt vom Anbieter deiner Anmeldung, also von Google.",
+      "yoursNote": "Meldest du dich mit Google an, lädt die Linux-App dein Profilbild direkt von dort.",
       "other": {
         "title": "Und die Kontaktadresse?",
         "text": "Mails an <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> leitet Hetzner an das Postfach des Betreibers weiter. Es liegt auf einem eigenen Server, ebenfalls bei Hetzner. Anfragen an <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> gehen an das Datenschutzpostfach der Kopexa GmbH."
