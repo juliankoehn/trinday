@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/juliankoehn/trinday/compare/v0.1.3...v0.1.4) (2026-12-24)
+
+
+### Features
+
+* booking types with lengths, places, own questions and a live preview ([#11](https://github.com/juliankoehn/trinday/issues/11)) ([a7d28cc](https://github.com/juliankoehn/trinday/commit/a7d28cc66d8f7cedea673f7e0ed2da142a049b37))
+
 ## [0.1.3](https://github.com/juliankoehn/trinday/compare/v0.1.2...v0.1.3) (2026-12-24)
 
 
