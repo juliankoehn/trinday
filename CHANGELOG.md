@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.7](https://github.com/juliankoehn/trinday/compare/v0.1.6...v0.1.7) (2026-12-24)
+
+
+### Features
+
+* choose which calendars of an account show up ([#22](https://github.com/juliankoehn/trinday/issues/22)) ([cea7cbd](https://github.com/juliankoehn/trinday/commit/cea7cbdf9c9ce03c2cb1c49b87b1e84cbdd4d600))
+* create events and bookings with a Google Meet or Teams call ([#23](https://github.com/juliankoehn/trinday/issues/23)) ([0d3ab00](https://github.com/juliankoehn/trinday/commit/0d3ab003c502d481ef38a4e9599f662175d346f2))
+* sync calendars with their titles ([#24](https://github.com/juliankoehn/trinday/issues/24)) ([40c6279](https://github.com/juliankoehn/trinday/commit/40c6279cd7e6763e11171c229380a423b762f5f5))
+
 ## [0.1.6](https://github.com/juliankoehn/trinday/compare/v0.1.5...v0.1.6) (2026-12-24)
 
 
