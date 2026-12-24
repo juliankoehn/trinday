@@ -32,9 +32,15 @@ scripts/dev
 
 [Release Please](https://github.com/googleapis/release-please) collects the changes on `main` in a pull request. Merging it tags the version, and `.github/workflows/main.yml` builds, signs and publishes the package and the image of the server, which installs it by itself. Commits therefore follow [Conventional Commits](https://www.conventionalcommits.org): `feat:` and `fix:` show up in the changelog. If a release stays a draft, start the workflow by hand with its tag.
 
+The last step waits until someone approves it on the page of the workflow run. The server installs nothing before that.
+
 ## Your own server
 
 See [deploy/README.md](deploy/README.md).
+
+## Security
+
+Please report vulnerabilities [privately](SECURITY.md). [docs/controls.md](docs/controls.md) says what we do to protect data and where to check it.
 
 ## License
 

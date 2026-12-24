@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Looks at everything we ship with Trivy: the packages in the lock files and the containers of the server image.
+#   scan containers <tag>       builds the containers with stand-ins for our own programs, which have no packages to find
+#   scan sarif <tag> <folder>   known vulnerabilities that have a fix, one file for each part
+#   scan sbom <tag> <folder>    the bill of materials (CycloneDX), one file for each part
+# <tag> is the one of the containers, see deploy/image/build. Not covered: the kernel, for which Trivy has no data.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+PATH=$PWD/.tools/bin:$PATH
+ours=(server signin db web ops)
+what=${1:-} tag=${2:?} out=${3:-}
+
+if [ "$what" = containers ]; then
+  context=$(mktemp -d)
+  trap 'rm -rf "$context"' EXIT
+  cp -r deploy/image/. "$context/"
+  mkdir -p "$context/ui" "$context/config"
+  touch "$context/empty" "$context/config/authorized_keys" "$context/signin/icon.svg" "$context/signin/hanken-grotesk.woff2"
+  cp /bin/true "$context/server"
+  # The image build checks whether age takes this key.
+  sed -n 's/^TRINDAY_BACKUP_PUB=//p' deploy/official.env > "$context/config/backup.pub"
+  for name in "${ours[@]}"; do docker build -q --target "$name" -t "trinday/$name:$tag" "$context" > /dev/null; done
+  exit
+fi
+
+case $what in
+  sarif) options=(--format sarif --scanners vuln --ignore-unfixed --severity) end=sarif worst=HIGH,CRITICAL ;;
+  sbom) options=(--format cyclonedx --severity) end=cdx.json worst=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL ;;
+  *) echo "usage: scripts/scan containers|sarif|sbom <tag> [folder]" >&2; exit 2 ;;
+esac
+mkdir -p "${out:?}"
+trivy fs --quiet "${options[@]}" "$worst" --skip-dirs target --skip-dirs node_modules -o "$out/packages.$end" .
+for name in "${ours[@]}"; do trivy image --quiet "${options[@]}" "$worst" -o "$out/$name.$end" "trinday/$name:$tag"; done
+# The rest of the system comes from LinuxKit. Only its project can raise what is in there, and hundreds of alerts about Go
+# in programs that nobody outside reaches would bury the others. So only the critical ones count here.
+[ "$what" != sarif ] || worst=CRITICAL
+grep -oE 'linuxkit/[a-z-]+:[0-9a-f]{40}' deploy/image/trinday.yml | sort -u | while read -r image; do
+  name=${image#linuxkit/}
+  trivy image --quiet "${options[@]}" "$worst" -o "$out/linuxkit-${name%:*}.$end" "$image" < /dev/null
+done
+# GitHub keeps the parts apart by this name.
+if [ "$what" = sarif ]; then
+  for file in "$out"/*.sarif; do
+    jq --arg id "trivy/$(basename "$file" .sarif)/" '.runs[0].automationDetails = { id: $id }' "$file" > "$file.new"
+    mv "$file.new" "$file"
+  done
+fi
+echo "looked at $(find "$out" -name "*.$end" | wc -l) parts"

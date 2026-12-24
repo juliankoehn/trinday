@@ -18,10 +18,13 @@ runs:
         rustup default 1.100.0
         pnpm install --frozen-lockfile
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-    # Has to be exactly the version of the library.
+    # Has to be exactly the version of the library in Cargo.lock. For a new one take the hash from its release.
     - shell: bash
       run: |
-        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+        version=0.2.130
+        grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | grep -qxF "version = \"$version\"" || { echo "Cargo.lock has another wasm-bindgen than .github/actions/setup" >&2; exit 1; }
         name=wasm-bindgen-$version-x86_64-unknown-linux-musl
         mkdir -p .tools/bin
-        curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz" | tar -xz -C .tools/bin --strip-components 1 "$name/wasm-bindgen"
+        curl -fsSL -o "$RUNNER_TEMP/wasm-bindgen.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz"
+        echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/wasm-bindgen.tar.gz" | sha256sum -c
+        tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C .tools/bin --strip-components 1 "$name/wasm-bindgen"

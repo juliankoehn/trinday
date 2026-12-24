@@ -1,0 +1,36 @@
+# Security updates come at once and need no entry here. "fix" releases a new version, "chore" waits for the next one.
+# Not covered: the parts from LinuxKit in deploy/image/trinday.yml, and the tools the workflows download.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /deploy/image
+    schedule: { interval: weekly }
+    commit-message: { prefix: fix }
+    groups:
+      containers: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/*]
+    schedule: { interval: monthly }
+    commit-message: { prefix: chore }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: monthly }
+    commit-message: { prefix: fix }
+    groups:
+      crates: { update-types: [minor, patch] }
+    ignore:
+      # Raised by hand together with the program in .github/actions/setup. This does not hold back security updates.
+      - dependency-name: wasm-bindgen*
+        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: js-sys
+        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: web-sys
+        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    commit-message: { prefix: fix, prefix-development: chore }
+    groups:
+      packages: { update-types: [minor, patch] }
