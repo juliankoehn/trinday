@@ -301,8 +301,8 @@ export class Store {
     await this.#api.disconnect(this.#workspace!, connection, anyway)
     await this.refresh()
   }
-  async mirror(target: string, sources: string[], titled: string[]) {
-    await this.#api.mirror(this.#workspace!, target, sources, titled)
+  async mirror(target: string, sources: string[], titled: string[], colors: Record<string, string>) {
+    await this.#api.mirror(this.#workspace!, target, sources, titled, colors)
     await this.refresh()
   }
 

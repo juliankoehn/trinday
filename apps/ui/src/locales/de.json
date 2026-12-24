@@ -524,6 +524,8 @@
   "mirrorBusyText": "Der Titel bleibt in deinem Kalender.",
   "mirrorTitled": "Mit Titel, privat",
   "mirrorTitledText": "Zum Beispiel „[{name}] Abendessen“.",
+  "mirrorColor": "Farbe der Termine dort",
+  "mirrorColorHere": "Google zeigt diese Farbe. Outlook und iCloud bleiben bei der Farbe des Kalenders.",
   "mirrorStart": "Übernehmen",
   "mirrorEdit": "Kalendersync bearbeiten",
   "mirrorAllTaken": "Jeder Kalender erscheint schon überall, wo es geht.",

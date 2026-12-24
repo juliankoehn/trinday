@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, T
 use chrono_tz::Tz;
 use uuid::Uuid;
 
-use crate::event::{Details, Error, Event, Exception, Lock, Text, When, validate};
+use crate::event::{Details, Error, Event, Exception, Lock, Text, When, valid_color, validate};
 use crate::guests::{Answer, Guest, Owner, Person, only_answers, plain_name, regular, valid_email};
 use crate::ical::{CALL, COPY, DAY, Lines, TIME, Zones, attendee, escape, host, is_utc, moment, partstat, role, series, single, stamp, trigger};
 use crate::meeting::Call;
@@ -40,7 +40,7 @@ pub fn write(event: &Event, raw: Option<&str>, uid: Option<&str>, owner: &Owner,
         let name = known.as_ref().and_then(|known| known.parts("VEVENT").next()?.value("UID"));
         let base = known.as_ref().and_then(|calendar| Reader { calendar, owner }.event(event.id, event.calendar_id).ok()?);
         return match (raw, base) {
-            (Some(raw), Some(base)) if uid.is_none() && base.locked == event.locked && same_content(&base, event) => Ok(raw.to_owned()),
+            (Some(raw), Some(base)) if uid.is_none() && base.locked == event.locked && base.details.color == event.details.color && same_content(&base, event) => Ok(raw.to_owned()),
             _ => single(event, uid.or(name).unwrap_or(&event.id.to_string()), owner, now),
         };
     }
@@ -416,6 +416,7 @@ impl Reader<'_> {
             // The same calendar can be in two accounts, and only one of them looks after its copies.
             let elsewhere = calendar != calendar_id && self.owner.calendars.contains(&calendar);
             locked = Some(if user == self.owner.mark && !elsewhere { Lock::Copy } else { Lock::Foreign });
+            details.color = master.value("COLOR").map(str::trim).filter(|color| valid_color(color)).map(str::to_owned);
         }
         let organizer = master.get("ORGANIZER").filter(|organizer| !organizer.is_of(self.owner) && matches!(locked, Some(Lock::Invitation | Lock::Guests)));
         let organizer = organizer.map(|organizer| Person { email: Text::from(organizer.mail().unwrap_or_default().as_str()), name: organizer.name() });

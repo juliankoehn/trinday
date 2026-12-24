@@ -225,6 +225,7 @@ const row = (name: string) => screen.findByRole("listitem", { name })
 
 test("a calendar is synced into others with a dialog", async () => {
   link()
+  api.connections = [cloud({ provider: "googleCalendar" })]
   api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
   api.mirrors = [{ target: FAMILY, sources: [SPORT], refused: 1 }]
   await syncPage()
@@ -236,11 +237,14 @@ test("a calendar is synced into others with a dialog", async () => {
   await user.click(dialog.getByRole("combobox", { name: "From this calendar" }))
   await user.click(await screen.findByRole("option", { name: /^Persönlich/ }))
   expect(dialog.queryByRole("checkbox", { name: "Persönlich" })).toBeNull()
+  // Only where it is of use.
+  expect(dialog.queryByRole("radio", { name: "Grey" })).toBeNull()
   await user.click(dialog.getByRole("checkbox", { name: "Familie" }))
   await user.click(dialog.getByRole("checkbox", { name: "Sport" }))
+  await user.click(dialog.getByRole("radio", { name: "Grey" }))
   await user.click(dialog.getByRole("button", { name: "Start syncing" }))
   // What came from elsewhere stays.
-  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [], refused: 0 }, { target: SPORT, sources: [HOME], titled: [], refused: 0 }]))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [], colors: { [HOME]: "gray" }, refused: 0 }, { target: SPORT, sources: [HOME], titled: [], colors: { [HOME]: "gray" }, refused: 0 }]))
   await row("Persönlich shows up in Sport")
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
@@ -264,7 +268,7 @@ test("a failed sync keeps the dialog open", async () => {
 test("titles come along where the user wants it, and syncing ends", async () => {
   link()
   api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
-  api.mirrors = [{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT], refused: 0 }]
+  api.mirrors = [{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT], colors: { [SPORT]: "red" }, refused: 0 }]
   await syncPage()
   within(await row("Persönlich shows up in Familie")).getByText("Only “Belegt”")
   await user.click(await button("Edit: Persönlich shows up in Familie"))
@@ -272,12 +276,12 @@ test("titles come along where the user wants it, and syncing ends", async () => 
   dialog.getByText(/may also see the title/)
   await user.click(dialog.getByRole("radio", { name: "With title, private" }))
   await user.click(dialog.getByRole("button", { name: "Save" }))
-  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT, HOME], refused: 0 }]))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT, HOME], colors: { [SPORT]: "red" }, refused: 0 }]))
   await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Edit: Persönlich shows up in Familie"))
   await user.click(await button("Edit: Persönlich shows up in Familie"))
   await user.click(await button("Stop syncing"))
   // The choice of the other one stays.
-  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT], titled: [SPORT], refused: 0 }]))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT], titled: [SPORT], colors: { [SPORT]: "red" }, refused: 0 }]))
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "Persönlich shows up in Familie" })).toBeNull())
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Sync a calendar"))
 })
