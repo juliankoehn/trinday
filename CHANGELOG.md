@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.10](https://github.com/juliankoehn/trinday/compare/v0.1.9...v0.1.10) (2026-12-24)
+
+
+### Bug Fixes
+
+* show guests the link of their call without a reload ([#30](https://github.com/juliankoehn/trinday/issues/30)) ([5ca9fef](https://github.com/juliankoehn/trinday/commit/5ca9fef5aef8bc23154d4f7dadd3ad48fdaf4d3f))
+
 ## [0.1.9](https://github.com/juliankoehn/trinday/compare/v0.1.8...v0.1.9) (2026-12-24)
 
 
