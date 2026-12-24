@@ -1803,6 +1803,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "google"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "domain",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "gtk"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -21,5 +21,5 @@ pub use guests::{Answer, Guest, Owner, Person, has_guests, only_answers, respond
 pub use ical::{COPY, Ical, ical};
 pub use meeting::{Meeting, Service, meeting};
 pub use merge::{Merged, merge};
-pub use resource::{Reading, read, same_content, with_local, write};
+pub use resource::{Component, Property, Reading, parse, read, same_content, with_local, write};
 pub use recur::{Occurrence, busy, convert, Reminder, expand, reminders};
