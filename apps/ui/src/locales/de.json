@@ -855,12 +855,11 @@
     "keepTime": "Zeit behalten",
     "again": "Neuen Termin buchen",
     "cancelText": "Die Zeit wird wieder frei.",
-    "privacy": "Deine Angaben gehen an {name}.",
     "pickLength": "Dauer wählen",
     "placeShown": {
-      "online": "Online, der Link folgt nach der Buchung",
-      "meet": "Google Meet, der Link folgt nach der Buchung",
-      "teams": "Microsoft Teams, der Link folgt nach der Buchung",
+      "online": "Online",
+      "meet": "Google Meet",
+      "teams": "Microsoft Teams",
       "phone": "Telefon",
       "guest": "Bei dir vor Ort"
     },
