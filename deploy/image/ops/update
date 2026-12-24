@@ -69,7 +69,8 @@ rm -f $dir/new.* $dir/previous.new
 
 # Only a number like 1.2.3 comes out of here.
 newest() {
-  tag=$(gosu nobody curl -fsS --max-time 30 -o /dev/null -w '%{redirect_url}' "$UPDATES/latest") || echo "curl ended with $?" >&2
+  # The address is on the last line, after whatever the page says. This user must not write to /dev/null.
+  tag=$(gosu nobody curl -fsS --max-time 30 -w '\n%{redirect_url}' "$UPDATES/latest" | tail -1)
   echo "${tag##*/v}" | grep -xE '[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}' || { echo "unexpected answer: $tag" >&2; return 1; }
 }
 newer() { [ "$1" != "$version" ] && [ "$(printf '%s\n%s\n' "$1" "$version" | sort -V | tail -1)" = "$1" ]; }
