@@ -52,4 +52,6 @@ COPY supervise /bin/supervise
 COPY config/ /config/
 COPY empty /etc/resolv.conf
 RUN chmod 755 /ops/* && chmod 600 /config/authorized_keys
+# A key that age does not take would only show when the first backup fails.
+RUN age -R /config/backup.pub < /dev/null > /dev/null
 ENTRYPOINT ["/bin/sh"]

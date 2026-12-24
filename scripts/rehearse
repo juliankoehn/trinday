@@ -3,6 +3,7 @@
 # Needs target/release/server (scripts/limit cargo build --release -p server), apps/ui/dist (scripts/build-ui), KVM, qemu and docker.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+PATH=$PWD/.tools/bin:$PATH
 # The two halves share nothing, so they run at the same time.
 case ${1:-} in
   '')
@@ -80,10 +81,12 @@ start() {
 again() { for _ in $(seq 40); do [ "$(health)" != '{"ok":true}' ] || return 0; sleep 1; done; }
 
 step "first start"
-scripts/deploy key > /dev/null
+# The updates also change the key: from the kind that a quantum computer could open to the one that "key" makes.
+if [ "$1" = updates ]; then age-keygen -pq=false -o "$tmp/backup.key" 2> /dev/null; else scripts/deploy key > /dev/null; fi
 image() { TRINDAY_KEY_FILE=$tmp/ssh.pub TRINDAY_BACKUP_PUB=$(age-keygen -y "$tmp/backup.key") deploy/image/build "$tmp/settings" "$1" "$2" > "$2/build" 2>&1 || { tail -20 "$2/build"; exit 1; }; }
 image 0.0.1 "$tmp"
 if [ "$1" = updates ]; then
+  scripts/deploy key new > /dev/null
   # The next versions, one that works and one that does not. Built while the first one is tried.
   mkdir "$tmp/good" "$tmp/bad"
   TRINDAY_TAG=$TRINDAY_TAG-good image 0.0.4 "$tmp/good" & good=$!
@@ -212,9 +215,19 @@ sleep 8
 is_signin "another master key sets the sign-in service up again"
 is "with new keys" "$([ "$(keys)" != "$before" ] && [ -n "$(keys)" ] && echo yes)" yes
 else
+step "a new key for the backups"
+kind() { head -c 300 "$1" | grep -aoE '^-> [A-Za-z0-9]+' | cut -c4- | tr '\n' ' '; }
+opens() { age -d -i "$1" "$2" 2> /dev/null | head -c 5; }
+earlier=$(op backup)
+scripts/deploy fetch > "$tmp/fetched"
+is "the server still seals for the key before" "$(kind "$tmp/copies/$earlier")$(opens "$tmp/backup.key.old" "$tmp/copies/$earlier")" "X25519 PGDMP"
+is "fetch says what needs it" "$(grep -cxF "$earlier" "$tmp/fetched")" 1
+is "the master key is saved for the new one" "$(kind "$tmp"/copies/master-key-*.age)$(opens "$tmp/backup.key" "$tmp"/copies/master-key-*.age)" "mlkem768x25519 CALEN"
+is "a key is not changed twice" "$(scripts/deploy key new 2>&1 | grep -c 'still there' || true)" 1
+
 step "updates"
-master=$(op master-key | age -d -i "$tmp/backup.key")
-same() { [ "$(op master-key | age -d -i "$tmp/backup.key")" = "$master" ] && echo yes; }
+master=$(age -d -i "$tmp/backup.key" "$tmp"/copies/master-key-*.age)
+same() { [ "$(op master-key | age -d -i "$tmp/backup.key" -i "$tmp/backup.key.old")" = "$master" ] && echo yes; }
 # Like the releases on GitHub: "latest" leads to a tag, and the files lie below it.
 mkdir -p "$tmp/www/releases/download"
 cat > "$tmp/www.py" <<'EOF'
@@ -256,6 +269,16 @@ latest 0.0.4
 is "a signed one is installed" "$(said 'version 0.0.4 works' 90)" yes
 is "and runs" "$(version) $(health)" '0.0.4 {"ok":true}'
 is "with the same data" "$(same)" yes
+later=$(op backup)
+scripts/deploy fetch > "$tmp/fetched"
+is "now the server seals for the new key" "$(kind "$tmp/copies/$later")$(opens "$tmp/backup.key" "$tmp/copies/$later")" "mlkem768x25519 PGDMP"
+is "which the one before does not open" "$(opens "$tmp/backup.key.old" "$tmp/copies/$later" || true)" ""
+is "and only the older copies need that one" "$(grep -cxF "$earlier" "$tmp/fetched") $(grep -cxF "$later" "$tmp/fetched" || true)" "1 0"
+scripts/deploy restore "$tmp/copies/$earlier" --yes
+sleep 1
+scripts/deploy restore "$tmp/copies/$later" --yes
+again
+is "copies from before and after can be restored" "$(health)" '{"ok":true}'
 wait "$bad"
 offer 0.0.5 "$tmp/bad/trinday-bios.img"
 latest 0.0.5
