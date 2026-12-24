@@ -35,20 +35,23 @@ export function PageForm({ setup, state, run, onMessage, confirm, page }: Part &
   }
   return (
     <form
-      noValidate
+      noValidate className="gap-x-14 @5xl:grid @5xl:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault()
         void save()
       }}
     >
-      <div className="mb-6 flex items-center gap-1.5 rounded-[10px] bg-side p-2 pl-3 phone:flex-wrap">
+      <div className="col-span-2 mb-6 flex items-center gap-1.5 rounded-[10px] bg-side p-2 pl-3 phone:flex-wrap">
         <span className="min-w-0 flex-1 truncate font-medium select-text phone:basis-full phone:py-1.5">{link.replace(/^https?:\/\//, "")}</span>
         <button type="button" onClick={() => void copyLink(link, onMessage)} className="button phone:-ml-2"><Icon name="copy" />{w.copyLink}</button>
         {!tauri && <a href={link} target="_blank" rel="noopener" className="button">{w.openPage}</a>}
       </div>
+      <div className="max-w-150">
       <Field label={w.pageName} text={w.pageNameText}><input value={edit.name} maxLength={100} onChange={(event) => setEdit({ ...edit, name: event.target.value })} className="field max-w-90" /></Field>
       <Field label={w.handle} text={edit.handle === page.handle ? w.handleText : w.handleChanged}><AddressInput label={w.handle} prefix={`${siteOf(setup)}/b/`} value={edit.handle} onChange={(handle) => setEdit({ ...edit, handle })} /></Field>
-      <fieldset className="mt-6">
+      </div>
+      <div className="max-w-150">
+      <fieldset className="mt-6 @5xl:mt-0">
         <legend className="font-semibold">{w.busyCalendars}</legend>
         <p className="mb-1.5 text-mute">{w.busyText}</p>
         {[...state.calendars.values()].map((one) => {
@@ -64,8 +67,11 @@ export function PageForm({ setup, state, run, onMessage, confirm, page }: Part &
         })}
       </fieldset>
       {setup.mail && <div className="mt-6"><Row title={w.notify} text={setup.email ? w.notifyText(setup.email) : w.notifyUnknown}><Toggle label={w.notify} checked={edit.notify} onChange={(notify) => setEdit({ ...edit, notify })} /></Row></div>}
+      </div>
+      <div className="col-span-2">
       {error && <p role="alert" className="mt-3 text-danger">{error}</p>}
       <button type="submit" disabled={busy} className="button primary mt-5">{w.save}</button>
+      </div>
     </form>
   )
 }

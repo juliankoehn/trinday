@@ -12,14 +12,11 @@ export function Offers(part: Part) {
   const writable = (id: string | null) => id !== null && state.calendars.has(id) && !state.calendars.get(id)!.readOnly
   return (
     <>
-      <div className="mb-3 flex items-start gap-6 phone:flex-col phone:gap-3">
-        <p className="flex-1 leading-relaxed text-mute">{setup.offers.length ? w.offersText : w.noOffers}</p>
-        <button type="button" onClick={() => onItem("new")} className="button primary"><Icon name="plus" />{w.newOffer}</button>
-      </div>
-      <ul>
+      <Top title={w.tabs.offers} text={setup.offers.length ? w.offersText : w.noOffers} add={w.newOffer} onAdd={() => onItem("new")} />
+      <ul className={TILES}>
         {setup.offers.map((offer) => (
-          <li key={offer.id} className="flex min-h-15 items-center gap-3 border-t border-line py-2">
-            <button type="button" onClick={() => onItem(offer.id)} className="-ml-2 min-w-0 flex-1 rounded-[7px] px-2 py-1 text-left hover:bg-hover">
+          <li key={offer.id} className={`${TILE} flex items-center gap-1.5 pr-4`}>
+            <button type="button" onClick={() => onItem(offer.id)} className="min-w-0 flex-1 self-stretch rounded-xl py-3.5 pl-4 text-left">
               <span className="block truncate font-medium">{offer.title}</span>
               <span className="block truncate text-mute">{(offer.lengths.length ? offer.lengths : [offer.minutes]).map((n) => w.minutes(n)).join(", ")} · /{offer.slug}</span>
               {!writable(offer.calendarId) && <span className="block text-danger">{w.needsCalendar}</span>}
@@ -44,6 +41,17 @@ export function Amount({ label, value, min, max, step, onChange }: { label: stri
     </NumberInput>
   )
 }
+
+/** As many next to each other as there is room for. */
+export const TILES = "grid gap-3 @2xl:grid-cols-[repeat(auto-fill,minmax(20rem,1fr))]"
+export const TILE = "rounded-xl border border-line hover:border-edge"
+
+export const Top = ({ title, text, add, onAdd }: { title: string; text: string; add: string; onAdd: () => void }) => (
+  <div className="mb-5 flex items-start gap-6 phone:flex-col phone:gap-3">
+    <div className="min-w-0 flex-1"><h2 className="mb-1 text-xl font-semibold tracking-tight">{title}</h2><p className="max-w-160 leading-relaxed text-mute">{text}</p></div>
+    <button type="button" onClick={onAdd} className="button primary"><Icon name="plus" />{add}</button>
+  </div>
+)
 
 export const Head = ({ title, onBack }: { title: string; onBack: () => void }) => (
   <div className="mb-4 -ml-2 flex items-center gap-1">
