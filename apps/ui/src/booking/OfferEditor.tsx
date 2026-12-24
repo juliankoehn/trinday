@@ -51,7 +51,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
     setBusy(true)
     const failure = await run({ action: "saveOffer", offer, ...(known && { was: known }) })
     setBusy(false)
-    if (failure) return setError(failure === "stale" ? w.slugTaken : failure === "refused" ? w.changedNow : w.failed)
+    if (failure) return setError(failure === "stale" ? w.slugTaken : failure === "refused" ? w.changedNow : failure === "invalid" && offer.travel ? w.travelWrong : w.failed)
     setError(undefined)
     setSaved(offer)
     // What was typed meanwhile stays.

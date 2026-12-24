@@ -331,3 +331,62 @@ async fn an_offer_changed_elsewhere_is_not_overwritten() {
     code["places"] = json!([{ "id": Uuid::new_v4(), "kind": "online", "text": "Zoom 123 456 789" }]);
     assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": code })).await.0, 422);
 }
+
+#[tokio::test]
+async fn the_way_there_has_to_fit() {
+    let (api, a, _) = api().await;
+    let mut host = Host::open(&api, &a).await;
+    let (office, visit) = (Uuid::new_v4(), Uuid::new_v4());
+    let places = json!([{ "id": office, "kind": "address", "text": "Kai 1, 24103 Kiel" }, { "id": visit, "kind": "guest" }]);
+    let plain = host.offer.clone();
+    let offer = |over: serde_json::Value| {
+        let mut offer = plain.clone();
+        offer.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        json!({ "action": "saveOffer", "offer": offer })
+    };
+    let travel = json!({ "places": places, "travel": { "most": 120 } });
+    assert_eq!(host.try_ask(offer(travel.clone())).await.0, 422, "no place to set out from");
+    let mut schedule = host.schedule.clone();
+    schedule["home"] = json!("Ring 1, 20095 Hamburg");
+    let setup = host.ask(json!({ "action": "saveSchedule", "schedule": schedule })).await;
+    assert_eq!(setup["schedules"][0]["home"], "Ring 1, 20095 Hamburg");
+    assert_eq!(host.try_ask(offer(json!({ "places": [{ "id": office, "kind": "address", "text": "Kiel" }], "travel": { "most": 120 } }))).await.0, 422, "nobody knows where that is");
+    host.save(travel).await;
+    schedule["home"] = json!("");
+    assert_eq!(host.try_ask(json!({ "action": "saveSchedule", "schedule": schedule })).await.0, 422, "still needed");
+
+    // From 9 to 10 in the calendar without a place, so from home.
+    host.busy("09:00", "10:00").await;
+    let times = async |place: Uuid, detail: &str| {
+        let range = json!({ "from": text(wednesday("00:00")), "to": text(wednesday("23:00")), "place": place, "detail": detail });
+        let (status, body) = send(&api, None, "POST", &format!("/api/pages/{}/talk/times", host.handle), Some(range)).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(!body.to_string().contains("20095"), "where the user sets out from is nobody's business");
+        (body["reach"].as_str().unwrap().to_owned(), body["slots"].as_array().unwrap().iter().map(|slot| slot.as_str().unwrap()[11..13].to_owned()).collect::<Vec<_>>())
+    };
+    let hours = |all: &[&str]| all.iter().map(|hour| (*hour).to_owned()).collect::<Vec<_>>();
+    assert_eq!(times(office, "").await, ("fine".into(), hours(&["12", "13", "14", "15", "16"])));
+    assert_eq!(times(visit, "Weg 3, 20095 Hamburg").await, ("fine".into(), hours(&["11", "12", "13", "14", "15", "16"])));
+    assert_eq!(times(visit, "Weg 3, 80331 München").await, ("far".into(), vec![]));
+    assert_eq!(times(visit, "Weg 3").await, ("unknown".into(), vec![]));
+    assert_eq!(times(visit, "").await.0, "unasked");
+
+    assert_eq!(host.choose("11:00", json!({ "place": office })).await.0, 409, "cannot be there yet");
+    assert_eq!(host.choose("13:00", json!({ "place": visit, "detail": "Weg 3" })).await.0, 422);
+    let (status, booked) = host.choose("13:00", json!({ "place": office })).await;
+    assert_eq!(status, 200, "{booked}");
+    // Already there, but not yet back.
+    assert_eq!(times(office, "").await.1, hours(&["12", "14", "15", "16"]));
+    assert_eq!(times(visit, "Weg 3, 20095 Hamburg").await.1, hours(&["16"]));
+    let (_, own) = host.wish(&booked["key"], json!({ "action": "slots", "from": text(wednesday("00:00")), "to": text(wednesday("23:00")) })).await;
+    assert_eq!(own["slots"].as_array().unwrap().len(), 5, "its own time and way are free for it");
+    assert_eq!(host.wish(&booked["key"], json!({ "action": "move", "start": text(wednesday("11:00")) })).await.0, 409);
+
+    // Another offer at the desk has to wait until the user is back.
+    let desk = json!({ "id": Uuid::new_v4(), "slug": "desk", "places": [], "travel": null });
+    host.ask(offer(desk)).await;
+    let path = format!("/api/pages/{}/desk?from={}&to={}", host.handle, text(wednesday("00:00")), text(wednesday("23:00")));
+    let (_, body) = send(&api, None, "GET", &path, None).await;
+    let free: Vec<_> = body["slots"].as_array().unwrap().iter().map(|slot| slot.as_str().unwrap()[11..13].to_owned()).collect();
+    assert_eq!(free, hours(&["10", "16"]));
+}

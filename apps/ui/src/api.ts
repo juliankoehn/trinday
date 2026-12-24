@@ -1,4 +1,4 @@
-import type { Free, Range } from "./book/api"
+import type { Free, Range, Where } from "./book/api"
 import type { BookingCommand, Offer, Setup } from "./booking/api"
 import type { CalendarEvent } from "./core"
 import { tauri, webAccount } from "./shell"
@@ -67,7 +67,7 @@ export type Api = {
   /** Without a command it only reads. */
   booking(workspace: string, command?: BookingCommand): Promise<Setup>
   /** The free times of a booking type that is not saved yet. */
-  preview(workspace: string, offer: Offer, range: Range & { minutes?: number }): Promise<Free>
+  preview(workspace: string, offer: Offer, range: Range & Where & { minutes?: number }): Promise<Free>
   /** Deletes the account with everything in it. Fails with `left` when copies stay at a provider, unless `anyway`. */
   erase(workspace: string, anyway: boolean): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */

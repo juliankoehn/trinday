@@ -158,7 +158,10 @@ export function After({ draft, set }: SectionProps) {
   )
 }
 
-export function Limits({ draft, set }: SectionProps) {
+/** The longest way there. */
+const WAYS = [30, 60, 90, 120, 180, 240]
+
+export function Limits({ draft, set, setup, onGo }: SectionProps) {
   const numbers = (values: number[], value: number, name: (n: number) => string) => [...new Set([...values, value])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: name(n) }))
   const pick = (name: "before" | "after" | "notice" | "step", label: string, values: number[], text?: string) => (
     <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name])} items={numbers(values, draft[name], (n) => (n ? w.minutes(n) : w.none))} onChange={(next) => set({ [name]: Number(next) })} /></Narrow></Row>
@@ -166,11 +169,21 @@ export function Limits({ draft, set }: SectionProps) {
   const most = (name: "perDay" | "perWeek" | "perGuest", label: string, text?: string) => (
     <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name] ?? "none")} items={[{ value: "none", label: w.noLimit }, ...numbers(MOST, draft[name] ?? 1, String)]} onChange={(next) => set({ [name]: next === "none" ? null : Number(next) })} /></Narrow></Row>
   )
+  const schedule = setup.schedules.find(({ id }) => id === draft.scheduleId)
   const period = draft.firstDay !== null || draft.lastDay !== null
   return (
     <>
       {pick("before", w.before, BUFFERS)}
       {pick("after", w.after, BUFFERS)}
+      <Row title={w.travel} text={w.travelText}><Toggle label={w.travel} checked={Boolean(draft.travel)} onChange={(on) => set({ travel: on ? { most: 90 } : undefined })} /></Row>
+      {draft.travel && (
+        <>
+          <Row title={w.longestWay} text={w.longestWayText}><Narrow><Choice label={w.longestWay} value={String(draft.travel.most)} items={numbers(WAYS, draft.travel.most, (n) => w.minutes(n))} onChange={(next) => set({ travel: { most: Number(next) } })} /></Narrow></Row>
+          <Row title={w.home} text={schedule?.home || w.homeNeeded}>{schedule && <button type="button" onClick={() => onGo({ tab: "hours", item: schedule.id })} className="button shrink-0 bg-side">{w.editHome}</button>}</Row>
+          {!draft.places.some(({ kind }) => kind === "address" || kind === "guest") && <p className="py-2 text-mute">{w.travelNowhere}</p>}
+          <p className="pb-3 text-mute">{w.travelSource} <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer" className="underline">GeoNames</a> (CC BY 4.0).</p>
+        </>
+      )}
       {pick("notice", w.notice, NOTICES, w.noticeText)}
       {pick("step", w.step, STEPS)}
       <Row title={w.ahead}><Amount label={w.ahead} min={1} max={730} step={1} value={draft.ahead} onChange={(ahead) => set({ ahead })} /></Row>

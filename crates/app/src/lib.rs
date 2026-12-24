@@ -5,6 +5,7 @@ pub mod booking;
 pub mod mirror;
 pub mod post;
 pub mod sync;
+mod travel;
 mod words;
 
 use std::fmt;

@@ -21,6 +21,7 @@ pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service
     Router::new()
         .route("/api/pages/{handle}", get(welcome::<I, S, P>))
         .route("/api/pages/{handle}/{offer}", get(free::<I, S, P>).post(book::<I, S, P>))
+        .route("/api/pages/{handle}/{offer}/times", post(times::<I, S, P>))
         .route("/api/booking", post(wish::<I, S, P>))
         // Long answers in scripts that take several bytes a letter.
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -81,6 +82,17 @@ async fn free<I: Identity, S: Store, P: Provider>(
     headers: HeaderMap,
 ) -> Reply<Free> {
     let Query(range) = range.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.free(&from(&headers), &handle, &offer, range).await?))
+}
+
+/// With an address, which must not be part of ours, because those end up in logs.
+async fn times<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path((handle, offer)): Path<(String, String)>,
+    headers: HeaderMap,
+    range: Result<Json<Range>, JsonRejection>,
+) -> Reply<Free> {
+    let Json(range) = range.map_err(|_| Error::Invalid)?;
     Ok(Json(service.free(&from(&headers), &handle, &offer, range).await?))
 }
 

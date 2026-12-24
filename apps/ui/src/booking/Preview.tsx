@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Picker } from "../book/Picker"
-import type { Range } from "../book/api"
+import type { Range, Where } from "../book/api"
 import { Summary } from "../book/Summary"
 import { viewTz } from "../dates"
 import { locale } from "../i18n"
@@ -28,7 +28,7 @@ export function Preview({ draft, page, section, preview }: { draft: Offer; page:
     const timer = setTimeout(() => setTimes(now), WAIT)
     return () => clearTimeout(timer)
   }, [now])
-  const load = useCallback((range: Range, minutes?: number) => preview(JSON.parse(times), { ...range, ...(minutes && { minutes }) }), [preview, times])
+  const load = useCallback((range: Range, minutes?: number, where?: Where) => preview(JSON.parse(times), { ...range, ...(minutes && { minutes }), ...where }), [preview, times])
   const about = useMemo(() => ({ name: page.name, offer: shownOf(draft) }), [draft, page.name])
   if (section === "after") {
     const { title, thanks, redirect, confirm, minutes, places } = cleaned(draft)

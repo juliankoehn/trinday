@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../src/App"
 import type { Booking, Offer, Shown, Ticket, Visitor } from "../src/booking/api"
 import { another, isSlug, slugOf, tidy } from "../src/booking/hours"
+import { hasPostcode } from "../src/booking/draft"
 import { inTz, longDay, w } from "../src/booking/words"
-import { type PublicApi, PublicError, type Range } from "../src/book/api"
+import { type Free, type PublicApi, PublicError, type Range, type Where } from "../src/book/api"
 import * as i18n from "../src/i18n"
 import { dayName } from "../src/booking/Schedules"
 import { Book } from "../src/book/Book"
@@ -304,6 +305,31 @@ describe("the area for bookings", () => {
     expect([screen.getByText("Raum 1"), screen.getByText("Halle 3")]).toHaveLength(2)
   })
 
+  it("plans the way there only from an address it can read", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/limits")
+    await user.click(await screen.findByRole("switch", { name: w.travel }))
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(screen.getAllByRole("alert").map((one) => one.textContent)).toContain(w.homeNeeded))
+    expect(api.setup.offers[0].travel).toBeUndefined()
+    cleanup()
+    open(api, "/bookings/hours/s1")
+    await user.type(await screen.findByRole("textbox", { name: new RegExp(`^${w.home}`) }), " Ring 1, 20095 Hamburg ")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.setup.schedules[0].home).toBe("Ring 1, 20095 Hamburg"))
+    cleanup()
+    open(api, "/bookings/offers/o1/limits")
+    await user.click(await screen.findByRole("switch", { name: w.travel }))
+    expect(screen.getByText("Ring 1, 20095 Hamburg")).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.setup.offers[0].travel).toEqual({ most: 90 }))
+  })
+  it("knows an address with a postal code", () => {
+    expect(["Kai 1, 24103 Kiel", "24103 Kiel", "Ring 1\nA-1010 Wien", "8001 Zürich, Schweiz"].map(hasPostcode)).toEqual([true, true, true, true])
+    expect(["", "Kiel", "24103", "Raum 24103", "Kai 12345678 Kiel"].map(hasPostcode)).toEqual([false, false, false, false, false])
+  })
+
   it("turns mail for the host off", async () => {
     const user = userEvent.setup()
     const api = prepared()
@@ -332,13 +358,16 @@ class FakePublic implements PublicApi {
   key = "secret"
   shown: Shown = { slug: "talk", title: "Gespräch", description: "Kurz", places: [{ id: "p1", kind: "online", text: "" }], minutes: 30, lengths: [], confirm: false, notes: "optional", questions: [] }
   minutes: (number | undefined)[] = []
+  wheres: (Where | undefined)[] = []
+  reach: Free["reach"]
   async page(handle: string) {
     if (handle !== "ada") throw new PublicError("notFound")
     return { name: "Ada", offers: [this.shown] }
   }
-  async free(_: string, __: string, range: Range, minutes?: number) {
+  async free(_: string, __: string, range: Range, minutes?: number, where?: Where) {
     this.minutes.push(minutes)
-    return { name: "Ada", offer: this.shown, slots: await this.slots("", range) }
+    this.wheres.push(where)
+    return { name: "Ada", offer: this.shown, reach: where && this.reach, slots: await this.slots("", range) }
   }
   async slots(_: string, range: Range) {
     this.asked.push(range)
@@ -403,6 +432,44 @@ describe("the page for visitors", () => {
     expect(api.booked).toEqual([["ada", "talk", api.slotsLeft[1], { name: "Gast", email: "gast@example.com", notes: "", tz: "Europe/Berlin", lang: navigator.language }, { minutes: 30, place: "p1", answers: {} }, expect.stringMatching(/^[0-9a-f]{64}$/)]])
     expect(location.pathname + location.hash).toBe(`/b#${api.key}`)
     expect(screen.getByText(w.keepMail(visitor.email))).toBeTruthy()
+  })
+
+  it("asks for the place first when the way there counts", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.shown = { ...api.shown, travel: true, places: [{ id: "p1", kind: "address", text: "Kai 1, 24103 Kiel" }, { id: "p2", kind: "guest", text: "" }] }
+    visit(api, "/b/ada/talk")
+    await user.click(await screen.findByRole("button", { name: w.showTimes }))
+    expect(screen.getByText(w.placeMissing)).toBeTruthy()
+    await user.click(screen.getByRole("radio", { name: w.placeShown.guest }))
+    await user.type(screen.getByLabelText(w.yourAddress), "Weg 3")
+    await user.click(screen.getByRole("button", { name: w.showTimes }))
+    expect(screen.getByText(w.addressUnknown)).toBeTruthy()
+    await user.type(screen.getByLabelText(w.yourAddress), ", 20095  Hamburg")
+    await user.click(screen.getByRole("button", { name: w.showTimes }))
+    await waitFor(() => expect(api.wheres.at(-1)).toEqual({ place: "p2", detail: "Weg 3, 20095 Hamburg" }))
+    await user.click(await screen.findByRole("button", { name: w.otherPlace }))
+    await user.click(screen.getByRole("radio", { name: "Kai 1, 24103 Kiel" }))
+    await user.click(screen.getByRole("button", { name: w.showTimes }))
+    await waitFor(() => expect(api.wheres.at(-1)).toEqual({ place: "p1" }))
+    await pickDay(user, api.slotsLeft[0])
+    await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[1], visitor.tz)) }))
+    expect(screen.queryByRole("radio")).toBeNull()
+    await user.type(screen.getByLabelText(w.yourName), "Gast")
+    await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+    await user.click(screen.getByRole("button", { name: w.book }))
+    await waitFor(() => expect(api.booked[0]?.[4]).toEqual({ minutes: 30, place: "p1", answers: {} }))
+  })
+  it("says when a place is too far away", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.shown = { ...api.shown, travel: true, places: [{ id: "p2", kind: "guest", text: "" }] }
+    api.reach = "far"
+    api.slotsLeft = []
+    visit(api, "/b/ada/talk")
+    await user.type(await screen.findByLabelText(w.yourAddress), "Weg 3, 80331 München")
+    await user.click(screen.getByRole("button", { name: w.showTimes }))
+    expect(await screen.findByText(w.tooFar("Ada"))).toBeTruthy()
   })
 
   it("lets visitors choose the length and the place, and asks the questions", async () => {
