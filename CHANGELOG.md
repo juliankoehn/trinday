@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.3](https://github.com/juliankoehn/trinday/compare/v0.1.2...v0.1.3) (2026-12-24)
+
+
+### Features
+
+* a layout for phones with its own navigation ([#9](https://github.com/juliankoehn/trinday/issues/9)) ([2f2eff1](https://github.com/juliankoehn/trinday/commit/2f2eff1765ef4c32fdc5a49744324eff5e22ce34))
+* bookings with mail in both directions and texts in many languages ([#7](https://github.com/juliankoehn/trinday/issues/7)) ([db04cff](https://github.com/juliankoehn/trinday/commit/db04cff954d7bf201a56f83f36230af5571224d1))
+* install releases on the server by itself, and repair the phone view in Safari ([#10](https://github.com/juliankoehn/trinday/issues/10)) ([a9958fb](https://github.com/juliankoehn/trinday/commit/a9958fb8e263c23845e32bd4fd3a2d7ff8c8f2cb))
+
 ## [0.1.2](https://github.com/juliankoehn/trinday/compare/v0.1.1...v0.1.2) (2026-12-24)
 
 
