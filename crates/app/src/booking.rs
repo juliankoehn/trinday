@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, slots, taken, valid_slug};
+use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -132,7 +132,12 @@ pub enum Command {
     SavePage { page: Page, tz: String, hours: Text },
     SaveSchedule { schedule: Schedule },
     DeleteSchedule { id: Uuid },
-    SaveOffer { offer: Offer },
+    SaveOffer {
+        offer: Offer,
+        /// What was changed. Fails with `Refused` when someone else changed it since.
+        #[serde(default)]
+        was: Option<Box<Offer>>,
+    },
     DeleteOffer { id: Uuid },
     Accept { id: Uuid },
     Decline { id: Uuid, #[serde(default)] reason: Text },
@@ -231,6 +236,7 @@ pub struct Ticket {
     host: Text,
     title: Text,
     location: Text,
+    place_by_guest: bool,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     status: Status,
@@ -388,6 +394,7 @@ impl Ledger {
             host: self.page.name.clone(),
             title: booking.title.clone(),
             location: location.unwrap_or_default(),
+            place_by_guest: booking.place_by_guest,
             start: booking.start,
             end: booking.end,
             status: booking.status,
@@ -423,12 +430,6 @@ fn harmless(mut notes: String) -> String {
     notes
 }
 
-/// Also without a scheme, as people type it.
-fn is_link(word: &str) -> bool {
-    let host = |host: &str| host.rsplit_once('.').is_some_and(|(name, end)| !name.is_empty() && end.len() >= 2 && end.bytes().all(|b| b.is_ascii_alphabetic()));
-    word.contains("://") || word.split_once('/').is_some_and(|(name, _)| host(name))
-}
-
 fn is_key(key: &str) -> bool {
     (43..=100).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
@@ -456,7 +457,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 (3..=40).contains(&page.handle.len()) && valid_slug(&page.handle) && (1..=100).contains(&name) && page.ignored.len() <= 200 && first_schedule(tz, hours).validate().is_ok()
             }
             Command::SaveSchedule { schedule } => schedule.validate().is_ok(),
-            Command::SaveOffer { offer } => offer.validate().is_ok(),
+            Command::SaveOffer { offer, .. } => offer.validate().is_ok(),
             _ => true,
         };
         if !fine {
@@ -561,7 +562,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         offer.validate().map_err(|_| Error::Invalid)?;
         let offer = Offer { active: true, ..offer };
         let now = Utc::now();
-        let ledger = self.store.ledger(Visit(access), now, true).await?;
+        let mut ledger = self.store.ledger(Visit(access), now, true).await?;
+        // Its breaks also count around what is booked already.
+        for saved in ledger.offers.iter_mut().filter(|saved| saved.id == offer.id) {
+            *saved = offer.clone();
+        }
         Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(&offer), slots: ledger.free(&offer, minutes, None, now, range)?, mail: self.mails })
     }
 
@@ -593,7 +598,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let ahead: Vec<_> = ledger.bookings.iter().filter(|booking| booking.is_ahead(now) && booking.visitor.email == visitor.email).collect();
         let same = ahead.iter().filter(|booking| booking.offer_id == Some(offer.id)).count();
         if ahead.len() >= MOST_AHEAD || offer.per_guest.is_some_and(|most| same >= most.into()) {
-            return Err(Error::TooMany);
+            return Err(Error::Refused);
         }
         // Only what really takes time counts, or strangers could close the page for everyone.
         self.counter.pages.take(visit.workspace_id())?;

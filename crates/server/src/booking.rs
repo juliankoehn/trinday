@@ -22,7 +22,8 @@ pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service
         .route("/api/pages/{handle}", get(welcome::<I, S, P>))
         .route("/api/pages/{handle}/{offer}", get(free::<I, S, P>).post(book::<I, S, P>))
         .route("/api/booking", post(wish::<I, S, P>))
-        .layer(DefaultBodyLimit::max(16 * 1024))
+        // Long answers in scripts that take several bytes a letter.
+        .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
 /// Tells visitors apart. The proxy in front of us names their address last and drops what they claim themselves.

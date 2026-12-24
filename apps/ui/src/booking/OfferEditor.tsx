@@ -1,11 +1,11 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Icon, type IconName } from "../parts/icons"
 import { Toggle } from "../parts/Toggle"
 import { OFFER_SECTIONS, type OfferSection, pathOf, useGuard } from "../route"
 import type { Offer } from "./api"
 import { type Part, siteOf } from "./Bookings"
-import { cleaned, newOffer, problemOf } from "./draft"
+import { cleaned, newOffer, problemOf, same } from "./draft"
 import { After, Form, Limits, type SectionProps, SetUp, Times } from "./OfferSections"
 import { Preview } from "./Preview"
 import { copyLink, w } from "./words"
@@ -17,16 +17,25 @@ const PAGES: Record<OfferSection, (props: SectionProps) => React.ReactNode> = { 
 const reveal = (tab: HTMLElement | null) => tab?.scrollIntoView?.({ block: "nearest", inline: "center" })
 
 /** One booking type on several pages, which are saved together, next to what guests see. */
-export function OfferEditor(part: Part & { section: OfferSection; online: boolean }) {
-  const { setup, state, run, item, section, online, onItem, onGo, onMessage, confirm } = part
+export function OfferEditor(part: Part & { section: OfferSection; online: boolean; /** Before its address changes. */ onCreated: (id: string) => void }) {
+  const { setup, state, run, item, section, online, onItem, onGo, onMessage, confirm, onCreated } = part
   const page = setup.page!
-  const known = setup.offers.find((one) => one.id === item)
   const calendars = [...state.calendars.values()].filter((one) => !one.readOnly)
-  const [saved, setSaved] = useState<Offer>(() => known ?? newOffer(setup, calendars[0]?.id ?? null))
+  const [saved, setSaved] = useState<Offer>(() => setup.offers.find((one) => one.id === item) ?? newOffer(setup, calendars[0]?.id ?? null))
   const [draft, setDraft] = useState(saved)
+  const known = setup.offers.find((one) => one.id === saved.id)
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const unsaved = draft !== saved && JSON.stringify(draft) !== JSON.stringify(saved)
+  const unsaved = draft !== saved && !same(draft, saved)
+  // Someone may change or delete it on another device.
+  useEffect(() => {
+    if (unsaved || busy) return
+    if (!known && item !== "new") onItem(undefined, true)
+    else if (known && !same(known, saved)) {
+      setSaved(known)
+      setDraft(known)
+    }
+  }, [known, unsaved, busy])
   useGuard(unsaved, () => confirm(w.discardTitle, w.discardText, w.discard), pathOf({ area: "bookings", tab: "offers", item }))
   const go = (section: OfferSection) => onGo({ tab: "offers", item, section })
   const link = known && `${siteOf(setup)}/b/${page.handle}/${known.slug}`
@@ -38,16 +47,20 @@ export function OfferEditor(part: Part & { section: OfferSection; online: boolea
       go(problem.section)
       return setError(problem.text)
     }
+    if (known && !same(known, saved) && !(await confirm(w.changedTitle, w.changedText, w.saveAnyway))) return
     setBusy(true)
-    const failure = await run({ action: "saveOffer", offer })
+    const failure = await run({ action: "saveOffer", offer, ...(known && { was: known }) })
     setBusy(false)
-    if (failure) return setError(failure === "stale" ? w.slugTaken : w.failed)
+    if (failure) return setError(failure === "stale" ? w.slugTaken : failure === "refused" ? w.changedNow : w.failed)
     setError(undefined)
     setSaved(offer)
     // What was typed meanwhile stays.
     setDraft((now) => (now === draft ? offer : now))
     onMessage(w.saved)
-    if (!known) onGo({ tab: "offers", item: offer.id, section }, true)
+    if (item !== offer.id) {
+      onCreated(offer.id)
+      onGo({ tab: "offers", item: offer.id, section }, true)
+    }
   }
   async function remove() {
     if (!(await confirm(w.deleteOffer, w.deleteOfferText(draft.title)))) return
@@ -76,36 +89,38 @@ export function OfferEditor(part: Part & { section: OfferSection; online: boolea
       </nav>
       <fieldset disabled={!online} className="contents">
         <main className="min-w-0 flex-1 overflow-y-auto phone:min-h-0">
+          <header className="sticky top-0 z-10 border-b border-line bg-paper px-8 py-2.5 phone:px-4">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight">{draft.title || w.newOffer}</h2>
+              <div className="contents phone:order-1 phone:flex phone:w-full phone:items-center phone:gap-1.5">
+                <Toggle label={w.activeName(draft.title || w.newOffer)} checked={draft.active} onChange={(active) => setDraft({ ...draft, active })} />
+                <span className="hidden flex-1 phone:block" />
+                {link && <button type="button" aria-label={w.copyLink} title={w.copyLink} onClick={() => void copyLink(link, onMessage)} className="icon-button ml-1.5"><Icon name="copy" /></button>}
+                {link && <a href={link} target="_blank" rel="noopener noreferrer" aria-label={w.openOffer} title={w.openOffer} className="icon-button"><Icon name="link" /></a>}
+                {known && <button type="button" aria-label={w.remove} title={w.remove} onClick={() => void remove()} className="icon-button"><Icon name="trash" /></button>}
+                <Dialog>
+                  <DialogTrigger type="button" className="button bg-side wide:hidden">{w.preview}</DialogTrigger>
+                  <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
+                  <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[calc(100dvh-2rem)] w-240 max-w-[calc(100vw-2rem)] flex-col">
+                    <div className="flex items-center border-b border-line py-2 pr-2 pl-5"><DialogTitle className="flex-1 text-[15px] font-semibold">{w.preview}</DialogTitle><DialogClose aria-label={w.closePreview} className="icon-button"><Icon name="close" /></DialogClose></div>
+                    <div className="@container overflow-y-auto p-5 text-[14px]">{shown}</div>
+                  </DialogContent>
+                </Dialog>
+              </div>
+              <button type="submit" form="offer" disabled={busy} className="button primary ml-1.5">{w.save}</button>
+            </div>
+            {!online && <p role="status" className="mt-1 text-mute">{w.offline}</p>}
+            {error && <p role="alert" className="mt-1.5 text-danger">{error}</p>}
+          </header>
+          {/* Apart from the header, because the form in the preview must not end up inside of this one. */}
           <form
+            id="offer"
             noValidate
             onSubmit={(event) => {
               event.preventDefault()
               if (!busy) void save()
             }}
           >
-            <header className="sticky top-0 z-10 border-b border-line bg-paper px-8 py-2.5 phone:px-4">
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight">{draft.title || w.newOffer}</h2>
-                <div className="contents phone:order-1 phone:flex phone:w-full phone:items-center phone:gap-1.5">
-                  <Toggle label={w.activeName(draft.title || w.newOffer)} checked={draft.active} onChange={(active) => setDraft({ ...draft, active })} />
-                  <span className="hidden flex-1 phone:block" />
-                  {link && <button type="button" aria-label={w.copyLink} title={w.copyLink} onClick={() => void copyLink(link, onMessage)} className="icon-button ml-1.5"><Icon name="copy" /></button>}
-                  {link && <a href={link} target="_blank" rel="noopener noreferrer" aria-label={w.openOffer} title={w.openOffer} className="icon-button"><Icon name="link" /></a>}
-                  {known && <button type="button" aria-label={w.remove} title={w.remove} onClick={() => void remove()} className="icon-button"><Icon name="trash" /></button>}
-                  <Dialog>
-                    <DialogTrigger type="button" className="button bg-side wide:hidden">{w.preview}</DialogTrigger>
-                    <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-                    <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[calc(100dvh-2rem)] w-240 max-w-[calc(100vw-2rem)] flex-col">
-                      <div className="flex items-center border-b border-line py-2 pr-2 pl-5"><DialogTitle className="flex-1 text-[15px] font-semibold">{w.preview}</DialogTitle><DialogClose aria-label={w.closePreview} className="icon-button"><Icon name="close" /></DialogClose></div>
-                      <div className="@container overflow-y-auto p-5 text-[14px]">{shown}</div>
-                    </DialogContent>
-                  </Dialog>
-                </div>
-                <button type="submit" disabled={busy} className="button primary ml-1.5">{w.save}</button>
-              </div>
-              {!online && <p role="status" className="mt-1 text-mute">{w.offline}</p>}
-              {error && <p role="alert" className="mt-1.5 text-danger">{error}</p>}
-            </header>
             <div className="max-w-150 px-8 py-5 phone:px-4">
               <h3 className="mb-3 text-[15px] font-semibold phone:sr-only">{w.sections[section]}</h3>
               <Section {...part} draft={draft} known={known !== undefined} calendars={calendars} set={(change) => setDraft((now) => ({ ...now, ...change }))} />

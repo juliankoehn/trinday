@@ -38,7 +38,7 @@ export type Setup = { /** Where the public pages are, without a slash at the end
 export type BookingCommand =
   | { action: "savePage"; page: Page; /** Both are for the first schedule, which a new page gets. */ tz: string; hours: string }
   | { action: "saveSchedule"; schedule: Schedule }
-  | { action: "saveOffer"; offer: Offer }
+  | { action: "saveOffer"; offer: Offer; /** Fails with `refused` when it is no longer like this. */ was?: Offer }
   | { action: "deleteSchedule" | "deleteOffer" | "accept"; id: string }
   | { action: "decline" | "cancel"; id: string; reason: string }
 
@@ -46,4 +46,4 @@ export type BookingCommand =
 export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[] }
 /** What a visitor picked and filled in. A question that is agreed to has the answer "✓". */
 export type Choices = { minutes?: number; place?: string; detail?: string; answers: Record<string, string[]> }
-export type Ticket = { id: string; host: string; title: string; location: string; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }
+export type Ticket = { id: string; host: string; title: string; location: string; placeByGuest: boolean; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }

@@ -7,8 +7,10 @@ export const summaryOf = ({ title, host }: Pick<Ticket, "title" | "host">) => `$
 /** Pages of others that open with the event filled in. */
 export function calendarLinks(ticket: Ticket) {
   const text = summaryOf(ticket)
-  const google = new URLSearchParams({ action: "TEMPLATE", text, dates: `${compact(ticket.start)}/${compact(ticket.end)}`, location: ticket.location })
-  const outlook = new URLSearchParams({ path: "/calendar/action/compose", rru: "addevent", subject: text, startdt: new Date(ticket.start).toISOString(), enddt: new Date(ticket.end).toISOString(), location: ticket.location })
+  // Their own number or address is nobody else's business.
+  const location = ticket.placeByGuest ? "" : ticket.location
+  const google = new URLSearchParams({ action: "TEMPLATE", text, dates: `${compact(ticket.start)}/${compact(ticket.end)}`, location })
+  const outlook = new URLSearchParams({ path: "/calendar/action/compose", rru: "addevent", subject: text, startdt: new Date(ticket.start).toISOString(), enddt: new Date(ticket.end).toISOString(), location })
   // Outlook shows a plus as it is.
   const query = outlook.toString().replaceAll("+", "%20")
   return [

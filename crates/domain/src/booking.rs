@@ -267,9 +267,13 @@ impl Offer {
         let places = self.places.len() <= 10
             && self.places.iter().all(|place| {
                 let own = matches!(place.kind, PlaceKind::Address | PlaceKind::Online);
-                if own { (1..=500).contains(&length(&place.text)) && one_line(place.text.expose()) } else { length(&place.text) == 0 }
+                // Another word than a link could not be kept from strangers until the user agrees.
+                let link = place.kind != PlaceKind::Online || place.text.expose().split_whitespace().any(is_link);
+                link && if own { (1..=500).contains(&length(&place.text)) && one_line(place.text.expose()) } else { length(&place.text) == 0 }
             });
         let questions = self.questions.len() <= 30
+            // With the answers they have to fit into the notes of an event.
+            && self.questions.iter().map(|question| length(&question.label)).sum::<usize>() <= 7000
             && self.questions.iter().all(|question| {
                 let options = if matches!(question.kind, QuestionKind::One | QuestionKind::Many) { 1..=50 } else { 0..=0 };
                 (1..=500).contains(&length(&question.label)) && length(&question.hint) <= 500 && options.contains(&question.options.len()) && question.options.iter().all(|option| (1..=200).contains(&length(option)))
@@ -319,11 +323,11 @@ impl Offer {
                 return Err(Error::InvalidGuest);
             }
             let answer = given.join(", ");
-            size += answer.chars().count() + length(&question.label);
+            size += answer.chars().count();
             answers.push(Answered { question: question.label.clone(), answer: answer.as_str().into() });
         }
         // It all has to fit into the notes of an event.
-        if size > 12_000 {
+        if size > 10_000 {
             return Err(Error::TooLong);
         }
         Ok(Agreed { minutes, location, by_guest, answers })
@@ -346,6 +350,12 @@ impl Question {
             QuestionKind::Check => given[0] == "✓",
         }
     }
+}
+
+/// Also without a scheme, as people type it.
+pub fn is_link(word: &str) -> bool {
+    let host = |host: &str| host.rsplit_once('.').is_some_and(|(name, end)| !name.is_empty() && end.len() >= 2 && end.bytes().all(|b| b.is_ascii_alphabetic()));
+    word.contains("://") || word.split_once('/').is_some_and(|(name, _)| host(name))
 }
 
 fn one_line(text: &str) -> bool {

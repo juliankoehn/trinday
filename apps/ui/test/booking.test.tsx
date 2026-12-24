@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../src/App"
@@ -142,6 +142,43 @@ describe("the area for bookings", () => {
     await waitFor(() => expect(api.setup.offers[0].questions).toMatchObject([{ label: "Betriebsstätte", kind: "short", required: true, options: [] }]))
   })
 
+  it("never saves from the preview that lies over the form", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/form")
+    await user.click(await screen.findByRole("button", { name: w.preview }))
+    const preview = within(await screen.findByRole("dialog"))
+    await user.type(await preview.findByLabelText(w.yourName), "Kim")
+    await user.type(preview.getByLabelText(w.yourEmail), "kim@example.com{Enter}")
+    expect((await preview.findByRole("alert")).textContent).toBe(w.previewBook)
+    expect(api.bookingCommands).toEqual([])
+  })
+
+  it("asks before it overwrites what changed on another device", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1")
+    await user.type(await screen.findByLabelText(w.title), "!")
+    api.setup.offers = [{ ...api.setup.offers[0], description: "Von woanders" }]
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.changedNow)).toBeTruthy()
+    expect(api.setup.offers[0].title).toBe("Gespräch")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await user.click(await screen.findByRole("button", { name: w.saveAnyway }))
+    await waitFor(() => expect(api.setup.offers[0]).toMatchObject({ title: "Gespräch!", description: "" }))
+  })
+
+  it("needs a link for a place online", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    api.setup.offers = [{ ...api.setup.offers[0], places: [{ id: "p1", kind: "online", text: "Zoom 123 456" }] }]
+    open(api, "/bookings/offers/o1")
+    await user.type(await screen.findByLabelText(w.title), "!")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.linkMissing)).toBeTruthy()
+    expect(api.bookingCommands).toEqual([])
+  })
+
   it("shows the times of the schedule and leads to them", async () => {
     const user = userEvent.setup()
     const api = prepared()
@@ -252,7 +289,7 @@ describe("the area for bookings", () => {
 class FakePublic implements PublicApi {
   slotsLeft = [inDays(3, 9), inDays(3, 10), inDays(4, 9)]
   asked: Range[] = []
-  ticket: Ticket = { id: "t1", host: "Ada", title: "Gespräch", location: "https://meet.example.com/x", start: this.slotsLeft[0], end: inDays(3, 10), status: "accepted", reason: "", visitor, handle: "ada", slug: "talk", confirm: false, mail: true, thanks: "", redirect: "" }
+  ticket: Ticket = { id: "t1", host: "Ada", title: "Gespräch", location: "https://meet.example.com/x", start: this.slotsLeft[0], end: new Date(Date.parse(this.slotsLeft[0]) + 30 * 60_000).toISOString(), status: "accepted", reason: "", visitor, handle: "ada", slug: "talk", confirm: false, mail: true, thanks: "", redirect: "", placeByGuest: false }
   refuse?: PublicError
   booked: unknown[][] = []
   key = "secret"
@@ -326,7 +363,7 @@ describe("the page for visitors", () => {
     expect(screen.getByLabelText<HTMLInputElement>(w.yourName).value).toBe("Gast")
     await user.click(screen.getByRole("button", { name: w.book }))
     expect(await screen.findByRole("heading", { name: w.done })).toBeTruthy()
-    expect(api.booked).toEqual([["ada", "talk", api.slotsLeft[1], { name: "Gast", email: "gast@example.com", notes: "", tz: "Europe/Berlin", lang: navigator.language }, { place: "p1", answers: {} }, expect.stringMatching(/^[0-9a-f]{64}$/)]])
+    expect(api.booked).toEqual([["ada", "talk", api.slotsLeft[1], { name: "Gast", email: "gast@example.com", notes: "", tz: "Europe/Berlin", lang: navigator.language }, { minutes: 30, place: "p1", answers: {} }, expect.stringMatching(/^[0-9a-f]{64}$/)]])
     expect(location.pathname + location.hash).toBe(`/b#${api.key}`)
     expect(screen.getByText(w.keepMail(visitor.email))).toBeTruthy()
   })
@@ -387,6 +424,31 @@ describe("the page for visitors", () => {
       expect(screen.queryByRole("link", { name: w.goOn }) !== null).toBe(redirect.startsWith("https"))
       unmount()
     }
+  })
+
+  it("keeps the picked length when the page is loaded again", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.shown = { ...api.shown, lengths: [30, 60] }
+    visit(api, "/b/ada/talk")
+    await user.click(await screen.findByRole("button", { name: w.minutes(60) }))
+    await pickDay(user, api.slotsLeft[0])
+    await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))
+    const state = history.state
+    cleanup()
+    history.replaceState(state, "", "/b/ada/talk")
+    render(<Book api={api} />)
+    await user.type(await screen.findByLabelText(w.yourName), "Gast")
+    await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+    await user.click(screen.getByRole("button", { name: w.book }))
+    await waitFor(() => expect(api.booked[0]?.[4]).toMatchObject({ minutes: 60 }))
+    // The answer is about 30 minutes, so an earlier try must have worked.
+    expect(await screen.findByText(w.bookedBefore)).toBeTruthy()
+  })
+
+  it("keeps what guests wrote about the place out of links to other calendars", () => {
+    const ticket = { ...new FakePublic().ticket, location: "040 123456", placeByGuest: true }
+    expect(calendarLinks(ticket).some(({ url }) => url.includes("123456"))).toBe(false)
   })
 
   it("fills in the event at other calendars", () => {

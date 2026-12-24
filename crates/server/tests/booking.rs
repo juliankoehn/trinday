@@ -223,7 +223,7 @@ async fn one_address_cannot_fill_the_calendar() {
     for n in 0..11 {
         last = host.book(&format!("{:02}:{:02}", 9 + n / 4, n % 4 * 15)).await.0;
     }
-    assert_eq!((last, host.events().await.len()), (StatusCode::TOO_MANY_REQUESTS, 10));
+    assert_eq!((last, host.events().await.len()), (StatusCode::FORBIDDEN, 10));
 }
 
 #[tokio::test]
@@ -290,7 +290,7 @@ async fn one_visitor_can_be_limited() {
     let mut host = Host::open(&api, &a).await;
     host.save(json!({ "perGuest": 1 })).await;
     let (_, first) = host.choose("10:00", json!({})).await;
-    assert_eq!(host.choose("11:00", json!({})).await.0, 429);
+    assert_eq!(host.choose("11:00", json!({})).await.0, 403);
     host.wish(&first["key"], json!({ "action": "cancel" })).await;
     assert_eq!(host.choose("11:00", json!({})).await.0, 200);
 }
@@ -310,4 +310,24 @@ async fn a_preview_needs_no_saving() {
     assert_ne!(send(&api, Some(&b), "POST", &path, Some(body.clone())).await.0, 200);
     let own = format!("/api/workspaces/{}/booking/preview", other.user.workspace);
     assert_eq!(send(&api, Some(&b), "POST", &own, Some(body)).await.0, 404, "with a schedule of someone else");
+}
+
+#[tokio::test]
+async fn an_offer_changed_elsewhere_is_not_overwritten() {
+    let (api, a, _) = api().await;
+    let host = Host::open(&api, &a).await;
+    let opened = host.offer.clone();
+    let change = |words: &str| {
+        let mut offer = opened.clone();
+        offer["description"] = json!(words);
+        offer
+    };
+    host.ask(json!({ "action": "saveOffer", "offer": change("one"), "was": opened })).await;
+    let late = json!({ "action": "saveOffer", "offer": change("two"), "was": opened });
+    assert_eq!(host.try_ask(late).await.0, 403);
+    host.ask(json!({ "action": "saveOffer", "offer": change("two"), "was": change("one") })).await;
+    // What would show a code for a call to strangers.
+    let mut code = opened.clone();
+    code["places"] = json!([{ "id": Uuid::new_v4(), "kind": "online", "text": "Zoom 123 456 789" }]);
+    assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": code })).await.0, 422);
 }

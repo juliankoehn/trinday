@@ -98,6 +98,7 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
   // In the history, so that going back leads to the times and not away.
   const [start, setStart] = useState<string | undefined>(() => history.state?.start)
   const [secret] = useState(newKey)
+  const first = useRef<string>(undefined)
   const load = useCallback(
     (range: Range, minutes?: number) =>
       api.free(handle, slug, range, minutes).catch((error) => {
@@ -115,16 +116,18 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
   return (
     <Frame wide title={title}>
       <Picker
-        load={load} start={start} onTitle={setTitle} onHost={() => go(`/b/${handle}`)} hostPath={`/b/${handle}`} onBack={() => history.back()}
-        onStart={(slot) => {
-          history.pushState({ start: slot }, "")
+        load={load} start={start} length={history.state?.minutes} onTitle={setTitle} onHost={() => go(`/b/${handle}`)} hostPath={`/b/${handle}`} onBack={() => history.back()}
+        onStart={(slot, minutes) => {
+          history.pushState({ start: slot, minutes }, "")
           setStart(slot)
         }}
-        onBook={async (visitor, choices) => {
+        onBook={async (visitor, choices, where) => {
+          first.current ??= where
           const { key, ticket } = await api.book(handle, slug, start!, visitor, choices, secret)
           // Going back must not lead to a form that books once more.
-          // After a lost answer the first try may have worked, with another time.
-          const other = Date.parse(ticket.start) !== Date.parse(start!)
+          // After a lost answer the first try may have worked, with another time, length or place.
+          const elsewhere = first.current !== where && (where ? ticket.location !== where : ticket.location === first.current)
+          const other = Date.parse(ticket.start) !== Date.parse(start!) || Date.parse(ticket.end) - Date.parse(ticket.start) !== choices.minutes! * 60_000 || elsewhere
           go(`/b#${key}`, true, { other })
           // Without a mail this page is all the visitor has.
           if (ticket.mail && !other && isSafe(ticket.redirect)) leave(ticket.redirect)

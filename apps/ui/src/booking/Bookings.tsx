@@ -1,5 +1,5 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
 import { formatTime, locale } from "../i18n"
@@ -53,6 +53,8 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
         setSetup(await store.booking(command))
         setFailed(false)
       } catch (error) {
+        // Someone else changed it, so what is shown here is old.
+        if (error instanceof ApiError && error.kind === "refused") setAgain((again) => again + 1)
         return error instanceof ApiError ? error.kind : "unavailable"
       }
     },
@@ -60,9 +62,15 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
   )
   const preview = useCallback<Store["preview"]>((offer, range) => store.preview(offer, range), [store])
   // One that is gone, or from an old link, shows the list.
-  const item = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
+  const found = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
+  // An open editor stays when its booking type is deleted elsewhere, and when a new one gets its address.
+  const editor = useRef<{ item: string; key: number }>(undefined)
+  const count = useRef(0)
+  if (tab !== "offers" || !route.item) editor.current = undefined
+  else if (found && editor.current?.item !== found) editor.current = { item: found, key: ++count.current }
+  const item = found ?? (route.item === editor.current?.item ? route.item : undefined)
   const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
-  if (part?.setup.page && tab === "offers" && item) return <OfferEditor key={item} {...part} online={online} section={route.section ?? "setup"} />
+  if (part?.setup.page && tab === "offers" && item) return <OfferEditor key={editor.current?.key} {...part} onCreated={(id) => void (editor.current = { item: id, key: count.current })} online={online} section={route.section ?? "setup"} />
   return (
     <>
       <nav aria-label={w.area} className={`${setup?.page ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>

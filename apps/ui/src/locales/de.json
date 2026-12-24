@@ -742,7 +742,7 @@
     "keep": "Speichere diese Seite. Nur hier kannst du verschieben oder absagen.",
     "keepMail": "Eine E-Mail an {email} ist unterwegs. Darin steht auch der Link zu dieser Seite, auf der du verschieben oder absagen kannst.",
     "noAnswer": "Der Server hat nicht geantwortet. Versuch es noch einmal, gebucht wird trotzdem nur einmal.",
-    "bookedBefore": "Dein erster Versuch hatte doch geklappt, deshalb gilt diese Zeit. Du kannst den Termin hier verschieben.",
+    "bookedBefore": "Dein erster Versuch hatte doch geklappt, deshalb gelten diese Angaben. Du kannst den Termin hier verschieben oder absagen.",
     "checkInput": "Bitte prüfe deine Angaben.",
     "changedMeanwhile": "Die Buchung hat sich inzwischen geändert.",
     "askHost": "Das geht hier nicht mehr. Bitte wende dich direkt an {name}.",
@@ -887,7 +887,16 @@
     "questionCount": "{n, plural, =0{Name und E-Mail} one{{n} eigene Frage} other{{n} eigene Fragen}}",
     "atOnce": "Sofort gebucht",
     "onRequest": "Auf Anfrage",
-    "noticeShort": "Vorlauf: {time}"
+    "noticeShort": "Vorlauf: {time}",
+    "linkMissing": "Ein Online-Ort braucht einen Link, zum Beispiel https://meet.google.com/…",
+    "questionsLong": "Die Fragen sind zusammen zu lang.",
+    "changedTitle": "Änderungen überschreiben?",
+    "changedText": "Diese Buchungsart wurde inzwischen auf einem anderen Gerät geändert. Wenn du speicherst, gilt nur noch deine Fassung.",
+    "saveAnyway": "Trotzdem speichern",
+    "changedNow": "Diese Buchungsart wurde gerade auf einem anderen Gerät geändert. Gespeichert ist noch nichts.",
+    "addressLink": "Bitte schreib die Adresse als Text, nicht als Link.",
+    "answersLong": "Deine Antworten sind zusammen zu lang.",
+    "enough": "Mit dieser E-Mail-Adresse sind schon so viele Termine gebucht, wie möglich sind."
   },
   "catalog": {
     "icloud": {

@@ -44,7 +44,14 @@ impl BookingStore for PgStore {
                 }
                 sqlx::query("delete from booking_schedule where workspace_id = $1 and id = $2").bind(ws).bind(id).execute(&mut *tx).await.map_err(hide)?;
             }
-            Command::SaveOffer { offer } => {
+            Command::SaveOffer { offer, was } => {
+                if let Some(was) = &was {
+                    let stored = sqlx::query("select offer from booking_offer where workspace_id = $1 and id = $2 for update").bind(ws).bind(offer.id);
+                    let same = stored.fetch_optional(&mut *tx).await.map_err(hide)?.is_some_and(|row| row.get::<Json<Offer>, _>(0).0 == **was);
+                    if !same {
+                        return Err(Error::Refused);
+                    }
+                }
                 if let Some(calendar) = offer.calendar_id {
                     let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(calendar);
                     if known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get::<bool, _>(0) && offer.active {

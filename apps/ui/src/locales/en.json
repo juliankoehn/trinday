@@ -742,7 +742,7 @@
     "keep": "Save this page. It is the only place where you can move or cancel the booking.",
     "keepMail": "An email to {email} is on its way. It also has the link to this page, where you can move or cancel the booking.",
     "noAnswer": "The server did not answer. Try again, you will still be booked only once.",
-    "bookedBefore": "Your first try had worked after all, so this is the time that counts. You can move the booking here.",
+    "bookedBefore": "Your first try had worked after all, so this is what counts. You can move or cancel it here.",
     "checkInput": "Please check what you entered.",
     "changedMeanwhile": "The booking has changed meanwhile.",
     "askHost": "This is no longer possible here. Please contact {name} directly.",
@@ -887,7 +887,16 @@
     "questionCount": "{n, plural, =0{Name and email} one{{n} own question} other{{n} own questions}}",
     "atOnce": "Booked right away",
     "onRequest": "On request",
-    "noticeShort": "Notice: {time}"
+    "noticeShort": "Notice: {time}",
+    "linkMissing": "An online place needs a link, for example https://meet.google.com/…",
+    "questionsLong": "The questions are too long together.",
+    "changedTitle": "Overwrite changes?",
+    "changedText": "This booking type was changed on another device. If you save, only your version stays.",
+    "saveAnyway": "Save anyway",
+    "changedNow": "This booking type was just changed on another device. Nothing is saved yet.",
+    "addressLink": "Please write the address as text, not as a link.",
+    "answersLong": "Your answers are too long together.",
+    "enough": "This email address already has as many bookings as possible."
   },
   "catalog": {
     "icloud": {

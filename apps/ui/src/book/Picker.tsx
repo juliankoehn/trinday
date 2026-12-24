@@ -24,17 +24,28 @@ export function wrongAnswer({ kind, required }: Question, given: string[]) {
 }
 
 export const placeName = ({ kind, text }: Place) => (kind === "address" ? text : w.placeShown[kind])
+/** Several links look the same as long as they are not shown. */
+const numbered = (place: Place, places: Place[]) => {
+  const alike = places.filter((one) => placeName(one) === placeName(place))
+  return alike.length > 1 ? `${placeName(place)} (${alike.indexOf(place) + 1})` : placeName(place)
+}
+/** Pasted text can bring tabs and line breaks. */
+const inLine = (text: string) => text.trim().replace(/\s+/g, " ")
+/** The server takes no more in one booking. */
+const MOST_ANSWERS = 10_000
 const PLACE_ICON = { address: "pin", online: "video", phone: "phone", guest: "pin" } as const
 
 type Props = {
   /** Must stay the same between renders. */
   load: (range: Range, minutes?: number) => Promise<Free>
   start?: string
-  onStart: (start: string) => void
+  /** Picked before the page was loaded again. */
+  length?: number
+  onStart: (start: string, minutes?: number) => void
   /** From the form to the times. */
   onBack: () => void
   /** Without it this is only a preview. */
-  onBook?: (visitor: Visitor, choices: Choices) => Promise<void>
+  onBook?: (visitor: Visitor, choices: Choices, /** As far as it is known before booking. */ where: string) => Promise<void>
   /** Counts more than what is loaded. */
   about?: { name: string; offer: Shown }
   hostPath?: string
@@ -43,11 +54,11 @@ type Props = {
 }
 
 /** Picks a time and asks for everything that is needed to book it. */
-export function Picker({ load, start, onStart, onBack, onBook, about: given, hostPath, onHost, onTitle }: Props) {
+export function Picker({ load, start, length, onStart, onBack, onBook, about: given, hostPath, onHost, onTitle }: Props) {
   const [loaded, setLoaded] = useState<{ name: string; offer: Shown }>()
   const about = given ?? loaded
   const [tz, setTz] = useState(ownZone)
-  const [picked, setPicked] = useState<number>()
+  const [picked, setPicked] = useState(length)
   const [wrong, setWrong] = useState<string>()
   const [round, setRound] = useState(0)
   const [notice, setNotice] = useState<string>()
@@ -63,7 +74,11 @@ export function Picker({ load, start, onStart, onBack, onBook, about: given, hos
   const minutes = picked && offer?.lengths.includes(picked) ? picked : undefined
   const slots = useCallback(
     async (range: Range) => {
-      const { slots, ...rest } = await load(range, minutes)
+      const { slots, ...rest } = await load(range, minutes).catch((error) => {
+        // The host may have taken this length away.
+        if (kindOf(error) === "invalid") setPicked(undefined)
+        throw error
+      })
       setLoaded(rest)
       return slots
     },
@@ -89,10 +104,13 @@ export function Picker({ load, start, onStart, onBack, onBook, about: given, hos
     if (places.length > 1 && !place) return ["place", w.placeMissing]
     if (place?.kind === "phone" && !isPhone(detail.trim() || "x")) return ["detail", w.phoneWrong]
     if (place?.kind === "guest" && !detail.trim()) return ["detail", w.addressMissing]
+    if (place?.kind === "guest" && detail.includes("://")) return ["detail", w.addressLink]
     for (const question of offer!.questions) {
       const what = wrongAnswer(question, answers[question.id] ?? [])
       if (what) return [question.id, what === "missing" ? w.answerMissing(question.label) : w.answerWrong(question.label)]
     }
+    const long = offer!.questions.filter(({ kind }) => kind === "long").map(({ id }) => id)
+    if (long.length && Object.values(answers).flat().join(", ").length > MOST_ANSWERS) return [long[0], w.answersLong]
     if (offer!.notes === "required" && !visitor.notes.trim()) return ["notes", w.messageMissing]
   }
   async function book() {
@@ -109,13 +127,14 @@ export function Picker({ load, start, onStart, onBack, onBook, about: given, hos
       await onBook(
         { name: visitor.name.trim(), email: visitor.email.trim(), notes: offer!.notes === "no" ? "" : visitor.notes.trim(), tz, lang: locale },
         {
-          ...(minutes && { minutes }), ...(place && { place: place.id }), ...(asksDetail && { detail: detail.trim() }),
-          answers: Object.fromEntries(offer!.questions.map(({ id }): [string, string[]] => [id, (answers[id] ?? []).map((text) => text.trim()).filter(Boolean)]).filter(([, texts]) => texts.length)),
+          minutes: minutes ?? offer!.minutes, ...(place && { place: place.id }), ...(asksDetail && { detail: inLine(detail) }),
+          answers: Object.fromEntries(offer!.questions.map(({ id, kind }): [string, string[]] => [id, (answers[id] ?? []).map((text) => (kind === "long" ? text.trim() : inLine(text))).filter(Boolean)]).filter(([, texts]) => texts.length)),
         },
+        asksDetail ? inLine(detail) : place?.text ?? "",
       )
     } catch (error) {
       const kind = kindOf(error)
-      setNotice(kind === "invalid" ? w.checkInput : kind === "unreachable" ? w.noAnswer : troubleText(kind))
+      setNotice(kind === "invalid" ? w.checkInput : kind === "unreachable" ? w.noAnswer : kind === "refused" ? w.enough : troubleText(kind))
       // What was asked for may have changed since the page was opened.
       if (kind === "taken") onBack()
       if (kind === "taken" || kind === "invalid") setRound(round + 1)
@@ -165,7 +184,7 @@ export function Picker({ load, start, onStart, onBack, onBook, about: given, hos
             tz={tz} onTz={setTz} load={slots} round={round}
             onPick={(slot) => {
               setNotice(undefined)
-              onStart(slot)
+              onStart(slot, minutes)
             }}
           />
         </div>
@@ -184,7 +203,7 @@ export function Picker({ load, start, onStart, onBack, onBook, about: given, hos
               <fieldset className="mb-4">
                 <legend className="mb-1 font-medium">{w.whichPlace}</legend>
                 {places.map((one) => (
-                  <Pickable key={one.id} type="radio" name="place" checked={place?.id === one.id} label={placeName(one)} onChange={() => {
+                  <Pickable key={one.id} type="radio" name="place" checked={place?.id === one.id} label={numbered(one, places)} onChange={() => {
                     setPlaceId(one.id)
                     setDetail("")
                   }} />

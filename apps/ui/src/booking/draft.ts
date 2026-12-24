@@ -13,6 +13,10 @@ export const newOffer = (setup: Setup, calendarId: string | null): Offer => {
 export const hasOwnText = ({ kind }: Pick<Place, "kind">) => kind === "address" || kind === "online"
 export const hasOptions = ({ kind }: Pick<Question, "kind">) => kind === "one" || kind === "many"
 
+/** Whatever order the server and this app put the fields in. */
+export const same = (a: unknown, b: unknown) => ordered(a) === ordered(b)
+const ordered = (value: unknown) => JSON.stringify(value, (_, one) => (one && typeof one === "object" && !Array.isArray(one) ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1))) : one))
+
 /** Without what is left over from writing it. */
 export const cleaned = (offer: Offer): Offer => ({
   ...offer,
@@ -32,17 +36,19 @@ export function problemOf(offer: Offer, setup: Setup, writable: (calendar: strin
   if (!isSlug(offer.slug)) return at("setup", w.slugWrong)
   if (setup.offers.some((one) => one.id !== offer.id && one.slug === offer.slug)) return at("setup", w.slugTaken)
   if (offer.places.some((place) => hasOwnText(place) && !place.text)) return at("setup", w.placeEmpty)
+  if (offer.places.some(({ kind, text }) => kind === "online" && !isLink(text))) return at("setup", w.linkMissing)
   if (offer.active && !writable(offer.calendarId)) return at("setup", w.needsCalendar)
   for (const { label, options, ...question } of offer.questions) {
     if (!label) return at("form", w.questionEmpty)
     if (hasOptions(question) && !options.length) return at("form", w.optionsEmpty(label))
     if (options.length > 50 || options.some((option) => option.length > 200)) return at("form", w.optionsWrong(label))
   }
+  if (offer.questions.reduce((sum, { label }) => sum + label.length, 0) > 7000) return at("form", w.questionsLong)
   if (offer.redirect && !/^https:\/\/[^\s/]\S*$/.test(offer.redirect)) return at("after", w.redirectWrong)
   if (offer.firstDay && offer.lastDay && offer.firstDay > offer.lastDay) return at("limits", w.periodWrong)
 }
 
-const isLink = (text: string) => text.split(/\s+/).some((word) => word.includes("://") || /^[^/]+\.[a-z]{2,}\//i.test(word))
+export const isLink = (text: string) => text.split(/\s+/).some((word) => word.includes("://") || /^[^/]+\.[a-z]{2,}\//i.test(word))
 /** What visitors would see of it, as the server does it. */
 export function shownOf(draft: Offer): Shown {
   const { slug, title, description, places, minutes, lengths, confirm, notes, questions } = cleaned(draft)
