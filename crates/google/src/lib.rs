@@ -274,6 +274,8 @@ impl Provider for Google {
                 color: Some(string(item, "backgroundColor")).filter(|color| color.len() == 7 && color.starts_with('#')).map(str::to_lowercase),
                 writable: own || item["accessRole"] == "writer",
                 shared: !own,
+                // Administrators own the calendars of others too. Those have an address as their id.
+                wanted: item["primary"] == true || own && id.ends_with("@group.calendar.google.com"),
                 // Google does not say here whether anything changed, so every sync asks.
                 marker: None,
             }

@@ -164,8 +164,8 @@ fn path(name: &str) -> String {
 async fn finds_the_calendars_and_whose_they_are() {
     let found = Fake::default().start().await.find(&credential(), None).await.unwrap();
     assert_eq!((found.home.as_str(), found.addresses, found.complete), ("microsoft:kim@example.com", Some(vec!["kim@example.com".into()]), true));
-    let all: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.color.as_deref(), one.writable, one.shared)).collect();
-    assert_eq!(all, [("main/", Some("#87d28e"), true, false), ("team/", Some("#a6d1f5"), false, true)]);
+    let all: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.color.as_deref(), one.writable, one.shared, one.wanted)).collect();
+    assert_eq!(all, [("main/", Some("#87d28e"), true, false, true), ("team/", Some("#a6d1f5"), false, true, false)]);
 }
 
 #[tokio::test]

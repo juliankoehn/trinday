@@ -284,6 +284,7 @@ impl Provider for Microsoft {
                 color: color(item),
                 writable: item["canEdit"] == true,
                 shared: !extra.main,
+                wanted: extra.main,
                 // Microsoft does not say here whether anything changed, so every sync asks.
                 marker: None,
             }

@@ -82,6 +82,8 @@ pub struct Offered {
     pub writable: bool,
     /// Belongs to someone else or is shared with others.
     pub shared: bool,
+    /// Comes along unless the user says otherwise.
+    pub wanted: bool,
     pub marker: Option<String>,
 }
 
@@ -158,6 +160,18 @@ pub struct Connection {
     pub refused: Vec<Uuid>,
     /// How many events the app cannot show.
     pub unreadable: i64,
+    /// All that the account has, also those the user does not want here.
+    pub calendars: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Choice {
+    pub id: Uuid,
+    /// As the provider calls it.
+    pub name: Text,
+    pub shared: bool,
+    pub chosen: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -179,6 +193,8 @@ pub enum Command {
     Sync,
     /// Take back the refused change of an event.
     Discard { event: Uuid },
+    /// Whether a calendar of the account is wanted here. At the provider nothing changes.
+    Choose { calendar: Uuid, chosen: bool },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -262,7 +278,11 @@ pub trait SyncStore: Send + Sync + 'static {
     fn origin(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(Option<String>, Owner), Error>> + Send;
     /// Makes the calendars here the ones that the account has. Also tells whether that changed something.
     /// A calendar goes only after several lists without it, because a list can be wrong.
+    /// Only those the user wants come here.
     fn link(&self, access: Access, connection: Uuid, found: &Found) -> impl Future<Output = Result<(Vec<Link>, bool), Error>> + Send;
+
+    /// Fails with `Refused` for one that bookings or copies go to, and with `Stale` while changes wait to be sent.
+    fn choose(&self, access: Access, connection: Uuid, calendar: Uuid, chosen: bool) -> impl Future<Output = Result<(), Error>> + Send;
 
     /// Events of the workspace that are missing here although nobody deleted them, like one that was on its way
     /// to a calendar that is gone. With the calendar and account they come from. Copies are never lost: those have to go.
@@ -438,6 +458,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 let (calendar, known) = self.store.refused(access, connection, event).await?;
                 self.store.settle(access, calendar, vec![discard(known, calendar, &owner)]).await?;
                 self.restore(access).await?;
+            }
+            Command::Choose { calendar, chosen } => {
+                self.store.choose(access, connection, calendar, chosen).await?;
+                self.restore(access).await?;
+                self.renew(access).await;
             }
         }
         self.tell(workspace_id);

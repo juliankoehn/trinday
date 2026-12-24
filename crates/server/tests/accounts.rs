@@ -1254,3 +1254,88 @@ async fn a_booking_outlives_a_disconnected_account_but_not_its_event() {
     world.sync().await;
     assert_eq!(booking_status(&world, &key).await, "cancelled");
 }
+
+impl World {
+    async fn offered(&self) -> Vec<(String, bool)> {
+        let snapshot = self.snapshot().await;
+        let all = snapshot["connections"][0]["calendars"].as_array().unwrap();
+        all.iter().map(|one| (one["name"].as_str().unwrap().to_owned(), one["chosen"] == true)).collect()
+    }
+    async fn choose(&self, name: &str, chosen: bool) -> u16 {
+        let snapshot = self.snapshot().await;
+        let all = snapshot["connections"][0]["calendars"].as_array().unwrap();
+        let id = &all.iter().find(|one| one["name"] == name).unwrap()["id"];
+        self.command(json!({ "action": "choose", "calendar": id, "chosen": chosen })).await
+    }
+    async fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.snapshot().await["calendars"].as_array().unwrap().iter().filter(|c| c["connection"].is_string()).map(|c| c["name"].as_str().unwrap().to_owned()).collect();
+        names.sort();
+        names
+    }
+}
+
+#[tokio::test]
+async fn only_chosen_calendars_come_here() {
+    let world = World::connected().await;
+    world.fake.data().put("/1/calendars/family/z.ics", &event("Z", "Zoo", ""));
+    world.sync().await;
+    let all = |family| vec![("Privat".to_owned(), true), ("Familie".to_owned(), family), ("Schule".to_owned(), true)];
+    assert_eq!(world.offered().await, all(true), "own ones first");
+    let there = world.fake.data().items.clone();
+
+    assert_eq!(world.choose("Familie", false).await, 200);
+    assert_eq!((world.offered().await, world.names().await, world.titles().await), (all(false), vec!["Privat".into(), "Schule".into()], vec!["Arzt".into()]));
+    world.fake.data().requests.clear();
+    for _ in 0..4 {
+        world.sync().await;
+    }
+    assert_eq!((world.offered().await, world.titles().await), (all(false), vec!["Arzt".into()]), "it stays away");
+    assert!(world.fake.data().items == there && !world.fake.data().requests.iter().any(|one| one.contains("family") || one.starts_with("PUT") || one.starts_with("DELETE")));
+
+    assert_eq!(world.choose("Familie", true).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!((world.offered().await, world.titles().await), (all(true), vec!["Arzt".into(), "Zoo".into()]));
+    // Nothing of someone else, and nothing that is not there.
+    assert_eq!(world.command(json!({ "action": "choose", "calendar": Uuid::new_v4(), "chosen": false })).await, 404);
+}
+
+#[tokio::test]
+async fn a_choice_that_a_running_sync_missed_holds() {
+    let world = World::connected().await;
+    world.save(&world.new_event("Kino", "Privat").await).await;
+    world.sync_while(async { assert_eq!(world.choose("Familie", false).await, 200) }).await;
+    // As if that sync had brought it back.
+    let mut tx = world.store.pool().begin().await.unwrap();
+    sqlx::query("select set_config('app.workspace_id', $1, true)").bind(&world.workspace).execute(&mut *tx).await.unwrap();
+    sqlx::query("insert into calendar (workspace_id, id, name, color, visible, connection_id, path) select workspace_id, gen_random_uuid(), name, 'blue', true, connection_id, path from calendar_choice where name = 'Familie'").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    world.sync().await;
+    assert_eq!(world.names().await, ["Privat", "Schule"]);
+}
+
+#[tokio::test]
+async fn a_calendar_in_use_cannot_be_left_out() {
+    let world = World::connected().await;
+    assert_eq!(world.edit("Arzt", "title", "Zahnarzt").await, 200);
+    assert_eq!(world.choose("Privat", false).await, 409, "the change would be lost");
+    world.service.sync_due().await.unwrap();
+    let home = world.snapshot().await["calendars"].as_array().unwrap().iter().find(|c| c["connection"].is_null()).unwrap()["name"].as_str().unwrap().to_owned();
+    assert_eq!(world.mirror("Familie", &[&home]).await, 200);
+    assert_eq!(world.choose("Familie", false).await, 403, "copies would stay there");
+
+    let (key, title) = booked(&world, "Privat").await;
+    world.sync().await;
+    assert_eq!(world.choose("Privat", false).await, 403, "bookings go there");
+    assert_eq!(world.names().await, ["Familie", "Privat", "Schule"]);
+    assert_eq!(booking_status(&world, &key).await, "accepted");
+
+    // Without its booking type the calendar may go. The booking stays as it is, here and there.
+    let path = format!("/api/workspaces/{}/booking", world.workspace);
+    let setup = send(&world.api, Some(&world.token), "GET", &path, None).await.1;
+    let gone = json!({ "action": "deleteOffer", "id": setup["offers"][0]["id"] });
+    assert_eq!(send(&world.api, Some(&world.token), "POST", &path, Some(gone)).await.0, 200);
+    assert_eq!(world.choose("Privat", false).await, 200);
+    world.sync().await;
+    assert_eq!(booking_status(&world, &key).await, "accepted");
+    world.fake.data().with(&title);
+}

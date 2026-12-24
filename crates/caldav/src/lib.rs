@@ -297,6 +297,7 @@ impl Provider for CalDav {
             color: answer.color,
             writable: answer.writable,
             shared: answer.shared,
+            wanted: true,
             marker: answer.marker,
         });
         Ok(Found { calendars: calendars.collect(), home: home.into(), addresses, complete })
