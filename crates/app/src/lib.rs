@@ -6,6 +6,7 @@ pub mod mirror;
 pub mod plan;
 pub mod post;
 pub mod sync;
+pub mod team;
 mod travel;
 mod words;
 
@@ -213,7 +214,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + team::TeamStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
@@ -222,6 +223,7 @@ pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore +
     fn open_session(&self, login: &Login, known: Option<Uuid>) -> impl Future<Output = Result<Session, Error>> + Send;
     /// Remembers what the user reads the app in, if nothing is known yet or they have `chosen` it. Whether that is new.
     fn speak(&self, user_id: Uuid, lang: &Lang, chosen: bool) -> impl Future<Output = Result<bool, Error>> + Send;
+    /// Only true for a workspace of their own, never for a team.
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
     fn plan(&self, access: Access) -> impl Future<Output = Result<domain::Plan, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
@@ -268,6 +270,7 @@ pub struct Service<I, S, P> {
     attempts: attempts::Attempts<Uuid>,
     counter: booking::Counter,
     letters: post::Limits,
+    inviting: team::Limits,
     /// Calls when someone may have to hear about a booking.
     posting: Notify,
     mails: bool,
@@ -285,7 +288,7 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), posting: Notify::new(), mails: false, plans: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, plans: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
@@ -349,11 +352,12 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         let credentials = join_all(connections.iter().map(|connection| self.store.credential(access, connection.id, "disconnect"))).await;
         let deletes = self.identity.deletes();
         let mut done = self.store.erase(access, &subject, deletes).await;
-        for _ in 0..3 {
-            // A change was saved at the same moment.
+        for turn in 1..10 {
+            // A change was saved at the same moment, here or in one of their teams.
             if done != Err(Error::Stale) {
                 break;
             }
+            tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
             done = self.store.erase(access, &subject, deletes).await;
         }
         done?;

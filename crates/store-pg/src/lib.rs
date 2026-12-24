@@ -2,6 +2,7 @@ mod booking;
 mod mirror;
 mod post;
 mod sync;
+mod team;
 mod vault;
 
 use std::collections::HashMap;
@@ -38,7 +39,7 @@ impl PgStore {
     async fn begin(&self, user_id: Uuid, workspace_id: Uuid) -> Result<Tx, Error> {
         // Later reads see the state of the first one, so an event never arrives without its calendar.
         let mut tx = self.pool.begin_with("begin isolation level repeatable read").await.map_err(hide)?;
-        sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true)")
+        sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true), set_config('app.teams', 'on', true)")
             .bind(user_id.to_string())
             .bind(workspace_id.to_string())
             .execute(&mut *tx)
@@ -108,7 +109,7 @@ impl Store for PgStore {
         let row = sqlx::query(known).bind(&subject.issuer).bind(&subject.subject).fetch_one(&self.pool).await.map_err(hide)?;
         let user_id: Uuid = row.get(0);
         let mut tx = self.begin(user_id, Uuid::nil()).await?;
-        let row = sqlx::query("select workspace_id from membership order by workspace_id limit 1").fetch_one(&mut *tx).await.map_err(hide)?;
+        let row = sqlx::query("select w.id from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.kind = 'personal' order by w.id limit 1").bind(user_id).fetch_one(&mut *tx).await.map_err(hide)?;
         Ok(Session { user_id, workspace_id: row.get(0) })
     }
 
@@ -119,7 +120,7 @@ impl Store for PgStore {
 
     async fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin(user_id, Uuid::nil()).await?;
-        let row = sqlx::query("select 1 from membership where user_id = $1 and workspace_id = $2")
+        let row = sqlx::query("select 1 from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.id = $2 and w.kind = 'personal'")
             .bind(user_id)
             .bind(workspace_id)
             .fetch_optional(&mut *tx)
@@ -215,7 +216,8 @@ impl Store for PgStore {
 
     async fn erase(&self, access: Access, subject: &Subject, pending: bool) -> Result<(), Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        // Every table with content hangs on the workspace. So far each user has exactly one, alone.
+        team::abandon(&mut tx, access.user_id(), access.workspace_id()).await?;
+        // Every table with content hangs on the workspace, and nobody else is in this one.
         sqlx::query("delete from workspace where id = $1").bind(access.workspace_id()).execute(&mut *tx).await.map_err(hide)?;
         sqlx::query("delete from app_user where id = $1").bind(access.user_id()).execute(&mut *tx).await.map_err(hide)?;
         // The browsers still have to hear that the account is gone, or they would keep what they show.

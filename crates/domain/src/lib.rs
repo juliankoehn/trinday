@@ -11,6 +11,7 @@ mod merge;
 mod plan;
 mod recur;
 mod resource;
+pub mod share;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

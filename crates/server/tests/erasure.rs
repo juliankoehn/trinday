@@ -212,3 +212,32 @@ async fn a_user_already_gone_is_fine_and_a_refusal_is_not() {
     }
     assert!(FerrisKey::new("http://example.com/", String::new(), String::new()).is_err());
 }
+
+#[tokio::test]
+async fn teams_go_on_without_whoever_left_and_end_with_the_last() {
+    let (api, a, b) = api().await;
+    let (ada, ben) = (User::open(&api, &a).await, User::open(&api, &b).await);
+    let teams = |user: &User<'_>| format!("/api/workspaces/{}/teams", user.workspace);
+    let mut founded = vec![];
+    for _ in 0..2 {
+        founded.push(send(&api, Some(&a), "POST", &teams(&ada), Some(json!({ "name": "T", "own": "Ada" }))).await.1["id"].as_str().unwrap().to_owned());
+    }
+    let [shared, alone] = &founded[..] else { unreachable!() };
+    let invite = |email: &'static str| json!({ "action": "invite", "email": email, "role": "member", "lang": "de" });
+    let key = send(&api, Some(&a), "POST", &format!("{}/{shared}", teams(&ada)), Some(invite("a@example.com"))).await.1["key"].clone();
+    let join = format!("/api/workspaces/{}/invitation", ben.workspace);
+    assert_eq!(send(&api, Some(&b), "POST", &join, Some(json!({ "key": key, "name": "Ben" }))).await.0, 200);
+    let open = send(&api, Some(&a), "POST", &format!("{}/{shared}", teams(&ada)), Some(invite("b@example.com"))).await.1["key"].clone();
+
+    assert_eq!(erase(&api, &a, &ada.workspace).await.0, 200);
+    let (status, view) = send(&api, Some(&b), "GET", &format!("{}/{shared}", teams(&ben)), None).await;
+    assert_eq!((status.as_u16(), &view["role"], view["members"].as_array().unwrap().len()), (200, &json!("admin"), 1));
+    assert_eq!(view["invitations"], json!([]));
+    assert_eq!(send(&api, Some(&b), "POST", &join, Some(json!({ "key": open }))).await.0, 404);
+    assert_eq!(rows(alone).await[0], 0);
+    assert_eq!(rows(&ada.workspace).await[0], 0);
+    assert_eq!(rows(shared).await[0], 1);
+
+    assert_eq!(erase(&api, &b, &ben.workspace).await.0, 200);
+    assert_eq!(rows(shared).await[0], 0);
+}

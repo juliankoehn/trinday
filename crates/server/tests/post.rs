@@ -60,6 +60,7 @@ impl World {
         let alone = ALONE.lock().await;
         let store = PgStore::connect(&database(), master()).await.unwrap();
         sqlx::query("delete from booking_job").execute(store.pool()).await.unwrap();
+        sqlx::query("delete from invitation_job").execute(store.pool()).await.unwrap();
         let token = Uuid::new_v4().to_string();
         let service = Arc::new(Service::new(DevIdentity::new([(token.clone(), token.clone())]), PgStore::connect(&database(), master()).await.unwrap(), nowhere()).with_mail());
         Self { api: router(service.clone()), service, store, host: format!("{token}@example.org"), token, out: Outbox::default(), _alone: alone }
@@ -489,4 +490,60 @@ async fn mail_never_holds_what_a_stranger_wrote() {
     host.user.change(json!({ "events": { "upsert": [event] } })).await;
     world.hurry().await;
     assert!(world.sent().await.0[0].text.contains("Büro 7"));
+}
+
+#[tokio::test]
+async fn invites_by_mail() {
+    let world = World::new().await;
+    let user = common::User::open(&world.api, &world.token).await;
+    let teams = format!("/api/workspaces/{}/teams", user.workspace);
+    let team = common::send(&world.api, Some(&world.token), "POST", &teams, Some(json!({ "name": "Praxis <Nord>", "own": "Ada" }))).await.1["id"].as_str().unwrap().to_owned();
+    let path = format!("{teams}/{team}");
+    let invite = async |email: &str| common::send(&world.api, Some(&world.token), "POST", &path, Some(json!({ "action": "invite", "email": email, "role": "member", "lang": "de" }))).await.1["key"].as_str().unwrap().to_owned();
+    let sent = async || {
+        world.service.invite_due(&world.out, "https://app.test").await.unwrap();
+        std::mem::take(&mut *world.out.letters.lock().unwrap())
+    };
+    let secrets = async || -> (i64, bool) {
+        let mut tx = world.store.pool().begin().await.unwrap();
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(&team).execute(&mut *tx).await.unwrap();
+        sqlx::query_as("select count(secret), coalesce(bool_or(undelivered), false) from invitation").fetch_one(&mut *tx).await.unwrap()
+    };
+
+    let key = invite(GUEST).await;
+    world.out.fault.store(1, Ordering::Relaxed);
+    assert!(sent().await.is_empty());
+    assert_eq!(secrets().await, (1, false), "it still has to go out");
+    world.out.fault.store(0, Ordering::Relaxed);
+    sqlx::query("update invitation_job set due_at = now()").execute(world.store.pool()).await.unwrap();
+    let [letter] = &sent().await[..] else { panic!("one mail") };
+    assert_eq!((letter.to.as_str(), letter.from.as_str(), letter.subject.as_str()), (GUEST, "Trinday", "Einladung ins Team Praxis <Nord>"));
+    assert!(letter.text.contains(&format!("https://app.test/join#{key}")) && letter.html.contains(&format!("https://app.test/join#{key}")));
+    assert!(letter.html.contains("Praxis &lt;Nord&gt;") && !letter.html.contains("<Nord>"));
+    assert_eq!(secrets().await, (0, false));
+    assert!(sent().await.is_empty());
+
+    // When it comes back, whoever invited them sees that.
+    let id: Uuid = letter.id[..36].parse().unwrap();
+    let back = |about: Uuid| Incoming { id: None, from: "mailer-daemon@example.com".into(), about: vec![about], automatic: true, bounce: true, calendar: None, text: String::new() };
+    assert_eq!(world.service.receive(back(Uuid::new_v4())).await, Ok(false));
+    assert_eq!(world.service.receive(back(id)).await, Ok(true));
+    assert_eq!(secrets().await, (0, true));
+
+    // One that was replaced or withdrawn is not sent, and a refused one is marked.
+    invite("b@example.com").await;
+    let newer = invite("b@example.com").await;
+    let letters = sent().await;
+    assert!(letters.len() == 1 && letters[0].text.contains(&newer));
+    world.out.fault.store(2, Ordering::Relaxed);
+    invite("c@example.com").await;
+    assert!(sent().await.is_empty());
+    assert_eq!(secrets().await, (0, true));
+
+    // One address does not get any number of them.
+    for _ in 0..4 {
+        invite("c@example.com").await;
+    }
+    let (status, _) = common::send(&world.api, Some(&world.token), "POST", &path, Some(json!({ "action": "invite", "email": "c@example.com", "role": "member", "lang": "de" }))).await;
+    assert_eq!(status, 429);
 }

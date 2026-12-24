@@ -33,7 +33,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
     let before = owner.snapshot().await;
 
     for endpoint in Endpoint::ALL {
-        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar).replace("{calendar}", &owner.calendar);
+        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar).replace("{calendar}", &owner.calendar).replace("{team}", &owner.calendar);
         let attempts = match endpoint {
             Endpoint::Session => {
                 let (_, own) = send(&api, Some(&b), "GET", &path, None).await;
@@ -48,6 +48,9 @@ async fn nobody_reaches_the_workspace_of_another_user() {
                 let offer = json!({ "id": Uuid::new_v4(), "slug": "a", "title": "a", "description": "", "minutes": 30, "step": 30, "before": 0, "after": 0, "notice": 0, "ahead": 9, "confirm": false, "active": true, "scheduleId": owner.calendar, "calendarId": null });
                 vec![("POST", Some(json!({ "offer": offer, "range": { "from": "2030-01-01T00:00:00Z", "to": "2030-01-02T00:00:00Z" } })))]
             }
+            Endpoint::Teams => vec![("GET", None), ("POST", Some(json!({ "name": "a", "own": "a" })))],
+            Endpoint::Team => vec![("GET", None), ("POST", Some(json!({ "action": "leave" })))],
+            Endpoint::Invitation => vec![("POST", Some(json!({ "key": "a" })))],
             Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
             Endpoint::Snapshot | Endpoint::Live | Endpoint::Plan => vec![("GET", None)],
             Endpoint::Changes => vec![
@@ -61,7 +64,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
         }
         let method = match endpoint {
-            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror | Endpoint::Preview => "POST",
+            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror | Endpoint::Preview | Endpoint::Invitation => "POST",
             Endpoint::Account => "DELETE",
             _ => "GET",
         };
