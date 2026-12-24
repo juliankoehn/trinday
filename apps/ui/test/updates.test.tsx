@@ -73,8 +73,23 @@ test("in a browser signing in leaves the page, and the reason for coming back sh
   expect(location.search).toBe("")
   show(website(leave), api, notice)
   await screen.findByText("The sign-in was refused.")
+  expect(leave).not.toHaveBeenCalled()
   await user.click(screen.getByRole("button", { name: "Sign in" }))
-  expect(leave).toHaveBeenCalledWith("/auth/sign-in")
+  expect(leave).toHaveBeenCalledWith("/auth/sign-in", false)
+})
+
+test("in a browser whoever is not signed in goes straight to the sign-in, once", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })))
+  const api = new FakeApi()
+  api.fail = "unauthenticated"
+  const leave = vi.fn()
+  show(website(leave), api)
+  // Replaces the page, or going back would end up here and be sent on again.
+  await waitFor(() => expect(leave).toHaveBeenCalledWith("/auth/sign-in", true))
+  dispatchEvent(new Event("focus"))
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(leave).toHaveBeenCalledOnce()
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull()
 })
 
 test("a browser has no reminders, no quitting and signs out at the server", async () => {
@@ -96,13 +111,16 @@ test("signing out in one tab empties the others", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "a", name: "Ada", email: null })))
   const disk = new FakeDisk()
   const api = new FakeApi()
-  render(<App api={api} disk={disk} retryMs={20} shell={website()} />)
+  const leave = vi.fn()
+  render(<App api={api} disk={disk} retryMs={20} shell={website(leave)} />)
   await screen.findByRole("button", { name: "Account: Ada" })
   await waitFor(() => expect(disk.saved).toBeDefined())
   api.fail = "unauthenticated"
   website().account!.tellTabs!()
   await screen.findByRole("button", { name: "Sign in" })
   await waitFor(() => expect(disk.saved).toBeUndefined())
+  // Whoever just signed out stays here.
+  expect(leave).not.toHaveBeenCalled()
 })
 
 test("a tab whose changes nobody keeps asks before it closes", async () => {

@@ -131,13 +131,13 @@ type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell; /** Sh
 /** Signing out starts anew, so nothing of the account stays on screen. */
 export function App(props: AppProps) {
   const [{ run, notice }, setRun] = useState<{ run: number; notice?: string }>({ run: 0, notice: props.notice })
-  return <Session key={run} {...props} notice={notice} onSignedOut={(notice) => {
+  return <Session key={run} {...props} notice={notice} fresh={run === 0} onSignedOut={(notice) => {
     navigate({ area: "calendar" }, true)
     setRun({ run: run + 1, notice })
   }} />
 }
 
-type Leaving = { notice?: string; onSignedOut: (notice?: string) => void }
+type Leaving = { notice?: string; /** Nobody signed out here since the page opened. */ fresh: boolean; onSignedOut: (notice?: string) => void }
 
 function Session({ api, disk, retryMs, shell, ...leaving }: AppProps & Leaving) {
   const [store] = useState(() => new Store(api, disk, retryMs))
@@ -155,7 +155,7 @@ function Session({ api, disk, retryMs, shell, ...leaving }: AppProps & Leaving) 
   return <Calendars key={state.owner} store={store} state={state} shell={shell} {...leaving} />
 }
 
-function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store; state: State; shell?: Shell } & Leaving) {
+function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store: Store; state: State; shell?: Shell } & Leaving) {
   const [settings, setSettings] = useSettings()
   const [toaster] = useState(() => createToaster())
 
@@ -238,6 +238,11 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (!account.kept) toaster(t.signInNotKept)
     void store.signedIn()
   })
+  /** A browser goes straight to the sign-in, unless there is something to say first. */
+  const direct = gate === "signIn" && fresh && !notice && !!shell?.account?.leaves
+  useEffect(() => {
+    if (direct) void shell!.account!.signIn(true)
+  }, [direct])
   /** The page has to be back before it can show a message. */
   const stay = (why: string) => {
     flushSync(() => setLeaving(undefined))
@@ -960,6 +965,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   // Whoever is signed out would see an empty calendar for a moment.
   if (shell?.account && !loaded) return <main className="h-full bg-side" aria-busy />
   if (gate === "other") return <OtherAccount count={state.waiting + state.issues.length} signIn={signIn} onDiscard={() => store.discard()} />
+  if (direct) return <main className="h-full bg-side" aria-busy />
   if (gate) return <SignIn signIn={signIn} notice={notice} />
 
   const news = away || state.issues.length > 0 || saved.failed.length > 0

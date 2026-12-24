@@ -17,8 +17,8 @@ export type Accounts = {
   current(): Promise<Account | null>
   /** A data URL. */
   picture(): Promise<string | null>
-  /** Waits for the browser. Rejects with a `SignInFailure`. */
-  signIn(): Promise<Account>
+  /** Waits for the browser. Rejects with a `SignInFailure`. `direct`: nobody asked, so going back must not end up here. */
+  signIn(direct?: boolean): Promise<Account>
   cancel(): void
   /** With `gone` it always works, because the account does not exist any more. */
   signOut(gone?: boolean): Promise<void>
@@ -135,7 +135,7 @@ function download({ name, text }: ExportFile) {
 /** The providers know these addresses as well. */
 const grantPath = (provider: string) => `/auth/calendar/${provider === "microsoft365" ? "microsoft" : "google"}`
 
-export function website(leave = (to: string) => location.assign(to)): Shell {
+export function website(leave = (to: string, replace?: boolean) => (replace ? location.replace(to) : location.assign(to))): Shell {
   const tabs = new BroadcastChannel("signed-out")
   return {
     account: {
@@ -147,9 +147,9 @@ export function website(leave = (to: string) => location.assign(to)): Shell {
       },
       current: webAccount,
       picture: async () => null,
-      signIn: () => {
+      signIn: (direct = false) => {
         sessionStorage.setItem("back", location.pathname)
-        leave("/auth/sign-in")
+        leave("/auth/sign-in", direct)
         return new Promise(() => {})
       },
       cancel: () => {},
