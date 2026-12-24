@@ -1053,7 +1053,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             event.stopPropagation()
             setDone(found.event, !found.event.task.done)
           }}
-          className="flex min-h-0 flex-1 flex-col phone:select-none" {...(phone && view !== "agenda" && swipe)} onPointerOver={rest} onPointerLeave={calm} onPointerDown={(event) => {
+          className="flex min-h-0 flex-1 flex-col phone:select-none" {...(phone && view !== "agenda" && swipe)} onPointerOver={rest} onPointerLeave={() => later(undefined, 250)} onPointerDown={(event) => {
             calm()
             // A long press opens the menu too, and not every browser says so with an event of its own.
             if (event.pointerType === "touch") aim(event)
