@@ -956,6 +956,47 @@ async fn copies_come_back_as_they_were() {
 }
 
 #[tokio::test]
+async fn copies_speak_the_language_of_the_user() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let titles = world.titles().await;
+    let speak = async |query: &str| {
+        assert_eq!(send(&world.api, Some(&world.token), "GET", &format!("/api/session?{query}"), None).await.0, 200);
+        world.service.sync_due().await.unwrap();
+        world.sync().await;
+        let copies = world.copies();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(world.titles().await, titles, "a copy is one whatever it is called");
+        let summary = copies[0].1.lines().find_map(|line| line.trim_end().strip_prefix("SUMMARY:")).unwrap().to_owned();
+        (copies[0].0.clone(), summary)
+    };
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    // Nobody said a language yet.
+    let (path, title) = speak("").await;
+    assert_eq!(title, "Belegt");
+    assert_eq!(speak("lang=en-GB").await, (path.clone(), "Busy".into()));
+
+    // Another device in another language does not rename everything, only a choice does.
+    let before = world.puts();
+    assert_eq!(speak("lang=de").await, (path.clone(), "Busy".into()));
+    assert_eq!(world.puts(), before);
+    assert_eq!(speak("lang=de&chosen=true").await, (path.clone(), "Belegt".into()));
+    // Without texts for it, it is English like everything else the server writes.
+    assert_eq!(speak("lang=xx&chosen=true").await, (path, "Busy".into()));
+}
+
+#[tokio::test]
+async fn a_german_user_gets_german_copies() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let (status, _) = send(&world.api, Some(&world.token), "GET", "/api/session?lang=de-AT", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies()[0].1.contains("SUMMARY:Belegt"));
+}
+
+#[tokio::test]
 async fn copies_in_both_directions_do_not_multiply() {
     let world = World::connected().await;
     world.with_private_event().await;

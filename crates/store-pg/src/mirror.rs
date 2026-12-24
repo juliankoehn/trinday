@@ -6,7 +6,7 @@ use domain::Event;
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::{PgStore, Tx, delete_event, hide, sync, to_event, write_event};
+use crate::{PgStore, Tx, booking::lang, delete_event, hide, sync, to_event, write_event};
 
 impl MirrorStore for PgStore {
     async fn mirror(&self, access: Access, target: Uuid, wished: &Sources) -> Result<(), Error> {
@@ -57,12 +57,14 @@ impl MirrorStore for PgStore {
                 looks.insert(row.get(1), Look { name: row.get(2), color: row.get(3) });
             }
         }
+        let said = sqlx::query("select lang from app_user where id = $1").bind(access.user_id()).fetch_optional(&mut *tx).await.map_err(hide)?;
+        let lang = said.and_then(|row| row.get::<Option<String>, _>(0)).map(|tag| lang(&tag));
         let mut out = vec![];
         for (target, looks) in targets {
             let sources: Vec<_> = looks.keys().copied().collect();
             let copies = events(&mut tx, "e.calendar_id = any($2) and e.locked = 'copy'", ws, &[target]).await?;
             let events = events(&mut tx, "e.calendar_id = any($2) and e.locked is distinct from 'copy'", ws, &sources).await?;
-            out.push(Reflection { target, ended: sources.is_empty(), looks, events, copies });
+            out.push(Reflection { target, ended: sources.is_empty(), lang: lang.clone(), looks, events, copies });
         }
         Ok(out)
     }

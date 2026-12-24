@@ -185,6 +185,11 @@ async fn health<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Se
 #[derive(Deserialize)]
 struct Known {
     workspace: Option<Uuid>,
+    /// What the app shows its texts in.
+    lang: Option<domain::Lang>,
+    /// Whether the user just picked it.
+    #[serde(default)]
+    chosen: bool,
 }
 
 async fn session<I: Identity, S: Store, P: Provider>(
@@ -192,7 +197,7 @@ async fn session<I: Identity, S: Store, P: Provider>(
     Query(known): Query<Known>,
     headers: HeaderMap,
 ) -> Reply<app::Session> {
-    Ok(Json(service.session(&token(&headers)?, known.workspace).await?))
+    Ok(Json(service.session(&token(&headers)?, known.workspace, known.lang.as_ref(), known.chosen).await?))
 }
 
 async fn erase<I: Identity, S: Store, P: Provider>(

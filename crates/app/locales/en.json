@@ -28,5 +28,6 @@
   "guestMoved": ["Moved", "{name} moved the appointment."],
   "guestCancelled": ["Cancelled", "{name} cancelled. The time is free again."],
   "guestWrote": ["Message", "{name} wrote:"],
-  "declinedButKept": "[Declined. You changed the event, so it is still in your calendar. Please delete it yourself.]"
+  "declinedButKept": "[Declined. You changed the event, so it is still in your calendar. Please delete it yourself.]",
+  "busy": "Busy"
 }
