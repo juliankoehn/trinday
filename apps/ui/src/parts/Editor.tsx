@@ -59,7 +59,7 @@ function toggleAllDay(when: When, timed?: When): When {
   return { kind: "timed", start: `${when.start}T09:00`, end: `${lastDay(when)}T10:00`, tz: viewTz() }
 }
 
-const row = "grid grid-cols-[80px_1fr] items-center gap-2"
+const row = "grid grid-cols-[80px_minmax(0,1fr)] items-center gap-2 phone:grid-cols-[88px_minmax(0,1fr)]"
 const label = "text-mute"
 
 function Reminders({ reminders, allDay, onChange }: { reminders: number[]; allDay: boolean; onChange: (next: number[]) => void }) {
@@ -154,7 +154,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
       )}
       <div role="group" aria-label={t.from} className={row}>
         <span className={label}>{t.from}</span>
-        <span className="flex gap-1.5">
+        <span className="flex flex-wrap gap-1.5">
           <DateField label={t.startDate} value={dayOf(start)} onChange={(day) => setStart(day, start.slice(11))} />
           {when.kind === "timed" && <TimeInput aria-label={t.startTime} locale={locale} className="segments" value={start.slice(11)} onValueChange={(time) => time && setStart(dayOf(start), time)} />}
           {canZone && !zoned && <button type="button" aria-label={t.zone} title={t.zone} onClick={() => setZoned(true)} className="icon-button text-mute"><Icon name="zone" /></button>}
@@ -162,7 +162,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
       </div>
       <div role="group" aria-label={t.to} className={row}>
         <span className={label}>{t.to}</span>
-        <span className="flex gap-1.5">
+        <span className="flex flex-wrap gap-1.5">
           <DateField label={t.endDate} value={lastDay(when)} onChange={(day) => setEnd(day, when.end.slice(11))} />
           {when.kind === "timed" && <TimeInput aria-label={t.endTime} locale={locale} className="segments" value={when.end.slice(11)} onValueChange={(time) => time && setEnd(dayOf(when.end), time)} />}
         </span>
@@ -243,13 +243,13 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
       </label>
       {announced && <p className="text-mute">{t.guestsStay}</p>}
       {(early || unsent || noAddress || error) && <p role="alert" className="text-danger">{early ? t.endBeforeStart : unsent ? t.guestsNeedCalendar : noAddress ? t.noAddress(guestText.trim()) : error}</p>}
-      <div className="mt-1 flex items-center justify-end gap-1.5">
+      <div className="mt-1 flex items-center justify-end gap-1.5 phone:sticky phone:top-0 phone:z-10 phone:order-first phone:-mx-4 phone:mt-0 phone:border-b phone:border-line phone:bg-paper phone:px-2 phone:py-2">
         {!isNew && (
-          <button type="button" onClick={onDelete} className="button mr-auto -ml-2 px-2 text-danger">
+          <button type="button" onClick={onDelete} className="button mr-auto -ml-2 px-2 text-danger phone:mr-0 phone:ml-0">
             <Icon name="trash" /> {t.delete}
           </button>
         )}
-        <button type="button" onClick={onCancel} className="button">{t.cancel}</button>
+        <button type="button" onClick={onCancel} className="button phone:order-first phone:mr-auto">{t.cancel}</button>
         {/* Leaving a field can add a row, so the button must not move between press and release. */}
         <button type="submit" onMouseDown={(event) => event.preventDefault()} onClick={(event) => flushSync(() => event.currentTarget.focus())} disabled={early || unsent} className="button primary">{isNew ? t.create : t.save}</button>
       </div>

@@ -30,7 +30,7 @@ export function Palette({ open, onClose, ...props }: Props) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-      <DialogContent className="popup fixed inset-x-0 top-[14vh] z-40 mx-auto flex max-h-[64vh] w-140 max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
+      <DialogContent className="popup fixed inset-x-0 top-[14vh] z-40 phone:top-2 phone:max-h-[70dvh] mx-auto flex max-h-[64vh] w-140 max-w-[calc(100vw-2rem)] phone:max-w-[calc(100vw-1rem)] flex-col overflow-hidden">
         <DialogTitle className="sr-only">{t.palette}</DialogTitle>
         {open && <Content {...props} onClose={onClose} />}
       </DialogContent>
@@ -38,7 +38,7 @@ export function Palette({ open, onClose, ...props }: Props) {
   )
 }
 
-const item = "flex h-9 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 data-highlighted:bg-hover"
+const item = "flex h-9 phone:h-11 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 data-highlighted:bg-hover"
 const heading = "px-2.5 pt-2 pb-1 text-xs text-mute"
 
 function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAddTask, onShowTask }: Omit<Props, "open">) {
@@ -116,7 +116,7 @@ function Content({ actions, events, calendars, now, onClose, onShow, onAdd, onAd
               <CommandItem key={action.id} value={action.id} className={item}>
                 <Icon name={action.icon} />
                 <span className="flex-1">{action.label}</span>
-                {action.keys && <kbd className="rounded-[5px] bg-side px-1.5 py-0.5 font-sans text-xs text-mute">{action.keys}</kbd>}
+                {action.keys && <kbd className="rounded-[5px] bg-side px-1.5 py-0.5 font-sans text-xs text-mute phone:hidden">{action.keys}</kbd>}
               </CommandItem>
             ))}
           </CommandGroup>

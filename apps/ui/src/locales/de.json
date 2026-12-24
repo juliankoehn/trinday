@@ -28,6 +28,7 @@
   "name": "Name",
   "color": "Farbe",
   "hint": "Klick ins Raster oder zieh darin, um deinen ersten Termin anzulegen.",
+  "hintTouch": "Tippe auf eine freie Stelle, um deinen ersten Termin anzulegen.",
   "event": "Termin bearbeiten",
   "eventTitle": "Titel",
   "addTitle": "Titel hinzufügen",
@@ -198,6 +199,7 @@
   "remindAfter": "{n} Min. nach Beginn",
   "remindBefore": "{unit, select, minute{{n} Min.} hour{{n} Std.} day{{n, plural, one{{n} Tag} other{{n} Tage}}} other{{n, plural, one{{n} Woche} other{{n} Wochen}}}} vorher",
   "remindDay": "{days, plural, =0{Am selben Tag} =1{Am Vortag} =7{1 Woche vorher} other{{days} Tage vorher}}, {time}",
+  "search": "Suche",
   "areas": "Bereiche",
   "sections": {
     "general": "Allgemein",

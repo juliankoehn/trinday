@@ -21,10 +21,10 @@ export function EventMenu({ entries, color, onOpen, children, ...area }: Props) 
       <MenuContent aria-label={t.actions} className="popup z-30 min-w-56 p-1 outline-0">
         {entries.map((entry, i) =>
           entry === "line" ? <MenuSeparator key={i} className="mx-2 my-1 h-px bg-line" /> : (
-            <MenuItem key={entry.id} value={entry.id} className={`flex h-8 cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 outline-0 data-highlighted:bg-hover ${entry.danger ? "text-danger" : ""}`}>
+            <MenuItem key={entry.id} value={entry.id} className={`flex h-8 cursor-pointer phone:h-11 items-center gap-2.5 rounded-[7px] px-2.5 outline-0 data-highlighted:bg-hover ${entry.danger ? "text-danger" : ""}`}>
               {entry.icon ? <Icon name={entry.icon} /> : <span className="size-4" />}
               <span className="flex-1">{entry.label}</span>
-              {entry.keys && <kbd className="font-sans text-xs text-mute">{entry.keys}</kbd>}
+              {entry.keys && <kbd className="font-sans text-xs text-mute phone:hidden">{entry.keys}</kbd>}
             </MenuItem>
           ),
         )}

@@ -57,7 +57,7 @@ export function Issues({ open, issue, state, onClose, onResolve }: Props) {
   return (
     <Dialog open={open && issue !== undefined} onOpenChange={(next) => !next && onClose()}>
       <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-      <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[85vh] w-130 flex-col p-5">
+      <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[85vh] w-130 max-w-[calc(100vw-2rem)] flex-col p-5">
         <DialogTitle className="text-[15px] font-semibold">{conflict ? t.conflict : t.refusedTitle}</DialogTitle>
         <DialogDescription className="mt-1 mb-4 text-mute">{conflict ? t.conflictText : t.refusedText}</DialogDescription>
         <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">

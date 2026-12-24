@@ -6,6 +6,7 @@ import { isOwn } from "../connections"
 import type { Occurrence } from "../core"
 import { describeTime } from "../grid/label"
 import { t } from "../i18n"
+import { usePhone } from "../phone"
 import { ALL_DAY, describeMinutes, tidy, TIMED } from "../reminders"
 import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
@@ -61,7 +62,7 @@ function CalendarForm({ calendar, canDelete, onSave, onDelete }: FormProps) {
         <p className="mb-1.5 text-mute">{t.setsText}</p>
         <div className="flex justify-between">
           {SETS.map((set) => (
-            <button key={set} type="button" aria-label={t.set(set)} aria-pressed={sets.includes(set)} onClick={() => setSets(sets.includes(set) ? sets.filter((other) => other !== set) : [...sets, set].sort())} className="size-7 rounded-[7px] bg-side font-medium hover:bg-hover aria-pressed:bg-ink aria-pressed:text-paper">{set}</button>
+            <button key={set} type="button" aria-label={t.set(set)} aria-pressed={sets.includes(set)} onClick={() => setSets(sets.includes(set) ? sets.filter((other) => other !== set) : [...sets, set].sort())} className="size-7 phone:size-8 rounded-[7px] bg-side font-medium hover:bg-hover aria-pressed:bg-ink aria-pressed:text-paper">{set}</button>
           ))}
         </div>
       </div>
@@ -98,6 +99,7 @@ type Props = {
 }
 
 export function Sidebar({ day, days, calendars, connections, empty, invitations, onInvitation, holidays, onHolidays, onPlace, onDay, onSet, onSave, onDelete, onConnections }: Props) {
+  const phone = usePhone()
   const [open, setOpen] = useState<string>()
   const popup = (id: string) => ({ open: open === id, onOpenChange: (next: boolean) => setOpen(next ? id : undefined) })
   const used = SETS.filter((set) => calendars.some((calendar) => calendar.sets?.includes(set)))
@@ -116,7 +118,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
             aria-pressed={calendar.visible}
             aria-label={[calendar.name, calendar.shared && t.shared, calendar.readOnly && t.readOnly].filter(Boolean).join(", ")}
             onClick={() => onSave({ ...calendar, visible: !calendar.visible })}
-            className={`flex h-7.5 min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-1.5 ${calendar.visible ? "" : "text-mute"}`}
+            className={`flex h-7.5 phone:h-10 min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-1.5 ${calendar.visible ? "" : "text-mute"}`}
           >
             <Swatch color={calendar.color} off={!calendar.visible} />
             <span className="truncate">{calendar.name}</span>
@@ -124,7 +126,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
             {calendar.readOnly && <span title={t.readOnly} className="text-mute"><Icon name="lock" /></span>}
           </button>
           <Popover {...popup(calendar.id)}>
-            <PopoverTrigger aria-label={t.editCalendar(calendar.name)} className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-open:opacity-100">
+            <PopoverTrigger aria-label={t.editCalendar(calendar.name)} className="icon-button opacity-0 phone:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 data-open:opacity-100">
               <Icon name="more" />
             </PopoverTrigger>
             <PopoverContent side="right" align="start" className="popup p-3.5">
@@ -145,7 +147,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
   )
 
   return (
-    <aside aria-label={t.sidebar} className="flex w-59 shrink-0 flex-col gap-6 overflow-auto border-r border-line bg-side px-3.5 py-3">
+    <aside aria-label={t.sidebar} className="flex w-59 shrink-0 flex-col gap-6 overflow-auto border-r border-line bg-side px-3.5 py-3 phone:min-h-0 phone:w-full phone:flex-1 phone:border-r-0">
       <MonthPicker day={day} days={days} onDay={onDay} />
 
       {invitations.length > 0 && (
@@ -180,7 +182,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
               <button
                 key={set} type="button" aria-pressed={calendars.every((calendar) => calendar.visible === inSet(calendar, set))} aria-label={set ? t.set(set) : t.allCalendars}
                 title={`${calendars.filter((calendar) => inSet(calendar, set)).map((calendar) => calendar.name).join(", ")} (${set})`} onClick={() => onSet(set)}
-                className="h-6 min-w-6 rounded-md px-1.5 text-xs font-medium text-mute hover:bg-hover aria-pressed:bg-hover aria-pressed:text-ink"
+                className="h-6 min-w-6 phone:h-9 phone:min-w-9 rounded-md px-1.5 text-xs font-medium text-mute hover:bg-hover aria-pressed:bg-hover aria-pressed:text-ink"
               >{set || t.all}</button>
             ))}
           </div>
@@ -205,7 +207,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
         <ul>
           {holidays.map((calendar) => (
             <li key={calendar.id}>
-              <button type="button" aria-label={t.holidaysIn(calendar.name)} aria-pressed={calendar.visible} onClick={() => onHolidays(calendar)} className="flex h-7.5 w-full items-center gap-2.5 rounded-[7px] px-1.5 text-left hover:bg-hover">
+              <button type="button" aria-label={t.holidaysIn(calendar.name)} aria-pressed={calendar.visible} onClick={() => onHolidays(calendar)} className="flex h-7.5 phone:h-10 w-full items-center gap-2.5 rounded-[7px] px-1.5 text-left hover:bg-hover">
                 <Swatch color={calendar.color} off={!calendar.visible} />
                 <span className={`flex-1 truncate ${calendar.visible ? "" : "text-mute"}`}>{calendar.name}</span>
               </button>
@@ -214,7 +216,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
         </ul>
       </section>
       {!connections.length && <button type="button" onClick={() => onConnections()} className="button -mt-3 self-start px-1.5 font-medium text-mute"><Icon name="cloud" /> {t.connectCalendar}</button>}
-      {empty && <p className="px-1.5 leading-relaxed text-mute">{t.hint}</p>}
+      {empty && <p className="px-1.5 leading-relaxed text-mute">{phone ? t.hintTouch : t.hint}</p>}
     </aside>
   )
 }

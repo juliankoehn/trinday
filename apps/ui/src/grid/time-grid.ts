@@ -1,4 +1,5 @@
 import { announce, bindDrag, type ChangeDetails, createChange, css, definePrimitive, dragThreshold, live, selects } from "@ui-sdk/core"
+import { isTouch } from "./press"
 import { convert, DAY, isBar, type Item, type Items, snapMove, snapRange, snapResize, STEP } from "./item"
 
 type Draft = { start: Item; next: Item; dayPx: number; minPx: number }
@@ -89,7 +90,7 @@ export const timeGrid = definePrimitive({
         surface = el
       },
       grab(event: PointerEvent, id: string, el: HTMLElement, mode: Mode) {
-        if (event.button !== 0 || !surface) return
+        if (event.button !== 0 || isTouch(event) || !surface) return
         stop?.()
         const { events, columns } = context.store.get()
         const start = events[id]
@@ -119,7 +120,7 @@ export const timeGrid = definePrimitive({
         })
       },
       select(event: PointerEvent, el: HTMLElement) {
-        if (event.button !== 0 || event.target !== el) return
+        if (event.button !== 0 || isTouch(event) || event.target !== el) return
         stop?.()
         const { columns } = context.store.get()
         const minuteAt = (y: number) => {

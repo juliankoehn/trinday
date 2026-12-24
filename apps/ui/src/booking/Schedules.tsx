@@ -83,16 +83,16 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
       <Field label={w.scheduleName}><input value={edit.name} maxLength={100} onChange={(event) => set({ name: event.target.value })} className="field max-w-72" /></Field>
       <div className="mb-5"><div className="mb-1 font-medium">{w.zone}</div><div className="max-w-72"><ZonePicker label={w.zone} value={edit.tz} onChange={(tz) => set({ tz })} /></div></div>
       {order.map((index) => (
-        <div key={index} role="group" aria-label={dayName(index)} className="flex items-start gap-3 border-t border-line py-2">
-          <span className="flex h-7.5 w-36 items-center gap-3"><Toggle label={dayName(index)} checked={edit.weekly[index].length > 0} onChange={(on) => setWeekly(index, on ? [WORK] : [])} />{dayName(index)}</span>
+        <div key={index} role="group" aria-label={dayName(index)} className="flex items-start gap-3 border-t border-line py-2 phone:flex-wrap phone:gap-y-1.5">
+          <span className="flex h-7.5 phone:h-10 w-36 items-center gap-3"><Toggle label={dayName(index)} checked={edit.weekly[index].length > 0} onChange={(on) => setWeekly(index, on ? [WORK] : [])} />{dayName(index)}</span>
           <Times name={dayName(index)} hours={edit.weekly[index]} onChange={(hours) => setWeekly(index, hours)} />
         </div>
       ))}
       <h3 className="mt-7 font-semibold">{w.exceptions}</h3>
       <p className="mb-2 text-mute">{w.exceptionsText}</p>
       {Object.keys(edit.days).sort().map((day) => (
-        <div key={day} role="group" aria-label={longDay(day)} className="flex items-start gap-3 border-t border-line py-2">
-          <span className="flex h-7.5 w-52 items-center">{longDay(day)}</span>
+        <div key={day} role="group" aria-label={longDay(day)} className="flex items-start gap-3 border-t border-line py-2 phone:flex-wrap phone:gap-y-1.5">
+          <span className="flex h-7.5 phone:h-10 w-52 items-center">{longDay(day)}</span>
           <div className="flex-1"><Times name={longDay(day)} hours={edit.days[day]} onChange={(hours) => set({ days: { ...edit.days, [day]: hours } })} /></div>
           <button type="button" aria-label={w.removeException(longDay(day))} onClick={() => set({ days: Object.fromEntries(Object.entries(edit.days).filter(([other]) => other !== day)) })} className="icon-button"><Icon name="trash" /></button>
         </div>

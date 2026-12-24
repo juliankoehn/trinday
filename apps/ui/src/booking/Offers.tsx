@@ -112,7 +112,7 @@ function OfferForm({ setup, state, run, onItem, onMessage, confirm, offer }: Par
       <Field label={w.place} text={w.placeText}><input value={edit.location} maxLength={500} placeholder={w.placeHint} onChange={(event) => set({ location: event.target.value })} className="field" /></Field>
       <div className="mt-5">
         <Row title={w.duration}>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {LENGTHS.map((n) => <button key={n} type="button" aria-pressed={edit.minutes === n} onClick={() => set({ minutes: n })} className="button bg-side px-2.5 aria-pressed:bg-ink aria-pressed:text-paper">{n}</button>)}
             <Amount label={w.duration} min={5} max={1440} step={5} value={edit.minutes} onChange={(minutes) => set({ minutes })} />
           </div>
@@ -146,10 +146,10 @@ function OfferForm({ setup, state, run, onItem, onMessage, confirm, offer }: Par
 export function Amount({ label, value, min, max, step, onChange }: { label: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
   return (
     <NumberInput value={value} min={min} max={max} step={step} onValueChange={(next) => next !== null && onChange(Math.round(next))}>
-      <NumberInputGroup className="flex h-7.5 items-center rounded-[7px] bg-side focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink">
-        <NumberInputDecrement aria-label={t.less1(label)} className="grid size-7.5 place-items-center rounded-[7px] hover:bg-hover">−</NumberInputDecrement>
+      <NumberInputGroup className="flex h-7.5 phone:h-10 items-center rounded-[7px] bg-side focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink">
+        <NumberInputDecrement aria-label={t.less1(label)} className="grid size-7.5 phone:size-10 place-items-center rounded-[7px] hover:bg-hover">−</NumberInputDecrement>
         <NumberInputControl aria-label={label} className="w-11 bg-transparent text-center outline-0" />
-        <NumberInputIncrement aria-label={t.more1(label)} className="grid size-7.5 place-items-center rounded-[7px] hover:bg-hover">+</NumberInputIncrement>
+        <NumberInputIncrement aria-label={t.more1(label)} className="grid size-7.5 phone:size-10 place-items-center rounded-[7px] hover:bg-hover">+</NumberInputIncrement>
       </NumberInputGroup>
     </NumberInput>
   )

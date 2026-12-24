@@ -59,16 +59,16 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
   const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute(tab, id, done), onMessage, confirm }
   return (
     <>
-      <nav aria-label={w.area} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3">
-        <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight">{w.area}</h1>
+      <nav aria-label={w.area} className={`${setup?.page ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>
+        <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{w.area}</h1>
         {setup?.page && BOOKING_TABS.map((name) => (
-          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => onRoute(name)} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
+          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => onRoute(name)} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
             <Icon name={ICONS[name]} /><span className="flex-1">{w.tabs[name]}</span>
             {name === "list" && state.requests > 0 && <span aria-label={w.waitingCount(state.requests)} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-paper">{state.requests}</span>}
           </button>
         ))}
       </nav>
-      <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4">
+      <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
         <div className="max-w-160">
           {setup?.page && !item && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
           {(!online || failed) && <div role="status" className="mb-3 text-mute">{online ? <>{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></> : w.offline}</div>}
@@ -121,8 +121,8 @@ function Start({ setup, state, run, name: known, onStarted }: Part & { name?: st
 
 export function AddressInput({ label, prefix, value, onChange }: { label: string; prefix: string; value: string; onChange: (value: string) => void }) {
   return (
-    <span className="flex h-7.5 items-center rounded-[7px] bg-side pl-2 focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover">
-      <span className="max-w-60 truncate text-mute">{prefix.replace(/^https?:\/\//, "")}</span>
+    <span className="flex h-7.5 phone:h-10 items-center rounded-[7px] bg-side pl-2 focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover">
+      <span className="max-w-60 phone:max-w-[55%] truncate text-mute">{prefix.replace(/^https?:\/\//, "")}</span>
       <input aria-label={label} value={value} maxLength={60} autoCapitalize="none" spellCheck={false} onChange={(event) => onChange(event.target.value.toLowerCase().replace(/\s/g, "-"))} className="h-full min-w-0 flex-1 bg-transparent pr-2 outline-0" />
     </span>
   )
@@ -155,9 +155,9 @@ function List({ setup, run, onMessage }: Part) {
           {bookings.map((one) => {
             const [start, end] = [inTz(one.start, viewTz()), inTz(one.end, viewTz())]
             return (
-              <li key={one.id} className="flex items-start gap-4 border-t border-line py-3">
+              <li key={one.id} className="flex items-start gap-4 border-t border-line py-3 phone:flex-col phone:gap-2">
                 <div className="w-44 shrink-0"><div className="font-medium">{longDay(start)}</div><div className="text-mute">{formatTime(start)}–{formatTime(end)}</div></div>
-                <div className="min-w-0 flex-1 select-text">
+                <div className="min-w-0 flex-1 select-text phone:w-full">
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
                   {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
@@ -187,7 +187,7 @@ function List({ setup, run, onMessage }: Part) {
       {group(w.past, past)}
       <AlertDialog open={asking !== undefined} onOpenChange={(open) => !open && setAsking(undefined)}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-        <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-96 p-5">
+        <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-96 max-w-[calc(100vw-2rem)] p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{asking?.action === "cancel" ? w.cancelTitle : w.declineTitle}</AlertDialogTitle>
           <AlertDialogDescription className="mt-1 mb-3 wrap-anywhere text-mute">{asking && (setup.mail && !asking.booking.undelivered ? w.tellByMail : w.tellText)(asking.booking.visitor.email)}</AlertDialogDescription>
           <label className="block"><span className="mb-1 block">{w.reason}</span><textarea value={reason} rows={3} maxLength={1000} onChange={(event) => setReason(event.target.value)} className="field h-auto resize-none py-1.5" /></label>

@@ -6,7 +6,7 @@ import { type FormEvent, type PointerEvent, useMemo, useState } from "react"
 import type { Calendar } from "../api"
 import type { CalendarEvent, Edit, Task } from "../core"
 import { dayOf } from "../dates"
-import { type Slot, slotAt } from "../grid/press"
+import { isTouch, type Slot, slotAt } from "../grid/press"
 import { format, formatTime, t } from "../i18n"
 import { type Group, groupTasks, isTask, type TaskEvent } from "../tasks"
 import { inView } from "../zones"
@@ -103,7 +103,7 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
   const empty = Object.values(groups).every((list) => list.length === 0)
 
   function grab(down: PointerEvent<HTMLElement>, event: TaskEvent) {
-    if (down.button !== 0) return
+    if (down.button !== 0 || isTouch(down.nativeEvent)) return
     bindDrag(down.currentTarget, down.nativeEvent, {
       threshold: dragThreshold,
       cancelOnEscape: true,
@@ -131,7 +131,7 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
         <ul>
           {list.map((event) => (
             <li key={event.id} data-color={event.color ?? calendars.get(event.calendarId)?.color ?? "gray"} className="flex items-start gap-1 rounded-[7px] hover:bg-hover">
-              <Checkbox aria-label={t.markDone(event.title || t.untitled)} checked={event.task.done} onCheckedChange={(done) => onDone(event, done === true)} className="mt-1 ml-0.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-full">
+              <Checkbox aria-label={t.markDone(event.title || t.untitled)} checked={event.task.done} onCheckedChange={(done) => onDone(event, done === true)} className="mt-1 ml-0.5 grid size-6 phone:size-9 shrink-0 cursor-pointer place-items-center rounded-full">
                 <span className="grid size-4 place-items-center rounded-full border-[1.6px] border-(--tone) text-(--tone) [&_svg]:size-3"><CheckboxIndicator><Icon name="check" /></CheckboxIndicator></span>
               </Checkbox>
               <Popover open={open === event.id} onOpenChange={(next, { reason, cancel }) => {
@@ -139,11 +139,11 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
                 if (reason === "window-blur" || reason === "anchor-hidden") return cancel()
                 close(event.id, reason !== "escape-key")
               }}>
-                <PopoverTrigger onPointerDown={(down: PointerEvent<HTMLElement>) => grab(down, event)} className={`min-w-0 flex-1 touch-none rounded-[7px] py-1.5 pr-2 pl-0.5 text-left ${drag?.event.id === event.id ? "opacity-40" : ""}`}>
+                <PopoverTrigger onPointerDown={(down: PointerEvent<HTMLElement>) => grab(down, event)} className={`min-w-0 flex-1 rounded-[7px] py-1.5 pr-2 pl-0.5 text-left ${drag?.event.id === event.id ? "opacity-40" : ""}`}>
                   <span className={`line-clamp-2 font-medium wrap-anywhere ${event.task.done ? "text-mute line-through" : ""}`}>{event.title || t.untitled}</span>
                   {!event.task.done && <span className="flex items-center gap-1 text-xs text-mute [&_svg]:size-3">{event.task.planned && <Icon name="calendar" />}{about(event)}</span>}
                 </PopoverTrigger>
-                <PopoverContent side="left" align="start" sideOffset={10} collisionPadding={12} className="popup w-80 p-4">
+                <PopoverContent side="left" align="start" sideOffset={10} collisionPadding={12} className="popup w-80 max-w-[calc(100vw-1rem)] p-4">
                   <TaskForm
                     event={form?.opened.id === event.id ? form.draft : event} calendars={[...calendars.values()].filter(isOwn)} today={today}
                     onChange={(draft) => form && setForm({ ...form, draft })}
@@ -164,10 +164,10 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
   }
 
   return (
-    <aside aria-label={t.tasks} className="flex w-70 shrink-0 flex-col border-l border-line bg-side max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-10 max-[1100px]:shadow-pop">
-      <div className="flex items-center py-3 pr-2 pl-5">
+    <aside aria-label={t.tasks} className="flex w-70 shrink-0 flex-col border-l border-line bg-side max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-10 max-[1100px]:shadow-pop phone:static phone:min-h-0 phone:w-full phone:flex-1 phone:border-l-0 phone:shadow-none">
+      <div className="flex items-center py-3 pr-2 pl-5 phone:pt-4">
         <h2 className="flex-1 text-[15px] font-semibold">{t.tasks}</h2>
-        <button type="button" aria-label={t.closeTasks} onClick={onClose} className="icon-button"><Icon name="close" /></button>
+        <button type="button" aria-label={t.closeTasks} onClick={onClose} className="icon-button phone:hidden"><Icon name="close" /></button>
       </div>
       <form
         className="px-3.5 pb-3"
@@ -177,7 +177,7 @@ export function Tasks({ events, calendars, now, open, onOpen, onAdd, onSave, onD
           setLine("")
         }}
       >
-        <input aria-label={t.addTask} placeholder={t.addTaskHint} value={line} maxLength={1000} onChange={(event) => setLine(event.target.value)} className="h-8.5 w-full rounded-[7px] border border-line bg-paper px-2.5 focus-visible:border-ink focus-visible:outline-0" />
+        <input aria-label={t.addTask} placeholder={t.addTaskHint} value={line} maxLength={1000} onChange={(event) => setLine(event.target.value)} className="h-8.5 phone:h-11 w-full rounded-[7px] border border-line bg-paper px-2.5 focus-visible:border-ink focus-visible:outline-0" />
       </form>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-4">
         {empty && <p className="px-1.5 leading-relaxed text-mute">{t.noTasks}</p>}

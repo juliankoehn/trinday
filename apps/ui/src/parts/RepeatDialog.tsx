@@ -29,7 +29,7 @@ export function RepeatDialog({ open, onClose, ...props }: Props) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-      <DialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-92 p-5">
+      <DialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-92 max-w-[calc(100vw-2rem)] p-5">
         <DialogTitle className="mb-4 text-[15px] font-semibold">{t.customRepeat}</DialogTitle>
         {open && <Form {...props} />}
       </DialogContent>

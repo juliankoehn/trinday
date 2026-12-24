@@ -7,6 +7,9 @@ window.addEventListener("pointerdown", ({ clientX: x, clientY: y }) => (press = 
 /** Neither the end of a drag nor the click that closes the editor. */
 export const isPlainClick = ({ clientX, clientY }: MouseEvent) => !press.closes && Math.hypot(clientX - press.x, clientY - press.y) < 5
 
+/** A finger scrolls and swipes, so it drags nothing. */
+export const isTouch = ({ pointerType }: PointerEvent) => pointerType === "touch"
+
 /** Where the pointer is now, for keys that act on what lies under it. */
 export const pointer = { x: -1, y: -1 }
 window.addEventListener("pointermove", ({ clientX, clientY }) => Object.assign(pointer, { x: clientX, y: clientY }), true)
