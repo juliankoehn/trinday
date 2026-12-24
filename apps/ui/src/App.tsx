@@ -869,6 +869,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   if (gate === "leaving") return <main className="h-full bg-side" />
   if (gate === "deleting") return <Deleting />
+  // Whoever is signed out would see an empty calendar for a moment.
+  if (shell?.account && !loaded) return <main className="h-full bg-side" aria-busy />
   if (gate === "other") return <OtherAccount count={state.waiting + state.issues.length} signIn={signIn} onDiscard={() => store.discard()} />
   if (gate) return <SignIn signIn={signIn} notice={notice} />
 
