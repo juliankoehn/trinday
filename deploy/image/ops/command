@@ -11,7 +11,7 @@ case ${1:-} in
     cat /config/version
     date -u +%FT%TZ
     df -h /data | tail -1
-    find $backups -name "*.age" | sort | tail -1
+    find $backups -name "trinday-*.age" | sort | tail -1
     ;;
   logs) set +f; tail -n 200 /var/log/*.log ;;
   backup) /ops/backup ;;
@@ -24,16 +24,27 @@ case ${1:-} in
   # Takes one line NAME=value on standard input. The new master key only for moving to another server.
   secret)
     IFS= read -r line
-    case $line in CALENDAR_AUTH0_CLIENT_SECRET=?* | CALENDAR_MASTER_KEY=?*) ;; *) echo "not a secret of this server" >&2; exit 1 ;; esac
+    case $line in GOOGLE_CLIENT_SECRET=?* | CALENDAR_MASTER_KEY=?*) ;; *) echo "not a secret of this server" >&2; exit 1 ;; esac
     case ${line#*=} in *[!A-Za-z0-9_-]*) echo "unexpected characters" >&2; exit 1 ;; esac
+    case $line in GOOGLE_CLIENT_SECRET=*)
+      # /ops/signin hands it on and removes it.
+      printf '%s\n' "${line#*=}" > /data/secrets/google.new
+      sync
+      mv /data/secrets/google.new /data/secrets/google
+      exit 0
+      ;;
+    esac
     file=/data/secrets/server.env
     { grep -v "^${line%%=*}=" $file || true; printf '%s\n' "$line"; } > $file.new
     chown 7001:7001 $file.new
     sync
     mv $file.new $file
     sync
-    touch /run/trinday/server/restart
+    /ops/derive
+    touch /run/trinday/server/restart /run/trinday/signin/restart
     ;;
-  restore) /ops/restore ;;
-  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore" >&2; exit 2 ;;
+  move-accounts) /ops/move-accounts ;;
+  restore) /ops/restore trinday ;;
+  restore-signin) /ops/restore ferriskey ;;
+  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore, restore-signin, move-accounts" >&2; exit 2 ;;
 esac

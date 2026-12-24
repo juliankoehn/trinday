@@ -14,7 +14,7 @@ usage: scripts/deploy <command>
   key              create the key that opens the backups, once, on this computer
   create           rent the server and its volume, and point the domain to it
   release          build a new image and put it on the server
-  secret           enter the secret of the Auth0 access that deletes sign-ins
+  secret           enter the secret of the Google client people sign in with
   fetch            copy new backups and the encrypted master key to this computer
   restore <file>   put a backup in place of the data on the server
   status           show version, disk, health and the newest backup
@@ -26,7 +26,7 @@ load() {
   [ -f "$key" ] || { echo "run scripts/deploy key first" >&2; exit 1; }
   # shellcheck disable=SC1090
   . "$settings"
-  : "${TRINDAY_DOMAIN:?}" "${CALENDAR_ISSUER:?}" "${CALENDAR_AUDIENCE:?}" "${TRINDAY_SSH_KEY:?}"
+  : "${TRINDAY_DOMAIN:?}" "${TRINDAY_APP:?}" "${TRINDAY_SIGNIN:?}" "${CALENDAR_AUDIENCE:?}" "${TRINDAY_SSH_KEY:?}"
   TRINDAY_SSH_KEY=${TRINDAY_SSH_KEY/#\~/$HOME}
 }
 cloud() { "$root/.tools/bin/hcloud" --context "$name" "$@"; }
@@ -35,10 +35,10 @@ remote() {
   ssh -i "$TRINDAY_SSH_KEY" -p "${TRINDAY_SSH_PORT:-22}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
     -o UserKnownHostsFile="$known" -o HostKeyAlias=$name -o ConnectTimeout=10 "root@$(address)" "$@"
 }
-# Both domains lead to the server.
+# All domains lead to the server.
 point() {
   local zone=${TRINDAY_DOMAIN#*.} host
-  for host in "$TRINDAY_DOMAIN" "${TRINDAY_APP:?}"; do cloud zone set-records --record "$(cloud server ip $name)" "$zone" "${host%".$zone"}" A; done
+  for host in "$TRINDAY_DOMAIN" "$TRINDAY_APP" "$TRINDAY_SIGNIN"; do cloud zone set-records --record "$(cloud server ip $name)" "$zone" "${host%".$zone"}" A; done
 }
 healthy() { [ "$(curl -fsS --max-time 5 "https://$TRINDAY_DOMAIN/health" 2>/dev/null)" = '{"ok":true}' ]; }
 wait_healthy() { for _ in $(seq "$1"); do ! healthy || return 0; sleep 2; done; return 1; }
@@ -112,7 +112,7 @@ case ${1:-} in
   secret)
     load
     read -rsp "Client secret: " secret; echo
-    printf 'CALENDAR_AUTH0_CLIENT_SECRET=%s\n' "$secret" | remote secret
+    printf 'GOOGLE_CLIENT_SECRET=%s\n' "$secret" | remote secret
     echo "stored on the server"
     ;;
   logs) load; remote logs ;;
@@ -127,10 +127,10 @@ case ${1:-} in
       age -r "$(age-keygen -y "$key")" <<< "$line" > "$saved.partial"
       mv "$saved.partial" "$saved"
     fi
-    remote backups | { grep -E '^trinday-[0-9TZ]+\.dump\.age$' || true; } | while read -r file; do
+    remote backups | { grep -E '^(signin-)?trinday-[0-9TZ]+\.dump\.age$' || true; } | while read -r file; do
       [ -e "$copies/$file" ] || { remote "get $file" < /dev/null > "$copies/$file.partial"; touch -d "$(taken "$file")" "$copies/$file.partial"; mv "$copies/$file.partial" "$copies/$file"; echo "$file"; }
     done
-    find "$copies" -name 'trinday-*.dump.age' -mtime +28 -delete
+    find "$copies" -name '*trinday-*.dump.age' -mtime +28 -delete
     echo "backups are in $copies"
     fresh "$(find "$copies" -name 'trinday-*.dump.age' -printf '%f\n' | sort | tail -1)"
     ;;
@@ -140,16 +140,18 @@ case ${1:-} in
     # Older ones could bring back accounts whose deletion the server has forgotten.
     [ "$(age_of "$(basename "$file")")" -lt 720 ] || { echo "$file is older than 30 days" >&2; exit 1; }
     age -d -i "$key" "$file" > /dev/null || { echo "this key does not open $file" >&2; exit 1; }
+    # The two are made together but restored one at a time.
+    case $(basename "$file") in *signin-*) what=sign-ins command=restore-signin ;; *) what=data command=restore ;; esac
     if [ "${3:-}" != --yes ]; then
-      read -rp "Replace the data of $TRINDAY_DOMAIN with $(basename "$file")? Type yes: " answer
+      read -rp "Replace the $what of $TRINDAY_DOMAIN with $(basename "$file")? Type yes: " answer
       [ "$answer" = yes ] || exit 1
     fi
-    age -d -i "$key" "$file" | remote restore
+    age -d -i "$key" "$file" | remote "$command"
     ;;
   status)
     load
     remote status || true
-    fresh "$(remote backups | sort | tail -1)"
+    fresh "$(remote backups | grep '^trinday-' | sort | tail -1)"
     healthy && echo "https://$TRINDAY_DOMAIN answers" || echo "https://$TRINDAY_DOMAIN does not answer" >&2
     ;;
   *) usage ;;

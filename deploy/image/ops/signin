@@ -1,0 +1,93 @@
+#!/bin/sh
+# Sets up the sign-in service through its own API, which nobody can reach from outside. Changes nothing that is there already.
+set -eu
+umask 077
+: "${SIGNIN:?}" "${APP:?}" "${AUDIENCE:?}" "${GOOGLE_CLIENT_ID:?}"
+base=${SIGNIN_URL:-http://127.0.0.1:4880}
+google=${GOOGLE_URL:-}
+env=/data/secrets/server.env
+secret=/data/secrets/google
+sql() { gosu postgres psql -v ON_ERROR_STOP=1 -XqAt "$@"; }
+say() { echo "$*" >&2; }
+
+until [ "$(sql -c 'select 1' 2>/dev/null)" = 1 ]; do sleep 1; done
+# A volume from before the sign-in service has neither.
+[ "$(sql -c "select count(*) from pg_roles where rolname = 'ferriskey'")" = 1 ] || sql -c 'create role ferriskey login'
+[ "$(sql -c "select count(*) from pg_database where datname = 'ferriskey'")" = 1 ] || sql -c 'create database ferriskey owner ferriskey'
+until curl -fs -o /dev/null --max-time 2 "$base/realms/master/.well-known/openid-configuration"; do sleep 1; done
+
+login() {
+  token=$(curl -fsS --max-time 10 "$base/realms/master/protocol/openid-connect/token" -d grant_type=password -d client_id=admin-cli -d username=admin --data-urlencode "password@/data/secrets/signin.password" | jq -er .access_token)
+}
+# call <method> <path>, with the body on standard input when there is a third word. Never shows a body, it can hold secrets.
+call() {
+  printf 'header = "Authorization: Bearer %s"\n' "$token" > /tmp/token
+  if [ -n "${3:-}" ]; then
+    curl -sS --fail --max-time 20 -K /tmp/token -X "$1" "$base/realms$2" -H 'content-type: application/json' --data-binary @-
+  else
+    curl -sS --fail --max-time 20 -K /tmp/token -X "$1" "$base/realms$2"
+  fi || { say "$1 $2 failed"; return 1; }
+}
+id() { jq -er '.id // .data.id'; }
+named() { jq -r --arg key "$1" --arg name "$2" '.data[] | select(.[$key] == $name) | .id'; }
+
+login
+if [ "$(sql -d ferriskey -c "select count(*) from realms where name = 'trinday'")" = 1 ] && [ -z "$(call GET '/trinday/roles?limit=100' | named name complete)" ]; then
+  say "the last setup stopped halfway, starting over"
+  call DELETE /trinday > /dev/null
+fi
+if [ "$(sql -d ferriskey -c "select count(*) from realms where name = 'trinday'")" = 0 ]; then
+  jq -n '{name: "trinday"}' | call POST "" body > /dev/null
+  login # A token only knows the realms that were there when it was made.
+  # Thirty days, as before. Nobody can register with a password, because without a mail service nobody could reset it.
+  jq -n '{user_registration_enabled: false, passkey_enabled: false, forgot_password_enabled: false, email_verification_enabled: false, default_locale: "de", supported_locales: ["de", "en"], login_aliases: ["email"], refresh_token_lifetime: 2592000}' | call PUT /trinday/settings body > /dev/null
+  api=$(jq -n '{name: "trinday.api", description: "Trinday API", protocol: "openid-connect", is_default: false}' | call POST /trinday/client-scopes body | id)
+  jq -n --arg audience "$AUDIENCE" '{name: "audience", mapper_type: "oidc-audience-mapper", config: {"included.client.audience": $audience, "access.token.claim": "true"}}' | call POST "/trinday/client-scopes/$api/protocol-mappers" body > /dev/null
+  profile=$(call GET '/trinday/client-scopes?limit=100' | named name profile)
+  jq -n '{name: "full name", mapper_type: "oidc-full-name-mapper", config: {"id.token.claim": "true", "access.token.claim": "false"}}' | call POST "/trinday/client-scopes/$profile/protocol-mappers" body > /dev/null
+  public() {
+    client=$(jq -n --arg id "$1" '{client_id: $id, name: "Trinday", client_type: "public", public_client: true, protocol: "openid-connect", enabled: true, service_account_enabled: false, direct_access_grants_enabled: false}' | call POST /trinday/clients body | id)
+    shift
+    jq -n '{require_pkce: true, consent_required: false}' | call PATCH "/trinday/clients/$client" body > /dev/null
+    for address; do jq -n --arg value "$address" '{value: $value, enabled: true}' | call POST "/trinday/clients/$client/redirects" body > /dev/null; done
+    call PUT "/trinday/clients/$client/default-client-scopes/$api" > /dev/null
+  }
+  public trinday-web "https://$APP/auth/callback"
+  public trinday-desktop http://127.0.0.1:51089/callback http://127.0.0.1:51090/callback http://127.0.0.1:51091/callback
+  # Our server may delete people and nothing else.
+  client=$(jq -n '{client_id: "trinday-server", name: "Trinday Server", client_type: "confidential", public_client: false, protocol: "openid-connect", enabled: true, service_account_enabled: true, direct_access_grants_enabled: false}' | call POST /trinday/clients body | id)
+  role=$(jq -n '{name: "delete-users", description: "", permissions: ["manage_users"]}' | call POST /trinday/roles body | id)
+  person=$(call GET '/trinday/users?service_account=true&limit=100' | jq -er --arg client "$client" '.data[] | select(.client_id == $client) | .id')
+  call POST "/trinday/users/$person/roles/$role" > /dev/null
+  jq -n '{name: "complete", description: "The setup went through", permissions: []}' | call POST /trinday/roles body > /dev/null
+  say "the sign-in service is set up"
+fi
+
+client=$(call GET '/trinday/clients?limit=100' | named client_id trinday-server)
+line=CALENDAR_SIGNIN_CLIENT_SECRET=$(call GET "/trinday/clients/$client/client-secret" | jq -er .client_secret)
+grep -qxF "$line" "$env" || {
+  { grep -v '^CALENDAR_SIGNIN_CLIENT_SECRET=' "$env" || true; printf '%s\n' "$line"; } > "$env.new"
+  chown 7001:7001 "$env.new"
+  sync
+  mv "$env.new" "$env"
+  sync
+  touch /run/trinday/server/restart
+}
+rm -f /tmp/token
+
+# The secret of Google comes from outside and stays only in the database of the service, which seals it.
+while :; do
+  if [ -s "$secret" ]; then
+    login
+    provider=$(jq -n --arg id "$GOOGLE_CLIENT_ID" --rawfile secret "$secret" --arg own "$google" '{alias: "google", provider_id: "google", display_name: "Google", enabled: true, trust_email: true, store_token: false, link_only: false, add_read_token_role_on_create: false, config: ({client_id: $id, client_secret: ($secret | rtrimstr("\n")), use_pkce: true, scopes: ["openid", "email", "profile"]} + if $own == "" then {issuer: "https://accounts.google.com", authorization_url: "https://accounts.google.com/o/oauth2/v2/auth", token_url: "https://oauth2.googleapis.com/token", userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo", jwks_url: "https://www.googleapis.com/oauth2/v3/certs"} else {issuer: $own, authorization_url: ($own + "/auth"), token_url: ($own + "/token"), userinfo_url: ($own + "/userinfo"), jwks_url: ($own + "/certs")} end)}')
+    if [ -n "$(call GET '/trinday/identity-providers?limit=100' | jq -r '.data[]? | select(.alias == "google") | .alias')" ]; then
+      printf %s "$provider" | call PUT /trinday/identity-providers/google body > /dev/null
+    else
+      printf %s "$provider" | call POST /trinday/identity-providers body > /dev/null
+    fi
+    rm -f "$secret" /tmp/token
+    sync
+    say "signing in with Google is set up"
+  fi
+  sleep 5
+done

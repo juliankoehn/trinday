@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::{Mutex, RwLock};
 
-use crate::Auth0;
+use crate::FerrisKey;
 
 /// Unknown key ids come from anyone, so they may not cause more requests than this.
 const PAUSE: Duration = Duration::from_secs(30);
@@ -22,7 +22,7 @@ pub struct OidcIdentity {
     issuer: String,
     validation: Validation,
     keys: Arc<Keys>,
-    accounts: Option<Auth0>,
+    accounts: Option<FerrisKey>,
 }
 
 struct Keys {
@@ -63,7 +63,7 @@ impl OidcIdentity {
     }
 
     /// With this the sign-in goes too when someone deletes their account.
-    pub fn deleting_with(self, accounts: Auth0) -> Self {
+    pub fn deleting_with(self, accounts: FerrisKey) -> Self {
         Self { accounts: Some(accounts), ..self }
     }
 }

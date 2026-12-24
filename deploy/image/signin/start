@@ -1,0 +1,5 @@
+#!/bin/sh
+# Brings the database of the sign-in service up to date, then runs it. Fails and starts again until the database is there.
+set -eu
+DATABASE_URL='postgres://ferriskey@localhost/ferriskey?host=/run/postgresql' sqlx migrate run --source /usr/local/src/ferriskey/migrations
+exec ferriskey-api

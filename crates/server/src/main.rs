@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::{Identity, Service};
 use caldav::{CalDav, Site};
-use server::{Auth0, DevIdentity, OidcIdentity, Web, router_with};
+use server::{DevIdentity, FerrisKey, OidcIdentity, Web, router_with};
 use store_pg::{MasterKey, PgStore};
 
 type Failure = Box<dyn std::error::Error>;
@@ -22,9 +22,9 @@ async fn main() -> Result<(), Failure> {
                 (site, client) if site.is_empty() || client.is_empty() => None,
                 (site, client) => Some(Web::new(&site, issuer.clone(), client, read("CALENDAR_AUDIENCE")?)?),
             };
-            match (env::var("CALENDAR_AUTH0_CLIENT_ID"), env::var("CALENDAR_AUTH0_CLIENT_SECRET")) {
-                (Ok(id), Ok(secret)) => identity = identity.deleting_with(Auth0::new(&env::var("CALENDAR_AUTH0_TENANT").unwrap_or(issuer), id, secret)?),
-                _ => tracing::warn!("without access to Auth0 the sign-in stays when someone deletes their account"),
+            match (env::var("CALENDAR_SIGNIN_CLIENT_ID"), env::var("CALENDAR_SIGNIN_CLIENT_SECRET")) {
+                (Ok(id), Ok(secret)) => identity = identity.deleting_with(FerrisKey::new(&env::var("CALENDAR_SIGNIN_URL").unwrap_or(issuer), id, secret)?),
+                _ => tracing::warn!("without access to the sign-in service the sign-in stays when someone deletes their account"),
             }
             run(identity, store, web).await
         }

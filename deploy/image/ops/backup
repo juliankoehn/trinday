@@ -1,23 +1,28 @@
 #!/bin/sh
-# Writes an encrypted copy of the database. Only the key on the owner's computer can open it.
+# Writes an encrypted copy of each database: the calendars, and who can sign in. Only the key on the owner's computer can open it.
 set -eu
 umask 077
 dir=/data/backups
-file=$dir/trinday-$(date -u +%Y%m%dT%H%M%SZ).dump.age
+stamp=trinday-$(date -u +%Y%m%dT%H%M%SZ).dump.age
 tidy() {
-  rm -f "$file.partial" "$file.failed"
+  rm -f "$dir/$stamp.partial" "$dir/signin-$stamp.partial" "$dir/$stamp.failed"
   # The privacy policy promises that deleted data is gone after 30 days, also when new backups fail.
-  find $dir -name 'trinday-*.dump.age' -mtime +28 -delete
+  find $dir -name '*trinday-*.dump.age' -mtime +28 -delete
   limit=$(date -u -d "@$(($(date +%s) - 29 * 86400))" +%Y%m%d%H%M%S)
-  for old in $(gosu postgres psql -XqAtc "select datname from pg_database where datname ~ '^trinday_before_[0-9]{14}$'"); do
-    [ "${old#trinday_before_}" -gt "$limit" ] || gosu postgres dropdb "$old"
+  for old in $(gosu postgres psql -XqAtc "select datname from pg_database where datname ~ '^(trinday|ferriskey)_before_[0-9]{14}$'"); do
+    [ "${old#*_before_}" -gt "$limit" ] || gosu postgres dropdb "$old"
   done
 }
 trap tidy EXIT
 # As postgres, because row-level security also binds the role of the server. This shell has no pipefail, so failure leaves a mark.
-{ gosu postgres pg_dump -Fc trinday || touch "$file.failed"; } | age -R /config/backup.pub > "$file.partial"
-[ ! -e "$file.failed" ] || { echo "the backup failed" >&2; exit 1; }
+copy() {
+  { gosu postgres pg_dump -Fc "$1" || touch "$dir/$stamp.failed"; } | age -R /config/backup.pub > "$dir/$2.partial"
+  [ ! -e "$dir/$stamp.failed" ] || { echo "the backup failed" >&2; exit 1; }
+}
+copy trinday "$stamp"
+copy ferriskey "signin-$stamp"
 sync
-mv "$file.partial" "$file"
+mv "$dir/signin-$stamp.partial" "$dir/signin-$stamp"
+mv "$dir/$stamp.partial" "$dir/$stamp"
 sync
-echo "${file##*/}"
+echo "$stamp"

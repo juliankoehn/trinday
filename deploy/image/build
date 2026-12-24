@@ -5,28 +5,30 @@ set -euo pipefail
 settings=$(realpath "$1") version=$2 out=$(realpath "$3")
 cd "$(dirname "${BASH_SOURCE[0]}")"
 root=$(cd ../.. && pwd)
-CALENDAR_AUTH0_CLIENT_ID='' CALENDAR_AUTH0_TENANT=''
 # shellcheck disable=SC1090
 . "$settings"
 [[ ${TRINDAY_DOMAIN:?} =~ ^[a-z0-9.-]+$ ]] || { echo "not a domain: $TRINDAY_DOMAIN" >&2; exit 1; }
 [[ ${TRINDAY_APP:?} =~ ^[a-z0-9.-]+$ && $TRINDAY_APP != "$TRINDAY_DOMAIN" ]] || { echo "not a domain of its own: $TRINDAY_APP" >&2; exit 1; }
+[[ ${TRINDAY_SIGNIN:?} =~ ^[a-z0-9.-]+$ && $TRINDAY_SIGNIN != "$TRINDAY_DOMAIN" && $TRINDAY_SIGNIN != "$TRINDAY_APP" ]] || { echo "not a domain of its own: $TRINDAY_SIGNIN" >&2; exit 1; }
 [[ ${TRINDAY_BACKUP_PUB:?} =~ ^age1[a-z0-9]+$ ]] || { echo "not an age public key" >&2; exit 1; }
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
-cp -r Dockerfile Caddyfile pg_hba.conf supervise ops "$context/"
+cp -r Dockerfile Caddyfile pg_hba.conf supervise ops signin "$context/"
 cp "$root/target/release/server" "$context/server"
 cp -r "$root/apps/ui/dist" "$context/ui"
+cp "$root/apps/desktop/icons/icon.svg" "$context/signin/icon.svg"
+cp "$root"/apps/ui/dist/assets/hanken-grotesk-latin-*.woff2 "$context/signin/hanken-grotesk.woff2"
 mkdir "$context/config"
 touch "$context/empty"
 cp "${TRINDAY_KEY_FILE:?}" "$context/config/authorized_keys"
 echo "$TRINDAY_BACKUP_PUB" > "$context/config/backup.pub"
 echo "$version" > "$context/config/version"
-for target in server db web ops; do
+echo "https://$TRINDAY_SIGNIN/realms/trinday" > "$context/config/issuer"
+for target in server signin db web ops; do
   docker build -q --target "$target" -t "trinday/$target:build" "$context" >/dev/null
 done
-export TRINDAY_DOMAIN TRINDAY_APP CALENDAR_WEB_CLIENT_ID="${CALENDAR_WEB_CLIENT_ID:?}" CALENDAR_ISSUER="${CALENDAR_ISSUER:?}" CALENDAR_AUDIENCE="${CALENDAR_AUDIENCE:?}" CALENDAR_AUTH0_CLIENT_ID
-export CALENDAR_AUTH0_TENANT="${CALENDAR_AUTH0_TENANT:-$CALENDAR_ISSUER}"
+export TRINDAY_DOMAIN TRINDAY_APP TRINDAY_SIGNIN CALENDAR_AUDIENCE="${CALENDAR_AUDIENCE:?}" TRINDAY_GOOGLE_CLIENT_ID="${TRINDAY_GOOGLE_CLIENT_ID:?}"
 # shellcheck disable=SC2016 # envsubst wants the names themselves
-envsubst '$TRINDAY_DOMAIN $TRINDAY_APP $CALENDAR_WEB_CLIENT_ID $CALENDAR_ISSUER $CALENDAR_AUDIENCE $CALENDAR_AUTH0_CLIENT_ID $CALENDAR_AUTH0_TENANT' < trinday.yml > "$context/trinday.yml"
+envsubst '$TRINDAY_DOMAIN $TRINDAY_APP $TRINDAY_SIGNIN $CALENDAR_AUDIENCE $TRINDAY_GOOGLE_CLIENT_ID' < trinday.yml > "$context/trinday.yml"
 "$root/.tools/bin/linuxkit" build --docker --format raw-bios --name trinday --dir "$out" "$context/trinday.yml"
 ls -la "$out"/trinday*

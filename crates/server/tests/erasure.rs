@@ -12,7 +12,7 @@ use axum::{Json, Router, body::Body};
 use common::*;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use server::{Auth0, router};
+use server::{FerrisKey, router};
 use store_pg::PgStore;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -173,31 +173,32 @@ async fn other_windows_hear_of_it() {
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
-/// Behaves like the management API of Auth0 and writes down what it is asked.
-async fn auth0(status: StatusCode) -> (Auth0, Seen) {
+/// Behaves like FerrisKey and writes down what it is asked.
+async fn ferriskey(status: StatusCode) -> (FerrisKey, Seen) {
     let seen = Seen::default();
-    let token = async |State(seen): State<Seen>, Json(body): Json<Value>| {
-        seen.lock().unwrap().push(body.to_string());
-        if body["client_secret"] == "right" { Ok(Json(json!({ "access_token": "management" }))) } else { Err(StatusCode::UNAUTHORIZED) }
+    let token = async |State(seen): State<Seen>, body: String| {
+        let right = body.contains("client_secret=right");
+        seen.lock().unwrap().push(body);
+        if right { Ok(Json(json!({ "access_token": "management" }))) } else { Err(StatusCode::UNAUTHORIZED) }
     };
     let remove = async move |State(seen): State<Seen>, OriginalUri(uri): OriginalUri, headers: HeaderMap| {
         seen.lock().unwrap().push(format!("{} {}", uri.path(), headers["authorization"].to_str().unwrap()));
         status
     };
-    let app = Router::new().route("/oauth/token", post(token)).route("/api/v2/users/{id}", delete(remove)).with_state(seen.clone());
+    let app = Router::new().route("/realms/trinday/protocol/openid-connect/token", post(token)).route("/realms/trinday/users/{id}", delete(remove)).with_state(seen.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let issuer = format!("http://{}/", listener.local_addr().unwrap());
+    let issuer = format!("http://{}/realms/trinday", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (Auth0::new(&issuer, "client".into(), "right".into()).unwrap(), seen)
+    (FerrisKey::new(&issuer, "client".into(), "right".into()).unwrap(), seen)
 }
 
 #[tokio::test]
-async fn auth0_deletes_exactly_this_user() {
-    let (accounts, seen) = auth0(StatusCode::NO_CONTENT).await;
+async fn ferriskey_deletes_exactly_this_user() {
+    let (accounts, seen) = ferriskey(StatusCode::NO_CONTENT).await;
     accounts.delete("google-oauth2|1/../2?x").await.unwrap();
     let seen = std::mem::take(&mut *seen.lock().unwrap());
-    assert!(seen[0].contains("client_credentials") && seen[0].contains("/api/v2/\""), "{}", seen[0]);
-    assert_eq!(seen[1], "/api/v2/users/google-oauth2%7C1%2F..%2F2%3Fx Bearer management");
+    assert_eq!(seen[0], "grant_type=client_credentials&client_id=client&client_secret=right");
+    assert_eq!(seen[1], "/realms/trinday/users/google-oauth2%7C1%2F..%2F2%3Fx Bearer management");
     for nobody in ["", ".", ".."] {
         assert!(accounts.delete(nobody).await.is_err());
     }
@@ -205,9 +206,9 @@ async fn auth0_deletes_exactly_this_user() {
 
 #[tokio::test]
 async fn a_user_already_gone_is_fine_and_a_refusal_is_not() {
-    assert!(auth0(StatusCode::NOT_FOUND).await.0.delete("auth0|1").await.is_ok());
+    assert!(ferriskey(StatusCode::NOT_FOUND).await.0.delete("auth0|1").await.is_ok());
     for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS, StatusCode::BAD_GATEWAY] {
-        assert_eq!(auth0(status).await.0.delete("auth0|1").await, Err(Error::Identity));
+        assert_eq!(ferriskey(status).await.0.delete("auth0|1").await, Err(Error::Identity));
     }
-    assert!(Auth0::new("http://example.com/", String::new(), String::new()).is_err());
+    assert!(FerrisKey::new("http://example.com/", String::new(), String::new()).is_err());
 }

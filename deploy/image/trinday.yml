@@ -83,17 +83,48 @@ services:
       - DATABASE_URL=postgres://trinday@localhost/trinday?host=/run/postgresql
       - SETTINGS=/secrets/server.env
       - RESTART=/run/trinday/restart
-      - CALENDAR_ISSUER=${CALENDAR_ISSUER}
+      - CALENDAR_ISSUER=https://${TRINDAY_SIGNIN}/realms/trinday
       - CALENDAR_AUDIENCE=${CALENDAR_AUDIENCE}
-      - CALENDAR_AUTH0_CLIENT_ID=${CALENDAR_AUTH0_CLIENT_ID}
-      - CALENDAR_AUTH0_TENANT=${CALENDAR_AUTH0_TENANT}
+      # Past Caddy, which does not let anyone delete people.
+      - CALENDAR_SIGNIN_URL=http://127.0.0.1:4880/realms/trinday
+      - CALENDAR_SIGNIN_CLIENT_ID=trinday-server
       - CALENDAR_WEB_URL=https://${TRINDAY_APP}
-      - CALENDAR_WEB_CLIENT_ID=${CALENDAR_WEB_CLIENT_ID}
+      - CALENDAR_WEB_CLIENT_ID=trinday-web
     binds:
       - /etc/resolv.conf:/etc/resolv.conf:ro
       - /var/data/secrets:/secrets:ro
       - /run/trinday/db:/run/postgresql
       - /run/trinday/server:/run/trinday
+  # FerrisKey. Only Caddy, the server and its setup reach it.
+  - name: signin
+    image: trinday/signin:build
+    uid: 7003
+    gid: 7003
+    readonly: true
+    noNewPrivileges: true
+    tmpfs: ["/tmp:mode=1777"]
+    env:
+      - PATH=/usr/local/bin:/usr/bin:/bin
+      - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+      - SETTINGS=/secrets/signin.env
+      - RESTART=/run/trinday/restart
+      - ENV=production
+      - SERVER_HOST=127.0.0.1
+      - SERVER_PORT=4880
+      - WEBAPP_URL=https://${TRINDAY_SIGNIN}
+      - ALLOWED_ORIGINS=https://${TRINDAY_SIGNIN}
+      # The folder of the socket. The service puts it into an address as it is.
+      - DATABASE_HOST=%2Frun%2Fpostgresql
+      - DATABASE_USER=ferriskey
+      - DATABASE_NAME=ferriskey
+      - DATABASE_MAX_CONNECTIONS=8
+      # Its other messages can name people.
+      - LOG_FILTER=error
+    binds:
+      - /etc/resolv.conf:/etc/resolv.conf:ro
+      - /var/data/secrets:/secrets:ro
+      - /run/trinday/db:/run/postgresql
+      - /run/trinday/signin:/run/trinday
   - name: web
     image: trinday/web:build
     uid: 7002
@@ -105,6 +136,7 @@ services:
       - PATH=/usr/sbin:/usr/bin:/sbin:/bin
       - DOMAIN=${TRINDAY_DOMAIN}
       - APP=${TRINDAY_APP}
+      - SIGNIN=${TRINDAY_SIGNIN}
       - XDG_DATA_HOME=/data
       - XDG_CONFIG_HOME=/tmp
     binds:
@@ -121,6 +153,21 @@ services:
       - /run/trinday:/run/trinday
       - /run/trinday/db:/run/postgresql
     capabilities: [CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FOWNER, CAP_KILL, CAP_NET_BIND_SERVICE, CAP_SETGID, CAP_SETUID, CAP_SYS_CHROOT]
+  - name: setup
+    image: trinday/ops:build
+    command: ["/bin/sh", "/bin/supervise", "/ops/signin"]
+    readonly: true
+    noNewPrivileges: true
+    tmpfs: ["/tmp:mode=1777"]
+    env:
+      - PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      - RESTART=/run/trinday/setup
+      - SIGNIN=${TRINDAY_SIGNIN}
+      - APP=${TRINDAY_APP}
+      - AUDIENCE=${CALENDAR_AUDIENCE}
+      - GOOGLE_CLIENT_ID=${TRINDAY_GOOGLE_CLIENT_ID}
+    binds: *ops
+    capabilities: [CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FOWNER, CAP_SETGID, CAP_SETUID]
   - name: nightly
     image: trinday/ops:build
     command: ["/bin/sh", "/bin/supervise", "/ops/nightly"]

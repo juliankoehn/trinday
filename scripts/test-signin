@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Plays signing in through the containers of the server image, with a stand-in for Google on this computer.
+Run it after raising the version of FerrisKey. Needs docker, and requests, PyJWT and cryptography for Python."""
+import base64, hashlib, http.server, json, os, secrets, shutil, subprocess, sys, tempfile, threading, time, urllib.parse
+import jwt, requests, urllib3
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+urllib3.disable_warnings()
+os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+HOST = "172.17.0.1"
+SIGNIN, APP, AUDIENCE = "auth.localhost", "app.localhost", "https://api.example.com"
+SITE, REALM = f"https://{SIGNIN}:4843", "/realms/trinday"
+key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+person = {"sub": "1234", "email": "ada@example.com", "email_verified": True, "name": "Ada Lovelace", "given_name": "Ada", "family_name": "Lovelace"}
+asked = {}
+
+
+class Google(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+
+    def send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/certs":
+            self.send({"keys": [json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())) | {"kid": "k", "use": "sig", "alg": "RS256"}]})
+        elif self.path == "/userinfo": self.send(person)
+        else: self.send_error(404)
+
+    def do_POST(self):
+        form = dict(urllib.parse.parse_qsl(self.rfile.read(int(self.headers["content-length"])).decode()))
+        asked["token"] = form
+        claims = person | {"iss": GOOGLE, "aud": "google-client", "iat": int(time.time()), "exp": int(time.time()) + 600}
+        if asked.get("nonce"): claims["nonce"] = asked["nonce"]
+        self.send({"access_token": "x", "token_type": "Bearer", "expires_in": 600, "id_token": jwt.encode(claims, key, "RS256", {"kid": "k"})})
+
+
+server = http.server.ThreadingHTTPServer((HOST, 0), Google)
+# FerrisKey talks to such a service without encryption only on its own computer, so Caddy passes it on.
+GOOGLE = "http://127.0.0.1:4900"
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def run(*command, **more): return subprocess.run(command, check=True, capture_output=True, text=True, **more).stdout.strip()
+def is_(what, got, expected):
+    if got != expected: raise SystemExit(f"FAILED {what}: expected {expected!r}, got {got!r}")
+    print("ok", what)
+
+
+names = [f"trinday-test-{x}" for x in ("signin", "db", "setup", "web")]
+tmp = tempfile.mkdtemp()
+def stop(): subprocess.run(["docker", "rm", "-f", "-v", *names], capture_output=True); subprocess.run(["docker", "volume", "rm", "-f", "trinday-test-data", "trinday-test-run"], capture_output=True)
+
+
+def setup():
+    run("docker", "run", "-d", "--name", names[2], "--memory", "128m", "--network", f"container:{names[0]}", "-v", "trinday-test-data:/data", "-v", "trinday-test-run:/run/trinday", "-v", "trinday-test-run:/run/both",
+        "-e", f"SIGNIN={SIGNIN}", "-e", f"APP={APP}", "-e", f"AUDIENCE={AUDIENCE}", "-e", "GOOGLE_CLIENT_ID=google-client", "-e", f"GOOGLE_URL={GOOGLE}", "-e", "PGHOST=/run/trinday/db", "trinday/ops:test", "/bin/supervise", "/ops/signin")
+
+
+def wait(what, ready):
+    for _ in range(30):
+        try:
+            if ready(): return
+        except (requests.RequestException, subprocess.CalledProcessError): pass
+        time.sleep(1)
+    raise SystemExit(f"FAILED: {what}\n" + "\n".join(subprocess.run(["docker", "logs", "--tail", "15", n], capture_output=True, text=True).stderr for n in names))
+
+
+def b64(data): return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+session = requests.Session(); session.verify = False
+def ask(method, path, **more): return session.request(method, SITE + path, allow_redirects=False, timeout=15, **more)
+def local(url): return url.replace(f"https://{SIGNIN}/", SITE + "/")
+
+
+def begin(client, redirect):
+    session.cookies.clear()
+    verifier, state = b64(secrets.token_bytes(32)), b64(secrets.token_bytes(12))
+    answer = ask("GET", f"{REALM}/protocol/openid-connect/auth", params={"client_id": client, "redirect_uri": redirect, "response_type": "code", "scope": "openid profile email" + (" offline_access" if "desktop" in client else ""), "state": state, "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256", "prompt": "login", "audience": AUDIENCE})
+    assert answer.status_code in (302, 303), answer.text
+    page = urllib.parse.urlsplit(answer.headers["location"])
+    is_(f"{client} is sent to our page", (page.netloc, page.path), (SIGNIN, f"{REALM}/authentication/login"))
+    answer = ask("GET", f"{REALM}/broker/google/login?{page.query}")  # What the page does.
+    google = urllib.parse.urlsplit(answer.headers["location"])
+    assert answer.headers["location"].startswith(GOOGLE), answer.headers["location"]
+    sent = dict(urllib.parse.parse_qsl(google.query))
+    asked["nonce"] = sent.get("nonce")
+    is_("Google is asked for name and address only", (sent["scope"], sent["redirect_uri"], sent["code_challenge_method"]), ("openid email profile", f"https://{SIGNIN}{REALM}/broker/google/endpoint", "S256"))
+    return verifier, state, sent["state"]
+
+
+def sign_in(client, redirect):
+    verifier, state, broker = begin(client, redirect)
+    answer = ask("GET", f"{REALM}/broker/google/endpoint", params={"code": "good", "state": broker})
+    back = answer.headers["location"]
+    assert back.startswith(redirect), (answer.status_code, back)
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(back).query))
+    is_("the app gets its own state back", query["state"], state)
+    return ask("POST", f"{REALM}/protocol/openid-connect/token", data={"grant_type": "authorization_code", "client_id": client, "code": query["code"], "redirect_uri": redirect, "code_verifier": verifier}).json()
+
+
+stop()
+try:
+    os.makedirs(f"{tmp}/config"); shutil.copytree("deploy/image", tmp, dirs_exist_ok=True)
+    shutil.copy("apps/desktop/icons/icon.svg", f"{tmp}/signin/")
+    os.makedirs(f"{tmp}/ui"); open(f"{tmp}/ui/index.html", "w").close(); open(f"{tmp}/empty", "w").close(); open(f"{tmp}/server", "w").close(); open(f"{tmp}/config/authorized_keys", "w").close()
+    with open(f"{tmp}/Caddyfile", "a") as file: file.write(f"{GOOGLE} {{\n\treverse_proxy {HOST}:{server.server_port}\n}}\n")
+    font = next(f for f in os.listdir("apps/ui/dist/assets") if f.startswith("hanken"))
+    shutil.copy(f"apps/ui/dist/assets/{font}", f"{tmp}/signin/hanken-grotesk.woff2")
+    for target in ("signin", "db", "web", "ops"): run("docker", "build", "-q", "--target", target, "-t", f"trinday/{target}:test", tmp)
+    data, runs = "trinday-test-data:/data", "trinday-test-run:/run/trinday"
+    run("docker", "run", "--rm", "--network", "none", "-v", data, "-v", runs, "trinday/ops:test", "-c", """
+      mkdir -p /data/secrets /data/db /run/trinday/db /run/trinday/server /run/trinday/signin; chown 70:70 /data/db /run/trinday/db; chown 7003:7003 /run/trinday/signin; chmod 711 /data/secrets
+      echo CALENDAR_MASTER_KEY=$(openssl rand -hex 32) > /data/secrets/server.env; echo wrong > /data/secrets/google; /ops/derive""")
+    run("docker", "run", "-d", "--name", names[0], "--memory", "256m", "--user", "7003:7003", "--read-only", "--tmpfs", "/tmp", "-p", "127.0.0.1:4843:443", "--mount", "type=volume,src=trinday-test-data,dst=/secrets,volume-subpath=secrets,readonly",
+        "--mount", "type=volume,src=trinday-test-run,dst=/run/postgresql,volume-subpath=db", "-e", "SETTINGS=/secrets/signin.env", "-e", "RESTART=", "-e", "ENV=production", "-e", "SERVER_HOST=127.0.0.1", "-e", "SERVER_PORT=4880",
+        "-e", f"WEBAPP_URL=https://{SIGNIN}", "-e", f"ALLOWED_ORIGINS=https://{SIGNIN}", "-e", "DATABASE_HOST=%2Frun%2Fpostgresql", "-e", "DATABASE_USER=ferriskey", "-e", "DATABASE_NAME=ferriskey", "-e", "DATABASE_MAX_CONNECTIONS=8", "-e", "LOG_FILTER=error",
+        "-e", "WEBHOOK_ALLOW_PRIVATE_ENDPOINTS=true",  # Only here, for the stand-in.
+        "trinday/signin:test")
+    run("docker", "run", "-d", "--name", names[1], "--memory", "384m", "--network", "none", "--user", "70:70", "--mount", "type=volume,src=trinday-test-data,dst=/var/lib/postgresql,volume-subpath=db", "--mount", "type=volume,src=trinday-test-run,dst=/run/postgresql,volume-subpath=db",
+        "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_INITDB_ARGS=--auth=peer", "-e", "STOP=INT", "-e", "SETTINGS=", "-e", "RESTART=", "trinday/db:test")
+    run("docker", "run", "-d", "--name", names[3], "--memory", "128m", "--network", f"container:{names[0]}", "-e", "DOMAIN=api.localhost", "-e", f"APP={APP}", "-e", f"SIGNIN={SIGNIN}", "-e", "SETTINGS=", "-e", "RESTART=", "trinday/web:test")
+    setup()
+    def logs(name): return subprocess.run(["docker", "logs", name], capture_output=True, text=True).stderr
+    wait("the setup did not finish", lambda: "with Google is set up" in logs(names[2]))
+    is_("the setup went through", logs(names[2]).count("the sign-in service is set up"), 1)
+    run("docker", "rm", "-f", names[2])
+    run("docker", "run", "--rm", "-v", data, "trinday/ops:test", "-c", "printf 'right' > /data/secrets/google")
+    setup()
+    wait("the second setup did not finish", lambda: "with Google is set up" in logs(names[2]))
+    is_("and changes nothing the second time", "is set up\n" in logs(names[2]).replace("signing in with Google is set up\n", ""), False)
+
+    page = ask("GET", f"{REALM}/authentication/login?client_id=a&redirect_uri=b")
+    is_("our page opens", (page.status_code, "Mit Google anmelden" in page.text, page.headers["content-security-policy"][:18]), (200, True, "default-src 'none'"))
+    for path in ("/realms/master", REALM, f"{REALM}/users", f"{REALM}/clients", f"{REALM}/identity-providers", f"{REALM}/login-actions/authenticate", "/realms/master/protocol/openid-connect/token", "/config", f"{REALM}%2Fusers", f"{REALM}/protocol/openid-connect/token/../../../users"):
+        address = requests.Request("GET", SITE).prepare(); address.url = SITE + path  # Sent exactly like this.
+        codes = [session.send(address, verify=False, allow_redirects=False).status_code, ask("POST", path).status_code]
+        is_(f"closed from outside: {path}", all(code in (404, 405) for code in codes), True)
+    found = ask("GET", f"{REALM}/.well-known/openid-configuration").json()
+    issuer = f"https://{SIGNIN}{REALM}"
+    is_("the issuer", found["issuer"], issuer)
+    used = [found[name].removeprefix(issuer) for name in ("authorization_endpoint", "token_endpoint", "jwks_uri", "revocation_endpoint")]
+    is_("it uses the paths that are open", used, [f"/protocol/openid-connect/{name}" for name in ("auth", "token", "jwks.json", "revoke")])
+    keys = {k["kid"]: jwt.PyJWK(k) for k in ask("GET", found["jwks_uri"].removeprefix(f"https://{SIGNIN}")).json()["keys"]}
+
+    def check(tokens):
+        access = jwt.decode(tokens["access_token"], keys[jwt.get_unverified_header(tokens["access_token"])["kid"]], algorithms=["RS256"], audience=AUDIENCE, issuer=issuer)
+        return access["sub"], jwt.decode(tokens["id_token"], options={"verify_signature": False})
+    subject, claims = check(sign_in("trinday-web", f"https://{APP}/auth/callback"))
+    is_("name and address arrive", (claims.get("name"), claims.get("email")), ("Ada Lovelace", "ada@example.com"))
+    is_("Google got our secret", (asked["token"]["client_secret"], "code_verifier" in asked["token"]), ("right", True))
+    tokens = sign_in("trinday-desktop", "http://127.0.0.1:51090/callback")
+    is_("the same person in the desktop app", check(tokens)[0], subject)
+    def refresh(token): return ask("POST", f"{REALM}/protocol/openid-connect/token", data={"grant_type": "refresh_token", "client_id": "trinday-desktop", "refresh_token": token})
+    fresh = refresh(tokens["refresh_token"]).json()
+    other = sign_in("trinday-desktop", "http://127.0.0.1:51091/callback")["refresh_token"]
+    ask("POST", f"{REALM}/protocol/openid-connect/revoke", data={"client_id": "trinday-desktop", "token": other})
+    is_("signing out ends it there", refresh(other).status_code, 400)
+    is_("it stays signed in", jwt.decode(fresh["access_token"], options={"verify_signature": False})["sub"], subject)
+
+    _, _, broker = begin("trinday-web", f"https://{APP}/auth/callback")
+    answer = ask("GET", f"{REALM}/broker/google/endpoint", params={"error": "access_denied", "state": broker})
+    location = answer.headers.get("location", "")
+    is_("whoever cancels gets a page or goes back to the app", location == "/failed" or "error=access_denied" in location, True)
+    is_("and that page opens", "nicht geklappt" in ask("GET", "/failed").text, True)
+
+    line = run("docker", "exec", names[2], "grep", "CALENDAR_SIGNIN_CLIENT_SECRET", "/data/secrets/server.env").split("=", 1)[1]
+    inside = lambda *c: run("docker", "exec", names[2], "curl", "-s", *c)
+    manage = json.loads(inside(f"http://127.0.0.1:4880{REALM}/protocol/openid-connect/token", "-d", "grant_type=client_credentials", "-d", "client_id=trinday-server", "-d", f"client_secret={line}"))["access_token"]
+    remove = lambda: inside("-o", "/dev/null", "-w", "%{http_code}", "-X", "DELETE", "-H", f"Authorization: Bearer {manage}", f"http://127.0.0.1:4880{REALM}/users/{subject}")
+    is_("our server may delete people", (remove(), remove()), ("200", "404"))
+    is_("which ends their sign-in", refresh(fresh["refresh_token"]).status_code, 400)
+    is_("nothing in the logs names a person", any(x in run("docker", "logs", n) + logs(n) for n in names for x in ("ada@", "Lovelace")), False)
+    print("memory:", run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *names).replace("\n", ", "))
+    if "--keep" in sys.argv: input("open " + SITE + ", press Enter to end ")
+    print("all good")
+finally:
+    if "--keep-failed" not in sys.argv: stop()
+    shutil.rmtree(tmp)

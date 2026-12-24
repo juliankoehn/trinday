@@ -17,6 +17,7 @@ chmod 711 secrets
   mv secrets/server.env.new secrets/server.env
 }
 chown 7001:7001 secrets/server.env
+/ops/derive
 [ -s ssh/host ] || {
   rm -f ssh/new ssh/new.pub
   ssh-keygen -q -t ed25519 -N '' -C trinday -f ssh/new
@@ -24,7 +25,8 @@ chown 7001:7001 secrets/server.env
   mv ssh/new ssh/host
 }
 sync
-mkdir -p /run/trinday/db /run/trinday/server
+mkdir -p /run/trinday/db /run/trinday/server /run/trinday/signin
 chown 70:70 /run/trinday/db
 chmod 755 /run/trinday/db
 chown 7001:7001 /run/trinday/server
+chown 7003:7003 /run/trinday/signin

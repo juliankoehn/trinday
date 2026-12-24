@@ -1,0 +1,12 @@
+#!/bin/sh
+# Once, after changing from Auth0 to our own sign-in service: whoever signed in again gets the calendars from before.
+# Both services know people by the number Google gave them. Anything ambiguous is left alone.
+set -eu
+umask 077
+sql() { gosu postgres psql -v ON_ERROR_STOP=1 -XqAt "$@"; }
+issuer=$(cat /config/issuer)
+sql -d ferriskey -c "copy (select l.identity_provider_user_id, l.user_id from identity_provider_links l join identity_providers p on p.id = l.identity_provider_id where p.alias = 'google') to stdout" > /tmp/links
+sql -1 -d trinday -v issuer="$issuer" \
+  -c 'create temp table link (google text, subject text)' \
+  -c 'copy link from stdin' < /tmp/links -f /ops/move-accounts.sql
+rm /tmp/links

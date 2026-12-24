@@ -16,9 +16,20 @@ COPY empty /etc/resolv.conf
 COPY supervise /bin/supervise
 ENTRYPOINT ["/bin/busybox", "sh", "/bin/supervise", "/server"]
 
+# The sign-in service. After raising the version run scripts/test-signin.
+FROM ghcr.io/ferriskey/ferriskey-api:0.12.1@sha256:33b59287faaabf30f33eede4766e403bed507f3960b5744bbf3adc82ee282ae6 AS signin
+COPY --from=libs /out/bin /bin
+COPY --from=libs /out/secrets /secrets
+COPY --from=libs /out/run /run
+COPY empty /etc/resolv.conf
+COPY supervise /bin/supervise
+COPY signin/start /start
+ENTRYPOINT ["/bin/busybox", "sh", "/bin/supervise", "/bin/busybox", "sh", "/start"]
+
 FROM postgres:18-alpine AS db
 # Peer authentication looks the user of the other side up here.
-RUN addgroup -g 7001 trinday && adduser -D -H -u 7001 -G trinday -s /sbin/nologin trinday
+RUN addgroup -g 7001 trinday && adduser -D -H -u 7001 -G trinday -s /sbin/nologin trinday \
+ && addgroup -g 7003 ferriskey && adduser -D -H -u 7003 -G ferriskey -s /sbin/nologin ferriskey
 COPY supervise /bin/supervise
 COPY pg_hba.conf /etc/postgresql/pg_hba.conf
 RUN printf 'create role trinday login;\ncreate database trinday owner trinday;\n' > /docker-entrypoint-initdb.d/trinday.sql
@@ -28,12 +39,13 @@ FROM caddy:2-alpine AS web
 COPY supervise /bin/supervise
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY ui /srv
+COPY signin/login.html signin/failed.html signin/signin.js signin/signin.css signin/icon.svg signin/hanken-grotesk.woff2 /srv-signin/
 COPY empty /etc/resolv.conf
 RUN setcap -r /usr/bin/caddy || true
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 
 FROM postgres:18-alpine AS ops
-RUN apk add --no-cache openssh-server age openssl && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
+RUN apk add --no-cache openssh-server age openssl curl jq && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
 COPY ops/ /ops/
 COPY supervise /bin/supervise
 COPY config/ /config/
