@@ -34,7 +34,9 @@ jobs:
           pnpm exec tsc --noEmit -p apps/ui
           pnpm exec vitest run --config apps/ui/vite.config.ts
       - name: Website
-        run: node site/build.mjs
+        run: |
+          node site/build.mjs
+          scripts/install.test.sh
       - name: Rust
         run: |
           scripts/dev-setup
