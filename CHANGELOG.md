@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.12](https://github.com/juliankoehn/trinday/compare/v0.1.11...v0.1.12) (2026-12-24)
+
+
+### Features
+
+* check on the server what a plan includes, where plans are on ([9bdd2af](https://github.com/juliankoehn/trinday/commit/9bdd2afc7ee983e7ca5439d69934288b4af4bb3e))
+* choose the colour of synced events ([#34](https://github.com/juliankoehn/trinday/issues/34)) ([17cdaf4](https://github.com/juliankoehn/trinday/commit/17cdaf47de6d9e402437bf2c66a1d043ab111d40))
+* name copies in the language of the user ([6051a38](https://github.com/juliankoehn/trinday/commit/6051a387cf649f56adbe76050cccefb43c251235))
+* say in one place what each plan includes ([2121a58](https://github.com/juliankoehn/trinday/commit/2121a5890de46ad4b0cdaf8b754f375728c4f6ec))
+* show what the plan includes, and say so where it ends ([1365b42](https://github.com/juliankoehn/trinday/commit/1365b42f09cbf2da437dd0fb0fa0fae7ae2598e3))
+
 ## [0.1.11](https://github.com/juliankoehn/trinday/compare/v0.1.10...v0.1.11) (2026-12-24)
 
 
