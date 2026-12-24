@@ -16,9 +16,10 @@ function chosen(): string[] {
   }
 }
 const own = navigator.languages.length ? navigator.languages : [navigator.language]
-// Among the tags of the system the one for the chosen language also says how its region writes dates.
 const [wish] = chosen()
-export const { lang, locale } = choose(wish ? [...own.filter((tag) => tag.split("-")[0] === wish), wish] : own, languages)
+/** The region stays that of the system, so English in Germany still starts the week on Monday. */
+const here = (tag: string) => (tag.includes("-") ? tag : own[0].split("-")[0] === tag ? own[0] : `${tag}-${new Intl.Locale(own[0]).maximize().region ?? "001"}`)
+export const { lang, locale } = choose(wish ? [here(wish)] : own, languages)
 const english = await read("en")
 const texts = textsOf(lang === "en" ? english : filled(await read(lang), english), lang)
 
