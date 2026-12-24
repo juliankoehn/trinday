@@ -14,13 +14,13 @@ fn utc(text: &str) -> DateTime<Utc> {
 fn schedule() -> Schedule {
     let mut weekly: [Vec<[u16; 2]>; 7] = Default::default();
     weekly[..5].fill(vec![[540, 720]]);
-    Schedule { id: Uuid::from_u128(1), name: "Arbeit".into(), tz: "Europe/Berlin".into(), weekly, days: BTreeMap::new() }
+    Schedule { id: Uuid::from_u128(1), name: "Arbeit".into(), tz: "Europe/Berlin".into(), home: "".into(), weekly, days: BTreeMap::new() }
 }
 fn offer() -> Offer {
     Offer {
         id: Uuid::from_u128(2), slug: "gespraech".into(), title: "Gespräch".into(), description: "".into(), places: vec![], lengths: vec![], first_day: None, last_day: None, per_week: None, per_guest: None,
         notes: Default::default(), questions: vec![], event_title: "".into(), thanks: "".into(), redirect: "".into(),
-        minutes: 60, step: 60, before: 0, after: 0, notice: 0, ahead: 365, per_day: None, confirm: false, active: true,
+        minutes: 60, step: 60, before: 0, after: 0, travel: None, notice: 0, ahead: 365, per_day: None, confirm: false, active: true,
         schedule_id: Uuid::from_u128(1), calendar_id: Some(Uuid::from_u128(9)),
     }
 }

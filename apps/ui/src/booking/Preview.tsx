@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Picker } from "../book/Picker"
-import type { Range } from "../book/api"
+import type { Range, Where } from "../book/api"
 import { Summary } from "../book/Summary"
 import { viewTz } from "../dates"
 import { locale } from "../i18n"
@@ -13,7 +13,7 @@ import { w } from "./words"
 const WAIT = 400
 
 /** The page for guests with what is not saved yet. */
-export function Preview({ draft, page, section, preview }: { draft: Offer; page: Page; section: OfferSection } & Pick<Part, "preview">) {
+export function Preview({ draft, page, section, preview, home }: { draft: Offer; page: Page; section: OfferSection; /** Other times are free from there. */ home?: string } & Pick<Part, "preview">) {
   const [sample] = useState(() => {
     const at = new Date(Date.now() + 86_400_000)
     at.setHours(10, 0, 0, 0)
@@ -28,7 +28,7 @@ export function Preview({ draft, page, section, preview }: { draft: Offer; page:
     const timer = setTimeout(() => setTimes(now), WAIT)
     return () => clearTimeout(timer)
   }, [now])
-  const load = useCallback((range: Range, minutes?: number) => preview(JSON.parse(times), { ...range, ...(minutes && { minutes }) }), [preview, times])
+  const load = useCallback((range: Range, minutes?: number, where?: Where) => preview(JSON.parse(times), { ...range, ...(minutes && { minutes }), ...where }), [preview, times, home])
   const about = useMemo(() => ({ name: page.name, offer: shownOf(draft) }), [draft, page.name])
   if (section === "after") {
     const { title, thanks, redirect, confirm, minutes, places } = cleaned(draft)

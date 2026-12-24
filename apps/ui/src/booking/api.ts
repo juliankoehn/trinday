@@ -1,6 +1,6 @@
 /** From and until, in minutes since midnight. A day ends at 1440. */
 export type Hours = [number, number]
-export type Schedule = { id: string; name: string; tz: string; /** Starts with Monday. */ weekly: Hours[][]; /** Replaces the hours of single days. Without any the day is off. */ days: Record<string, Hours[]> }
+export type Schedule = { id: string; name: string; tz: string; /** The address the user sets out from. */ home: string; /** Starts with Monday. */ weekly: Hours[][]; /** Replaces the hours of single days. Without any the day is off. */ days: Record<string, Hours[]> }
 /** `phone` and `guest` are filled in by the visitor, so they have no text here. */
 export type PlaceKind = "address" | "online" | "phone" | "guest"
 export type Place = { id: string; kind: PlaceKind; text: string }
@@ -14,6 +14,8 @@ export type Offer = {
   /** All there are to pick from. Empty when there is only one. */
   lengths: number[]
   step: number; before: number; after: number
+  /** The way there has to fit in too, and is at most this many minutes long. */
+  travel?: { most: number } | null
   /** Minutes that have to be left until it starts. */
   notice: number
   /** Days. */
@@ -43,7 +45,7 @@ export type BookingCommand =
   | { action: "decline" | "cancel"; id: string; reason: string }
 
 /** What visitors get to see. */
-export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[] }
+export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[]; /** The times depend on the place, so it is asked for first. */ travel?: boolean }
 /** What a visitor picked and filled in. A question that is agreed to has the answer "✓". */
 export type Choices = { minutes?: number; place?: string; detail?: string; answers: Record<string, string[]> }
 export type Ticket = { id: string; host: string; title: string; location: string; placeByGuest: boolean; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }

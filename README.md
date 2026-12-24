@@ -33,3 +33,5 @@ See [deploy/README.md](deploy/README.md).
 ## License
 
 [AGPL-3.0](LICENSE). If you offer a changed version as a service, you have to publish your changes. Holiday data comes from [Vacanza Holidays](https://github.com/vacanza/holidays) under the MIT license.
+
+Travel times use postal codes by [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

@@ -4,7 +4,7 @@ import { copyLink, inTz, longDay, w } from "../booking/words"
 import { formatTime, t } from "../i18n"
 import { Icon } from "../parts/icons"
 import { cityOf } from "../zones"
-import type { PublicApi, Range, Trouble } from "./api"
+import type { PublicApi, Range, Trouble, Where } from "./api"
 import { isSafe } from "./links"
 import { Heading, kindOf, Picker, troubleText } from "./Picker"
 import { Slots } from "./Slots"
@@ -100,8 +100,8 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
   const [secret] = useState(newKey)
   const first = useRef<string>(undefined)
   const load = useCallback(
-    (range: Range, minutes?: number) =>
-      api.free(handle, slug, range, minutes).catch((error) => {
+    (range: Range, minutes?: number, where?: Where) =>
+      api.free(handle, slug, range, minutes, where).catch((error) => {
         if (kindOf(error) === "notFound") setMissing(true)
         throw error
       }),

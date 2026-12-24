@@ -155,16 +155,16 @@ async fn page(tx: &mut Tx, ws: Uuid) -> Result<Option<Page>, Error> {
 
 async fn save_schedule(tx: &mut Tx, ws: Uuid, schedule: &Schedule) -> Result<(), Error> {
     let save = sqlx::query(
-        "insert into booking_schedule (workspace_id, id, name, tz, weekly, days) values ($1, $2, $3, $4, $5, $6)
-         on conflict (workspace_id, id) do update set name = excluded.name, tz = excluded.tz, weekly = excluded.weekly, days = excluded.days",
+        "insert into booking_schedule (workspace_id, id, name, tz, weekly, days, home) values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (workspace_id, id) do update set name = excluded.name, tz = excluded.tz, weekly = excluded.weekly, days = excluded.days, home = excluded.home",
     );
-    let save = save.bind(ws).bind(schedule.id).bind(schedule.name.expose().trim()).bind(&schedule.tz).bind(Json(&schedule.weekly)).bind(Json(&schedule.days));
+    let save = save.bind(ws).bind(schedule.id).bind(schedule.name.expose().trim()).bind(&schedule.tz).bind(Json(&schedule.weekly)).bind(Json(&schedule.days)).bind(schedule.home.expose().trim());
     save.execute(&mut **tx).await.map(drop).map_err(hide)
 }
 
 async fn schedules(tx: &mut Tx, ws: Uuid) -> Result<Vec<Schedule>, Error> {
-    let rows = sqlx::query("select id, name, tz, weekly, days from booking_schedule where workspace_id = $1 order by created_at, id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
-    let read = |row: &PgRow| Ok(Schedule { id: row.try_get("id")?, name: text(row, "name")?, tz: row.try_get("tz")?, weekly: row.try_get::<Json<_>, _>("weekly")?.0, days: row.try_get::<Json<_>, _>("days")?.0 });
+    let rows = sqlx::query("select id, name, tz, weekly, days, home from booking_schedule where workspace_id = $1 order by created_at, id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
+    let read = |row: &PgRow| Ok(Schedule { id: row.try_get("id")?, name: text(row, "name")?, tz: row.try_get("tz")?, home: text(row, "home")?, weekly: row.try_get::<Json<_>, _>("weekly")?.0, days: row.try_get::<Json<_>, _>("days")?.0 });
     rows.iter().map(read).collect::<Result<_, _>>().map_err(hide)
 }
 

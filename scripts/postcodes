@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Turns the postal code lists of GeoNames (CC BY 4.0) into the table for travel times.
+
+Usage: scripts/postcodes DE.txt AT.txt CH.txt > crates/app/src/postcodes.txt
+The lists come from https://download.geonames.org/export/zip/
+"""
+import sys
+from collections import defaultdict
+
+print("# Postal codes by GeoNames, https://www.geonames.org, CC BY 4.0. Written by scripts/postcodes.")
+for path in sys.argv[1:]:
+    places = defaultdict(set)
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            fields = line.rstrip("\n").split("\t")
+            places[fields[0], fields[1]].add((float(fields[9]), float(fields[10])))
+    for (country, code), points in sorted(places.items()):
+        # Some lists have places of the same name far away, so the average would be nowhere.
+        far = lambda one: sum((((one[0] - other[0]) * 111) ** 2 + ((one[1] - other[1]) * 70) ** 2) ** 0.5 for other in points)
+        lat, lng = min(sorted(points), key=far)
+        print(f"{country[0]}{code} {lat:.3f} {lng:.3f}")

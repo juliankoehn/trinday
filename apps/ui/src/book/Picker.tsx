@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Choices, Place, Question, Shown, Visitor } from "../booking/api"
+import { hasPostcode } from "../booking/draft"
 import { inTz, longDay, w } from "../booking/words"
 import { formatTime, locale } from "../i18n"
 import { cityOf } from "../zones"
-import { type Free, PublicError, type Range, type Trouble } from "./api"
+import { type Free, PublicError, type Range, type Trouble, type Where } from "./api"
 import { Slots } from "./Slots"
 import { Fact, Heading } from "./Summary"
 
@@ -37,7 +38,7 @@ const PLACE_ICON = { address: "pin", online: "video", phone: "phone", guest: "pi
 
 type Props = {
   /** Must stay the same between renders. */
-  load: (range: Range, minutes?: number) => Promise<Free>
+  load: (range: Range, minutes?: number, where?: Where) => Promise<Free>
   start?: string
   /** Picked before the page was loaded again. */
   length?: number
@@ -66,23 +67,38 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const [visitor, setVisitor] = useState({ name: "", email: "", notes: "" })
   const [placeId, setPlaceId] = useState<string>()
   const [detail, setDetail] = useState("")
+  /** What the times are for, once the place decides about them. */
+  const [where, setWhere] = useState<Where>()
+  const [reach, setReach] = useState<Free["reach"]>()
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [busy, setBusy] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const offer = about?.offer
   const minutes = picked && offer?.lengths.includes(picked) ? picked : undefined
+  // In the preview a place can be gone again.
+  const asked = where && offer?.places.some(({ id }) => id === where.place) ? where : undefined
+  const latest = useRef(0)
   const slots = useCallback(
     async (range: Range) => {
-      const { slots, ...rest } = await load(range, minutes).catch((error) => {
-        // The host may have taken this length away.
-        if (kindOf(error) === "invalid") setPicked(undefined)
+      const turn = ++latest.current
+      const { slots, reach, ...rest } = await load(range, minutes, asked).catch((error) => {
+        // The host may have taken this length or place away.
+        if (kindOf(error) === "invalid" && turn === latest.current) {
+          setPicked(undefined)
+          setWhere(undefined)
+          setLoaded(undefined)
+        }
         throw error
       })
-      setLoaded(rest)
+      // An answer about another place can come late.
+      if (turn === latest.current) {
+        setLoaded(rest)
+        setReach(reach)
+      }
       return slots
     },
-    [load, minutes],
+    [load, minutes, asked],
   )
   const preview = !onBook
   useEffect(() => {
@@ -95,8 +111,18 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
 
   const places = offer?.places ?? []
   const place = places.length === 1 ? places[0] : places.find(({ id }) => id === placeId)
+  const asksFirst = offer?.travel && (places.length > 1 || place?.kind === "guest")
+  const settled = asksFirst && asked && asked.place === place?.id
   const asksDetail = place?.kind === "phone" || place?.kind === "guest"
 
+  function lookFrom() {
+    const found = !place ? ["place", w.placeMissing] : place.kind === "guest" && !hasPostcode(detail) ? ["detail", detail.trim() ? w.addressUnknown : w.addressMissing] : place.kind === "guest" && detail.includes("://") ? ["detail", w.addressLink] : undefined
+    setWrong(found?.[0])
+    setNotice(found?.[1])
+    if (found) return form.current?.querySelector<HTMLElement>(`[name="${found[0]}"]`)?.focus()
+    setReach(undefined)
+    setWhere({ place: place!.id, ...(place!.kind === "guest" && { detail: inLine(detail) }) })
+  }
   /** The first thing that is missing or wrong, by the name of its field. */
   function problem(): [string, string] | undefined {
     if (!visitor.name.trim()) return ["name", w.nameMissing]
@@ -104,6 +130,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
     if (places.length > 1 && !place) return ["place", w.placeMissing]
     if (place?.kind === "phone" && !isPhone(detail.trim() || "x")) return ["detail", w.phoneWrong]
     if (place?.kind === "guest" && !detail.trim()) return ["detail", w.addressMissing]
+    if (place?.kind === "guest" && offer!.travel && !hasPostcode(detail)) return ["detail", w.addressUnknown]
     if (place?.kind === "guest" && detail.includes("://")) return ["detail", w.addressLink]
     for (const question of offer!.questions) {
       const what = wrongAnswer(question, answers[question.id] ?? [])
@@ -144,6 +171,23 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const text = (name: "name" | "email", label: string, more: object) => (
     <label className="mb-4 block"><span className="mb-1 block font-medium">{label}</span><input name={name} autoComplete={name} required aria-invalid={wrong === name} value={visitor[name]} onChange={(event) => setVisitor({ ...visitor, [name]: event.target.value })} className={field} {...more} /></label>
   )
+  const choosePlace = places.length > 1 && (
+    <fieldset className="mb-4">
+      <legend className="mb-1 font-medium">{w.whichPlace}</legend>
+      {places.map((one) => (
+        <Pickable key={one.id} type="radio" name="place" checked={place?.id === one.id} label={numbered(one, places)} onChange={() => {
+          setPlaceId(one.id)
+          setDetail("")
+        }} />
+      ))}
+    </fieldset>
+  )
+  const askDetail = ({ kind }: Place) => (
+    <label className="mb-4 block">
+      <span className="mb-1 block font-medium">{kind === "phone" ? w.yourPhone : w.yourAddress}</span>
+      <input name="detail" type={kind === "phone" ? "tel" : "text"} autoComplete={kind === "phone" ? "tel" : "street-address"} placeholder={kind === "guest" && offer?.travel ? w.homeHint : undefined} required aria-invalid={wrong === "detail"} value={detail} maxLength={kind === "phone" ? 40 : 500} onChange={(event) => setDetail(event.target.value)} className={field} />
+    </label>
+  )
   return (
     <div className="grid gap-8 @3xl:grid-cols-[15rem_minmax(0,1fr)]">
       <header>
@@ -169,7 +213,12 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
                   </span>
                 ) : w.minutes(minutes ?? offer.minutes)}
               </Fact>
-              {places.length > 1 ? <Fact icon="pin">{w.placeChoice(places.length)}</Fact> : place && <Fact icon={PLACE_ICON[place.kind]}>{placeName(place)}</Fact>}
+              {settled ? (
+                <Fact icon={PLACE_ICON[place!.kind]}>
+                  {asked.detail ?? numbered(place!, places)}
+                  {!start && <button type="button" onClick={() => setWhere(undefined)} className="mt-0.5 block text-mute underline hover:text-ink">{w.otherPlace}</button>}
+                </Fact>
+              ) : places.length > 1 ? <Fact icon="pin">{w.placeChoice(places.length)}</Fact> : place && <Fact icon={PLACE_ICON[place.kind]}>{placeName(place)}</Fact>}
               {offer.confirm && <Fact icon="check">{w.needsYes(about.name)}</Fact>}
               {start && <Fact icon="calendar"><strong className="font-semibold">{longDay(inTz(start, tz))}<br />{formatTime(inTz(start, tz))} <span className="font-normal text-mute">({cityOf(tz)})</span></strong></Fact>}
             </ul>
@@ -179,7 +228,21 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
       </header>
       <div className="@container min-w-0">
         {notice && !start && <p role="alert" className="mb-4 text-danger">{notice}</p>}
-        <div hidden={start !== undefined}>
+        {asksFirst && !settled && !start ? (
+          <form
+            ref={form} noValidate className="max-w-100"
+            onSubmit={(event) => {
+              event.preventDefault()
+              lookFrom()
+            }}
+          >
+            <p className="mb-4 leading-relaxed">{w.placeFirst}</p>
+            {choosePlace}
+            {place?.kind === "guest" && askDetail(place)}
+            <button type="submit" className="button primary h-10 px-5">{w.showTimes}</button>
+          </form>
+        ) : <div hidden={start !== undefined}>
+          {(reach === "far" || reach === "unknown") && <p role="status" className="mb-4">{reach === "far" ? w.tooFar(about?.name ?? "") : w.addressUnknown}</p>}
           <Slots
             tz={tz} onTz={setTz} load={slots} round={round}
             onPick={(slot) => {
@@ -187,7 +250,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
               onStart(slot, minutes)
             }}
           />
-        </div>
+        </div>}
         {start && about && offer && (
           <form
             ref={form} noValidate className="max-w-100"
@@ -199,18 +262,8 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
             <h2 ref={head} tabIndex={-1} className="sr-only">{`${longDay(inTz(start, tz))}, ${formatTime(inTz(start, tz))}`}</h2>
             {text("name", w.yourName, { maxLength: 100 })}
             {text("email", w.yourEmail, { type: "email", maxLength: 254 })}
-            {places.length > 1 && (
-              <fieldset className="mb-4">
-                <legend className="mb-1 font-medium">{w.whichPlace}</legend>
-                {places.map((one) => (
-                  <Pickable key={one.id} type="radio" name="place" checked={place?.id === one.id} label={numbered(one, places)} onChange={() => {
-                    setPlaceId(one.id)
-                    setDetail("")
-                  }} />
-                ))}
-              </fieldset>
-            )}
-            {asksDetail && <label className="mb-4 block"><span className="mb-1 block font-medium">{place.kind === "phone" ? w.yourPhone : w.yourAddress}</span><input name="detail" type={place.kind === "phone" ? "tel" : "text"} autoComplete={place.kind === "phone" ? "tel" : "street-address"} required aria-invalid={wrong === "detail"} value={detail} maxLength={place.kind === "phone" ? 40 : 500} onChange={(event) => setDetail(event.target.value)} className={field} /></label>}
+            {!settled && choosePlace}
+            {asksDetail && !(settled && place.kind === "guest") && askDetail(place)}
             {offer.questions.map((question) => <Answer key={question.id} question={question} invalid={wrong === question.id} value={answers[question.id] ?? []} onChange={(value) => setAnswers((now) => ({ ...now, [question.id]: value }))} />)}
             {offer.notes !== "no" && <label className="block"><span className="mb-1 block font-medium">{offer.notes === "required" ? w.messageNeeded : w.message}</span><textarea name="notes" rows={4} required={offer.notes === "required"} aria-invalid={wrong === "notes"} value={visitor.notes} maxLength={2000} onChange={(event) => setVisitor({ ...visitor, notes: event.target.value })} className={`${field} h-auto resize-none py-2`} /></label>}
             <p className="mt-2 text-mute">{w.privacy(about.name)}</p>

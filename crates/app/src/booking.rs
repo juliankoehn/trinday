@@ -3,12 +3,13 @@
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, valid_slug};
+use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, taken_at, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::attempts::Attempts;
+use crate::travel::{Spot, Stop, Ways, drive, locate};
 use crate::{Access, Error, Identity, Service, Store, Versioned, sync::Provider};
 
 /// The most a visitor can ask for at once.
@@ -158,6 +159,8 @@ pub struct Shown {
     confirm: bool,
     notes: Ask,
     questions: Vec<Question>,
+    /// The times depend on the place, so it has to be asked for first.
+    travel: bool,
 }
 impl Shown {
     fn new(offer: &Offer) -> Self {
@@ -175,6 +178,7 @@ impl Shown {
             confirm: offer.confirm,
             notes: offer.notes,
             questions: offer.questions.clone(),
+            travel: offer.travel.is_some(),
         }
     }
 }
@@ -192,18 +196,37 @@ pub struct Free {
     slots: Vec<DateTime<Utc>>,
     /// Whether whoever books gets a mail.
     mail: bool,
+    reach: Reach,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// What the place means for the times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reach {
+    Fine,
+    /// The times are only good once there is a place.
+    Unasked,
+    /// Nobody knows where the address is, so there are no times.
+    Unknown,
+    /// Too long a way from where the user usually sets out.
+    Far,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Range {
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
     /// For another length than the usual one.
     #[serde(default)]
     pub minutes: Option<u16>,
+    /// What was picked of the places, and the address when the visitor says where.
+    #[serde(default)]
+    pub place: Option<Uuid>,
+    #[serde(default)]
+    pub detail: Text,
 }
 impl Range {
-    fn checked(self) -> Result<(DateTime<Utc>, DateTime<Utc>), Error> {
+    fn checked(&self) -> Result<(DateTime<Utc>, DateTime<Utc>), Error> {
         if self.from < self.to && self.to - self.from <= LONGEST_LOOK { Ok((self.from, self.to)) } else { Err(Error::Invalid) }
     }
 }
@@ -295,6 +318,7 @@ pub trait BookingStore: Send + Sync + 'static {
 /// Limits for people without an account.
 pub(crate) struct Counter {
     looks: Attempts<String>,
+    spots: Attempts<String>,
     tries: Attempts<String>,
     pages: Attempts<Uuid>,
     /// One is held while someone books, so nobody else gets the same time. Few users share one.
@@ -308,7 +332,7 @@ impl Counter {
 }
 impl Default for Counter {
     fn default() -> Self {
-        Self { looks: Attempts::new(300), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()) }
+        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()) }
     }
 }
 
@@ -320,15 +344,89 @@ impl Ledger {
         self.open().find(|offer| offer.slug == slug).ok_or(Error::NotFound)
     }
 
-    /// `except` is a booking that moves, so its own time counts as free.
-    fn free(&self, offer: &Offer, minutes: u16, except: Option<&Booking>, now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
+    fn schedule_of(&self, offer: &Offer) -> Result<&Schedule, Error> {
+        self.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).ok_or(Error::NotFound)
+    }
+    /// Where the user sets out from, when the way counts for the offer.
+    fn home_of(&self, offer: &Offer) -> Option<Spot> {
+        offer.travel.and_then(|_| locate(&self.schedule_of(offer).ok()?.home, None))
+    }
+
+    /// Where it would take place, as far as the way there counts.
+    fn reach(&self, offer: &Offer, place: Option<Uuid>, detail: &Text) -> Result<(Reach, Option<Spot>), Error> {
+        let (Some(travel), Some(home)) = (offer.travel, self.home_of(offer)) else { return Ok((Reach::Fine, None)) };
+        let picked = match place {
+            // It may be gone since the page was opened.
+            Some(id) => Some(offer.places.iter().find(|place| place.id == id).ok_or(Error::Invalid)?),
+            None if offer.places.len() == 1 => offer.places.first(),
+            None if offer.places.is_empty() => return Ok((Reach::Fine, None)),
+            None => None,
+        };
+        let there = match picked.map(|place| (place.kind, &place.text)) {
+            None => return Ok((Reach::Unasked, None)),
+            Some((PlaceKind::Online | PlaceKind::Phone, _)) => return Ok((Reach::Fine, None)),
+            Some((PlaceKind::Address, text)) => locate(text, Some(&home)),
+            Some((PlaceKind::Guest, _)) if detail.expose().trim().is_empty() => return Ok((Reach::Unasked, None)),
+            Some((PlaceKind::Guest, _)) => locate(detail, Some(&home)).map(Spot::vague),
+        };
+        Ok(match there {
+            None => (Reach::Unknown, None),
+            Some(spot) if drive(&home, &spot) > TimeDelta::minutes(travel.most.into()) => (Reach::Far, Some(spot)),
+            Some(spot) => (Reach::Fine, Some(spot)),
+        })
+    }
+
+    /// The time the booking takes with the breaks around it.
+    fn with_breaks(&self, booking: &Booking) -> (DateTime<Utc>, DateTime<Utc>) {
+        let own = self.offers.iter().find(|offer| Some(offer.id) == booking.offer_id);
+        let pad = |minutes: fn(&Offer) -> u16| TimeDelta::minutes(own.map_or(0, minutes).into());
+        (booking.start - pad(|offer| offer.before), booking.end + pad(|offer| offer.after))
+    }
+
+    /// Where the booking takes place now. The user can have changed that in the event.
+    fn spot_of(&self, booking: &Booking, offer: &Offer) -> Option<Spot> {
+        let home = self.home_of(offer)?;
+        locate(self.event_of(booking).map_or(&booking.place, |event| &event.details.location), Some(&home))
+    }
+
+    /// The times at which the user gets there and on to what comes next. `there` is where the way leads, if it counts.
+    fn reachable(&self, offer: &Offer, minutes: u16, there: Option<&Spot>, except: Option<&Booking>, now: DateTime<Utc>, (from, to): (DateTime<Utc>, DateTime<Utc>), mut slots: Vec<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
+        let others = || self.bookings.iter().filter(|booking| booking.counts() && Some(booking.id) != except.map(|booking| booking.id));
+        let trip = |booking: &Booking| self.offers.iter().find(|offer| Some(offer.id) == booking.offer_id).and_then(|offer| self.spot_of(booking, offer));
+        let Ok(schedule) = self.schedule_of(offer) else { return slots };
+        // An offer that takes place at the desk still has to wait until the user is back from another one.
+        let home = locate(&schedule.home, None).or_else(|| self.offers.iter().find_map(|offer| self.home_of(offer)));
+        let Some(home) = home.filter(|_| there.is_some() || others().any(|booking| trip(booking).is_some())) else { return slots };
+        let mut stops: Vec<Stop> = others().map(|booking| {
+            let own = trip(booking);
+            let spot = own.clone().or_else(|| locate(self.event_of(booking).map_or(&booking.place, |event| &event.details.location), Some(&home)));
+            let (start, end) = self.with_breaks(booking);
+            Stop { start, end, trip: own.is_some(), spot }
+        }).collect();
+        let around = TimeDelta::days(2);
+        for event in self.events.iter().filter(|event| Some(event.id) != except.and_then(|booking| booking.event_id)) {
+            // The date that was booked is there already. The user may have added more to it.
+            let booked = others().find(|booking| booking.event_id == Some(event.id)).map(|booking| (booking.start, booking.end));
+            let dates = taken_at(event, &schedule.tz, from - around, to + around).unwrap_or_default();
+            stops.extend(dates.into_iter().filter(|(times, _)| Some(*times) != booked).map(|((start, end), location)| Stop { start, end, spot: locate(&location, Some(&home)), trip: false }));
+        }
+        let day = |at: DateTime<Utc>| domain::wall_clock(at, &schedule.tz).0.date();
+        let ways = Ways { home: &home, stops: &stops, same_day: &|a, b| day(a) == day(b), now };
+        let most = offer.travel.map_or(TimeDelta::zero(), |travel| TimeDelta::minutes(travel.most.into()));
+        let pad = |minutes: u16| TimeDelta::minutes(minutes.into());
+        slots.retain(|start| ways.reaches(there.map(|spot| (spot, most)), *start - pad(offer.before), *start + pad(minutes) + pad(offer.after)));
+        slots
+    }
+
+    /// `there` is where the way leads, if it counts. `except` is a booking that moves, so its own time counts as free.
+    fn free(&self, offer: &Offer, minutes: u16, there: Option<&Spot>, except: Option<&Booking>, now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
         let offer = &Offer { minutes, lengths: vec![], ..offer.clone() };
         // Someone can name any year, and series would be followed until then.
         let range = (range.0.max(now - TimeDelta::days(1)), range.1.min(now + TimeDelta::days(i64::from(offer.ahead) + 2)));
         if range.0 >= range.1 {
             return Ok(vec![]);
         }
-        let schedule = self.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).ok_or(Error::NotFound)?;
+        let schedule = self.schedule_of(offer)?;
         let around = TimeDelta::days(2);
         let mut busy = vec![];
         for event in self.events.iter().filter(|event| Some(event.id) != except.and_then(|booking| booking.event_id)) {
@@ -337,19 +435,18 @@ impl Ledger {
         }
         let mut booked = vec![];
         for booking in self.bookings.iter().filter(|booking| booking.counts() && Some(booking.id) != except.map(|booking| booking.id)) {
-            let own = self.offers.iter().find(|offer| Some(offer.id) == booking.offer_id);
-            let pad = |minutes: fn(&Offer) -> u16| TimeDelta::minutes(own.map_or(0, minutes).into());
-            busy.push((booking.start - pad(|offer| offer.before), booking.end + pad(|offer| offer.after)));
+            busy.push(self.with_breaks(booking));
             if booking.offer_id == Some(offer.id) {
                 booked.push(booking.start);
             }
         }
-        slots(offer, schedule, &busy, &booked, now, range).map_err(|_| Error::Invalid)
+        let found = slots(offer, schedule, &busy, &booked, now, range).map_err(|_| Error::Invalid)?;
+        Ok(self.reachable(offer, minutes, there, except, now, range, found))
     }
 
-    fn is_free(&self, offer: &Offer, minutes: u16, except: Option<&Booking>, now: DateTime<Utc>, start: DateTime<Utc>) -> Result<bool, Error> {
+    fn is_free(&self, offer: &Offer, minutes: u16, there: Option<&Spot>, except: Option<&Booking>, now: DateTime<Utc>, start: DateTime<Utc>) -> Result<bool, Error> {
         let Some(end) = start.checked_add_signed(TimeDelta::minutes(1)) else { return Ok(false) };
-        Ok(self.free(offer, minutes, except, now, (start, end))?.contains(&start))
+        Ok(self.free(offer, minutes, there, except, now, (start, end))?.contains(&start))
     }
 
     fn event_for(&self, offer: &Offer, booking: &Booking) -> Result<Event, Error> {
@@ -469,11 +566,32 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Command::Cancel { id, reason: why } => self.decide(access, id, Status::Cancelled, reason(why)?).await?,
             setup => {
                 let _turn = self.counter.turn(workspace_id).lock().await;
+                if !self.ways_known(access, &setup).await? {
+                    return Err(Error::Invalid);
+                }
                 self.store.set_up(access, setup).await?;
             }
         }
         self.tell(workspace_id);
         self.setup(access).await
+    }
+
+    /// Without knowing the places, all times would seem reachable, or none.
+    async fn ways_known(&self, access: Access, command: &Command) -> Result<bool, Error> {
+        let known = |home: &Text, offer: &Offer| {
+            locate(home, None).is_some_and(|home| offer.places.iter().filter(|place| place.kind == PlaceKind::Address).all(|place| locate(&place.text, Some(&home)).is_some()))
+        };
+        Ok(match command {
+            Command::SaveOffer { offer, .. } if offer.travel.is_some() => {
+                let setup = self.store.booking_setup(access).await?;
+                setup.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).is_some_and(|schedule| known(&schedule.home, offer))
+            }
+            Command::SaveSchedule { schedule } => {
+                let setup = self.store.booking_setup(access).await?;
+                setup.offers.iter().filter(|offer| offer.schedule_id == schedule.id && offer.travel.is_some()).all(|offer| known(&schedule.home, offer))
+            }
+            _ => true,
+        })
     }
 
     async fn decide(&self, access: Access, id: Uuid, status: Status, reason: Text) -> Result<(), Error> {
@@ -547,18 +665,32 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     pub async fn free(&self, from: &str, handle: &str, slug: &str, range: Range) -> Result<Free, Error> {
-        let (picked, range) = (range.minutes, range.checked()?);
+        let picked = range.minutes;
+        let (Range { place, detail, .. }, range) = (range.clone(), range.checked()?);
+        if !detail.expose().trim().is_empty() {
+            // Trying many addresses would tell where the user is.
+            self.counter.spots.take(from.to_owned())?;
+        }
         let (visit, now) = (self.visit(from, handle).await?, Utc::now());
         let ledger = self.store.ledger(visit, now, true).await?;
         let offer = ledger.offer(slug)?;
         let minutes = offer.length(picked).map_err(|_| Error::Invalid)?;
-        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots: ledger.free(offer, minutes, None, now, range)?, mail: self.mails })
+        self.times(&ledger, offer, minutes, (place, &detail), now, range)
+    }
+
+    fn times(&self, ledger: &Ledger, offer: &Offer, minutes: u16, (place, detail): (Option<Uuid>, &Text), now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Free, Error> {
+        let (reach, there) = ledger.reach(offer, place, detail)?;
+        let slots = if reach == Reach::Unknown { vec![] } else { ledger.free(offer, minutes, there.as_ref(), None, now, range)? };
+        // Someone close by on that day can still come.
+        let reach = if reach == Reach::Far && !slots.is_empty() { Reach::Fine } else { reach };
+        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots, mail: self.mails, reach })
     }
 
     /// What visitors would see of an offer that is not saved yet.
     pub async fn preview(&self, token: &str, workspace_id: Uuid, Sketch { offer, range }: Sketch) -> Result<Free, Error> {
         let access = self.authorize(token, workspace_id).await?;
-        let (minutes, range) = (offer.length(range.minutes).map_err(|_| Error::Invalid)?, range.checked()?);
+        let minutes = offer.length(range.minutes).map_err(|_| Error::Invalid)?;
+        let (Range { place, detail, .. }, range) = (range.clone(), range.checked()?);
         offer.validate().map_err(|_| Error::Invalid)?;
         let offer = Offer { active: true, ..offer };
         let now = Utc::now();
@@ -567,7 +699,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         for saved in ledger.offers.iter_mut().filter(|saved| saved.id == offer.id) {
             *saved = offer.clone();
         }
-        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(&offer), slots: ledger.free(&offer, minutes, None, now, range)?, mail: self.mails })
+        self.times(&ledger, &offer, minutes, (place, &detail), now, range)
     }
 
     /// Fails with `Stale` when the time is no longer free. Asking again with the same key gives the same booking.
@@ -592,7 +724,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Ask::No => visitor.notes = Text::default(),
             _ => {}
         }
-        if !ledger.is_free(offer, agreed.minutes, None, now, request.start)? {
+        let (reach, there) = ledger.reach(offer, request.choices.place, &request.choices.detail)?;
+        if matches!(reach, Reach::Unknown | Reach::Unasked) {
+            return Err(Error::Invalid);
+        }
+        if !ledger.is_free(offer, agreed.minutes, there.as_ref(), None, now, request.start)? {
             return Err(Error::Stale);
         }
         let ahead: Vec<_> = ledger.bookings.iter().filter(|booking| booking.is_ahead(now) && booking.visitor.email == visitor.email).collect();
@@ -659,7 +795,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 let booking = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?;
                 if let Wish::Slots { from, to } = wish {
                     let offer = own(&ledger, &booking)?;
-                    let slots = ledger.free(&offer, booking.minutes(&offer), Some(&booking), now, Range { from, to, minutes: None }.checked()?)?;
+                    let slots = ledger.free(&offer, booking.minutes(&offer), ledger.spot_of(&booking, &offer).as_ref(), Some(&booking), now, Range { from, to, ..Range::default() }.checked()?)?;
                     return Ok(Reply::Slots { slots });
                 }
                 (ledger, booking)
@@ -669,7 +805,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 self.rebook(visit, id, true, |ledger, booking| {
                     let (now, offer) = (Utc::now(), own(ledger, booking)?);
                     let minutes = booking.minutes(&offer);
-                    if !booking.is_ahead(now) || !ledger.is_free(&offer, minutes, Some(booking), now, start)? {
+                    if !booking.is_ahead(now) || !ledger.is_free(&offer, minutes, ledger.spot_of(booking, &offer).as_ref(), Some(booking), now, start)? {
                         return Err(Error::Stale);
                     }
                     let mut next = Booking { start, end: start + TimeDelta::minutes(minutes.into()), ..booking.clone() };
@@ -706,7 +842,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 pub fn first_schedule(tz: &str, name: &Text) -> Schedule {
     let mut weekly: [Vec<Hours>; 7] = Default::default();
     weekly[..5].fill(vec![WORKDAY]);
-    Schedule { id: Uuid::new_v4(), name: name.clone(), tz: tz.to_owned(), weekly, days: Default::default() }
+    Schedule { id: Uuid::new_v4(), name: name.clone(), tz: tz.to_owned(), home: Text::default(), weekly, days: Default::default() }
 }
 
 #[cfg(test)]

@@ -6,9 +6,9 @@ import { DateField } from "../parts/DateField"
 import { Icon } from "../parts/icons"
 import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
-import type { Ask, Offer, Place, PlaceKind } from "./api"
+import type { Ask, Offer, Place, PlaceKind, Schedule } from "./api"
 import { AddressInput, type Part, siteOf } from "./Bookings"
-import { hasOwnText } from "./draft"
+import { hasOwnText, hasPostcode } from "./draft"
 import { slugOf } from "./hours"
 import { Amount, Field } from "./Offers"
 import { Questions } from "./Questions"
@@ -158,7 +158,45 @@ export function After({ draft, set }: SectionProps) {
   )
 }
 
-export function Limits({ draft, set }: SectionProps) {
+/** The longest way there. */
+const WAYS = [30, 60, 90, 120, 180, 240]
+
+/** Belongs to the availability, so it is saved apart from the booking type. */
+function Home({ schedule, run, onMessage }: { schedule: Schedule } & Pick<SectionProps, "run" | "onMessage">) {
+  const [home, setHome] = useState(schedule.home)
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  async function save() {
+    if (busy) return
+    if (!hasPostcode(home)) return setError(w.homeNeeded)
+    setBusy(true)
+    const failure = await run({ action: "saveSchedule", schedule: { ...schedule, home: home.trim() } })
+    setBusy(false)
+    if (failure) return setError(failure === "invalid" ? w.homeWrong : w.failed)
+    onMessage(w.saved)
+  }
+  return (
+    <div className="border-b border-line py-3">
+      <label className="block">
+        <span className="mb-1 block font-medium">{w.home}</span>
+        <input
+          value={home} maxLength={500} autoComplete="street-address" placeholder={w.homeHint} aria-invalid={error !== undefined} className="field"
+          onChange={(event) => setHome(event.target.value)}
+          onKeyDown={(event) => {
+            // Otherwise the whole booking type would be saved.
+            if (event.key !== "Enter") return
+            event.preventDefault()
+            void save()
+          }}
+        />
+      </label>
+      {error && <p role="alert" className="mt-1.5 text-danger">{error}</p>}
+      <div className="mt-1.5 flex items-center gap-3"><p className="flex-1 text-mute">{w.homeShared(schedule.name)}</p>{home.trim() !== schedule.home && <button type="button" disabled={busy} onClick={() => void save()} className="button shrink-0 bg-side">{w.saveHome}</button>}</div>
+    </div>
+  )
+}
+
+export function Limits({ draft, set, setup, run, onMessage }: SectionProps) {
   const numbers = (values: number[], value: number, name: (n: number) => string) => [...new Set([...values, value])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: name(n) }))
   const pick = (name: "before" | "after" | "notice" | "step", label: string, values: number[], text?: string) => (
     <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name])} items={numbers(values, draft[name], (n) => (n ? w.minutes(n) : w.none))} onChange={(next) => set({ [name]: Number(next) })} /></Narrow></Row>
@@ -166,11 +204,21 @@ export function Limits({ draft, set }: SectionProps) {
   const most = (name: "perDay" | "perWeek" | "perGuest", label: string, text?: string) => (
     <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name] ?? "none")} items={[{ value: "none", label: w.noLimit }, ...numbers(MOST, draft[name] ?? 1, String)]} onChange={(next) => set({ [name]: next === "none" ? null : Number(next) })} /></Narrow></Row>
   )
+  const schedule = setup.schedules.find(({ id }) => id === draft.scheduleId)
   const period = draft.firstDay !== null || draft.lastDay !== null
   return (
     <>
       {pick("before", w.before, BUFFERS)}
       {pick("after", w.after, BUFFERS)}
+      <Row title={w.travel} text={w.travelText}><Toggle label={w.travel} checked={Boolean(draft.travel)} onChange={(on) => set({ travel: on ? { most: 90 } : undefined })} /></Row>
+      {draft.travel && (
+        <>
+          <Row title={w.longestWay} text={w.longestWayText}><Narrow><Choice label={w.longestWay} value={String(draft.travel.most)} items={numbers(WAYS, draft.travel.most, (n) => w.minutes(n))} onChange={(next) => set({ travel: { most: Number(next) } })} /></Narrow></Row>
+          {schedule && <Home key={schedule.id + schedule.home} schedule={schedule} run={run} onMessage={onMessage} />}
+          {!draft.places.some(({ kind }) => kind === "address" || kind === "guest") && <p className="py-2 text-mute">{w.travelNowhere}</p>}
+          <p className="pb-3 text-mute">{w.travelSource} <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer" className="underline">GeoNames</a> (CC BY 4.0).</p>
+        </>
+      )}
       {pick("notice", w.notice, NOTICES, w.noticeText)}
       {pick("step", w.step, STEPS)}
       <Row title={w.ahead}><Amount label={w.ahead} min={1} max={730} step={1} value={draft.ahead} onChange={(ahead) => set({ ahead })} /></Row>

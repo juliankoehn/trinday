@@ -48,7 +48,7 @@ export function Schedules(part: Part) {
 }
 
 function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part & { schedule?: Schedule }) {
-  const [initial] = useState<Schedule>(() => schedule ?? { id: crypto.randomUUID(), name: "", tz: viewTz(), weekly: week.map((_, day) => (day < 5 ? [WORK] : [])), days: {} })
+  const [initial] = useState<Schedule>(() => schedule ?? { id: crypto.randomUUID(), name: "", tz: viewTz(), home: "", weekly: week.map((_, day) => (day < 5 ? [WORK] : [])), days: {} })
   const [edit, setEdit] = useState(initial)
   useGuard(edit !== initial && JSON.stringify(edit) !== JSON.stringify(initial), () => confirm(w.discardTitle, w.discardText, w.discard))
   const [error, setError] = useState<string>()
@@ -62,9 +62,9 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
     const days = Object.entries(edit.days).map(([day, hours]) => [day, tidy(hours)] as const)
     if (weekly.includes(undefined) || days.some(([, hours]) => !hours)) return setError(w.wrongTime)
     setBusy(true)
-    const failure = await run({ action: "saveSchedule", schedule: { ...edit, name: edit.name.trim(), weekly: weekly as Hours[][], days: Object.fromEntries(days) as Schedule["days"] } })
+    const failure = await run({ action: "saveSchedule", schedule: { ...edit, name: edit.name.trim(), home: edit.home.trim(), weekly: weekly as Hours[][], days: Object.fromEntries(days) as Schedule["days"] } })
     setBusy(false)
-    if (failure) return setError(w.failed)
+    if (failure) return setError(failure === "invalid" && setup.offers.some((offer) => offer.travel && offer.scheduleId === edit.id) ? w.homeWrong : w.failed)
     onMessage(w.saved)
     onItem(undefined, true)
   }
@@ -85,6 +85,7 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
       <Head title={schedule ? schedule.name : w.newSchedule} onBack={() => onItem()} />
       <Field label={w.scheduleName}><input value={edit.name} maxLength={100} onChange={(event) => set({ name: event.target.value })} className="field max-w-72" /></Field>
       <div className="mb-5"><div className="mb-1 font-medium">{w.zone}</div><div className="max-w-72"><ZonePicker label={w.zone} value={edit.tz} onChange={(tz) => set({ tz })} /></div></div>
+      <div className="max-w-105"><Field label={w.home} text={w.homeText}><input value={edit.home} maxLength={500} autoComplete="street-address" placeholder={w.homeHint} onChange={(event) => set({ home: event.target.value })} className="field" /></Field></div>
       {week.map((index) => (
         <div key={index} role="group" aria-label={dayName(index)} className="flex items-start gap-3 border-t border-line py-2 phone:flex-wrap phone:gap-y-1.5">
           <span className="flex h-7.5 phone:h-10 w-36 items-center gap-3"><Toggle label={dayName(index)} checked={edit.weekly[index].length > 0} onChange={(on) => setWeekly(index, on ? [WORK] : [])} />{dayName(index)}</span>

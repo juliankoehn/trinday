@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::event::{Error, Event, Text, When, valid_zone};
 use crate::guests::valid_email;
-use crate::recur::{busy, span, to_local, to_utc};
+use crate::recur::{busy_at, span, to_local, to_utc};
 
 type Moments = (DateTime<Utc>, DateTime<Utc>);
 /// From and until, in minutes since midnight. A day ends at 1440.
@@ -24,6 +24,9 @@ pub struct Schedule {
     pub id: Uuid,
     pub name: Text,
     pub tz: String,
+    /// The address the user sets out from during these hours.
+    #[serde(default)]
+    pub home: Text,
     /// Starts with Monday.
     pub weekly: [Vec<Hours>; 7],
     /// Replaces the hours of single days. Without any the day is off.
@@ -54,6 +57,9 @@ pub struct Offer {
     /// Minutes that stay free around it.
     pub before: u16,
     pub after: u16,
+    /// The way there and back has to fit in too. Only counts for places the user goes to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel: Option<Travel>,
     /// Minutes that have to be left until it starts.
     pub notice: u32,
     /// How many days ahead it can be booked.
@@ -91,6 +97,13 @@ pub struct Offer {
     /// Where bookings are written. Empty when that calendar is gone; then nobody can book.
     #[serde(default)]
     pub calendar_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Travel {
+    /// The longest way there, in minutes.
+    pub most: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -239,7 +252,7 @@ impl Schedule {
         if !valid_zone(&self.tz) {
             return Err(Error::UnknownZone);
         }
-        if !(1..=100).contains(&length(&self.name)) || self.days.len() > 1000 {
+        if !(1..=100).contains(&length(&self.name)) || length(&self.home) > 500 || self.home.expose().contains('\0') || self.days.len() > 1000 {
             return Err(Error::TooLong);
         }
         if self.weekly.iter().chain(self.days.values()).all(fine) { Ok(()) } else { Err(Error::InvalidTime) }
@@ -254,6 +267,7 @@ impl Offer {
         let fine = (5..=DAY).contains(&self.minutes)
             && (5..=DAY).contains(&self.step)
             && self.before.max(self.after) <= 480
+            && self.travel.is_none_or(|travel| (5..=600).contains(&travel.most))
             && self.notice <= 60 * 24 * 60
             && (1..=730).contains(&self.ahead)
             && [self.per_day, self.per_week, self.per_guest].iter().all(|most| *most != Some(0))
@@ -396,17 +410,22 @@ pub fn moments(when: &When) -> Option<Moments> {
 
 /// The times an event takes from the user. A whole day counts from midnight to midnight in `tz`.
 pub fn taken(event: &Event, tz: &str, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<Moments>, Error> {
+    Ok(taken_at(event, tz, from, until)?.into_iter().map(|(times, _)| times).collect())
+}
+
+/// The same with where the user is then.
+pub fn taken_at(event: &Event, tz: &str, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<(Moments, Text)>, Error> {
     let zone: Tz = tz.parse().map_err(|_| Error::UnknownZone)?;
     let day = TimeDelta::days(1);
     let midnight = |date: NaiveDate| to_utc(date.and_time(NaiveTime::MIN), zone);
     let mut found = vec![];
-    for when in busy(event, from - day, until + day)? {
+    for (when, location) in busy_at(event, from - day, until + day)? {
         let times = match &when {
             When::AllDay { start, end } => (midnight(*start), midnight(*end)),
             When::Timed { .. } => span(&when)?.ok_or(Error::InvalidTime)?,
         };
         if times.1 > from && times.0 < until {
-            found.push(times);
+            found.push((times, location));
         }
     }
     Ok(found)

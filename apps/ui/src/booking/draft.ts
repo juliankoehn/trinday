@@ -37,6 +37,7 @@ export function problemOf(offer: Offer, setup: Setup, writable: (calendar: strin
   if (setup.offers.some((one) => one.id !== offer.id && one.slug === offer.slug)) return at("setup", w.slugTaken)
   if (offer.places.some((place) => hasOwnText(place) && !place.text)) return at("setup", w.placeEmpty)
   if (offer.places.some(({ kind, text }) => kind === "online" && !isLink(text))) return at("setup", w.linkMissing)
+  if (offer.travel && offer.places.some(({ kind, text }) => kind === "address" && !hasPostcode(text))) return at("setup", w.placeCode)
   if (offer.active && !writable(offer.calendarId)) return at("setup", w.needsCalendar)
   for (const { label, options, ...question } of offer.questions) {
     if (!label) return at("form", w.questionEmpty)
@@ -45,20 +46,26 @@ export function problemOf(offer: Offer, setup: Setup, writable: (calendar: strin
   }
   if (offer.questions.reduce((sum, { label }) => sum + label.length, 0) > 7000) return at("form", w.questionsLong)
   if (offer.redirect && !/^https:\/\/[^\s/]\S*$/.test(offer.redirect)) return at("after", w.redirectWrong)
+  if (offer.travel && !hasPostcode(setup.schedules.find(({ id }) => id === offer.scheduleId)?.home ?? "")) return at("limits", w.homeNeeded)
   if (offer.firstDay && offer.lastDay && offer.firstDay > offer.lastDay) return at("limits", w.periodWrong)
 }
 
 export const isLink = (text: string) => text.split(/\s+/).some((word) => word.includes("://") || /^[^/]+\.[a-z]{2,}\//i.test(word))
+/** Whether the way there can be guessed. Only the server knows all codes. */
+export const hasPostcode = (text: string) => /(^|[\s,;(])((d|de|a|at|ch)-)?\d{4,5}[\s,;)]+\p{L}/iu.test(text)
 /** What visitors would see of it, as the server does it. */
 export function shownOf(draft: Offer): Shown {
-  const { slug, title, description, places, minutes, lengths, confirm, notes, questions } = cleaned(draft)
+  const { slug, title, description, places, minutes, lengths, confirm, notes, questions, travel } = cleaned(draft)
   return {
-    slug, title: title || w.newOffer, description, minutes, lengths, confirm, notes,
+    slug, title: title || w.newOffer, description, minutes, lengths, confirm, notes, travel: Boolean(travel),
     places: places.filter((place) => !hasOwnText(place) || place.text).map((place) => (place.kind === "online" || isLink(place.text) ? { ...place, kind: "online", text: "" } : place)),
     questions: questions.filter(({ label }) => label),
   }
 }
 /** Only what the free times depend on, so that a half-written text does not matter. */
 export const timesOf = (offer: Offer): Offer => ({
-  ...cleaned(offer), title: "x", slug: "x", description: "", places: [], questions: [], eventTitle: "", thanks: "", redirect: "", notes: "no", confirm: false, active: true, calendarId: null,
+  ...cleaned(offer), title: "x", slug: "x", description: "", questions: [],
+  // With travel times they depend on the places. Unfinished ones would be refused.
+  places: offer.travel ? cleaned(offer).places.filter(({ kind, text }) => kind === "address" ? text && !isLink(text) : kind !== "online" || isLink(text)) : [],
+  eventTitle: "", thanks: "", redirect: "", notes: "no", confirm: false, active: true, calendarId: null,
 })
