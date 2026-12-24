@@ -7,7 +7,7 @@ mod vault;
 use std::collections::HashMap;
 
 use app::{Access, Calendar, ChangeSet, Error, Login, Profile, Session, Snapshot, Store, Subject};
-use domain::{Answer, Call, Details, Event, Exception, Guest, Lang, Lock, Person, Task, Text, When};
+use domain::{Answer, Call, Details, Event, Exception, Guest, Lang, Lock, Person, Plan, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
@@ -126,6 +126,17 @@ impl Store for PgStore {
             .await
             .map_err(hide)?;
         Ok(row.is_some())
+    }
+
+    async fn plan(&self, access: Access) -> Result<Plan, Error> {
+        let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        let row = sqlx::query("select plan from workspace where id = $1").bind(access.workspace_id()).fetch_optional(&mut *tx).await.map_err(hide)?;
+        match row.ok_or(Error::NotFound)?.get::<&str, _>(0) {
+            "personal" => Ok(Plan::Personal),
+            "pro" => Ok(Plan::Pro),
+            "team" => Ok(Plan::Team),
+            _ => Err(Error::Storage("unknown plan")),
+        }
     }
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {

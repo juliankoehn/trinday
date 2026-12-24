@@ -58,7 +58,9 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
     }
     let (google, microsoft) = (google.map(Google::new).transpose()?, microsoft.map(Microsoft::new).transpose()?);
     let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google, microsoft });
-    let service = Arc::new(if mail.is_some() { service.with_mail() } else { service });
+    let service = if mail.is_some() { service.with_mail() } else { service };
+    // Only our own service sells plans. Without this everything is free.
+    let service = Arc::new(if env::var("CALENDAR_PLANS").is_ok_and(|on| on == "on") { service.with_plans() } else { service });
     match mail {
         Some((postman, inbox)) => {
             let postman = Arc::new(postman);

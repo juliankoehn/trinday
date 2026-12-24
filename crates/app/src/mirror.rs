@@ -91,7 +91,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if sources.len() > MOST_SOURCES || sources.contains(&target) || sources.iter().collect::<HashSet<_>>().len() != sources.len() || titled.iter().chain(colors.keys()).any(|id| !sources.contains(id)) || !colors.values().all(|color| valid_color(color)) {
             return Err(Error::Invalid);
         }
-        self.store.mirror(access, target, wished).await?;
+        {
+            let _turn = self.counter.turn(workspace_id).lock().await;
+            self.may_copy(access, target, sources).await?;
+            self.store.mirror(access, target, wished).await?;
+        }
         self.reflect(access).await?;
         self.tell(workspace_id);
         Ok(())
