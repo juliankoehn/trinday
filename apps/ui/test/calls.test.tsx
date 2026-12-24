@@ -68,3 +68,11 @@ test("without an account that makes calls nothing is offered", async () => {
   await screen.findByRole("textbox", { name: "Location" })
   expect(screen.queryByRole("button", { name: /as the location$/ })).toBeNull()
 })
+
+test("notes that hold the way into a Teams meeting stay", async () => {
+  const link = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%7d"
+  put({ calendarId: OUTLOOK, location: link, notes: `Agenda\nJoin: ${link}` })
+  await open("Runde")
+  expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Notes" })).readOnly).toBe(true)
+  await screen.findByText(/only be changed in Outlook/)
+})

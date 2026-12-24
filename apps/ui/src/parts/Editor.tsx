@@ -123,6 +123,8 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
     const able = calendars.filter((calendar) => makesCalls(call, calendar) && (isNew || calendar.id === edit.calendarId))
     return able.find((calendar) => calendar.id === edit.calendarId) ?? able.find((calendar) => calendar.visible) ?? able[0]
   }
+  /** Microsoft keeps the way into the call in the notes and refuses to change them. */
+  const notesFixed = !isNew && connection?.provider === MAKERS.teams && meeting?.service === "teams" && meetingOf("", edit.notes)?.service === "teams"
   const calls = edit.location || edit.task || original ? [] : CALLS.filter(homeOf)
   const moveTo = (calendarId: string): Partial<Edit> => ({ calendarId, reminders: untouched ? defaults(calendarId, allDay) : edit.reminders })
   const set = (part: Partial<Edit>) => onChange({ ...edit, ...part })
@@ -259,8 +261,9 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
       </div>}
       <label className={`${row} items-start`}>
         <span className={`${label} pt-1.5`}>{t.notes}</span>
-        <textarea value={edit.notes} rows={3} maxLength={20_000} onChange={(event) => set({ notes: event.target.value })} className="field h-auto resize-none py-1.5" />
+        <textarea value={edit.notes} rows={3} maxLength={20_000} readOnly={notesFixed} title={notesFixed ? t.notesFixed : undefined} onChange={(event) => set({ notes: event.target.value })} className="field h-auto resize-none py-1.5" />
       </label>
+      {notesFixed && <p className="text-mute">{t.notesFixed}</p>}
       {announced && <p className="text-mute">{t.guestsStay}</p>}
       {(early || unsent || noAddress || error) && <p role="alert" className="text-danger">{early ? t.endBeforeStart : unsent ? t.guestsNeedCalendar : noAddress ? t.noAddress(guestText.trim()) : error}</p>}
       <div className="mt-1 flex items-center justify-end gap-1.5 phone:sticky phone:top-0 phone:z-10 phone:order-first phone:-mx-4 phone:mt-0 phone:border-b phone:border-line phone:bg-paper phone:px-2 phone:py-2">

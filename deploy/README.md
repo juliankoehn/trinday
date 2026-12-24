@@ -53,7 +53,7 @@ Every release on GitHub carries a server image, built and rehearsed by `.github/
 
 So a merged release pull request is all it takes. GitHub cannot reach the server, it only offers the image. Two cases need an image written in the rescue system, as for the first start: the power fails in the seconds while the disk is written, or the new system does not even get as far as its services. The second is why the same build starts in a virtual machine before anything is published. After a failure of any other kind the server tries again six hours later.
 
-Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
+Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. It cannot read new values in old fields either: before going back by hand to a version without calls (0.1.6 or older), take Google Meet and Microsoft Teams out of the booking types. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
 
 `scripts/deploy update` has the server look right away. This only works for the address in `deploy/official.env`. For a server of your own leave `TRINDAY_UPDATES` empty, or publish images of your own.
 

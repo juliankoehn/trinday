@@ -17,6 +17,7 @@ const CALENDAR: &str = "main/";
 
 #[derive(Default)]
 struct Data {
+    no_calls: bool,
     events: Vec<Value>,
     tokens: u32,
     revoked: bool,
@@ -77,6 +78,9 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
     }
     if path.len() > 1 && let Some(status) = data.trouble.take() {
         return fail(status);
+    }
+    if data.no_calls && sent["isOnlineMeeting"] == true {
+        return fail(StatusCode::BAD_REQUEST);
     }
     data.version += 1;
     let version = json!(format!("v{}", data.version));
@@ -398,6 +402,13 @@ async fn a_call_is_made_with_the_event_or_later() {
     microsoft.put(&place(), &path(NAME), &asks, None).await.unwrap();
     let (made, _) = fetched(&microsoft, NAME).await;
     assert!(made.contains("LOCATION:https://teams.microsoft.com/l/meetup-join/x") && !made.contains("X-JK-CALL"));
+
+    // Where calls are not allowed the event still arrives.
+    let other = NAME.replace("7f1c", "8f1c");
+    fake.data().no_calls = true;
+    microsoft.put(&place(), &path(&other), &asks, None).await.unwrap();
+    let (made, _) = fetched(&microsoft, &other).await;
+    assert!(made.contains("SUMMARY:Plan") && !made.contains("LOCATION") && !made.contains("X-JK-CALL"));
 }
 
 #[tokio::test]

@@ -24,6 +24,7 @@ struct Data {
     revoked: bool,
     /// Answers the next request about events with this.
     trouble: Option<(StatusCode, Value)>,
+    no_calls: bool,
     /// Method, path and query of what changed something.
     writes: Vec<(String, HashMap<String, String>, Value)>,
     asked: Vec<String>,
@@ -94,6 +95,9 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
     }
     data.version += 1;
     let etag = json!(format!("\"{}\"", data.version));
+    if data.no_calls && !sent["conferenceData"].is_null() {
+        return fail(StatusCode::BAD_REQUEST);
+    }
     if rest.is_empty() && method == Method::POST {
         if data.events.iter().any(|event| event["id"] == sent["id"]) {
             return fail(StatusCode::CONFLICT);
@@ -249,6 +253,14 @@ async fn a_new_event_gets_its_call() {
     let (_, query, sent) = data.writes.last().unwrap();
     assert!(!query.contains_key("conferenceDataVersion"));
     assert_eq!(*sent, json!({ "summary": "Anders" }));
+    drop(data);
+
+    // Where calls are not allowed the event still arrives.
+    let other = PATH.replace("7f1c", "8f1c");
+    fake.data().no_calls = true;
+    google.put(&place(), &other, raw, None).await.unwrap();
+    let there = read(&google, &other).await;
+    assert!(there.raw.expose().contains("SUMMARY:Neu") && !there.raw.expose().contains("LOCATION") && !there.raw.expose().contains("X-JK-CALL"));
 }
 
 #[tokio::test]

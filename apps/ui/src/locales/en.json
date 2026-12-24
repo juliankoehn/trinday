@@ -95,6 +95,7 @@
   "addCall": "{service} as the location",
   "callComes": "· link follows",
   "removeCall": "Remove video call",
+  "notesFixed": "The notes belong to the Teams meeting and can only be changed in Outlook.",
   "changeSeries": "Change recurring event",
   "deleteSeries": "Delete recurring event",
   "whichDates": "Which events of the series do you mean?",

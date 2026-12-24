@@ -95,6 +95,7 @@
   "addCall": "{service} als Ort",
   "callComes": "· Link folgt",
   "removeCall": "Videoanruf entfernen",
+  "notesFixed": "Die Notizen gehören zum Teams-Meeting und lassen sich nur in Outlook ändern.",
   "changeSeries": "Serientermin ändern",
   "deleteSeries": "Serientermin löschen",
   "whichDates": "Welche Termine der Serie sind gemeint?",

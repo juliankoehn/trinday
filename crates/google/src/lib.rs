@@ -389,6 +389,19 @@ fn with_call(mut query: Vec<(&'static str, String)>, event: &Map<String, Value>)
 }
 
 impl Google {
+    /// Where nobody may have a call, the event matters more.
+    async fn save(&self, credential: &Credential, method: Method, path: &[&str], query: Vec<(&'static str, String)>, etag: Option<&str>, mut event: Map<String, Value>) -> Result<(), Fault> {
+        let call = Call { method: method.clone(), path, query: with_call(query.clone(), &event), etag, body: Some(event.clone().into()) };
+        match self.send(credential, call).await {
+            Err(Fault::Refused) if event.remove(CONFERENCE).is_some() => {}
+            done => return done.map(drop),
+        }
+        if event.is_empty() {
+            return Ok(());
+        }
+        self.send(credential, Call { method, path, query, etag, body: Some(event.into()) }).await.map(drop)
+    }
+
     async fn write(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> Result<(), Fault> {
         let (calendar, name) = split(path).ok_or(Fault::Refused)?;
         let (credential, id) = (&place.credential, id_of(name));
@@ -398,8 +411,7 @@ impl Google {
             let made = changes(&[], name, &extra, raw).ok_or(Fault::Refused)?;
             let mut event = made.event;
             event.insert("id".into(), id.clone().into());
-            let query = with_call(tell(made.tell), &event);
-            self.send(credential, Call { method: Method::POST, path: &events, query, etag: None, body: Some(event.into()) }).await?;
+            self.save(credential, Method::POST, &events, tell(made.tell), None, event).await?;
             return self.dates(credential, calendar, &id, made.dates, made.tell).await;
         };
         let items = self.group(credential, calendar, name).await?;
@@ -415,8 +427,7 @@ impl Google {
         if !changed.event.is_empty() {
             let known = items.iter().find(|item| is_main(item)).map(|item| string(item, "etag"));
             let path = ["calendars", calendar, "events", &id];
-            let query = with_call(tell(changed.tell), &changed.event);
-            self.send(credential, Call { method: Method::PATCH, path: &path, query, etag: known, body: Some(changed.event.into()) }).await?;
+            self.save(credential, Method::PATCH, &path, tell(changed.tell), known, changed.event).await?;
         }
         // Google decides what becomes of changed dates when their series changes, so what is there now counts.
         if moved && items.len() > 1 {
