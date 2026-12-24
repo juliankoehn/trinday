@@ -60,7 +60,7 @@ async fn visitors_learn_nothing_else() {
         let body = body.to_string();
         assert!(body.contains("Gespräch") && !body.contains("Arzt") && !body.contains("geheim") && !body.contains(&host.user.calendar) && !body.contains(&host.user.workspace), "{body}");
     }
-    assert_eq!(page["offers"][0]["online"], true);
+    assert_eq!(page["offers"][0]["places"][0]["kind"], "online");
     host.save(json!({ "active": false })).await;
     let (_, page) = send(&api, None, "GET", &format!("/api/pages/{}", host.handle), None).await;
     assert_eq!(page["offers"], json!([]));
@@ -223,7 +223,7 @@ async fn one_address_cannot_fill_the_calendar() {
     for n in 0..11 {
         last = host.book(&format!("{:02}:{:02}", 9 + n / 4, n % 4 * 15)).await.0;
     }
-    assert_eq!((last, host.events().await.len()), (StatusCode::TOO_MANY_REQUESTS, 10));
+    assert_eq!((last, host.events().await.len()), (StatusCode::FORBIDDEN, 10));
 }
 
 #[tokio::test]
@@ -252,4 +252,82 @@ async fn a_series_is_not_cancelled_by_a_guest() {
     assert_eq!(host.user.change(json!({ "events": { "upsert": [event] } })).await.0, 200);
     assert_eq!(host.wish(&booked["key"], json!({ "action": "cancel" })).await.0, 403);
     assert_eq!(host.events().await.len(), 1);
+}
+
+#[tokio::test]
+async fn visitors_choose_and_answer() {
+    let (api, a, _) = api().await;
+    let mut host = Host::open(&api, &a).await;
+    let (here, there, topic) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    host.save(json!({
+        "lengths": [60, 120], "eventTitle": "ASA {name}", "thanks": "Bis bald", "redirect": "https://example.com/danke",
+        "places": [{ "id": here, "kind": "address", "text": "Praxis" }, { "id": there, "kind": "guest" }],
+        "questions": [{ "id": topic, "label": "Thema", "kind": "short", "required": true }],
+    })).await;
+    let answers = json!({ topic.to_string(): ["Lärm HTTPS://zoom.us/j/123456789"] });
+    assert_eq!(host.choose("10:00", json!({ "place": here })).await.0, 422, "an answer is missing");
+    assert_eq!(host.choose("10:00", json!({ "place": here, "minutes": 45, "answers": answers })).await.0, 422);
+    assert_eq!(host.choose("16:00", json!({ "place": here, "minutes": 120, "answers": answers })).await.0, 409, "too long for the day");
+    let (status, booked) = host.choose("10:00", json!({ "place": there, "detail": "Werk 2", "minutes": 120, "answers": answers })).await;
+    assert_eq!(status, 200, "{booked}");
+    let ticket = &booked["ticket"];
+    assert_eq!((&ticket["end"], &ticket["location"]), (&json!(text(wednesday("12:00"))), &json!("Werk 2")));
+    assert_eq!((&ticket["thanks"], &ticket["redirect"]), (&json!("Bis bald"), &json!("https://example.com/danke")));
+    assert!(!booked.to_string().contains("Lärm"));
+    let event = host.events().await.remove(0);
+    assert_eq!((&event["title"], &event["location"]), (&json!("ASA Gast"), &json!("Werk 2")));
+    assert_eq!(event["notes"], "Gast\ngast@example.com\nThema: Lärm zoom.us/j/123456789");
+    assert_eq!(host.bookings().await[0]["answers"][0]["question"], "Thema");
+    // It keeps its length and place, whatever the offer is now.
+    host.save(json!({ "lengths": [], "places": [] })).await;
+    let (_, moved) = host.wish(&booked["key"], json!({ "action": "move", "start": text(wednesday("13:00")) })).await;
+    assert_eq!((&moved["end"], &moved["location"]), (&json!(text(wednesday("15:00"))), &json!("Werk 2")));
+}
+
+#[tokio::test]
+async fn one_visitor_can_be_limited() {
+    let (api, a, _) = api().await;
+    let mut host = Host::open(&api, &a).await;
+    host.save(json!({ "perGuest": 1 })).await;
+    let (_, first) = host.choose("10:00", json!({})).await;
+    assert_eq!(host.choose("11:00", json!({})).await.0, 403);
+    host.wish(&first["key"], json!({ "action": "cancel" })).await;
+    assert_eq!(host.choose("11:00", json!({})).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_preview_needs_no_saving() {
+    let (api, a, b) = api().await;
+    let host = Host::open(&api, &a).await;
+    let other = Host::open(&api, &b).await;
+    let mut draft = host.offer.clone();
+    draft.as_object_mut().unwrap().extend(json!({ "title": "Entwurf", "active": false, "lengths": [60, 180] }).as_object().unwrap().clone());
+    let path = format!("/api/workspaces/{}/booking/preview", host.user.workspace);
+    let body = json!({ "offer": draft, "range": { "from": text(wednesday("00:00")), "to": text(wednesday("23:00")), "minutes": 180 } });
+    let (status, seen) = send(&api, Some(&a), "POST", &path, Some(body.clone())).await;
+    assert_eq!((status, &seen["offer"]["title"], seen["slots"].as_array().unwrap().len()), (StatusCode::OK, &json!("Entwurf"), 6), "{seen}");
+    assert_eq!(host.bookings().await.len(), 0);
+    assert_ne!(send(&api, Some(&b), "POST", &path, Some(body.clone())).await.0, 200);
+    let own = format!("/api/workspaces/{}/booking/preview", other.user.workspace);
+    assert_eq!(send(&api, Some(&b), "POST", &own, Some(body)).await.0, 404, "with a schedule of someone else");
+}
+
+#[tokio::test]
+async fn an_offer_changed_elsewhere_is_not_overwritten() {
+    let (api, a, _) = api().await;
+    let host = Host::open(&api, &a).await;
+    let opened = host.offer.clone();
+    let change = |words: &str| {
+        let mut offer = opened.clone();
+        offer["description"] = json!(words);
+        offer
+    };
+    host.ask(json!({ "action": "saveOffer", "offer": change("one"), "was": opened })).await;
+    let late = json!({ "action": "saveOffer", "offer": change("two"), "was": opened });
+    assert_eq!(host.try_ask(late).await.0, 403);
+    host.ask(json!({ "action": "saveOffer", "offer": change("two"), "was": change("one") })).await;
+    // What would show a code for a call to strangers.
+    let mut code = opened.clone();
+    code["places"] = json!([{ "id": Uuid::new_v4(), "kind": "online", "text": "Zoom 123 456 789" }]);
+    assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": code })).await.0, 422);
 }

@@ -8,6 +8,8 @@
 }
 
 /* The same as in phone.ts. */
+/* Room for a preview next to a form. */
+@custom-variant wide (@media (width >= 1240px));
 /* A block, because the short form splits at the comma and the build then drops whole rules. */
 @custom-variant phone {
   @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {

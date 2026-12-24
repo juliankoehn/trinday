@@ -11,7 +11,7 @@ use crate::post::plan;
 use crate::vault::seal;
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
 
-pub(crate) const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said";
+pub(crate) const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.answers";
 
 impl BookingStore for PgStore {
     async fn booking_setup(&self, access: Access) -> Result<Setup, Error> {
@@ -44,7 +44,14 @@ impl BookingStore for PgStore {
                 }
                 sqlx::query("delete from booking_schedule where workspace_id = $1 and id = $2").bind(ws).bind(id).execute(&mut *tx).await.map_err(hide)?;
             }
-            Command::SaveOffer { offer } => {
+            Command::SaveOffer { offer, was } => {
+                if let Some(was) = &was {
+                    let stored = sqlx::query("select offer from booking_offer where workspace_id = $1 and id = $2 for update").bind(ws).bind(offer.id);
+                    let same = stored.fetch_optional(&mut *tx).await.map_err(hide)?.is_some_and(|row| row.get::<Json<Offer>, _>(0).0 == **was);
+                    if !same {
+                        return Err(Error::Refused);
+                    }
+                }
                 if let Some(calendar) = offer.calendar_id {
                     let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(calendar);
                     if known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get::<bool, _>(0) && offer.active {
@@ -87,7 +94,8 @@ impl BookingStore for PgStore {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let page = page(&mut tx, ws).await?.ok_or(Error::NotFound)?;
-        let bookings = bookings(&mut tx, ws, Some(now - TimeDelta::days(2))).await?;
+        // All of this week, for the limits.
+        let bookings = bookings(&mut tx, ws, Some(now - TimeDelta::days(9))).await?;
         let own: Vec<Uuid> = bookings.iter().filter_map(|booking| booking.event_id).collect();
         let query = format!("select {} from event e where e.workspace_id = $1 and (e.id = any($3) or $4 and not e.calendar_id = any($2) and (e.rule is not null or e.time ->> 'end' >= $5)) order by e.id", sync::EVENT);
         let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(&page.ignored).bind(own).bind(all).bind((now - TimeDelta::days(3)).format("%Y-%m-%d").to_string()).fetch_all(&mut *tx).await.map_err(hide)?;
@@ -112,14 +120,14 @@ impl BookingStore for PgStore {
             Status::Cancelled => "cancelled",
         };
         let write = if key.is_some() {
-            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret) values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, sha256(convert_to($12, 'UTF8')), $13)"
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers) values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, sha256(convert_to($12, 'UTF8')), $13, $14, $15, $16)"
         } else {
             "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
         let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by_guest);
         if let Some(key) = key {
             let secret = seal(&self.user_key(&mut tx, visit.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
-            query = query.bind(booking.offer_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret);
+            query = query.bind(booking.offer_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret).bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers));
         }
         query.execute(&mut *tx).await.map_err(hide)?;
         let (mut events, mut calendars) = (vec![], vec![]);
@@ -207,6 +215,9 @@ pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
             _ => Answer::Open,
         }),
         said: text(row, "said")?,
+        place: text(row, "place")?,
+        place_by_guest: row.try_get("place_by_guest")?,
+        answers: row.try_get::<Json<_>, _>("answers")?.0,
     })
 }
 

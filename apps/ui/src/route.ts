@@ -7,8 +7,10 @@ export type Section = (typeof SECTIONS)[number]
 
 export const BOOKING_TABS = ["offers", "list", "hours", "page"] as const
 export type BookingTab = (typeof BOOKING_TABS)[number]
+export const OFFER_SECTIONS = ["setup", "times", "form", "after", "limits"] as const
+export type OfferSection = (typeof OFFER_SECTIONS)[number]
 /** `item` is the id of what is being edited, or "new". */
-export type BookingRoute = { area: "bookings"; tab: BookingTab; item?: string }
+export type BookingRoute = { area: "bookings"; tab: BookingTab; item?: string; /** Only for a booking type. */ section?: OfferSection }
 
 /** What an address shows. Without a `view` it is the last one, and without a `day` it is today. */
 export type CalendarRoute = { area: "calendar"; view?: View; day?: string; /** Only for a number of days. */ count?: number }
@@ -24,7 +26,7 @@ const isDay = (text?: string) => {
 
 /** Anything unknown leads to the calendar. */
 export function parse(path: string): Route {
-  const [first, second, third] = path.split("/").filter(Boolean)
+  const [first, second, third, fourth] = path.split("/").filter(Boolean)
   if (first === "settings") {
     const section = SECTIONS.find((name) => name === second) ?? "general"
     const integration = section === "integrations" ? CATALOG.find(({ id }) => id === third)?.id : undefined
@@ -32,7 +34,8 @@ export function parse(path: string): Route {
   }
   if (first === "bookings") {
     const tab = BOOKING_TABS.find((name) => name === second) ?? "offers"
-    return { area: "bookings", tab, ...((tab === "offers" || tab === "hours") && third && { item: third }) }
+    const section = tab === "offers" && third ? OFFER_SECTIONS.find((name) => name === fourth && name !== "setup") : undefined
+    return { area: "bookings", tab, ...((tab === "offers" || tab === "hours") && third && { item: third }), ...(section && { section }) }
   }
   const day = isDay(second) ? { day: second } : {}
   const count = Number(first?.match(/^([1-9])-days$/)?.[1])
@@ -43,7 +46,7 @@ export function parse(path: string): Route {
 
 export function pathOf(route: Route): string {
   if (route.area === "settings") return ["/settings", route.section, route.integration].filter(Boolean).join("/")
-  if (route.area === "bookings") return ["/bookings", route.tab, route.item].filter(Boolean).join("/")
+  if (route.area === "bookings") return ["/bookings", route.tab, route.item, route.item && route.section !== "setup" && route.section].filter(Boolean).join("/")
   if (!route.view) return "/"
   const name = route.view === "days" ? `${route.count ?? 3}-days` : NAMES[route.view]
   return `/${[name, route.day].filter(Boolean).join("/")}`
@@ -52,11 +55,17 @@ export function pathOf(route: Route): string {
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((listener) => listener())
 /** Set while leaving would lose something. */
-let guard: { path: string; ask: () => Promise<boolean> } | undefined
+let guard: { path: string; /** Its pages share what is unsaved. */ scope: string; ask: () => Promise<boolean> } | undefined
+/** Whether nothing is lost there. */
+function safe(path: string) {
+  if (guard && path !== guard.scope && !path.startsWith(`${guard.scope}/`)) return false
+  if (guard) guard.path = path
+  return true
+}
 
 /** The browser has already gone, so it is brought back until the user has answered. */
 function popped() {
-  if (!guard || location.pathname === guard.path) return tell()
+  if (safe(location.pathname) || !guard) return tell()
   const target = location.pathname
   history.pushState(null, "", guard.path)
   void guard.ask().then((leave) => leave && navigate(parse(target), true, true))
@@ -71,10 +80,10 @@ function subscribe(listener: () => void) {
 }
 
 /** Asks before the page is left while something is unsaved. */
-export function useGuard(unsaved: boolean, ask: () => Promise<boolean>) {
+export function useGuard(unsaved: boolean, ask: () => Promise<boolean>, scope = location.pathname) {
   useEffect(() => {
     if (!unsaved) return
-    const own = (guard = { path: location.pathname, ask })
+    const own = (guard = { path: location.pathname, scope, ask })
     const closing = (event: Event) => event.preventDefault()
     addEventListener("beforeunload", closing)
     return () => {
@@ -90,7 +99,7 @@ export const usePath = () => useSyncExternalStore(subscribe, () => location.path
 export function navigate(route: Route, replace = false, sure = false) {
   const path = pathOf(route)
   if (path === location.pathname) return
-  if (guard && !sure) return void guard.ask().then((leave) => leave && navigate(route, replace, true))
+  if (!sure && !safe(path)) return void guard!.ask().then((leave) => leave && navigate(route, replace, true))
   history[replace ? "replaceState" : "pushState"](null, "", path)
   tell()
 }

@@ -415,3 +415,22 @@ async fn a_lost_mail_to_the_host_says_nothing_about_the_guest() {
         assert_eq!(host.bookings().await.iter().any(|booking| booking["undelivered"] == true), undelivered);
     }
 }
+
+#[tokio::test]
+async fn mail_never_holds_what_a_stranger_wrote() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    let question = Uuid::new_v4();
+    host.save(json!({ "places": [{ "id": Uuid::new_v4(), "kind": "guest" }], "questions": [{ "id": question, "label": "Beschwerden", "kind": "short", "required": true }] })).await;
+    let (status, _) = host.choose("10:00", json!({ "detail": "Werbeplatz 1", "answers": { question.to_string(): ["Rücken"] } })).await;
+    assert_eq!(status, 200);
+    let (guest, own) = world.sent().await;
+    let all = format!("{}{}{}{}{}", guest[0].text, guest[0].html, ics(&guest[0]).1, own[0].text, own[0].html);
+    assert!(!all.contains("Werbeplatz") && !all.contains("Rücken"), "{all}");
+    let mut event = host.events().await.remove(0);
+    assert_eq!(event["location"], "Werbeplatz 1");
+    event["location"] = json!("Büro 7");
+    host.user.change(json!({ "events": { "upsert": [event] } })).await;
+    world.hurry().await;
+    assert!(world.sent().await.0[0].text.contains("Büro 7"));
+}

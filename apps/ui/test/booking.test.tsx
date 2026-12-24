@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../src/App"
-import type { Booking, Offer, Ticket, Visitor } from "../src/booking/api"
+import type { Booking, Offer, Shown, Ticket, Visitor } from "../src/booking/api"
 import { another, isSlug, slugOf, tidy } from "../src/booking/hours"
 import { inTz, longDay, w } from "../src/booking/words"
 import { type PublicApi, PublicError, type Range } from "../src/book/api"
@@ -10,6 +10,8 @@ import * as i18n from "../src/i18n"
 import { dayName } from "../src/booking/Schedules"
 import { Book } from "../src/book/Book"
 import { icsOf } from "../src/book/ics"
+import { time } from "../src/grid/label"
+import { calendarLinks } from "../src/book/links"
 import { rangeOf } from "../src/book/Slots"
 import { formatTime, t } from "../src/i18n"
 import { FakeApi, HOME } from "./fake-api"
@@ -17,13 +19,13 @@ import { FakeApi, HOME } from "./fake-api"
 beforeEach(() => localStorage.clear())
 
 const visitor: Visitor = { name: "Gast", email: "gast@example.com", notes: "Hallo", tz: "Europe/Berlin" }
-const offer: Offer = { id: "o1", slug: "talk", title: "Gespräch", description: "", location: "", minutes: 30, step: 30, before: 0, after: 0, notice: 0, ahead: 60, perDay: null, confirm: false, active: true, scheduleId: "s1", calendarId: HOME }
+const offer: Offer = { id: "o1", slug: "talk", title: "Gespräch", description: "", places: [], minutes: 30, lengths: [], step: 30, before: 0, after: 0, notice: 0, ahead: 60, firstDay: null, lastDay: null, perDay: null, perWeek: null, perGuest: null, notes: "optional", questions: [], eventTitle: "", thanks: "", redirect: "", confirm: false, active: true, scheduleId: "s1", calendarId: HOME }
 const inDays = (n: number, hour = 10) => {
   const at = new Date(Date.now() + n * 86_400_000)
   at.setUTCHours(hour, 0, 0, 0)
   return at.toISOString().replace(".000", "")
 }
-const booking = (id: string, over: Partial<Booking> = {}): Booking => ({ id, offerId: "o1", title: "Gespräch", visitor, status: "accepted", reason: "", start: inDays(3), end: inDays(3, 11), eventId: null, undelivered: false, answer: null, said: "", ...over })
+const booking = (id: string, over: Partial<Booking> = {}): Booking => ({ id, offerId: "o1", title: "Gespräch", visitor, status: "accepted", reason: "", start: inDays(3), end: inDays(3, 11), eventId: null, undelivered: false, answer: null, said: "", place: "", placeByGuest: false, answers: [], ...over })
 
 function prepared() {
   const api = new FakeApi()
@@ -72,12 +74,12 @@ describe("the area for bookings", () => {
     await user.clear(screen.getByLabelText(w.handle))
     await user.type(screen.getByLabelText(w.handle), "ada")
     await user.click(screen.getByRole("button", { name: w.startButton }))
-    expect(await screen.findByRole("heading", { name: w.newOffer })).toBeTruthy()
+    expect(await screen.findByRole("heading", { name: w.firstOffer, level: 2 })).toBeTruthy()
     expect(location.pathname).toBe("/bookings/offers/new")
     await user.click(screen.getByRole("button", { name: w.save }))
     await waitFor(() => expect(api.setup.offers).toHaveLength(1))
+    await waitFor(() => expect(location.pathname).toBe(`/bookings/offers/${api.setup.offers[0].id}`))
     expect(api.setup.offers[0]).toMatchObject({ slug: slugOf(w.firstOffer), calendarId: HOME, scheduleId: "s1", minutes: 30, active: true })
-    expect(location.pathname).toBe("/bookings/offers")
   })
 
   it("edits, switches off and deletes a booking type", async () => {
@@ -87,17 +89,126 @@ describe("the area for bookings", () => {
     const title = await screen.findByLabelText(w.title)
     await user.clear(title)
     await user.type(title, "Beratung")
-    await user.click(screen.getByRole("button", { name: "45" }))
-    await user.click(screen.getByRole("switch", { name: w.confirm }))
+    await user.click(screen.getByRole("button", { name: w.minutes(45) }))
+    await user.click(screen.getByRole("button", { name: w.sections.after }))
+    expect(location.pathname, "nothing is lost between the pages").toBe("/bookings/offers/o1/after")
+    await user.click(await screen.findByRole("switch", { name: w.confirm }))
     await user.click(screen.getByRole("button", { name: w.save }))
     // A link that is out there stays.
     await waitFor(() => expect(api.setup.offers[0]).toMatchObject({ title: "Beratung", slug: "talk", minutes: 45, confirm: true }))
+    await user.click(screen.getByRole("button", { name: w.back }))
+    expect(location.pathname, "nothing is left to save").toBe("/bookings/offers")
     await user.click(await screen.findByRole("switch", { name: w.activeName("Beratung") }))
     await waitFor(() => expect(api.setup.offers[0].active).toBe(false))
     await user.click(screen.getByRole("button", { name: /^Beratung/ }))
     await user.click(screen.getByRole("button", { name: w.remove }))
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: t.delete }))
     await waitFor(() => expect(api.setup.offers).toHaveLength(0))
+  })
+
+  it("offers several lengths and places", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1")
+    await user.click(await screen.findByRole("switch", { name: w.severalLengths }))
+    const lengths = within(screen.getByRole("group", { name: w.offeredLengths }))
+    await user.click(lengths.getByRole("button", { name: w.minutes(90) }))
+    await user.click(lengths.getByRole("button", { name: w.minutes(30) }))
+    await user.click(screen.getByRole("button", { name: w.addPlace }))
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.placeEmpty)).toBeTruthy()
+    await user.type(screen.getByLabelText(w.placeInput(1)), "Raum 1")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.setup.offers[0]).toMatchObject({ minutes: 60, lengths: [60, 90], places: [{ kind: "address", text: "Raum 1" }] }))
+  })
+
+  it("asks own questions and shows them in the preview", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/form")
+    await user.click(await screen.findByRole("button", { name: w.addQuestion }))
+    await user.type(screen.getByLabelText(w.question), "Betriebsstätte")
+    const preview = screen.getByRole("complementary", { name: w.preview })
+    expect(await within(preview).findByLabelText(w.optional("Betriebsstätte"))).toBeTruthy()
+    await user.click(screen.getByRole("switch", { name: w.required }))
+    await user.type(within(preview).getByLabelText(w.yourName), "Kim")
+    await user.type(within(preview).getByLabelText(w.yourEmail), "kim@example.com")
+    await user.click(within(preview).getByRole("button", { name: w.book }))
+    expect(within(preview).getByRole("alert").textContent).toBe(w.answerMissing("Betriebsstätte"))
+    await user.type(within(preview).getByLabelText("Betriebsstätte"), "Halle 3")
+    await user.click(within(preview).getByRole("button", { name: w.book }))
+    expect(within(preview).getByRole("alert").textContent).toBe(w.previewBook)
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.setup.offers[0].questions).toMatchObject([{ label: "Betriebsstätte", kind: "short", required: true, options: [] }]))
+  })
+
+  it("never saves from the preview that lies over the form", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/form")
+    await user.click(await screen.findByRole("button", { name: w.preview }))
+    const preview = within(await screen.findByRole("dialog"))
+    await user.type(await preview.findByLabelText(w.yourName), "Kim")
+    await user.type(preview.getByLabelText(w.yourEmail), "kim@example.com{Enter}")
+    expect((await preview.findByRole("alert")).textContent).toBe(w.previewBook)
+    expect(api.bookingCommands).toEqual([])
+  })
+
+  it("asks before it overwrites what changed on another device", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1")
+    await user.type(await screen.findByLabelText(w.title), "!")
+    api.setup.offers = [{ ...api.setup.offers[0], description: "Von woanders" }]
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.changedNow)).toBeTruthy()
+    expect(api.setup.offers[0].title).toBe("Gespräch")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await user.click(await screen.findByRole("button", { name: w.saveAnyway }))
+    await waitFor(() => expect(api.setup.offers[0]).toMatchObject({ title: "Gespräch!", description: "" }))
+  })
+
+  it("needs a link for a place online", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    api.setup.offers = [{ ...api.setup.offers[0], places: [{ id: "p1", kind: "online", text: "Zoom 123 456" }] }]
+    open(api, "/bookings/offers/o1")
+    await user.type(await screen.findByLabelText(w.title), "!")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.linkMissing)).toBeTruthy()
+    expect(api.bookingCommands).toEqual([])
+  })
+
+  it("shows the times of the schedule and leads to them", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/times")
+    const { weekly, id } = api.setup.schedules[0]
+    const [from, until] = weekly[0][0]
+    expect((await screen.findAllByText(`${time(from)}–${time(until)}`)).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole("button", { name: w.editSchedule }))
+    expect(location.pathname).toBe(`/bookings/hours/${id}`)
+  })
+
+  it("leads to the page with the problem", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/after")
+    await user.type(await screen.findByLabelText(new RegExp(`^${w.redirect}`)), "http://example.com")
+    await user.click(screen.getByRole("button", { name: w.sections.limits }))
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.redirectWrong)).toBeTruthy()
+    expect(location.pathname).toBe("/bookings/offers/o1/after")
+    expect(api.bookingCommands).toEqual([])
+  })
+
+  it("asks the server for free times without half-written texts", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1")
+    await user.clear(await screen.findByLabelText(w.title))
+    await user.click(screen.getByRole("button", { name: w.minutes(45) }))
+    await waitFor(() => expect(api.previews.at(-1)?.[1]).toMatchObject({ minutes: 45, title: "x", questions: [], active: true }))
   })
 
   it("changes the hours of a week and of one day", async () => {
@@ -148,11 +259,12 @@ describe("the area for bookings", () => {
 
   it("shows what came back by mail", async () => {
     const api = prepared()
-    api.setup.bookings = [booking("b1", { answer: "accepted", said: "Darf mein Kollege mit?" }), booking("b2", { undelivered: true })]
+    api.setup.bookings = [booking("b1", { answer: "accepted", said: "Darf mein Kollege mit?" }), booking("b2", { undelivered: true, place: "Raum 1", answers: [{ question: "Betriebsstätte", answer: "Halle 3" }] })]
     open(api, "/bookings/list")
     expect(await screen.findByText(w.answers.accepted)).toBeTruthy()
     expect(screen.getByText("Darf mein Kollege mit?")).toBeTruthy()
     expect(screen.getByText(w.undelivered)).toBeTruthy()
+    expect([screen.getByText("Raum 1"), screen.getByText("Halle 3")]).toHaveLength(2)
   })
 
   it("turns mail for the host off", async () => {
@@ -177,16 +289,18 @@ describe("the area for bookings", () => {
 class FakePublic implements PublicApi {
   slotsLeft = [inDays(3, 9), inDays(3, 10), inDays(4, 9)]
   asked: Range[] = []
-  ticket: Ticket = { id: "t1", host: "Ada", title: "Gespräch", location: "https://meet.example.com/x", start: this.slotsLeft[0], end: inDays(3, 10), status: "accepted", reason: "", visitor, handle: "ada", slug: "talk", confirm: false, mail: true }
+  ticket: Ticket = { id: "t1", host: "Ada", title: "Gespräch", location: "https://meet.example.com/x", start: this.slotsLeft[0], end: new Date(Date.parse(this.slotsLeft[0]) + 30 * 60_000).toISOString(), status: "accepted", reason: "", visitor, handle: "ada", slug: "talk", confirm: false, mail: true, thanks: "", redirect: "", placeByGuest: false }
   refuse?: PublicError
   booked: unknown[][] = []
   key = "secret"
-  shown = { slug: "talk", title: "Gespräch", description: "Kurz", location: "", online: true, minutes: 30, confirm: false }
+  shown: Shown = { slug: "talk", title: "Gespräch", description: "Kurz", places: [{ id: "p1", kind: "online", text: "" }], minutes: 30, lengths: [], confirm: false, notes: "optional", questions: [] }
+  minutes: (number | undefined)[] = []
   async page(handle: string) {
     if (handle !== "ada") throw new PublicError("notFound")
     return { name: "Ada", offers: [this.shown] }
   }
-  async free(_: string, __: string, range: Range) {
+  async free(_: string, __: string, range: Range, minutes?: number) {
+    this.minutes.push(minutes)
     return { name: "Ada", offer: this.shown, slots: await this.slots("", range) }
   }
   async slots(_: string, range: Range) {
@@ -196,7 +310,7 @@ class FakePublic implements PublicApi {
   async book(...all: unknown[]) {
     if (this.refuse) throw this.refuse
     this.booked.push(all)
-    this.key = all[4] as string
+    this.key = all[5] as string
     return { key: this.key, ticket: this.ticket }
   }
   async show(key: string) {
@@ -249,9 +363,103 @@ describe("the page for visitors", () => {
     expect(screen.getByLabelText<HTMLInputElement>(w.yourName).value).toBe("Gast")
     await user.click(screen.getByRole("button", { name: w.book }))
     expect(await screen.findByRole("heading", { name: w.done })).toBeTruthy()
-    expect(api.booked).toEqual([["ada", "talk", api.slotsLeft[1], { name: "Gast", email: "gast@example.com", notes: "", tz: "Europe/Berlin", lang: navigator.language }, expect.stringMatching(/^[0-9a-f]{64}$/)]])
+    expect(api.booked).toEqual([["ada", "talk", api.slotsLeft[1], { name: "Gast", email: "gast@example.com", notes: "", tz: "Europe/Berlin", lang: navigator.language }, { minutes: 30, place: "p1", answers: {} }, expect.stringMatching(/^[0-9a-f]{64}$/)]])
     expect(location.pathname + location.hash).toBe(`/b#${api.key}`)
     expect(screen.getByText(w.keepMail(visitor.email))).toBeTruthy()
+  })
+
+  it("lets visitors choose the length and the place, and asks the questions", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    const one = { hint: "", options: [], required: false }
+    api.shown = {
+      ...api.shown, lengths: [30, 60], notes: "no", places: [{ id: "p1", kind: "address", text: "Raum 1" }, { id: "p2", kind: "phone", text: "" }],
+      questions: [{ ...one, id: "q1", label: "Themen", kind: "many", options: ["A", "B", "C"], required: true }, { ...one, id: "q2", label: "Alter", kind: "number" }, { ...one, id: "q3", label: "Einverstanden", kind: "check", required: true }],
+    }
+    visit(api, "/b/ada/talk")
+    await user.click(await screen.findByRole("button", { name: w.minutes(60) }))
+    await waitFor(() => expect(api.minutes.at(-1)).toBe(60))
+    await pickDay(user, api.slotsLeft[0])
+    await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))
+    await user.type(screen.getByLabelText(w.yourName), "Gast")
+    await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+    const submit = () => user.click(screen.getByRole("button", { name: w.book }))
+    const says = () => within(screen.getByRole("main")).getByRole("alert").textContent
+    await submit()
+    expect(says()).toBe(w.placeMissing)
+    await user.click(screen.getByRole("radio", { name: w.placeShown.phone }))
+    await submit()
+    expect(says()).toBe(w.phoneWrong)
+    await user.type(screen.getByLabelText(w.yourPhone), "040 123456")
+    await submit()
+    expect(says()).toBe(w.answerMissing("Themen"))
+    await user.click(screen.getByRole("checkbox", { name: "C" }))
+    await user.click(screen.getByRole("checkbox", { name: "A" }))
+    await user.type(screen.getByLabelText(w.optional("Alter")), "alt")
+    await submit()
+    expect(says()).toBe(w.answerWrong("Alter"))
+    await user.clear(screen.getByLabelText(w.optional("Alter")))
+    await user.click(screen.getByRole("checkbox", { name: "Einverstanden" }))
+    expect(screen.queryByLabelText(w.message)).toBeNull()
+    await submit()
+    await waitFor(() => expect(api.booked).toHaveLength(1))
+    expect(api.booked[0][4]).toEqual({ minutes: 60, place: "p2", detail: "040 123456", answers: { q1: ["A", "C"], q3: ["✓"] } })
+  })
+
+  it("leads on after booking, but only to a safe address and never when the link would be lost", async () => {
+    const user = userEvent.setup()
+    for (const [redirect, mail, left] of [["https://example.com/x", true, 1], ["javascript:alert(1)", true, 0], ["https://example.com/x", false, 0]] as const) {
+      const api = new FakePublic()
+      api.ticket = { ...api.ticket, redirect, mail, thanks: "Bis bald" }
+      const leave = vi.fn()
+      history.replaceState(null, "", "/b/ada/talk")
+      const { unmount } = render(<Book api={api} leave={leave} />)
+      await pickDay(user, api.slotsLeft[0])
+      await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))
+      await user.type(screen.getByLabelText(w.yourName), "Gast")
+      await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+      await user.click(screen.getByRole("button", { name: w.book }))
+      expect(await screen.findByText("Bis bald")).toBeTruthy()
+      expect(leave).toHaveBeenCalledTimes(left)
+      expect(screen.queryByRole("link", { name: w.goOn }) !== null).toBe(redirect.startsWith("https"))
+      unmount()
+    }
+  })
+
+  it("keeps the picked length when the page is loaded again", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.shown = { ...api.shown, lengths: [30, 60] }
+    visit(api, "/b/ada/talk")
+    await user.click(await screen.findByRole("button", { name: w.minutes(60) }))
+    await pickDay(user, api.slotsLeft[0])
+    await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))
+    const state = history.state
+    cleanup()
+    history.replaceState(state, "", "/b/ada/talk")
+    render(<Book api={api} />)
+    await user.type(await screen.findByLabelText(w.yourName), "Gast")
+    await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+    await user.click(screen.getByRole("button", { name: w.book }))
+    await waitFor(() => expect(api.booked[0]?.[4]).toMatchObject({ minutes: 60 }))
+    // The answer is about 30 minutes, so an earlier try must have worked.
+    expect(await screen.findByText(w.bookedBefore)).toBeTruthy()
+  })
+
+  it("keeps what guests wrote about the place out of links to other calendars", () => {
+    const ticket = { ...new FakePublic().ticket, location: "040 123456", placeByGuest: true }
+    expect(calendarLinks(ticket).some(({ url }) => url.includes("123456"))).toBe(false)
+  })
+
+  it("fills in the event at other calendars", () => {
+    const ticket = { ...new FakePublic().ticket, title: "A & B", location: "Raum 1", start: "2026-12-24T09:00:00Z", end: "2026-12-24T09:30:00Z" }
+    const [google, outlook, office] = calendarLinks(ticket).map(({ url }) => new URL(url))
+    expect(google.searchParams.get("dates")).toBe("20261224T090000Z/20261224T093000Z")
+    expect([google.searchParams.get("text"), google.searchParams.get("location")]).toEqual(["A & B · Ada", "Raum 1"])
+    expect([outlook.host, office.host]).toEqual(["outlook.live.com", "outlook.office.com"])
+    expect(outlook.searchParams.get("startdt")).toBe("2026-12-24T09:00:00.000Z")
+    expect(outlook.search).not.toContain("+")
+    expect([google, outlook, office].some(({ href }) => href.includes("gast"))).toBe(false)
   })
 
   it("moves and cancels a booking", async () => {
@@ -275,7 +483,7 @@ describe("the page for visitors", () => {
     const api = new FakePublic()
     const keys: unknown[] = []
     const book = api.book.bind(api)
-    api.book = async (...all) => (keys.push(all[4]), book(...all))
+    api.book = async (...all) => (keys.push(all[5]), book(...all))
     visit(api, "/b/ada/talk")
     await pickDay(user, api.slotsLeft[0])
     await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))

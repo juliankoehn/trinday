@@ -40,7 +40,7 @@ impl<'a> Host<'a> {
         let setup = host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada" }, "tz": "UTC", "hours": "Arbeitszeit" })).await;
         host.schedule = setup["schedules"][0].clone();
         host.offer = json!({
-            "id": Uuid::new_v4(), "slug": "talk", "title": "Gespräch", "description": "Kurz", "location": "https://meet.jit.si/geheim", "minutes": 60, "step": 60,
+            "id": Uuid::new_v4(), "slug": "talk", "title": "Gespräch", "description": "Kurz", "places": [{ "id": Uuid::new_v4(), "kind": "online", "text": "https://meet.jit.si/geheim" }], "minutes": 60, "step": 60,
             "before": 0, "after": 0, "notice": 0, "ahead": 60, "perDay": null, "confirm": false, "active": true, "scheduleId": host.schedule["id"], "calendarId": host.user.calendar,
         });
         host.save(json!({})).await;
@@ -75,6 +75,11 @@ impl<'a> Host<'a> {
     pub async fn book_with(&self, key: &str, time: &str) -> (StatusCode, Value) {
         let visitor = json!({ "name": "Gast", "email": "Gast@Example.com", "notes": "Hallo", "tz": "Asia/Tokyo" });
         send(self.user.api, None, "POST", &format!("/api/pages/{}/talk", self.handle), Some(json!({ "key": key, "start": text(wednesday(time)), "visitor": visitor }))).await
+    }
+    /// With what the visitor chose.
+    pub async fn choose(&self, time: &str, choices: Value) -> (StatusCode, Value) {
+        let visitor = json!({ "name": "Gast", "email": "gast@example.com", "notes": "", "tz": "UTC" });
+        send(self.user.api, None, "POST", &format!("/api/pages/{}/talk", self.handle), Some(json!({ "key": key(), "start": text(wednesday(time)), "visitor": visitor, "choices": choices }))).await
     }
     pub async fn wish(&self, key: &Value, wish: Value) -> (StatusCode, Value) {
         send(self.user.api, None, "POST", "/api/booking", Some(json!({ "key": key, "wish": wish }))).await

@@ -64,7 +64,8 @@ power_cut() {
 step() { echo "== $*"; }
 is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; cat "$tmp/qemu" >&2; { op logs 2>&1 || true; } | { grep -v 'route="/health"' | grep -E " ($watch)(\.out)? " || true; } | tail -40 >&2; tail -c 1500 "$tmp/serial" >&2; exit 1; }; echo "ok $1"; }
 op() { ssh -i "$tmp/ssh" -p $ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$tmp/known" -o HostKeyAlias=trinday -o LogLevel=ERROR root@127.0.0.1 "$@"; }
-health() { curl -sk --max-time 2 https://localhost:$https/health || true; }
+# The setup of the sign-in service restarts the server once, which takes a moment.
+health() { for _ in $(seq 10); do curl -fsk --max-time 2 "https://localhost:$https/health" && return; sleep 1; done; }
 # A new system disk every time, as after a rebuild at Hetzner. The second disk is the volume.
 start() {
   rm -f "$tmp/system"

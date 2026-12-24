@@ -1,5 +1,6 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
+import { same } from "../src/booking/draft"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -98,6 +99,15 @@ export class FakeApi implements Api {
 
   setup: Setup = { site: "https://app.example.com", page: null, schedules: [], offers: [], bookings: [], mail: true, email: "ada@example.org" }
   bookingCommands: BookingCommand[] = []
+  previews: Parameters<Api["preview"]>[] = []
+  async preview(...all: Parameters<Api["preview"]>) {
+    this.previews.push(all)
+    const [, offer, { from, to }] = all
+    const at = new Date(Date.now() + 2 * 86_400_000)
+    at.setUTCHours(10, 0, 0, 0)
+    const slot = at.toISOString()
+    return { name: "Ada", offer: { ...offer, places: [] }, slots: slot >= from && slot < to ? [slot] : [] }
+  }
   async booking(_: string, command?: BookingCommand) {
     this.#check()
     const { setup } = this
@@ -108,6 +118,7 @@ export class FakeApi implements Api {
       setup.page = command.page
       if (!setup.schedules.length) setup.schedules = [{ id: "s1", name: "Arbeitszeit", tz: command.tz, weekly: Array.from({ length: 7 }, (_, day) => (day < 5 ? [[540, 1020] as [number, number]] : [])), days: {} }]
     }
+    if (command?.action === "saveOffer" && command.was && !same(setup.offers.find(({ id }) => id === command.offer.id), command.was)) throw new ApiError("refused")
     if (command?.action === "saveOffer") setup.offers = put(setup.offers, command.offer)
     if (command?.action === "saveSchedule") setup.schedules = put(setup.schedules, command.schedule)
     if (command?.action === "deleteOffer") setup.offers = setup.offers.filter(({ id }) => id !== command.id)

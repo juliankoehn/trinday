@@ -1,6 +1,6 @@
 //! When others may book time with the user. Knows nothing about who asks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
 use chrono_tz::Tz;
@@ -41,9 +41,14 @@ pub struct Offer {
     pub title: Text,
     #[serde(default)]
     pub description: Text,
+    /// The visitor picks one when there are several.
     #[serde(default)]
-    pub location: Text,
+    pub places: Vec<Place>,
+    /// How long it takes, unless the visitor picks another of the `lengths`.
     pub minutes: u16,
+    /// All there are to pick from. Empty when there is only one.
+    #[serde(default)]
+    pub lengths: Vec<u16>,
     /// Minutes from one possible start to the next.
     pub step: u16,
     /// Minutes that stay free around it.
@@ -53,8 +58,32 @@ pub struct Offer {
     pub notice: u32,
     /// How many days ahead it can be booked.
     pub ahead: u16,
+    /// The days of the schedule it can be booked on, both included.
+    #[serde(default)]
+    pub first_day: Option<NaiveDate>,
+    #[serde(default)]
+    pub last_day: Option<NaiveDate>,
     #[serde(default)]
     pub per_day: Option<u16>,
+    /// Weeks start with Monday.
+    #[serde(default)]
+    pub per_week: Option<u16>,
+    /// Bookings one visitor can have ahead of them.
+    #[serde(default)]
+    pub per_guest: Option<u16>,
+    #[serde(default)]
+    pub notes: Ask,
+    #[serde(default)]
+    pub questions: Vec<Question>,
+    /// What the event is called in the calendar of the user. Empty for the usual name.
+    #[serde(default)]
+    pub event_title: Text,
+    /// Shown to whoever booked.
+    #[serde(default)]
+    pub thanks: Text,
+    /// Where they are led afterwards.
+    #[serde(default)]
+    pub redirect: Text,
     /// The user has to agree to each booking.
     pub confirm: bool,
     pub active: bool,
@@ -62,6 +91,96 @@ pub struct Offer {
     /// Where bookings are written. Empty when that calendar is gone; then nobody can book.
     #[serde(default)]
     pub calendar_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ask {
+    No,
+    #[default]
+    Optional,
+    Required,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Place {
+    pub id: Uuid,
+    pub kind: PlaceKind,
+    /// The address or the link. Empty when the visitor has to say it.
+    #[serde(default)]
+    pub text: Text,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaceKind {
+    Address,
+    /// Only those who booked get to see the link.
+    Online,
+    /// The visitor leaves a number.
+    Phone,
+    /// The visitor says where.
+    Guest,
+}
+
+/// Something the user wants to know from whoever books.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Question {
+    pub id: Uuid,
+    pub label: Text,
+    #[serde(default)]
+    pub hint: Text,
+    pub kind: QuestionKind,
+    pub required: bool,
+    /// To choose from.
+    #[serde(default)]
+    pub options: Vec<Text>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuestionKind {
+    Short,
+    Long,
+    Number,
+    Phone,
+    Date,
+    One,
+    Many,
+    /// Something to agree to.
+    Check,
+}
+
+/// A question as it was when it was answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    pub question: Text,
+    pub answer: Text,
+}
+
+/// What the visitor chose and filled in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Choices {
+    #[serde(default)]
+    pub minutes: Option<u16>,
+    #[serde(default)]
+    pub place: Option<Uuid>,
+    /// The number or address a place asks for.
+    #[serde(default)]
+    pub detail: Text,
+    #[serde(default)]
+    pub answers: BTreeMap<Uuid, Vec<Text>>,
+}
+
+/// What `Choices` come to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Agreed {
+    pub minutes: u16,
+    pub location: Text,
+    /// A stranger wrote the location, so it must not go into mail to them.
+    pub by_guest: bool,
+    pub answers: Vec<Answered>,
 }
 
 /// What someone who books says about themselves.
@@ -129,7 +248,7 @@ impl Schedule {
 
 impl Offer {
     pub fn validate(&self) -> Result<(), Error> {
-        if !(1..=200).contains(&length(&self.title)) || length(&self.description) > 2000 || length(&self.location) > 500 || !valid_slug(&self.slug) {
+        if !(1..=200).contains(&length(&self.title)) || length(&self.description) > 2000 || length(&self.event_title) > 200 || length(&self.thanks) > 2000 || !valid_slug(&self.slug) {
             return Err(Error::TooLong);
         }
         let fine = (5..=DAY).contains(&self.minutes)
@@ -137,9 +256,113 @@ impl Offer {
             && self.before.max(self.after) <= 480
             && self.notice <= 60 * 24 * 60
             && (1..=730).contains(&self.ahead)
-            && self.per_day != Some(0);
-        if fine { Ok(()) } else { Err(Error::InvalidTime) }
+            && [self.per_day, self.per_week, self.per_guest].iter().all(|most| *most != Some(0))
+            && self.first_day.zip(self.last_day).is_none_or(|(first, last)| first <= last)
+            && self.lengths.len() <= 12
+            && self.lengths.iter().all(|minutes| (5..=DAY).contains(minutes))
+            && (self.lengths.is_empty() || self.lengths.contains(&self.minutes));
+        if !fine {
+            return Err(Error::InvalidTime);
+        }
+        let places = self.places.len() <= 10
+            && self.places.iter().all(|place| {
+                let own = matches!(place.kind, PlaceKind::Address | PlaceKind::Online);
+                // Another word than a link could not be kept from strangers until the user agrees.
+                let link = place.kind != PlaceKind::Online || place.text.expose().split_whitespace().any(is_link);
+                link && if own { (1..=500).contains(&length(&place.text)) && one_line(place.text.expose()) } else { length(&place.text) == 0 }
+            });
+        let questions = self.questions.len() <= 30
+            // With the answers they have to fit into the notes of an event.
+            && self.questions.iter().map(|question| length(&question.label)).sum::<usize>() <= 7000
+            && self.questions.iter().all(|question| {
+                let options = if matches!(question.kind, QuestionKind::One | QuestionKind::Many) { 1..=50 } else { 0..=0 };
+                (1..=500).contains(&length(&question.label)) && length(&question.hint) <= 500 && options.contains(&question.options.len()) && question.options.iter().all(|option| (1..=200).contains(&length(option)))
+            });
+        let unique = |ids: Vec<Uuid>| ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
+        let link = self.redirect.expose();
+        let leads = link.is_empty() || link.len() <= 1000 && link.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/') && one_line(rest) && !rest.contains(char::is_whitespace));
+        let texts = [&self.title, &self.description, &self.event_title, &self.thanks].iter().all(|text| !text.expose().contains('\0'));
+        let fine = places && questions && leads && texts && unique(self.places.iter().map(|place| place.id).collect()) && unique(self.questions.iter().map(|question| question.id).collect());
+        if fine { Ok(()) } else { Err(Error::TooLong) }
     }
+
+    /// How long it takes for someone who picks `minutes`, or nothing.
+    pub fn length(&self, minutes: Option<u16>) -> Result<u16, Error> {
+        let minutes = minutes.unwrap_or(self.minutes);
+        if minutes == self.minutes || self.lengths.contains(&minutes) { Ok(minutes) } else { Err(Error::InvalidTime) }
+    }
+
+    /// Fails when something is missing or not among what the offer has.
+    pub fn agree(&self, choices: &Choices) -> Result<Agreed, Error> {
+        let minutes = self.length(choices.minutes)?;
+        let place = match choices.place {
+            Some(id) => Some(self.places.iter().find(|place| place.id == id).ok_or(Error::InvalidGuest)?),
+            None if self.places.len() > 1 => return Err(Error::InvalidGuest),
+            None => self.places.first(),
+        };
+        let detail = choices.detail.expose().trim();
+        let (location, by_guest) = match place.map(|place| (place.kind, &place.text)) {
+            None => (Text::default(), false),
+            Some((PlaceKind::Address | PlaceKind::Online, text)) => (text.clone(), false),
+            Some((PlaceKind::Phone, _)) if is_phone(detail) => (detail.into(), true),
+            // A link would make the app offer to join a call of a stranger.
+            Some((PlaceKind::Guest, _)) if (1..=500).contains(&detail.chars().count()) && one_line(detail) && !detail.contains("://") => (detail.into(), true),
+            Some(_) => return Err(Error::InvalidGuest),
+        };
+        if choices.answers.keys().any(|id| !self.questions.iter().any(|question| question.id == *id)) {
+            return Err(Error::InvalidGuest);
+        }
+        let mut answers = vec![];
+        let mut size = 0;
+        for question in &self.questions {
+            let given: Vec<&str> = choices.answers.get(&question.id).into_iter().flatten().map(|text| text.expose().trim()).filter(|text| !text.is_empty()).collect();
+            if given.is_empty() {
+                if question.required { return Err(Error::InvalidGuest) } else { continue }
+            }
+            if !question.takes(&given) {
+                return Err(Error::InvalidGuest);
+            }
+            let answer = given.join(", ");
+            size += answer.chars().count();
+            answers.push(Answered { question: question.label.clone(), answer: answer.as_str().into() });
+        }
+        // It all has to fit into the notes of an event.
+        if size > 10_000 {
+            return Err(Error::TooLong);
+        }
+        Ok(Agreed { minutes, location, by_guest, answers })
+    }
+}
+
+impl Question {
+    fn takes(&self, given: &[&str]) -> bool {
+        let known = |text: &&str| self.options.iter().any(|option| option.expose().trim() == *text);
+        let most = |most: usize| given[0].chars().count() <= most;
+        match self.kind {
+            QuestionKind::Many => given.iter().all(known) && given.iter().collect::<BTreeSet<_>>().len() == given.len(),
+            _ if given.len() != 1 => false,
+            QuestionKind::One => known(&given[0]),
+            QuestionKind::Short => most(500) && one_line(given[0]),
+            QuestionKind::Long => most(4000) && !given[0].contains('\0'),
+            QuestionKind::Number => most(40) && given[0].replace(',', ".").parse::<f64>().is_ok_and(f64::is_finite),
+            QuestionKind::Phone => is_phone(given[0]),
+            QuestionKind::Date => given[0].parse::<NaiveDate>().is_ok(),
+            QuestionKind::Check => given[0] == "✓",
+        }
+    }
+}
+
+/// Also without a scheme, as people type it.
+pub fn is_link(word: &str) -> bool {
+    let host = |host: &str| host.rsplit_once('.').is_some_and(|(name, end)| !name.is_empty() && end.len() >= 2 && end.bytes().all(|b| b.is_ascii_alphabetic()));
+    word.contains("://") || word.split_once('/').is_some_and(|(name, _)| host(name))
+}
+
+fn one_line(text: &str) -> bool {
+    !text.contains(char::is_control)
+}
+fn is_phone(text: &str) -> bool {
+    text.len() <= 40 && text.bytes().filter(u8::is_ascii_digit).count() >= 5 && text.bytes().all(|b| b.is_ascii_digit() || b"+ ()/-.".contains(&b))
 }
 
 impl Visitor {
@@ -195,14 +418,18 @@ pub fn slots(offer: &Offer, schedule: &Schedule, busy: &[Moments], booked: &[Dat
     let minutes = |n: u16| TimeDelta::minutes(n.into());
     let day_of = |at: DateTime<Utc>| to_local(at, zone).date();
     let earliest = from.max(now + TimeDelta::minutes(offer.notice.into()));
-    let last_day = day_of(to).min(day_of(now) + TimeDelta::days(offer.ahead.into()));
+    let mut last_day = day_of(to).min(day_of(now) + TimeDelta::days(offer.ahead.into()));
+    if let Some(last) = offer.last_day {
+        last_day = last_day.min(last);
+    }
+    let first_day = offer.first_day.map_or(day_of(earliest), |first| first.max(day_of(earliest)));
     let mut found = vec![];
     if !offer.active {
         return Ok(found);
     }
-    for day in day_of(earliest).iter_days().take_while(|day| *day <= last_day) {
-        let full = offer.per_day.is_some_and(|most| booked.iter().filter(|at| day_of(**at) == day).count() >= most.into());
-        if full {
+    for day in first_day.iter_days().take_while(|day| *day <= last_day) {
+        let full = |most: Option<u16>, same: &dyn Fn(NaiveDate) -> bool| most.is_some_and(|most| booked.iter().filter(|at| same(day_of(**at))).count() >= most.into());
+        if full(offer.per_day, &|other| other == day) || full(offer.per_week, &|other| other.iso_week() == day.iso_week()) {
             continue;
         }
         let hours = schedule.days.get(&day).unwrap_or(&schedule.weekly[day.weekday().num_days_from_monday() as usize]);

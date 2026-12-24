@@ -1,0 +1,189 @@
+import { useState } from "react"
+import type { Calendar } from "../api"
+import { now } from "../dates"
+import { Choice, Swatch } from "../parts/Choice"
+import { DateField } from "../parts/DateField"
+import { Icon } from "../parts/icons"
+import { Row } from "../parts/Preferences"
+import { Toggle } from "../parts/Toggle"
+import type { Ask, Offer, Place, PlaceKind } from "./api"
+import { AddressInput, type Part, siteOf } from "./Bookings"
+import { hasOwnText } from "./draft"
+import { slugOf } from "./hours"
+import { Amount, Field } from "./Offers"
+import { Questions } from "./Questions"
+import { dayName, hoursText, week } from "./Schedules"
+import { w } from "./words"
+
+export type SectionProps = Part & { draft: Offer; /** It is saved already, so its link may be out there. */ known: boolean; calendars: Calendar[]; set: (change: Partial<Offer>) => void }
+
+const today = () => now().slice(0, 10)
+const BUFFERS = [0, 5, 10, 15, 30, 45, 60, 90, 120]
+const NOTICES = [0, 60, 120, 240, 720, 1440, 2880, 10080]
+const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120]
+const MOST = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20]
+const LENGTHS = [15, 30, 45, 60, 90]
+const PLACES: PlaceKind[] = ["address", "online", "phone", "guest"]
+const ASKS: Ask[] = ["no", "optional", "required"]
+const chip = "button bg-side px-2.5 aria-pressed:bg-ink aria-pressed:text-paper"
+const Narrow = ({ children }: { children: React.ReactNode }) => <span className="w-48 phone:w-full">{children}</span>
+
+export function SetUp({ draft, known, calendars, set, setup }: SectionProps) {
+  // The link follows the title until someone types one.
+  const [ownSlug, setOwnSlug] = useState(known || draft.slug !== slugOf(draft.title))
+  const place = (id: string, change: Partial<Place>) => set({ places: draft.places.map((one) => (one.id === id ? { ...one, ...change } : one)) })
+  const target = calendars.some(({ id }) => id === draft.calendarId)
+  return (
+    <>
+      <Field label={w.title}><input value={draft.title} maxLength={200} onChange={(event) => set({ title: event.target.value, ...(!ownSlug && { slug: slugOf(event.target.value) }) })} className="field" /></Field>
+      <Field label={w.slug}>
+        <AddressInput
+          label={w.slug} prefix={`${siteOf(setup)}/b/${setup.page!.handle}/`} value={draft.slug}
+          onChange={(slug) => {
+            setOwnSlug(true)
+            set({ slug })
+          }}
+        />
+      </Field>
+      <Field label={w.description}><textarea value={draft.description} rows={4} maxLength={2000} onChange={(event) => set({ description: event.target.value })} className="field h-auto resize-none py-1.5" /></Field>
+      <Lengths draft={draft} set={set} />
+      <section aria-label={w.places} className="border-t border-line py-4">
+        <h4 className="font-medium">{w.places}</h4>
+        <p className="mb-2.5 text-mute">{w.placesText}</p>
+        <ul className="flex flex-col gap-2">
+          {draft.places.map((one, i) => (
+            <li key={one.id} className="flex items-center gap-1.5 phone:flex-wrap">
+              <span className="w-32 shrink-0 phone:flex-1"><Choice label={w.placeKind(i + 1)} value={one.kind} items={PLACES.map((kind) => ({ value: kind, label: w.placeKinds[kind] }))} onChange={(kind) => place(one.id, { kind: kind as PlaceKind })} /></span>
+              <span className="min-w-0 flex-1 phone:order-last phone:basis-full">
+                {hasOwnText(one) ? <input aria-label={w.placeInput(i + 1)} value={one.text} maxLength={500} placeholder={w.placeInputs[one.kind]} onChange={(event) => place(one.id, { text: event.target.value })} className="field" /> : <span className="px-2 text-mute">{w.placeInputs[one.kind]}</span>}
+              </span>
+              <button type="button" aria-label={w.removePlace(i + 1)} title={w.removePlace(i + 1)} onClick={() => set({ places: draft.places.filter(({ id }) => id !== one.id) })} className="icon-button"><Icon name="close" /></button>
+            </li>
+          ))}
+        </ul>
+        {draft.places.length < 10 && <button type="button" onClick={() => set({ places: [...draft.places, { id: crypto.randomUUID(), kind: "address", text: "" }] })} className="button mt-2 bg-side"><Icon name="plus" />{w.addPlace}</button>}
+      </section>
+      <Row title={w.calendar}>
+        <Narrow>
+          <Choice
+            label={w.calendar} value={target ? draft.calendarId! : ""}
+            items={[...(target ? [] : [{ value: "", label: w.noCalendar }]), ...calendars.map(({ id, name, color }) => ({ value: id, label: name, mark: <Swatch color={color} /> }))]}
+            onChange={(calendarId) => set({ calendarId })}
+          />
+        </Narrow>
+      </Row>
+    </>
+  )
+}
+
+function Lengths({ draft: { minutes, lengths }, set }: Pick<SectionProps, "draft" | "set">) {
+  const [other, setOther] = useState(120)
+  const several = lengths.length > 0
+  const offer = (next: number[]) => {
+    const sorted = [...new Set(next)].sort((a, b) => a - b)
+    if (sorted.length && sorted.length <= 12) set({ lengths: sorted, minutes: sorted.includes(minutes) ? minutes : sorted[0] })
+  }
+  return (
+    <section aria-label={w.length} className="border-t border-line py-4">
+      <h4 className="mb-2.5 font-medium">{w.length}</h4>
+      {!several ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {LENGTHS.map((n) => <button key={n} type="button" aria-label={w.minutes(n)} aria-pressed={minutes === n} onClick={() => set({ minutes: n })} className={chip}>{n}</button>)}
+          <Amount label={w.length} min={5} max={1440} step={5} value={minutes} onChange={(minutes) => set({ minutes })} />
+        </div>
+      ) : (
+        <>
+          <div role="group" aria-label={w.offeredLengths} className="flex flex-wrap items-center gap-1.5">
+            {[...new Set([...LENGTHS, ...lengths])].sort((a, b) => a - b).map((n) => <button key={n} type="button" aria-label={w.minutes(n)} aria-pressed={lengths.includes(n)} onClick={() => offer(lengths.includes(n) ? lengths.filter((one) => one !== n) : [...lengths, n])} className={chip}>{n}</button>)}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Amount label={w.otherLength} min={5} max={1440} step={5} value={other} onChange={setOther} />
+            <button type="button" disabled={lengths.includes(other) || lengths.length >= 12} onClick={() => offer([...lengths, other])} className="button bg-side">{w.add}</button>
+            {lengths.length >= 12 && <span className="text-mute">{w.tooManyLengths}</span>}
+          </div>
+        </>
+      )}
+      <div className="mt-2">
+        <Row title={w.severalLengths} text={w.severalLengthsText}><Toggle label={w.severalLengths} checked={several} onChange={(on) => (on ? offer([minutes, minutes === 60 ? 30 : 60]) : set({ lengths: [] }))} /></Row>
+        {several && <Row title={w.usualLength}><Narrow><Choice label={w.usualLength} value={String(minutes)} items={lengths.map((n) => ({ value: String(n), label: w.minutes(n) }))} onChange={(next) => set({ minutes: Number(next) })} /></Narrow></Row>}
+      </div>
+    </section>
+  )
+}
+
+export function Times({ draft, set, setup, onGo }: SectionProps) {
+  const schedule = setup.schedules.find(({ id }) => id === draft.scheduleId)
+  const exceptions = Object.keys(schedule?.days ?? {}).length
+  return (
+    <>
+      <Field label={w.schedule}><Choice label={w.schedule} value={draft.scheduleId} items={setup.schedules.map(({ id, name }) => ({ value: id, label: name }))} onChange={(scheduleId) => set({ scheduleId })} /></Field>
+      {schedule && (
+        <>
+          <dl className="rounded-xl border border-line px-4 py-1.5">
+            {week.map((day) => <div key={day} className="flex gap-4 py-1.5"><dt className="w-28 shrink-0">{dayName(day)}</dt><dd className={schedule.weekly[day].length ? "" : "text-mute"}>{hoursText(schedule.weekly[day])}</dd></div>)}
+          </dl>
+          {exceptions > 0 && <p className="mt-2 text-mute">{w.exceptionCount(exceptions)}</p>}
+          <button type="button" onClick={() => onGo({ tab: "hours", item: schedule.id })} className="button mt-3 bg-side">{w.editSchedule}</button>
+        </>
+      )}
+    </>
+  )
+}
+
+export function Form({ draft, set }: SectionProps) {
+  return (
+    <>
+      <section aria-label={w.alwaysAsked}>
+        {[w.yourName, w.yourEmail].map((name) => <Row key={name} title={name}><span className="text-mute">{w.required}</span></Row>)}
+        <Row title={w.messageField}><Narrow><Choice label={w.messageField} value={draft.notes} items={ASKS.map((ask) => ({ value: ask, label: w.asks[ask] }))} onChange={(notes) => set({ notes: notes as Ask })} /></Narrow></Row>
+      </section>
+      <Questions questions={draft.questions} onChange={(questions) => set({ questions })} />
+    </>
+  )
+}
+
+export function After({ draft, set }: SectionProps) {
+  return (
+    <>
+      <Row title={w.confirm} text={w.confirmText}><Toggle label={w.confirm} checked={draft.confirm} onChange={(confirm) => set({ confirm })} /></Row>
+      <div className="border-t border-line pt-4">
+        <Field label={w.eventTitle} text={w.eventTitleText}><input value={draft.eventTitle} maxLength={200} placeholder="{offer}: {name}" onChange={(event) => set({ eventTitle: event.target.value })} className="field" /></Field>
+        <div className="-mt-1 mb-4 flex flex-wrap gap-1.5">
+          {([["{offer}", w.insertOffer], ["{name}", w.insertName]] as const).map(([mark, label]) => <button key={mark} type="button" disabled={draft.eventTitle.includes(mark)} onClick={() => set({ eventTitle: `${draft.eventTitle.trimEnd()} ${mark}`.trim() })} className="button bg-side"><Icon name="plus" />{label}</button>)}
+        </div>
+        <Field label={w.thanks}><textarea value={draft.thanks} rows={4} maxLength={2000} placeholder={w.thanksHint} onChange={(event) => set({ thanks: event.target.value })} className="field h-auto resize-none py-1.5" /></Field>
+        <Field label={w.redirect} text={w.redirectText}><input type="url" value={draft.redirect} maxLength={1000} placeholder="https://" autoCapitalize="none" spellCheck={false} onChange={(event) => set({ redirect: event.target.value })} className="field" /></Field>
+      </div>
+    </>
+  )
+}
+
+export function Limits({ draft, set }: SectionProps) {
+  const numbers = (values: number[], value: number, name: (n: number) => string) => [...new Set([...values, value])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: name(n) }))
+  const pick = (name: "before" | "after" | "notice" | "step", label: string, values: number[], text?: string) => (
+    <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name])} items={numbers(values, draft[name], (n) => (n ? w.minutes(n) : w.none))} onChange={(next) => set({ [name]: Number(next) })} /></Narrow></Row>
+  )
+  const most = (name: "perDay" | "perWeek" | "perGuest", label: string, text?: string) => (
+    <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name] ?? "none")} items={[{ value: "none", label: w.noLimit }, ...numbers(MOST, draft[name] ?? 1, String)]} onChange={(next) => set({ [name]: next === "none" ? null : Number(next) })} /></Narrow></Row>
+  )
+  const period = draft.firstDay !== null || draft.lastDay !== null
+  return (
+    <>
+      {pick("before", w.before, BUFFERS)}
+      {pick("after", w.after, BUFFERS)}
+      {pick("notice", w.notice, NOTICES, w.noticeText)}
+      {pick("step", w.step, STEPS)}
+      <Row title={w.ahead}><Amount label={w.ahead} min={1} max={730} step={1} value={draft.ahead} onChange={(ahead) => set({ ahead })} /></Row>
+      <Row title={w.onlyPeriod}><Toggle label={w.onlyPeriod} checked={period} onChange={(on) => set(on ? { firstDay: today(), lastDay: today() } : { firstDay: null, lastDay: null })} /></Row>
+      {period && (
+        <>
+          <Row title={w.firstDay}><DateField label={w.firstDay} value={draft.firstDay ?? today()} onChange={(firstDay) => set({ firstDay })} /></Row>
+          <Row title={w.lastDay}><DateField label={w.lastDay} value={draft.lastDay ?? today()} onChange={(lastDay) => set({ lastDay })} /></Row>
+        </>
+      )}
+      {most("perDay", w.perDay)}
+      {most("perWeek", w.perWeek)}
+      {most("perGuest", w.perGuest, w.perGuestText)}
+    </>
+  )
+}

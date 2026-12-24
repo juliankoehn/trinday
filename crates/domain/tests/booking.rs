@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use common::{all_day, timed};
-use domain::{Offer, Schedule, Visitor, slots, taken};
+use domain::{Choices, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Text, Visitor, slots, taken};
 use uuid::Uuid;
 
 fn utc(text: &str) -> DateTime<Utc> {
@@ -18,7 +18,8 @@ fn schedule() -> Schedule {
 }
 fn offer() -> Offer {
     Offer {
-        id: Uuid::from_u128(2), slug: "gespraech".into(), title: "Gespräch".into(), description: "".into(), location: "".into(),
+        id: Uuid::from_u128(2), slug: "gespraech".into(), title: "Gespräch".into(), description: "".into(), places: vec![], lengths: vec![], first_day: None, last_day: None, per_week: None, per_guest: None,
+        notes: Default::default(), questions: vec![], event_title: "".into(), thanks: "".into(), redirect: "".into(),
         minutes: 60, step: 60, before: 0, after: 0, notice: 0, ahead: 365, per_day: None, confirm: false, active: true,
         schedule_id: Uuid::from_u128(1), calendar_id: Some(Uuid::from_u128(9)),
     }
@@ -105,5 +106,73 @@ fn refuses_what_makes_no_sense() {
     assert_eq!((fine.name.expose(), fine.email.expose()), ("Ada", "ada@example.com"));
     for (name, email) in [("", "a@example.com"), ("Ada", "nichts"), ("A\nB", "a@example.com")] {
         assert!(visitor(name, email).is_err());
+    }
+}
+
+#[test]
+fn a_week_and_a_period_have_limits_too() {
+    // Two on Wednesday the 4th fill the week until Sunday.
+    let booked = [utc("2026-03-04T08:00"), utc("2026-03-04T09:00")];
+    let find = |offer: &Offer| show(slots(offer, &schedule(), &[], &booked, utc("2026-03-04T00:00"), (utc("2026-03-05T00:00"), utc("2026-03-10T00:00"))).unwrap());
+    let hours = |day: &str| ["08", "09", "10"].map(|hour| format!("{day}T{hour}:00")).to_vec();
+    assert_eq!(find(&Offer { per_week: Some(2), ..offer() }), hours("09"));
+    assert_eq!(find(&Offer { per_week: Some(3), ..offer() }).len(), 9);
+    let day = |text: &str| Some(text.parse().unwrap());
+    assert_eq!(find(&Offer { first_day: day("2026-03-06"), last_day: day("2026-03-06"), ..offer() }), hours("06"));
+    assert!(Offer { first_day: day("2026-03-07"), last_day: day("2026-03-06"), ..offer() }.validate().is_err());
+}
+
+fn place(id: u128, kind: PlaceKind, text: &str) -> Place {
+    Place { id: Uuid::from_u128(id), kind, text: text.into() }
+}
+fn question(id: u128, kind: QuestionKind, required: bool, options: &[&str]) -> Question {
+    Question { id: Uuid::from_u128(id), label: format!("Frage {id}").as_str().into(), hint: "".into(), kind, required, options: options.iter().map(|text| (*text).into()).collect() }
+}
+fn answers(given: &[(u128, &[&str])]) -> BTreeMap<Uuid, Vec<Text>> {
+    given.iter().map(|(id, texts)| (Uuid::from_u128(*id), texts.iter().map(|text| (*text).into()).collect())).collect()
+}
+
+#[test]
+fn a_visitor_picks_only_what_is_offered() {
+    let offer = Offer {
+        lengths: vec![60, 90],
+        places: vec![place(1, PlaceKind::Address, "Praxis"), place(2, PlaceKind::Guest, ""), place(3, PlaceKind::Phone, "")],
+        ..offer()
+    };
+    offer.validate().unwrap();
+    let pick = |minutes, place: Option<u128>, detail: &str| offer.agree(&Choices { minutes, place: place.map(Uuid::from_u128), detail: detail.into(), answers: BTreeMap::new() });
+    let agreed = pick(Some(90), Some(1), "ignored").unwrap();
+    assert_eq!((agreed.minutes, agreed.location.expose(), agreed.by_guest), (90, "Praxis", false));
+    let agreed = pick(None, Some(2), " Werk 2, Kiel ").unwrap();
+    assert_eq!((agreed.minutes, agreed.location.expose(), agreed.by_guest), (60, "Werk 2, Kiel", true));
+    assert_eq!(pick(None, Some(3), "+49 (431) 123-45").unwrap().location.expose(), "+49 (431) 123-45");
+    for wrong in [pick(Some(30), Some(1), ""), pick(None, None, ""), pick(None, Some(9), ""), pick(None, Some(2), " "), pick(None, Some(2), "https://zoom.us/j/1"), pick(None, Some(3), "call me")] {
+        assert!(wrong.is_err());
+    }
+}
+
+#[test]
+fn answers_have_to_fit_their_questions() {
+    use QuestionKind::*;
+    let offer = Offer { questions: vec![question(1, One, true, &["G 20", "G 37"]), question(2, Many, false, &["a", "b"]), question(3, Number, false, &[]), question(4, Check, false, &[]), question(5, Date, false, &[])], ..offer() };
+    offer.validate().unwrap();
+    let agree = |given: &[(u128, &[&str])]| offer.agree(&Choices { answers: answers(given), ..Default::default() }).map(|agreed| agreed.answers);
+    let given = agree(&[(1, &["G 37"]), (2, &["a", "b"]), (3, &["12,5"]), (4, &["✓"]), (5, &[""])]).unwrap();
+    assert_eq!(given.iter().map(|one| (one.question.expose(), one.answer.expose())).collect::<Vec<_>>(), [("Frage 1", "G 37"), ("Frage 2", "a, b"), ("Frage 3", "12,5"), ("Frage 4", "✓")]);
+    for wrong in [&[][..], &[(1, &["G 1"][..])], &[(1, &["G 20", "G 37"])], &[(1, &["G 20"]), (2, &["a", "a"])], &[(1, &["G 20"]), (3, &["viel"])], &[(1, &["G 20"]), (9, &["x"])]] {
+        assert!(agree(wrong).is_err());
+    }
+}
+
+#[test]
+fn an_offer_leads_only_to_safe_addresses() {
+    for (link, fine) in [("", true), ("https://example.com/danke", true), ("http://example.com", false), ("javascript:alert(1)", false), ("https://", false), ("https:///x", false), ("https://a b", false)] {
+        assert_eq!(Offer { redirect: link.into(), ..offer() }.validate().is_ok(), fine, "{link}");
+    }
+    for broken in [
+        Offer { lengths: vec![30], ..offer() }, Offer { places: vec![place(1, PlaceKind::Address, " ")], ..offer() }, Offer { places: vec![place(1, PlaceKind::Guest, "x")], ..offer() },
+        Offer { places: vec![place(1, PlaceKind::Guest, ""), place(1, PlaceKind::Phone, "")], ..offer() }, Offer { questions: vec![question(1, QuestionKind::One, true, &[])], ..offer() },
+    ] {
+        assert!(broken.validate().is_err());
     }
 }

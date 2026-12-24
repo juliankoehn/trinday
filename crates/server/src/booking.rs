@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use app::booking::{Command, Free, Range, Reply as Granted, Request, Setup, Welcome, Wish};
+use app::booking::{Command, Free, Range, Reply as Granted, Request, Setup, Sketch, Welcome, Wish};
 use app::sync::Provider;
 use app::{Error, Identity, Service, Store};
 use axum::extract::rejection::{JsonRejection, QueryRejection};
@@ -22,7 +22,8 @@ pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service
         .route("/api/pages/{handle}", get(welcome::<I, S, P>))
         .route("/api/pages/{handle}/{offer}", get(free::<I, S, P>).post(book::<I, S, P>))
         .route("/api/booking", post(wish::<I, S, P>))
-        .layer(DefaultBodyLimit::max(16 * 1024))
+        // Long answers in scripts that take several bytes a letter.
+        .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
 /// Tells visitors apart. The proxy in front of us names their address last and drops what they claim themselves.
@@ -61,6 +62,12 @@ pub(crate) async fn manage<I: Identity, S: Store, P: Provider>(
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
     Ok(Json(Answer { site, setup: service.manage_booking(&token, workspace, command).await? }))
+}
+
+pub(crate) async fn preview<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(workspace): Path<Uuid>, headers: HeaderMap, body: Result<Json<Sketch>, JsonRejection>) -> Reply<Free> {
+    let token = token(&headers)?;
+    let Json(sketch) = body.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.preview(&token, workspace, sketch).await?))
 }
 
 async fn welcome<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(handle): Path<String>, headers: HeaderMap) -> Reply<Welcome> {

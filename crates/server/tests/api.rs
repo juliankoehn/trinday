@@ -44,6 +44,10 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             Endpoint::Connections => vec![("POST", Some(json!({ "provider": "icloud", "account": "a@example.com", "password": "x", "tz": "UTC" })))],
             Endpoint::Connection => vec![("DELETE", None), ("POST", Some(json!({ "action": "sync" })))],
             Endpoint::Booking => vec![("GET", None), ("POST", Some(json!({ "action": "deleteOffer", "id": owner.calendar })))],
+            Endpoint::Preview => {
+                let offer = json!({ "id": Uuid::new_v4(), "slug": "a", "title": "a", "description": "", "minutes": 30, "step": 30, "before": 0, "after": 0, "notice": 0, "ahead": 9, "confirm": false, "active": true, "scheduleId": owner.calendar, "calendarId": null });
+                vec![("POST", Some(json!({ "offer": offer, "range": { "from": "2030-01-01T00:00:00Z", "to": "2030-01-02T00:00:00Z" } })))]
+            }
             Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
             Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
             Endpoint::Changes => vec![
@@ -57,7 +61,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
         }
         let method = match endpoint {
-            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror => "POST",
+            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror | Endpoint::Preview => "POST",
             Endpoint::Account => "DELETE",
             _ => "GET",
         };
