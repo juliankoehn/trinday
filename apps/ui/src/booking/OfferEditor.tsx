@@ -119,15 +119,15 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
             if (!busy) void save()
           }}
         >
-          <div className="max-w-150 px-8 py-5 phone:px-4">
+          <div className="max-w-170 px-8 py-5 phone:px-4">
             <h3 className="mb-3 text-[15px] font-semibold phone:sr-only">{w.sections[section]}</h3>
             <Section {...part} draft={draft} known={known !== undefined} calendars={calendars} set={(change) => setDraft((now) => ({ ...now, ...change }))} />
           </div>
         </form>
       </main>
-      <aside aria-label={w.preview} className="hidden w-108 shrink-0 overflow-y-auto border-l border-line bg-side p-5 wide:block">
+      <aside aria-label={w.preview} className="hidden w-[clamp(27rem,100vw-62rem,64rem)] shrink-0 overflow-y-auto border-l border-line bg-side p-5 wide:block">
         <p className="mb-3 text-mute"><strong className="font-semibold text-ink">{w.preview}.</strong> {w.previewText}</p>
-        <div className="@container rounded-2xl border border-line bg-paper p-5 text-[14px]">{shown}</div>
+        <div className="@container rounded-2xl border border-line bg-paper p-5 text-[14px] @3xl:p-8">{shown}</div>
       </aside>
     </>
   )

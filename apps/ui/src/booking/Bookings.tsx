@@ -85,9 +85,9 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
           </button>
         ))}
       </nav>
-      <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
-        <div className="max-w-160">
-          {setup?.page && !item && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
+      <main className="@container min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
+        <div>
+          {setup?.page && !item && (!online || tab === "list" || tab === "page") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
           {!online && state.status !== "loading" && <p role="status" className="mb-3 text-mute">{w.offline}</p>}
           {online && failed && <div role="status" className="mb-3 text-mute">{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></div>}
           {!setup && (online ? !failed : state.status === "loading") && <p className="text-mute">{w.loading}</p>}
@@ -175,26 +175,31 @@ function List({ setup, run, onMessage }: Part) {
           {bookings.map((one) => {
             const [start, end] = [inTz(one.start, viewTz()), inTz(one.end, viewTz())]
             return (
-              <li key={one.id} className="flex items-start gap-4 border-t border-line py-3 phone:flex-col phone:gap-2">
+              <li key={one.id} className="flex items-start gap-4 border-t border-line py-3 @5xl:gap-8 phone:flex-col phone:gap-2">
                 <div className="w-44 shrink-0"><div className="font-medium">{longDay(start)}</div><div className="text-mute">{formatTime(start)}–{formatTime(end)}</div></div>
-                <div className="min-w-0 flex-1 select-text phone:w-full">
+                <div className="min-w-0 flex-1 select-text @5xl:grid @5xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @5xl:gap-x-8 phone:w-full">
+                  <div>
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
                   {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Icon name={/^https?:/.test(one.place) ? "video" : "pin"} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
+                  </div>
+                  <div className="max-w-160">
                   {one.answers.length > 0 && <dl className="mt-1.5 flex flex-col gap-1">{one.answers.map(({ question, answer }, i) => <div key={i} className={answer === AGREED ? "flex flex-row-reverse justify-end gap-1.5" : ""}><dt className="text-mute wrap-anywhere">{question}</dt><dd className="whitespace-pre-wrap wrap-anywhere">{answer}</dd></div>)}</dl>}
                   {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
                   {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{[w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
                   {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-1 text-mute">{w.answers[one.answer]}</p>}
                   {one.said && <p className="mt-1 whitespace-pre-wrap wrap-anywhere"><span className="text-mute">{w.wrote}: </span>{one.said}</p>}
                   {one.undelivered && <p className="mt-1 text-danger">{w.undelivered}</p>}
+                  </div>
                 </div>
                 {one.status === "pending" && ahead(one) && (
-                  <div className="flex shrink-0 gap-1.5">
+                  <div className="flex shrink-0 justify-end gap-1.5 @5xl:w-48">
                     <button type="button" onClick={() => ask(one, "decline")} className="button bg-side">{w.decline}</button>
                     <button type="button" disabled={busy} onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
                   </div>
                 )}
-                {one.status === "accepted" && ahead(one) && <button type="button" onClick={() => ask(one, "cancel")} className="button shrink-0 bg-side">{w.cancelBooking}</button>}
+                {one.status === "accepted" && ahead(one) && <div className="flex shrink-0 justify-end @5xl:w-48"><button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button></div>}
+                {!ahead(one) && <span className="w-48 shrink-0 not-@5xl:hidden" />}
               </li>
             )
           })}

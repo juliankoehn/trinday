@@ -12,7 +12,7 @@ import { cityOf } from "../zones"
 import type { Hours, Schedule } from "./api"
 import type { Part } from "./Bookings"
 import { another, tidy } from "./hours"
-import { Field, Foot, Head } from "./Offers"
+import { Field, Foot, Head, TILE, TILES, Top } from "./Offers"
 import { longDay, w } from "./words"
 
 const WORK: Hours = [9 * 60, 17 * 60]
@@ -29,14 +29,11 @@ export function Schedules(part: Part) {
   if (schedule || item === "new") return <ScheduleForm key={item} {...part} schedule={schedule} />
   return (
     <>
-      <div className="mb-3 flex items-start gap-6 phone:flex-col phone:gap-3">
-        <p className="flex-1 leading-relaxed text-mute">{w.hoursText}</p>
-        <button type="button" onClick={() => onItem("new")} className="button primary"><Icon name="plus" />{w.newSchedule}</button>
-      </div>
-      <ul>
+      <Top title={w.tabs.hours} text={w.hoursText} add={w.newSchedule} onAdd={() => onItem("new")} />
+      <ul className={TILES}>
         {setup.schedules.map((one) => (
-          <li key={one.id} className="border-t border-line py-2">
-            <button type="button" onClick={() => onItem(one.id)} className="-mx-2 block w-full rounded-[7px] px-2 py-1 text-left hover:bg-hover">
+          <li key={one.id} className={TILE}>
+            <button type="button" onClick={() => onItem(one.id)} className="block w-full rounded-xl px-4 py-3.5 text-left">
               <span className="block truncate font-medium">{one.name}</span>
               <span className="block truncate text-mute">{[week.filter((day) => one.weekly[day].length).map((day) => dayName(day, "short")).join(", ") || w.off, cityOf(one.tz)].join(" · ")}</span>
             </button>
@@ -83,6 +80,8 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
       }}
     >
       <Head title={schedule ? schedule.name : w.newSchedule} onBack={() => onItem()} />
+      <div className="gap-x-14 @5xl:grid @5xl:grid-cols-2">
+      <div className="max-w-150">
       <Field label={w.scheduleName}><input value={edit.name} maxLength={100} onChange={(event) => set({ name: event.target.value })} className="field max-w-72" /></Field>
       <div className="mb-5"><div className="mb-1 font-medium">{w.zone}</div><div className="max-w-72"><ZonePicker label={w.zone} value={edit.tz} onChange={(tz) => set({ tz })} /></div></div>
       <div className="max-w-105"><Field label={w.home} text={w.homeText}><input value={edit.home} maxLength={500} autoComplete="street-address" placeholder={w.homeHint} onChange={(event) => set({ home: event.target.value })} className="field" /></Field></div>
@@ -92,7 +91,9 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
           <Times name={dayName(index)} hours={edit.weekly[index]} onChange={(hours) => setWeekly(index, hours)} />
         </div>
       ))}
-      <h3 className="mt-7 font-semibold">{w.exceptions}</h3>
+      </div>
+      <div className="max-w-150">
+      <h3 className="mt-7 font-semibold @5xl:mt-0">{w.exceptions}</h3>
       <p className="mb-2 text-mute">{w.exceptionsText}</p>
       {Object.keys(edit.days).sort().map((day) => (
         <div key={day} role="group" aria-label={longDay(day)} className="flex items-start gap-3 border-t border-line py-2 phone:flex-wrap phone:gap-y-1.5">
@@ -104,6 +105,8 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
       <div className="mt-2 mb-6 flex items-center gap-1.5">
         <DateField label={w.exceptionDay} value={day} onChange={setDay} />
         <button type="button" disabled={day in edit.days} onClick={() => set({ days: { ...edit.days, [day]: [] } })} className="button bg-side">{w.addException}</button>
+      </div>
+      </div>
       </div>
       <Foot error={error} busy={busy} onCancel={() => onItem(undefined, true)} onDelete={schedule && setup.schedules.length > 1 ? () => void remove() : undefined} />
     </form>
