@@ -594,9 +594,14 @@
           "The basis is our contract with you (Art. 6(1)(b) GDPR) and, for keeping invoices, our legal obligation (Art. 6(1)(c) GDPR)."
         ],
         [
+          "Connected services",
+          "If you connect a calendar or sign in with Google, we exchange data directly with the provider you chose. These providers are themselves responsible for their processing. Their privacy notices apply, such as those of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and <a href=\"https://www.apple.com/legal/privacy/\">Apple</a>.",
+          "The Linux app gets updates from GitHub and, if you sign in with Google, loads your profile picture from Google. If you open the place of an event on the map, the link leads to OpenStreetMap. Each of these transfers your IP address. The basis is our contract with you (Art. 6(1)(b) GDPR)."
+        ],
+        [
           "Who receives data",
           "We only pass on data if running Trinday requires it or if you initiate it. Recipients are our providers for hosting, sending email, payments and data protection requests, and the services that you connect or open yourself.",
-          "The <a href=\"/en/subprocessors/\">list of subprocessors</a> says who they are, what for and where. We keep it up to date.",
+          "The <a href=\"/en/subprocessors/\">list of subprocessors</a> names our providers with purpose, data and location. We keep it up to date.",
           "Trinday itself is run in Germany. With some recipients, data can reach countries outside the EU, such as the USA. The basis is an adequacy decision such as the EU-US Data Privacy Framework (Art. 45 GDPR) or, for services that you connect yourself, that the sync you asked for requires it (Art. 49(1)(b) GDPR).",
           "The <a href=\"/en/security/\">security page</a> explains how we protect data."
         ],
@@ -1029,12 +1034,12 @@
     },
     "processors": {
       "path": "/en/subprocessors/",
-      "meta": "Subprocessors and connected services | Trinday",
-      "description": "Every service that processes data for Trinday or that you connect yourself, with purpose, data and location.",
-      "title": "Who sees your data.",
-      "lead": "This page is always up to date. Hetzner runs our servers. Kopexa handles payments through Stripe and takes care of data protection requests. All other services only come in when you use them yourself.",
-      "ours": {
-        "title": "On our behalf",
+      "meta": "Subprocessors | Trinday",
+      "description": "The subprocessors of Trinday with purpose, data processed and location of processing.",
+      "title": "Subprocessors",
+      "lead": "Subprocessors are companies that process personal data so that we can provide Trinday. This list names all those we use.",
+      "list": {
+        "title": "Current list",
         "head": [
           "Purpose",
           "Data",
@@ -1042,101 +1047,33 @@
         ],
         "rows": [
           [
-            "Hetzner Online GmbH, cloud",
-            "server, database and backups",
-            "all data, credentials encrypted",
-            "Germany"
-          ],
-          [
-            "Hetzner Online GmbH, web hosting",
-            "this website, email about bookings and for signing in",
-            "access logs; name, email, title, time, place and message of a booking; email address and link for signing in",
+            "Hetzner Online GmbH",
+            "Hosting, backups and sending email",
+            "Account, calendar and booking data, access logs",
             "Germany"
           ],
           [
             "Kopexa GmbH",
-            "handling payments, data protection requests",
-            "name, email, billing address, plan and amount; content of the request",
+            "Payment handling and data protection requests",
+            "Contact and billing details, plan, content of requests",
             "Germany"
           ],
           [
             "Stripe Payments Europe, Limited",
-            "payments for paid plans",
-            "name, email, billing address, plan, amount and payment details",
-            "Ireland, USA as well"
+            "Payment provider for paid plans",
+            "Contact, billing and payment details",
+            "Ireland, USA"
           ]
         ]
       },
-      "oursNote": "The open source software FerrisKey manages sign-in on our own server. You sign in with Google or with a link by email.",
-      "yours": {
-        "title": "Only if you use them",
-        "head": [
-          "Purpose",
-          "Data",
-          "Location"
-        ],
-        "rows": [
-          [
-            "Google sign-in",
-            "signing in",
-            "name, email and ID of your account",
-            "USA as well"
-          ],
-          [
-            "Google Calendar",
-            "syncing calendars",
-            "events and the list of your calendars",
-            "USA as well"
-          ],
-          [
-            "Microsoft 365",
-            "syncing calendars",
-            "events and the list of your calendars",
-            "USA as well, depending on the account"
-          ],
-          [
-            "Apple iCloud",
-            "syncing calendars",
-            "events of the connected calendars",
-            "USA as well"
-          ],
-          [
-            "Nextcloud and other CalDAV servers",
-            "syncing calendars",
-            "events of the connected calendars",
-            "wherever your server is"
-          ],
-          [
-            "GitHub",
-            "updates of the Linux app",
-            "IP address and version of the app",
-            "USA"
-          ],
-          [
-            "OpenStreetMap",
-            "map, only after you click",
-            "place of the event and IP address",
-            "United Kingdom and EU"
-          ]
-        ]
-      },
-      "yoursNote": "If you sign in with Google, the Linux app loads your profile picture directly from there. Google, Microsoft and Stripe take part in the EU-US Data Privacy Framework. The privacy notices of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and the other providers also apply.",
-      "other": {
-        "title": "What about the contact address?",
-        "text": "Hetzner forwards mail to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> to the operator’s mailbox. It is on a server of their own, also at Hetzner. Requests to <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> go to the data protection mailbox of Kopexa GmbH."
-      },
+      "date": "As of 24 December 2026",
       "changes": {
-        "title": "When something changes",
-        "text": "If we add a service, it’s listed here before it receives any data. Every change to the list can be traced in the <a href=\"https://github.com/juliankoehn/trinday/blob/main/docs/subprocessors.md\">public history on GitHub</a>. As of 24 December 2026."
+        "title": "Changes",
+        "text": "We update this list before a new subprocessor receives personal data."
       },
-      "end": [
-        "A short list.",
-        "The rest for you.",
-        "All in the open."
-      ],
-      "stripe": {
-        "title": "Stripe and your payment details",
-        "text": "Stripe only concerns people who pay. You enter card and account details on Stripe’s page, and Trinday never sees them. Stripe works on behalf of Kopexa GmbH, which handles the payments for us, but is itself the controller for some purposes, such as protection against fraud. <a href=\"https://stripe.com/privacy\">Privacy at Stripe</a>"
+      "contact": {
+        "title": "Questions",
+        "text": "Our data protection officer answers questions about subprocessors and data protection at <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a>."
       }
     },
     "lost": {
