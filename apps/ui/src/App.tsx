@@ -25,7 +25,7 @@ import { EventMenu, type MenuEntry } from "./parts/EventMenu"
 import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
-import { Preferences, type Section } from "./parts/Preferences"
+import { Preferences } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { UpdateNotice, useUpdates } from "./parts/Updates"
 import { inSet, Sidebar } from "./parts/Sidebar"
@@ -37,6 +37,7 @@ import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
 import { placesOf, useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
+import { type CalendarRoute, navigate, parse, type Section, usePath } from "./route"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
 import { AccountMenu, AccountSettings, DeleteAccountDialog, Deleting, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
 import { cityOf, inView, inZone, zoneOf } from "./zones"
@@ -120,7 +121,10 @@ type AppProps = { api: Api; disk?: Disk; retryMs?: number; shell?: Shell; /** Sh
 /** Signing out starts anew, so nothing of the account stays on screen. */
 export function App(props: AppProps) {
   const [{ run, notice }, setRun] = useState<{ run: number; notice?: string }>({ run: 0, notice: props.notice })
-  return <Session key={run} {...props} notice={notice} onSignedOut={(notice) => setRun({ run: run + 1, notice })} />
+  return <Session key={run} {...props} notice={notice} onSignedOut={(notice) => {
+    navigate({ area: "calendar" }, true)
+    setRun({ run: run + 1, notice })
+  }} />
 }
 
 type Leaving = { notice?: string; onSignedOut: (notice?: string) => void }
@@ -147,10 +151,22 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   const now = useNow(settings.tz)
   const today = dayOf(now)
-  const [view, setView] = useStored<View>("view", "week")
+  const path = usePath()
+  const route = useMemo(() => parse(path), [path])
+  const area = route.area
+  const [lastView, setLastView] = useStored<View>("view", "week")
+  const [lastCount, setLastCount] = useStored<string>("days", "3")
+  /** Where the calendar stays while another area is open. */
+  const place = useRef<CalendarRoute>({ area: "calendar" })
+  if (route.area === "calendar") place.current = route
+  const view = place.current.view ?? lastView
+  const day = place.current.day ?? today
+  const count = String(place.current.count ?? lastCount)
+  useEffect(() => {
+    setLastView(view)
+    setLastCount(count)
+  }, [view, count])
   const [sidebar, setSidebar] = useStored<"open" | "closed">("sidebar", "open")
-  const [day, setDay] = useState(today)
-  const [count, setCount] = useStored<string>("days", "3")
   /** The agenda grows by 30 days at a time and starts anew with another day. */
   const [agenda, setAgenda] = useState({ day, days: 30 })
   const { from, days, columns } = useMemo(
@@ -166,9 +182,6 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const [preview, setPreview] = useState<string>()
   const [deciding, setDeciding] = useState(false)
   const [dialog, setDialog] = useState<"palette">()
-  const [area, setArea] = useState<Area>("calendar")
-  const [section, setSection] = useState<Section>("general")
-  const [integration, setIntegration] = useState<string>()
   /** Counts how often the editor opened, so each time finds its place anew. */
   const [opened, setOpened] = useState(0)
 
@@ -503,7 +516,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   }
   const [openTask, setOpenTask] = useState<string>()
   function showTask(id: string) {
-    go("calendar")
+    look({})
     setTasks("open")
     setOpenTask(id)
   }
@@ -581,16 +594,24 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const when = whenOfQuick(quick, readNow(), viewTz())
     const edit = blank(when, writable.find((calendar) => calendar.name === quick.calendar))
     if (!edit) return
-    go("calendar")
     goTo(dayOf(when.start))
     add({ ...edit, title: quick.title, location: quick.location, rule: quick.rule })
   }
 
   /** Weekends can be hidden in these views, so such a day is shown on its own. */
   const isHidden = (day: string) => !settings.weekends && ["week", "two", "month"].includes(view) && weekday(day) > 5
-  function goTo(day: string) {
-    setDay(day)
-    if (isHidden(day)) setView("day")
+  function goTo(day: string, replace?: boolean) {
+    look({ day, ...(isHidden(day) && { view: "day" }) }, replace)
+  }
+  /** Shows the calendar, with whatever changes. */
+  function look(part: { view?: View; day?: string; count?: number }, replace?: boolean) {
+    calm()
+    const next = { view, day, count: Number(count), ...part }
+    navigate({ area: "calendar", view: next.view, count: next.count, ...(next.day !== today && { day: next.day }) }, replace)
+  }
+  const configure = (section: Section, integration?: string) => {
+    calm()
+    navigate({ area: "settings", section, integration })
   }
 
   function create(when: When) {
@@ -630,7 +651,6 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const calendar = store.get().calendars.get(event.calendarId)
     if (calendar && !calendar.visible) act({ calendars: { upsert: [{ ...calendar, visible: true }] } })
     setDialog(undefined)
-    setArea("calendar")
     goTo(dayOf(o.start))
     setWanted(key)
   }
@@ -645,10 +665,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     open(wanted)
   }, [wanted, saved, area])
 
-  const go = (next: Area) => {
-    calm()
-    setArea(next)
-  }
+  const go = (next: Area) => (next === "calendar" ? look({}) : configure("general"))
   /** Runs something that needs the calendar on screen. */
   const inCalendar = (run: () => void) => () => {
     if (area !== "calendar") flushSync(() => go("calendar"))
@@ -657,7 +674,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   const toggleTasks = () => {
     const show = area !== "calendar" || tasks === "closed"
-    go("calendar")
+    look({})
     setTasks(show ? "open" : "closed")
   }
 
@@ -665,28 +682,26 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const editedDay = editor && dayOf(inView(editor.edit.when).start)
   useEffect(() => {
     if (!editedDay || editedDay < "1900" || (editedDay >= from && editedDay < addDays(from, days))) return
-    const timer = setTimeout(() => goTo(editedDay), 500)
+    const timer = setTimeout(() => goTo(editedDay, true), 500)
     return () => clearTimeout(timer)
   }, [editedDay, from, days])
 
   const joinRunning = () => (running?.meeting ? joinMeeting(running.meeting.url) : void toaster(t.noMeeting))
   const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit?.())
 
-  const step = (by: number) => setDay(view === "month" ? addMonths(day, by) : addDays(day, by * { day: 1, days: Number(count), week: 7, two: 14, agenda: 7 }[view]))
-  const showDays = (next: number) => {
-    setCount(String(next))
-    setView(next === 1 ? "day" : "days")
-  }
+  const step = (by: number) => look({ day: view === "month" ? addMonths(day, by) : addDays(day, by * { day: 1, days: Number(count), week: 7, two: 14, agenda: 7 }[view]) })
+  const showDays = (next: number) => look(next === 1 ? { view: "day" } : { view: "days", count: next })
   /** One day on, whatever the view. A week that no longer starts on its first day is a number of days. */
   const shift = (by: number) => {
     if (view === "month" || view === "two") return
-    if (view === "week") showDays(days)
-    setDay(addDays(from, by))
+    look({ day: addDays(from, by), ...(view === "week" && { view: "days", count: days }) })
   }
-  const showDay = (next: string) => {
-    setDay(next)
-    setView("day")
-  }
+  const showDay = (next: string) => look({ day: next, view: "day" })
+
+  const title = area === "settings" ? t.settings : format(day, { month: "long", year: "numeric" })
+  useEffect(() => {
+    document.title = `${title} · ${t.app}`
+  }, [title])
 
   const keys = useRef<(event: KeyboardEvent) => void>(undefined)
   keys.current = (event) => {
@@ -724,12 +739,9 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (area === "calendar" && /^[0-9]$/.test(event.key)) return showSet(Number(event.key))
     const actions: Record<string, () => void> = {
       n: inCalendar(createNow), j: joinRunning, u: toggleTasks, g: () => go("calendar"),
-      "?": () => {
-        setSection("keys")
-        go("settings")
-      },
+      "?": () => configure("keys"),
       ...(area === "calendar"
-        ? { h: () => setDay(today), t: () => setView("day"), w: () => setView("week"), m: () => setView("month"), a: () => setView("agenda"), x: () => setView("two"), "+": () => setSettings({ hour: zoom(settings.hour, 1) }), "-": () => setSettings({ hour: zoom(settings.hour, -1) }), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
+        ? { h: () => look({ day: today }), t: () => look({ view: "day" }), w: () => look({ view: "week" }), m: () => look({ view: "month" }), a: () => look({ view: "agenda" }), x: () => look({ view: "two" }), "+": () => setSettings({ hour: zoom(settings.hour, 1) }), "-": () => setSettings({ hour: zoom(settings.hour, -1) }), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
         : { Escape: () => go("calendar") }),
     }
     const action = actions[event.key]
@@ -840,8 +852,8 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const actions: Action[] = [
     { id: "new", label: t.newEventTitle, icon: "plus", keys: "N", run: inCalendar(createNow) },
     ...(running ? [{ id: "join", label: t.joinNamed(running.title || t.untitled), icon: "video" as const, keys: "J", run: joinRunning }] : []),
-    { id: "today", label: t.today, icon: "calendar", keys: "H", run: inCalendar(() => setDay(today)) },
-    ...(["day", "week", "two", "month", "agenda"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", two: "X", month: "M", agenda: "A" }[name], run: inCalendar(() => setView(name)) })),
+    { id: "today", label: t.today, icon: "calendar", keys: "H", run: inCalendar(() => look({ day: today })) },
+    ...(["day", "week", "two", "month", "agenda"] as const).map((name) => ({ id: name, label: `${t.view}: ${t[name]}`, icon: "calendar" as const, keys: { day: "T", week: "W", two: "X", month: "M", agenda: "A" }[name], run: inCalendar(() => look({ view: name })) })),
     { id: "days", label: `${t.view}: ${t.days(3)}`, icon: "calendar", keys: `${control} 3`, run: inCalendar(() => showDays(3)) },
     { id: "weekends", label: settings.weekends ? t.hideWeekends : t.showWeekends, icon: "calendar", run: inCalendar(() => setSettings({ weekends: !settings.weekends })) },
     ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: undo }] : []),
@@ -881,8 +893,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           <AccountMenu
             user={user} signedOut={signedOut} onSignIn={signIn?.start} onSignOut={() => setAskSignOut(true)}
             onSettings={() => {
-              setSection("account")
-              go("settings")
+              configure("account")
             }}
           />
         )}
@@ -892,13 +903,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
+      {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
-      }} />} integrations={<Integrations state={state} store={store} open={integration} onOpen={setIntegration} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={section} onSection={(next) => {
-        setIntegration(undefined)
-        setSection(next)
-      }} onChange={setSettings} />}
+      }} />} integrations={<Integrations state={state} store={store} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={route.section === "account" && !shell?.account ? "general" : route.section} onSection={configure} onChange={setSettings} />}
       {area === "calendar" && sidebar === "open" && (
         <Sidebar
           day={day}
@@ -915,17 +923,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             setSettings({ hiddenHolidays: hidden.includes(country) ? hidden.filter((other) => other !== country) : [...hidden, country] })
           }}
           onPlace={() => {
-            setSection("place")
-            go("settings")
+            configure("place")
           }}
-          onDay={setDay}
+          onDay={(day) => look({ day })}
           onSet={showSet}
           onSave={saveCalendar}
           onDelete={(calendar) => void deleteCalendar(calendar)}
           onConnections={(id) => {
-            setIntegration(id)
-            setSection("integrations")
-            go("settings")
+            configure("integrations", id)
           }}
         />
       )}
@@ -953,9 +958,9 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             </button>
           )}
           <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
-          <button type="button" onClick={() => setDay(today)} className={`button hidden ${view === "two" || view === "days" ? "@3xl:flex" : "@xl:flex"}`}>{t.today}</button>
+          <button type="button" onClick={() => look({ day: today })} className={`button hidden ${view === "two" || view === "days" ? "@3xl:flex" : "@xl:flex"}`}>{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
-          <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && setView(next as View)} className="flex shrink-0 gap-0.5 rounded-[9px] bg-hover p-0.5 @5xl:mx-1">
+          <SegmentedControl aria-label={t.view} value={view} onValueChange={(next) => next && look({ view: next as View })} className="flex shrink-0 gap-0.5 rounded-[9px] bg-hover p-0.5 @5xl:mx-1">
             {/* Two weeks and a number of days have keys. They only show up here while they are on. */}
             {([...(view === "two" || view === "days" ? [view] : []), "day", "week", "month", "agenda"] as const).map((name) => (
               <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-1.5 font-medium whitespace-nowrap text-mute @3xl:px-2 @5xl:px-3 data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{name === "days" ? t.days(Number(count)) : t[name]}</SegmentedControlItem>

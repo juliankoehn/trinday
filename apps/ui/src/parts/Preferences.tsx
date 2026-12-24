@@ -2,6 +2,7 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import type { ReactNode } from "react"
 import { t } from "../i18n"
 import { ALL_DAY, describeMinutes, TIMED } from "../reminders"
+import type { Section } from "../route"
 import type { Settings } from "../settings"
 import { Choice } from "./Choice"
 import { Icon, type IconName } from "./icons"
@@ -11,7 +12,6 @@ import { Toggle } from "./Toggle"
 import { type UpdateState, VersionRow } from "./Updates"
 import { ZonePicker } from "./ZonePicker"
 
-export type Section = "general" | "place" | "events" | "integrations" | "mirrors" | "keys" | "account"
 type Props = { settings: Settings; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (

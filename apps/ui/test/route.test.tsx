@@ -1,0 +1,75 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { App } from "../src/App"
+import { t } from "../src/i18n"
+import { parse, pathOf, type Route } from "../src/route"
+import { returned, website } from "../src/shell"
+import { FakeApi } from "./fake-api"
+
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
+})
+const back = async () => {
+  await act(async () => {
+    history.back()
+    await new Promise((resolve) => addEventListener("popstate", resolve, { once: true }))
+  })
+}
+
+describe("addresses", () => {
+  it.each<[string, Route]>([
+    ["/", { area: "calendar" }],
+    ["/week", { area: "calendar", view: "week" }],
+    ["/two-weeks/2027-02-03", { area: "calendar", view: "two", day: "2027-02-03" }],
+    ["/4-days/2027-02-03", { area: "calendar", view: "days", count: 4, day: "2027-02-03" }],
+    ["/settings/general", { area: "settings", section: "general" }],
+    ["/settings/integrations/icloud", { area: "settings", section: "integrations", integration: "icloud" }],
+  ])("%s means the same both ways", (path, route) => {
+    expect(parse(path)).toEqual(route)
+    expect(pathOf(route)).toBe(path)
+  })
+  it.each([["/nonsense", "/"], ["/week/2027-02-30", "/week"], ["/settings/x", "/settings/general"], ["/settings/integrations/x", "/settings/integrations"], ["/0-days", "/"]])("%s falls back to %s", (path, good) => {
+    expect(pathOf(parse(path))).toBe(good)
+  })
+})
+
+describe("the app", () => {
+  it("opens what the address names, and goes back", async () => {
+    history.replaceState(null, "", "/month/2027-02-03")
+    render(<App api={new FakeApi()} />)
+    expect(await screen.findByRole("heading", { level: 1, name: /2027/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: t.next }))
+    expect(location.pathname).toBe("/month/2027-03-03")
+    fireEvent.click(screen.getByRole("button", { name: t.settings }))
+    expect(location.pathname).toBe("/settings/general")
+    fireEvent.click(screen.getByRole("button", { name: t.sections.integrations }))
+    fireEvent.click(await screen.findByRole("button", { name: /iCloud/ }))
+    expect(location.pathname).toBe("/settings/integrations/icloud")
+    expect(document.title).toContain(t.settings)
+    await back()
+    await waitFor(() => expect(screen.getByRole("button", { name: /iCloud/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: t.title }))
+    expect(location.pathname, "the calendar stays where it was").toBe("/month/2027-03-03")
+  })
+  it("opens a settings page directly, and the last view after it", async () => {
+    localStorage.setItem("view", "month")
+    history.replaceState(null, "", "/settings/keys")
+    render(<App api={new FakeApi()} />)
+    expect(await screen.findByRole("heading", { level: 2, name: t.sections.keys })).toBeTruthy()
+    fireEvent.keyDown(document.body, { key: "Escape" })
+    expect(location.pathname).toBe("/month")
+  })
+  it("comes back to the same page after signing in", () => {
+    history.replaceState(null, "", "/month/2027-02-03")
+    const leave = vi.fn()
+    void website(leave).account!.signIn()
+    history.replaceState(null, "", "/?signIn=denied")
+    expect(returned()).toBe(t.signInFailures.denied)
+    expect(location.pathname + location.search).toBe("/month/2027-02-03")
+    history.replaceState(null, "", "/")
+    expect(returned()).toBeUndefined()
+    expect(location.pathname, "only once").toBe("/")
+  })
+})

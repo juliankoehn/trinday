@@ -25,4 +25,7 @@ globalThis.ResizeObserver ??= class {
 }
 document.head.append(Object.assign(document.createElement("style"), { textContent: "[popover] { display: block !important }" }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  history.replaceState(null, "", "/")
+})

@@ -9,7 +9,6 @@ const token = existsSync(secrets) ? readFileSync(secrets, "utf8").match(/^CALEND
 
 export default defineConfig({
   root: import.meta.dirname,
-  base: "./",
   plugins: [react(), tailwindcss()],
   build: { target: "safari18", assetsInlineLimit: 0 },
   server: {

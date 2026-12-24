@@ -1,0 +1,60 @@
+import { useSyncExternalStore } from "react"
+import { CATALOG } from "./catalog"
+import type { View } from "./dates"
+
+export const SECTIONS = ["general", "place", "events", "integrations", "mirrors", "keys", "account"] as const
+export type Section = (typeof SECTIONS)[number]
+
+/** What an address shows. Without a `view` it is the last one, and without a `day` it is today. */
+export type CalendarRoute = { area: "calendar"; view?: View; day?: string; /** Only for a number of days. */ count?: number }
+export type Route = CalendarRoute | { area: "settings"; section: Section; /** The one whose page is open. */ integration?: string }
+
+const NAMES: Record<Exclude<View, "days">, string> = { day: "day", week: "week", two: "two-weeks", month: "month", agenda: "agenda" }
+
+const isDay = (text?: string) => {
+  if (!text || !/^(19|20|21)\d\d-\d\d-\d\d$/.test(text)) return false
+  const at = new Date(`${text}T00:00:00Z`)
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text)
+}
+
+/** Anything unknown leads to the calendar. */
+export function parse(path: string): Route {
+  const [first, second, third] = path.split("/").filter(Boolean)
+  if (first === "settings") {
+    const section = SECTIONS.find((name) => name === second) ?? "general"
+    const integration = section === "integrations" ? CATALOG.find(({ id }) => id === third)?.id : undefined
+    return { area: "settings", section, ...(integration && { integration }) }
+  }
+  const day = isDay(second) ? { day: second } : {}
+  const count = Number(first?.match(/^([1-9])-days$/)?.[1])
+  if (count) return { area: "calendar", view: "days", count, ...day }
+  const view = (Object.keys(NAMES) as (keyof typeof NAMES)[]).find((name) => NAMES[name] === first)
+  return view ? { area: "calendar", view, ...day } : { area: "calendar" }
+}
+
+export function pathOf(route: Route): string {
+  if (route.area === "settings") return ["/settings", route.section, route.integration].filter(Boolean).join("/")
+  if (!route.view) return "/"
+  const name = route.view === "days" ? `${route.count ?? 3}-days` : NAMES[route.view]
+  return `/${[name, route.day].filter(Boolean).join("/")}`
+}
+
+const listeners = new Set<() => void>()
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  addEventListener("popstate", listener)
+  return () => {
+    listeners.delete(listener)
+    removeEventListener("popstate", listener)
+  }
+}
+
+export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
+
+/** `replace` for a step that the back button should skip. */
+export function navigate(route: Route, replace = false) {
+  const path = pathOf(route)
+  if (path === location.pathname) return
+  history[replace ? "replaceState" : "pushState"](null, "", path)
+  for (const listener of listeners) listener()
+}
