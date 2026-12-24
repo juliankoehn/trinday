@@ -1,5 +1,6 @@
 {
   "name": "English",
+  "locale": "en_US",
   "languages": "Language",
   "menuNames": {
     "sync": "Calendar sync",
@@ -1138,6 +1139,14 @@
         "title": "Planned: Stripe for payments",
         "text": "Stripe isn’t in use yet and only concerns people who pay. You enter card and account details on Stripe’s page, and Trinday never sees them. Stripe works on behalf of Kopexa GmbH, which handles the payments for us, but is itself the controller for some purposes, such as protection against fraud. <a href=\"https://stripe.com/privacy\">Privacy at Stripe</a>"
       }
+    },
+    "lost": {
+      "path": "/en/404.html",
+      "meta": "Page not found | Trinday",
+      "description": "This address does not exist at Trinday.",
+      "title": "Nothing scheduled here.",
+      "lead": "This page doesn’t exist, or no longer does. There may be a typo in the address.",
+      "back": "To the start page"
     }
   },
   "uses": "Use cases"
