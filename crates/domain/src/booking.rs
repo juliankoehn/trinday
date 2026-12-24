@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::event::{Error, Event, Text, When, valid_zone};
 use crate::guests::valid_email;
-use crate::recur::{busy, span, to_local, to_utc};
+use crate::recur::{busy_at, span, to_local, to_utc};
 
 type Moments = (DateTime<Utc>, DateTime<Utc>);
 /// From and until, in minutes since midnight. A day ends at 1440.
@@ -410,17 +410,22 @@ pub fn moments(when: &When) -> Option<Moments> {
 
 /// The times an event takes from the user. A whole day counts from midnight to midnight in `tz`.
 pub fn taken(event: &Event, tz: &str, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<Moments>, Error> {
+    Ok(taken_at(event, tz, from, until)?.into_iter().map(|(times, _)| times).collect())
+}
+
+/// The same with where the user is then.
+pub fn taken_at(event: &Event, tz: &str, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<(Moments, Text)>, Error> {
     let zone: Tz = tz.parse().map_err(|_| Error::UnknownZone)?;
     let day = TimeDelta::days(1);
     let midnight = |date: NaiveDate| to_utc(date.and_time(NaiveTime::MIN), zone);
     let mut found = vec![];
-    for when in busy(event, from - day, until + day)? {
+    for (when, location) in busy_at(event, from - day, until + day)? {
         let times = match &when {
             When::AllDay { start, end } => (midnight(*start), midnight(*end)),
             When::Timed { .. } => span(&when)?.ok_or(Error::InvalidTime)?,
         };
         if times.1 > from && times.0 < until {
-            found.push(times);
+            found.push((times, location));
         }
     }
     Ok(found)

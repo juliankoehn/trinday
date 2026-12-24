@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, valid_slug};
+use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, taken_at, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -318,6 +318,7 @@ pub trait BookingStore: Send + Sync + 'static {
 /// Limits for people without an account.
 pub(crate) struct Counter {
     looks: Attempts<String>,
+    spots: Attempts<String>,
     tries: Attempts<String>,
     pages: Attempts<Uuid>,
     /// One is held while someone books, so nobody else gets the same time. Few users share one.
@@ -331,7 +332,7 @@ impl Counter {
 }
 impl Default for Counter {
     fn default() -> Self {
-        Self { looks: Attempts::new(300), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()) }
+        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()) }
     }
 }
 
@@ -352,26 +353,34 @@ impl Ledger {
     }
 
     /// Where it would take place, as far as the way there counts.
-    fn reach(&self, offer: &Offer, place: Option<Uuid>, detail: &Text) -> (Reach, Option<Spot>) {
-        let (Some(travel), Some(home)) = (offer.travel, self.home_of(offer)) else { return (Reach::Fine, None) };
+    fn reach(&self, offer: &Offer, place: Option<Uuid>, detail: &Text) -> Result<(Reach, Option<Spot>), Error> {
+        let (Some(travel), Some(home)) = (offer.travel, self.home_of(offer)) else { return Ok((Reach::Fine, None)) };
         let picked = match place {
-            Some(id) => offer.places.iter().find(|place| place.id == id),
+            // It may be gone since the page was opened.
+            Some(id) => Some(offer.places.iter().find(|place| place.id == id).ok_or(Error::Invalid)?),
             None if offer.places.len() == 1 => offer.places.first(),
-            None if offer.places.is_empty() => return (Reach::Fine, None),
+            None if offer.places.is_empty() => return Ok((Reach::Fine, None)),
             None => None,
         };
-        let text = match picked.map(|place| (place.kind, &place.text)) {
-            None => return (Reach::Unasked, None),
-            Some((PlaceKind::Online | PlaceKind::Phone, _)) => return (Reach::Fine, None),
-            Some((PlaceKind::Address, text)) => text,
-            Some((PlaceKind::Guest, _)) if detail.expose().trim().is_empty() => return (Reach::Unasked, None),
-            Some((PlaceKind::Guest, _)) => detail,
+        let there = match picked.map(|place| (place.kind, &place.text)) {
+            None => return Ok((Reach::Unasked, None)),
+            Some((PlaceKind::Online | PlaceKind::Phone, _)) => return Ok((Reach::Fine, None)),
+            Some((PlaceKind::Address, text)) => locate(text, Some(&home)),
+            Some((PlaceKind::Guest, _)) if detail.expose().trim().is_empty() => return Ok((Reach::Unasked, None)),
+            Some((PlaceKind::Guest, _)) => locate(detail, Some(&home)).map(Spot::vague),
         };
-        match locate(text, Some(&home)) {
+        Ok(match there {
             None => (Reach::Unknown, None),
             Some(spot) if drive(&home, &spot) > TimeDelta::minutes(travel.most.into()) => (Reach::Far, Some(spot)),
             Some(spot) => (Reach::Fine, Some(spot)),
-        }
+        })
+    }
+
+    /// The time the booking takes with the breaks around it.
+    fn with_breaks(&self, booking: &Booking) -> (DateTime<Utc>, DateTime<Utc>) {
+        let own = self.offers.iter().find(|offer| Some(offer.id) == booking.offer_id);
+        let pad = |minutes: fn(&Offer) -> u16| TimeDelta::minutes(own.map_or(0, minutes).into());
+        (booking.start - pad(|offer| offer.before), booking.end + pad(|offer| offer.after))
     }
 
     /// Where the booking takes place now. The user can have changed that in the event.
@@ -391,12 +400,15 @@ impl Ledger {
         let mut stops: Vec<Stop> = others().map(|booking| {
             let own = trip(booking);
             let spot = own.clone().or_else(|| locate(self.event_of(booking).map_or(&booking.place, |event| &event.details.location), Some(&home)));
-            Stop { start: booking.start, end: booking.end, trip: own.is_some(), spot }
+            let (start, end) = self.with_breaks(booking);
+            Stop { start, end, trip: own.is_some(), spot }
         }).collect();
         let around = TimeDelta::days(2);
-        for event in self.events.iter().filter(|event| !self.bookings.iter().any(|booking| booking.event_id == Some(event.id))) {
-            let spot = locate(&event.details.location, Some(&home));
-            stops.extend(taken(event, &schedule.tz, from - around, to + around).unwrap_or_default().into_iter().map(|(start, end)| Stop { start, end, spot: spot.clone(), trip: false }));
+        for event in self.events.iter().filter(|event| Some(event.id) != except.and_then(|booking| booking.event_id)) {
+            // The date that was booked is there already. The user may have added more to it.
+            let booked = others().find(|booking| booking.event_id == Some(event.id)).map(|booking| (booking.start, booking.end));
+            let dates = taken_at(event, &schedule.tz, from - around, to + around).unwrap_or_default();
+            stops.extend(dates.into_iter().filter(|(times, _)| Some(*times) != booked).map(|((start, end), location)| Stop { start, end, spot: locate(&location, Some(&home)), trip: false }));
         }
         let day = |at: DateTime<Utc>| domain::wall_clock(at, &schedule.tz).0.date();
         let ways = Ways { home: &home, stops: &stops, same_day: &|a, b| day(a) == day(b), now };
@@ -423,9 +435,7 @@ impl Ledger {
         }
         let mut booked = vec![];
         for booking in self.bookings.iter().filter(|booking| booking.counts() && Some(booking.id) != except.map(|booking| booking.id)) {
-            let own = self.offers.iter().find(|offer| Some(offer.id) == booking.offer_id);
-            let pad = |minutes: fn(&Offer) -> u16| TimeDelta::minutes(own.map_or(0, minutes).into());
-            busy.push((booking.start - pad(|offer| offer.before), booking.end + pad(|offer| offer.after)));
+            busy.push(self.with_breaks(booking));
             if booking.offer_id == Some(offer.id) {
                 booked.push(booking.start);
             }
@@ -657,6 +667,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     pub async fn free(&self, from: &str, handle: &str, slug: &str, range: Range) -> Result<Free, Error> {
         let picked = range.minutes;
         let (Range { place, detail, .. }, range) = (range.clone(), range.checked()?);
+        if !detail.expose().trim().is_empty() {
+            // Trying many addresses would tell where the user is.
+            self.counter.spots.take(from.to_owned())?;
+        }
         let (visit, now) = (self.visit(from, handle).await?, Utc::now());
         let ledger = self.store.ledger(visit, now, true).await?;
         let offer = ledger.offer(slug)?;
@@ -665,7 +679,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     fn times(&self, ledger: &Ledger, offer: &Offer, minutes: u16, (place, detail): (Option<Uuid>, &Text), now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Free, Error> {
-        let (reach, there) = ledger.reach(offer, place, detail);
+        let (reach, there) = ledger.reach(offer, place, detail)?;
         let slots = if reach == Reach::Unknown { vec![] } else { ledger.free(offer, minutes, there.as_ref(), None, now, range)? };
         // Someone close by on that day can still come.
         let reach = if reach == Reach::Far && !slots.is_empty() { Reach::Fine } else { reach };
@@ -710,7 +724,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Ask::No => visitor.notes = Text::default(),
             _ => {}
         }
-        let (reach, there) = ledger.reach(offer, request.choices.place, &request.choices.detail);
+        let (reach, there) = ledger.reach(offer, request.choices.place, &request.choices.detail)?;
         if matches!(reach, Reach::Unknown | Reach::Unasked) {
             return Err(Error::Invalid);
         }

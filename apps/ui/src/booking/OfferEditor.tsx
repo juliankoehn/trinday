@@ -75,7 +75,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
     limits: draft.perDay ? w.limitDay(draft.perDay) : w.noticeShort(draft.notice ? w.minutes(draft.notice) : w.none),
   }
   const Section = PAGES[section]
-  const shown = <Preview draft={draft} page={page} section={section} preview={part.preview} />
+  const shown = <Preview draft={draft} page={page} section={section} preview={part.preview} home={setup.schedules.find(({ id }) => id === draft.scheduleId)?.home} />
   return (
     <>
       <nav aria-label={w.offerNav} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]">

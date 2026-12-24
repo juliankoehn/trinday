@@ -76,18 +76,29 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const form = useRef<HTMLFormElement>(null)
   const offer = about?.offer
   const minutes = picked && offer?.lengths.includes(picked) ? picked : undefined
+  // In the preview a place can be gone again.
+  const asked = where && offer?.places.some(({ id }) => id === where.place) ? where : undefined
+  const latest = useRef(0)
   const slots = useCallback(
     async (range: Range) => {
-      const { slots, reach, ...rest } = await load(range, minutes, where).catch((error) => {
-        // The host may have taken this length away.
-        if (kindOf(error) === "invalid") setPicked(undefined)
+      const turn = ++latest.current
+      const { slots, reach, ...rest } = await load(range, minutes, asked).catch((error) => {
+        // The host may have taken this length or place away.
+        if (kindOf(error) === "invalid" && turn === latest.current) {
+          setPicked(undefined)
+          setWhere(undefined)
+          setLoaded(undefined)
+        }
         throw error
       })
-      setLoaded(rest)
-      setReach(reach)
+      // An answer about another place can come late.
+      if (turn === latest.current) {
+        setLoaded(rest)
+        setReach(reach)
+      }
       return slots
     },
-    [load, minutes, where],
+    [load, minutes, asked],
   )
   const preview = !onBook
   useEffect(() => {
@@ -101,11 +112,11 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const places = offer?.places ?? []
   const place = places.length === 1 ? places[0] : places.find(({ id }) => id === placeId)
   const asksFirst = offer?.travel && (places.length > 1 || place?.kind === "guest")
-  const settled = asksFirst && where && where.place === place?.id
+  const settled = asksFirst && asked && asked.place === place?.id
   const asksDetail = place?.kind === "phone" || place?.kind === "guest"
 
   function lookFrom() {
-    const found = !place ? ["place", w.placeMissing] : place.kind === "guest" && !hasPostcode(detail) ? ["detail", detail.trim() ? w.addressUnknown : w.addressMissing] : undefined
+    const found = !place ? ["place", w.placeMissing] : place.kind === "guest" && !hasPostcode(detail) ? ["detail", detail.trim() ? w.addressUnknown : w.addressMissing] : place.kind === "guest" && detail.includes("://") ? ["detail", w.addressLink] : undefined
     setWrong(found?.[0])
     setNotice(found?.[1])
     if (found) return form.current?.querySelector<HTMLElement>(`[name="${found[0]}"]`)?.focus()
@@ -204,7 +215,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
               </Fact>
               {settled ? (
                 <Fact icon={PLACE_ICON[place!.kind]}>
-                  {where.detail ?? numbered(place!, places)}
+                  {asked.detail ?? numbered(place!, places)}
                   {!start && <button type="button" onClick={() => setWhere(undefined)} className="mt-0.5 block text-mute underline hover:text-ink">{w.otherPlace}</button>}
                 </Fact>
               ) : places.length > 1 ? <Fact icon="pin">{w.placeChoice(places.length)}</Fact> : place && <Fact icon={PLACE_ICON[place.kind]}>{placeName(place)}</Fact>}

@@ -1,5 +1,6 @@
 //! Roughly how long it takes from one address to another. Only the postal codes are looked at, and nobody else is asked.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -66,9 +67,16 @@ pub fn locate(address: &Text, near: Option<&Spot>) -> Option<Spot> {
     words.windows(2).rev().find_map(read)
 }
 
+impl Spot {
+    /// Without saying whether it is the very same address as another one, which strangers could use to guess where the user is.
+    pub fn vague(self) -> Self {
+        Self { address: String::new(), ..self }
+    }
+}
+
 /// Rather too long than too short: nobody knows the traffic, and the way is only as good as the postal codes.
 pub fn drive(from: &Spot, to: &Spot) -> TimeDelta {
-    if from.address == to.address {
+    if from.address == to.address && !from.address.is_empty() {
         return TimeDelta::zero();
     }
     let (lat, lng) = ((from.at.0 - to.at.0).to_radians(), (from.at.1 - to.at.1).to_radians());
@@ -106,16 +114,29 @@ impl Ways<'_> {
         let here = there.map_or(self.home, |(spot, _)| spot);
         let blink = TimeDelta::seconds(1);
         let place = |stop: &Stop, near: bool| stop.spot.clone().filter(|_| near).unwrap_or_else(|| self.home.clone());
-        let before = self.stops.iter().filter(|stop| stop.end <= start).max_by_key(|stop| stop.end);
-        let after = self.stops.iter().filter(|stop| stop.start >= end).min_by_key(|stop| stop.start);
+        let there_from = |stop: &Stop| drive(&place(stop, (self.same_day)(stop.end - blink, start)), here);
+        let on_from = |stop: &Stop| drive(here, &place(stop, (self.same_day)(end - blink, stop.start)));
+        // Of several at the same moment the farthest counts.
+        let before = self.stops.iter().filter(|stop| stop.end <= start).max_by_key(|stop| (stop.end, stop.trip, there_from(stop)));
+        let after = self.stops.iter().filter(|stop| stop.start >= end).min_by_key(|stop| (stop.start, Reverse((stop.trip, on_from(stop)))));
+        // Something short in between, like a call, does not bring the user back from a trip.
+        let trips = self.stops.iter().filter(|stop| stop.trip);
+        if trips.clone().any(|stop| stop.end <= start && stop.end + there_from(stop) > start) || trips.clone().any(|stop| stop.start >= end && end + on_from(stop) > stop.start) {
+            return false;
+        }
         let from = before.map_or_else(|| self.home.clone(), |stop| place(stop, (self.same_day)(stop.end - blink, start)));
         let way = drive(&from, here);
-        if there.is_some_and(|(_, most)| way > most || self.now + way > start) {
+        if there.is_some_and(|(_, most)| {
+            let from_home = drive(self.home, here);
+            // After something far away the user can go home first.
+            let by_home = from_home <= most && before.is_none_or(|stop| stop.end + drive(&from, self.home) + from_home <= start);
+            (way > most && !by_home) || self.now + way > start
+        }) {
             return false;
         }
         let counts = |stop: &&Stop| there.is_some() || stop.trip;
         before.filter(counts).is_none_or(|stop| stop.end + way <= start)
-            && after.filter(counts).is_none_or(|stop| end + drive(here, &place(stop, (self.same_day)(end - blink, stop.start))) <= stop.start)
+            && after.filter(counts).is_none_or(|stop| end + on_from(stop) <= stop.start)
     }
 }
 
@@ -165,6 +186,9 @@ mod tests {
         assert!((10..=35).contains(&minutes("20095 Hamburg", "22765 Hamburg")));
         assert_eq!(minutes("Kai 1, 24103 Kiel", "Kai 2, 24103 Kiel"), 10);
         assert_eq!(minutes("Kai 1, 24103 Kiel", "kai 1,\n24103  Kiel"), 0);
+        let kai = spot("Kai 1, 24103 Kiel").unwrap();
+        assert_eq!(drive(&kai, &kai.clone().vague()).num_minutes(), 10);
+        assert_eq!(drive(&kai.clone().vague(), &kai.vague()).num_minutes(), 10);
     }
 
     #[test]
@@ -193,5 +217,19 @@ mod tests {
         assert!(!reaches(&trip, None, "07:00", "07:30", "00:00") && reaches(&trip, None, "05:00", "06:00", "00:00"));
         let between = [stop("08:00", "09:00", Some(&kiel), true), stop("11:00", "12:00", None, false)];
         assert!(reaches(&between, None, "12:00", "13:00", "00:00"));
+        // A call, or a copy of the appointment in another calendar, does not end the trip.
+        for (start, end) in [("08:00", "09:00"), ("09:00", "09:15")] {
+            for stops in [[stop("08:00", "09:00", Some(&kiel), true), stop(start, end, None, false)], [stop(start, end, None, false), stop("08:00", "09:00", Some(&kiel), true)]] {
+                assert!(!reaches(&stops, None, "09:15", "10:00", "00:00") && reaches(&stops, None, "11:00", "12:00", "00:00"));
+            }
+        }
+        for stops in [[stop("12:00", "13:00", Some(&kiel), true), stop("12:00", "13:00", None, false)], [stop("12:00", "13:00", None, false), stop("12:00", "13:00", Some(&kiel), true)]] {
+            assert!(!reaches(&stops, None, "10:00", "11:00", "00:00") && reaches(&stops, None, "09:00", "10:00", "00:00"));
+        }
+        // Far away in the morning, but home again long before.
+        let (munich, near) = (spot("80331 München").unwrap(), spot("22765 Hamburg").unwrap());
+        let far = [stop("08:00", "09:00", Some(&munich), false)];
+        assert!(!reaches(&far, Some((&near, 90)), "12:00", "13:00", "00:00") && reaches(&far, Some((&near, 90)), "20:00", "21:00", "00:00"));
+        assert!(!reaches(&far, Some((&kiel, 60)), "20:00", "21:00", "00:00"));
     }
 }

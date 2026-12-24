@@ -13,7 +13,7 @@ mod resource;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub use booking::{Agreed, Answered, Ask, Choices, Hours, Lang, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Travel, Visitor, is_link, moments, slots, taken, valid_slug, wall_clock};
+pub use booking::{Agreed, Answered, Ask, Choices, Hours, Lang, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Travel, Visitor, is_link, moments, slots, taken, taken_at, valid_slug, wall_clock};
 pub use invite::{Invitation, Reply, read_reply};
 pub use edit::{Changes, Edit, Scope, change, create, remove};
 pub use event::{Details, Error, Event, Exception, Lock, Task, Text, When, valid_color, valid_reminders, valid_zone, validate};

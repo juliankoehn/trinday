@@ -248,6 +248,7 @@ async fn a_series_is_not_cancelled_by_a_guest() {
     let host = Host::open(&api, &a).await;
     let (_, booked) = host.book("10:00").await;
     let mut event = host.events().await.remove(0);
+    event["version"] = json!(1);
     event["rule"] = json!("FREQ=WEEKLY");
     assert_eq!(host.user.change(json!({ "events": { "upsert": [event] } })).await.0, 200);
     assert_eq!(host.wish(&booked["key"], json!({ "action": "cancel" })).await.0, 403);
@@ -370,6 +371,8 @@ async fn the_way_there_has_to_fit() {
     assert_eq!(times(visit, "Weg 3, 80331 München").await, ("far".into(), vec![]));
     assert_eq!(times(visit, "Weg 3").await, ("unknown".into(), vec![]));
     assert_eq!(times(visit, "").await.0, "unasked");
+    let gone = json!({ "from": text(wednesday("00:00")), "to": text(wednesday("23:00")), "place": Uuid::new_v4() });
+    assert_eq!(send(&api, None, "POST", &format!("/api/pages/{}/talk/times", host.handle), Some(gone)).await.0, 422, "the place is gone");
 
     assert_eq!(host.choose("11:00", json!({ "place": office })).await.0, 409, "cannot be there yet");
     assert_eq!(host.choose("13:00", json!({ "place": visit, "detail": "Weg 3" })).await.0, 422);
@@ -389,4 +392,39 @@ async fn the_way_there_has_to_fit() {
     let (_, body) = send(&api, None, "GET", &path, None).await;
     let free: Vec<_> = body["slots"].as_array().unwrap().iter().map(|slot| slot.as_str().unwrap()[11..13].to_owned()).collect();
     assert_eq!(free, hours(&["10", "16"]));
+
+    // The break after the visit comes on top of the way.
+    host.save(json!({ "after": 60 })).await;
+    let (_, body) = send(&api, None, "GET", &path, None).await;
+    let free: Vec<_> = body["slots"].as_array().unwrap().iter().map(|slot| slot.as_str().unwrap()[11..13].to_owned()).collect();
+    assert_eq!(free, hours(&["10"]));
+}
+
+#[tokio::test]
+async fn a_moved_date_counts_where_it_takes_place() {
+    let (api, a, _) = api().await;
+    let mut host = Host::open(&api, &a).await;
+    let mut schedule = host.schedule.clone();
+    schedule["home"] = json!("Ring 1, 20095 Hamburg");
+    host.ask(json!({ "action": "saveSchedule", "schedule": schedule })).await;
+    let visit = Uuid::new_v4();
+    host.save(json!({ "places": [{ "id": visit, "kind": "guest" }], "travel": { "most": 120 } })).await;
+    let mut event = host.busy("09:00", "10:00").await;
+    let first = async || {
+        let range = json!({ "from": text(wednesday("00:00")), "to": text(wednesday("23:00")), "place": visit, "detail": "Weg 3, 24103 Kiel" });
+        let (_, body) = send(&api, None, "POST", &format!("/api/pages/{}/talk/times", host.handle), Some(range)).await;
+        body["slots"][0].as_str().unwrap()[11..13].to_owned()
+    };
+    assert_eq!(first().await, "12");
+    // This Wednesday the weekly meeting is in Kiel.
+    let mut changed = event.clone();
+    let fields = ["title", "location", "notes", "reminders", "color", "free", "private", "guests", "answer", "when"];
+    changed.as_object_mut().unwrap().retain(|name, _| fields.contains(&name.as_str()));
+    changed["location"] = json!("Kai 1, 24103 Kiel");
+    event["version"] = json!(1);
+    event["rule"] = json!("FREQ=WEEKLY");
+    event["exceptions"] = json!([{ "original": event["when"]["start"], "details": changed }]);
+    let (status, body) = host.user.change(json!({ "events": { "upsert": [event] } })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(first().await, "11");
 }
