@@ -15,7 +15,7 @@ use reqwest::header::{IF_MATCH, RETRY_AFTER};
 use reqwest::{Client, Method, Url};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use translate::{Extra, changes, text};
+use translate::{CONFERENCE, Extra, changes, text};
 use uuid::Uuid;
 
 pub use access::{Keys, SCOPES};
@@ -380,6 +380,14 @@ fn tell(guests: bool) -> Vec<(&'static str, String)> {
     vec![("sendUpdates", if guests { "all" } else { "none" }.to_owned())]
 }
 
+/// Google leaves video calls alone unless it is told that this is about one.
+fn with_call(mut query: Vec<(&'static str, String)>, event: &Map<String, Value>) -> Vec<(&'static str, String)> {
+    if event.contains_key(CONFERENCE) {
+        query.push(("conferenceDataVersion", "1".into()));
+    }
+    query
+}
+
 impl Google {
     async fn write(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> Result<(), Fault> {
         let (calendar, name) = split(path).ok_or(Fault::Refused)?;
@@ -390,7 +398,7 @@ impl Google {
             let made = changes(&[], name, &extra, raw).ok_or(Fault::Refused)?;
             let mut event = made.event;
             event.insert("id".into(), id.clone().into());
-            let query = tell(made.tell);
+            let query = with_call(tell(made.tell), &event);
             self.send(credential, Call { method: Method::POST, path: &events, query, etag: None, body: Some(event.into()) }).await?;
             return self.dates(credential, calendar, &id, made.dates, made.tell).await;
         };
@@ -407,7 +415,8 @@ impl Google {
         if !changed.event.is_empty() {
             let known = items.iter().find(|item| is_main(item)).map(|item| string(item, "etag"));
             let path = ["calendars", calendar, "events", &id];
-            self.send(credential, Call { method: Method::PATCH, path: &path, query: tell(changed.tell), etag: known, body: Some(changed.event.into()) }).await?;
+            let query = with_call(tell(changed.tell), &changed.event);
+            self.send(credential, Call { method: Method::PATCH, path: &path, query, etag: known, body: Some(changed.event.into()) }).await?;
         }
         // Google decides what becomes of changed dates when their series changes, so what is there now counts.
         if moved && items.len() > 1 {

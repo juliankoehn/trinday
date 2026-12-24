@@ -34,7 +34,7 @@ const numbered = (place: Place, places: Place[]) => {
 const inLine = (text: string) => text.trim().replace(/\s+/g, " ")
 /** The server takes no more in one booking. */
 const MOST_ANSWERS = 10_000
-const PLACE_ICON = { address: "pin", online: "video", phone: "phone", guest: "pin" } as const
+const PLACE_ICON = { address: "pin", online: "video", meet: "video", teams: "video", phone: "phone", guest: "pin" } as const
 
 type Props = {
   /** Must stay the same between renders. */

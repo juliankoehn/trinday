@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use domain::{Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
+use domain::{Call, Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -940,6 +940,14 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     let synced = same_content(&merged, &theirs).then_some(mine.version);
     let write = if merged == mine { Write::Nothing } else { Write::Save(Box::new(merged)) };
     Some(settled(write, Some(id), synced))
+}
+
+/// Whose calendars such a video call comes with.
+pub fn maker_of(call: Call) -> &'static str {
+    match call {
+        Call::Meet => "googleCalendar",
+        Call::Teams => "microsoft365",
+    }
 }
 
 /// The colour of the app that comes closest to one of a provider.

@@ -7,6 +7,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::meeting::Call;
 use crate::event::{Error, Event, Text, When, valid_zone};
 use crate::guests::valid_email;
 use crate::recur::{busy_at, span, to_local, to_utc};
@@ -130,10 +131,22 @@ pub enum PlaceKind {
     Address,
     /// Only those who booked get to see the link.
     Online,
+    /// The provider of the calendar makes a call for each booking.
+    Meet,
+    Teams,
     /// The visitor leaves a number.
     Phone,
     /// The visitor says where.
     Guest,
+}
+impl PlaceKind {
+    pub fn call(self) -> Option<Call> {
+        match self {
+            Self::Meet => Some(Call::Meet),
+            Self::Teams => Some(Call::Teams),
+            _ => None,
+        }
+    }
 }
 
 /// Something the user wants to know from whoever books.
@@ -191,6 +204,7 @@ pub struct Choices {
 pub struct Agreed {
     pub minutes: u16,
     pub location: Text,
+    pub call: Option<Call>,
     /// A stranger wrote the location, so it must not go into mail to them.
     pub by_guest: bool,
     pub answers: Vec<Answered>,
@@ -316,13 +330,14 @@ impl Offer {
         };
         let detail = choices.detail.expose().trim();
         let (location, by_guest) = match place.map(|place| (place.kind, &place.text)) {
-            None => (Text::default(), false),
+            None | Some((PlaceKind::Meet | PlaceKind::Teams, _)) => (Text::default(), false),
             Some((PlaceKind::Address | PlaceKind::Online, text)) => (text.clone(), false),
             Some((PlaceKind::Phone, _)) if is_phone(detail) => (detail.into(), true),
             // A link would make the app offer to join a call of a stranger.
             Some((PlaceKind::Guest, _)) if (1..=500).contains(&detail.chars().count()) && one_line(detail) && !detail.contains("://") => (detail.into(), true),
             Some(_) => return Err(Error::InvalidGuest),
         };
+        let call = place.and_then(|place| place.kind.call());
         if choices.answers.keys().any(|id| !self.questions.iter().any(|question| question.id == *id)) {
             return Err(Error::InvalidGuest);
         }
@@ -344,7 +359,7 @@ impl Offer {
         if size > 10_000 {
             return Err(Error::TooLong);
         }
-        Ok(Agreed { minutes, location, by_guest, answers })
+        Ok(Agreed { minutes, location, call, by_guest, answers })
     }
 }
 

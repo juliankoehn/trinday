@@ -92,6 +92,9 @@
   "deleteCalendar": "Kalender löschen?",
   "deleteCalendarText": "„{name}“ wird {n, plural, =0{} one{mit einem Eintrag } other{mit {n} Einträgen }}gelöscht.",
   "showOnMap": "Auf der Karte zeigen",
+  "addCall": "{service} als Ort",
+  "callComes": "· Link kommt nach dem Speichern",
+  "removeCall": "Videoanruf entfernen",
   "changeSeries": "Serientermin ändern",
   "deleteSeries": "Serientermin löschen",
   "whichDates": "Welche Termine der Serie sind gemeint?",
@@ -805,6 +808,8 @@
     "pickLength": "Dauer wählen",
     "placeShown": {
       "online": "Online, der Link folgt nach der Buchung",
+      "meet": "Google Meet, der Link folgt nach der Buchung",
+      "teams": "Microsoft Teams, der Link folgt nach der Buchung",
       "phone": "Telefon",
       "guest": "Bei dir vor Ort"
     },
@@ -854,17 +859,23 @@
     "placeKinds": {
       "address": "Adresse",
       "online": "Online",
+      "meet": "Google Meet",
+      "teams": "Microsoft Teams",
       "phone": "Telefon",
       "guest": "Beim Gast"
     },
     "placeInputs": {
       "address": "Straße, Ort oder Raum",
       "online": "Link zum Videoanruf",
+      "meet": "Jede Buchung bekommt einen eigenen Link",
+      "teams": "Jede Buchung bekommt einen eigenen Link",
       "phone": "Der Gast gibt seine Nummer an",
       "guest": "Der Gast gibt seine Adresse an"
     },
     "placeEmpty": "Bitte füll jeden Ort aus oder entferne ihn.",
+    "callCalendar": "{service} gibt es nur mit einem Kalender dieses Dienstes. Bitte wähl einen anderen Kalender oder Ort.",
     "placeByGuest": "vom Gast",
+    "callSoon": "{service}, der Link folgt",
     "editSchedule": "Zeiten bearbeiten",
     "exceptionCount": "{n, plural, one{Dazu {n} Ausnahme} other{Dazu {n} Ausnahmen}}",
     "alwaysAsked": "Immer dabei",

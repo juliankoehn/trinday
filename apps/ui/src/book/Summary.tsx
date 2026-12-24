@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import type { Ticket } from "../booking/api"
 import { inTz, longDay, w } from "../booking/words"
-import { formatTime } from "../i18n"
+import { formatTime, t } from "../i18n"
 import { Icon, type IconName } from "../parts/icons"
 import { cityOf } from "../zones"
 import { icsOf } from "./ics"
@@ -32,6 +32,7 @@ export function Summary({ ticket, zone, title, over }: { ticket: Ticket; zone: s
         <Fact icon="calendar"><strong className="font-semibold">{longDay(start)}</strong></Fact>
         <Fact icon="clock">{formatTime(start)}–{formatTime(end)} <span className="text-mute">({cityOf(zone)})</span></Fact>
         <Fact icon="user">{ticket.title}, {ticket.host}</Fact>
+        {ticket.call && <Fact icon="video">{w.callSoon(t.services[ticket.call])}</Fact>}
         {ticket.location && <Fact icon={link ? "video" : "pin"}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{ticket.location}</a> : ticket.location}</Fact>}
       </ul>
       {ticket.status === "accepted" && !over && (

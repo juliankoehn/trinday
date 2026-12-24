@@ -8,7 +8,7 @@ use uuid::Uuid;
 const NEW: Uuid = Uuid::from_u128(7);
 
 fn edit(event: &Event) -> Edit {
-    Edit { details: event.details.clone(), rule: event.rule.clone(), calendar_id: event.calendar_id, task: event.task.clone(), own_zone: false }
+    Edit { details: event.details.clone(), rule: event.rule.clone(), calendar_id: event.calendar_id, task: event.task.clone(), call: event.call, own_zone: false }
 }
 fn task(planned: bool) -> Event {
     Event { task: Some(Task { done: false, planned, due: Some(day("2026-12-24")), minutes: 30 }), ..timed("2026-12-23T09:00", "2026-12-23T09:30", None) }

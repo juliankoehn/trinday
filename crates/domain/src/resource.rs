@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, Exception, Lock, Text, When, validate};
 use crate::guests::{Answer, Guest, Owner, Person, only_answers, plain_name, regular, valid_email};
-use crate::ical::{COPY, DAY, Lines, TIME, Zones, attendee, escape, host, is_utc, moment, partstat, role, series, single, stamp, trigger};
+use crate::ical::{CALL, COPY, DAY, Lines, TIME, Zones, attendee, escape, host, is_utc, moment, partstat, role, series, single, stamp, trigger};
+use crate::meeting::Call;
 use crate::recur::{Series, Until, to_local, to_utc};
 
 pub enum Reading {
@@ -96,7 +97,7 @@ pub fn same_content(a: &Event, b: &Event) -> bool {
         let sent = event.exceptions.iter().filter(|e| !only_local(event, e));
         sent.map(|e| (e.original.clone(), e.details.as_ref().map(plain))).collect()
     };
-    plain(&a.details) == plain(&b.details) && a.rule == b.rule && exceptions(a) == exceptions(b)
+    plain(&a.details) == plain(&b.details) && a.rule == b.rule && a.call == b.call && exceptions(a) == exceptions(b)
 }
 
 /// Colours exist only in the app, so an event keeps the ones it has here.
@@ -418,7 +419,8 @@ impl Reader<'_> {
         }
         let organizer = master.get("ORGANIZER").filter(|organizer| !organizer.is_of(self.owner) && matches!(locked, Some(Lock::Invitation | Lock::Guests)));
         let organizer = organizer.map(|organizer| Person { email: Text::from(organizer.mail().unwrap_or_default().as_str()), name: organizer.name() });
-        let event = Event { id, calendar_id, details, rule, exceptions, task: None, locked, organizer, version: 0 };
+        let call = master.value(CALL).and_then(|name| Call::named(name.trim())).filter(|_| locked.is_none() && details.location.expose().is_empty());
+        let event = Event { id, calendar_id, details, rule, exceptions, task: None, locked, organizer, call, version: 0 };
         validate(&event)?;
         Ok(Some(event))
     }
@@ -674,7 +676,7 @@ fn answer(calendar: &mut Component, base: &Event, event: &Event, owner: &Owner, 
 /// A copy of the series to become one of its dates.
 fn single_date(master: &Component) -> Component {
     let mut date = master.copy();
-    for name in ["RRULE", "EXDATE", "RDATE", "RECURRENCE-ID"] {
+    for name in ["RRULE", "EXDATE", "RDATE", "RECURRENCE-ID", CALL] {
         date.remove(name);
     }
     date
@@ -715,7 +717,11 @@ fn patch(calendar: &mut Component, base: &Event, event: &Event, owner: &Owner, n
             master.add("EXDATE", &params, &value);
         }
     }
-    let replanned = schedule || gone != cancelled(base);
+    match event.call {
+        Some(call) => master.set(CALL, "", call.name()),
+        None => master.remove(CALL),
+    }
+    let replanned = schedule || gone != cancelled(base) || event.call != base.call;
     if replanned || differs(&base.details, &event.details) {
         master.touch(now, replanned || revises(&base.details, &event.details));
     }

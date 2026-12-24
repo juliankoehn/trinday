@@ -41,7 +41,7 @@ const OVERLAP: usize = 20;
 /// Tells names of this app from those of others.
 const HOME: &str = "microsoft:";
 const OURS: &str = "trinday-";
-const FIELDS: &str = "id,changeKey,transactionId,type,subject,body,start,end,originalStartTimeZone,location,isAllDay,showAs,sensitivity,isReminderOn,reminderMinutesBeforeStart,attendees,organizer,isOrganizer,responseStatus,recurrence,isCancelled,isOnlineMeeting,onlineMeeting,lastModifiedDateTime";
+const FIELDS: &str = "id,changeKey,transactionId,type,subject,body,start,end,originalStartTimeZone,location,isAllDay,showAs,sensitivity,isReminderOn,reminderMinutesBeforeStart,attendees,organizer,isOrganizer,responseStatus,recurrence,isCancelled,isOnlineMeeting,onlineMeetingProvider,onlineMeeting,lastModifiedDateTime";
 
 pub struct Microsoft {
     api: Url,

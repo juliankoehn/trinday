@@ -15,7 +15,7 @@ import { time } from "../src/grid/label"
 import { calendarLinks } from "../src/book/links"
 import { rangeOf } from "../src/book/Slots"
 import { formatTime, t } from "../src/i18n"
-import { FakeApi, HOME } from "./fake-api"
+import { CLOUD, FakeApi, HOME } from "./fake-api"
 
 beforeEach(() => localStorage.clear())
 
@@ -178,6 +178,30 @@ describe("the area for bookings", () => {
     await user.click(screen.getByRole("button", { name: w.save }))
     expect(await screen.findByText(w.linkMissing)).toBeTruthy()
     expect(api.bookingCommands).toEqual([])
+  })
+
+  it("takes the calendar that can make the call", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    const work = "00000000-0000-4000-8000-0000000000f1"
+    api.connections = [{ id: CLOUD, provider: "googleCalendar", account: "me@example.com", state: "ready", syncedAt: 1, refused: [], unreadable: 0 }]
+    api.calendars.set(work, { id: work, name: "Kopexa", color: "green", visible: true, version: 1, connection: CLOUD })
+    open(api, "/bookings/offers/o1")
+    await user.click(await screen.findByRole("button", { name: w.addPlace }))
+    const choose = async (label: string, option: string) => {
+      await user.click(screen.getByRole("combobox", { name: label }))
+      await user.click(await screen.findByRole("option", { name: option }))
+    }
+    await user.click(screen.getByRole("combobox", { name: w.placeKind(1) }))
+    await screen.findByRole("option", { name: w.placeKinds.meet })
+    expect(screen.queryByRole("option", { name: w.placeKinds.teams }), "no account for it").toBeNull()
+    await user.click(screen.getByRole("option", { name: w.placeKinds.meet }))
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.setup.offers[0]).toMatchObject({ calendarId: work, places: [{ kind: "meet", text: "" }] }))
+    await choose(w.calendar, "Persönlich")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    expect(await screen.findByText(w.callCalendar(t.services.meet))).toBeTruthy()
+    expect(api.setup.offers[0].calendarId).toBe(work)
   })
 
   it("shows the times of the schedule and leads to them", async () => {

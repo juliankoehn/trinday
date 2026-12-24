@@ -1,3 +1,4 @@
+import type { Call } from "./calls"
 import init, * as wasm from "./core-pkg/domain.js"
 import wasmUrl from "./core-pkg/domain_bg.wasm?url"
 import { viewTz } from "./dates"
@@ -29,6 +30,8 @@ export type Edit = Details & {
   rule: string | null
   calendarId: string
   task?: Task | null
+  /** The provider of the calendar still has to make the call. Its link becomes the location. */
+  call?: Call | null
   /** The user chose the zone of `when`; otherwise the event keeps its own. */
   ownZone?: boolean
 }

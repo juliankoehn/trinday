@@ -85,9 +85,9 @@ function ownWhen(o: Occurrence, event: CalendarEvent): When {
   const own = expand([event], addDays(day, -2), addDays(day, 3), tz).occurrences.find((other) => other.original === o.original)
   return own ? whenOf(own, tz) : inZone(whenOf(o), tz)
 }
-const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, guests: o.guests, answer: o.answer, calendarId: o.calendarId, rule: event.rule, task: event.task, when: ownWhen(o, event) })
+const editOf = (o: Occurrence, event: CalendarEvent): Edit => ({ title: o.title, location: o.location, notes: o.notes, reminders: o.reminders, color: o.color, free: o.free, private: o.private, guests: o.guests, answer: o.answer, calendarId: o.calendarId, rule: event.rule, task: event.task, call: event.call, when: ownWhen(o, event) })
 
-const occurrenceOf = ({ when, rule: _, task, ownZone: __, ...edit }: Edit): Occurrence => ({
+const occurrenceOf = ({ when, rule: _, task, call: ___, ownZone: __, ...edit }: Edit): Occurrence => ({
   ...edit, eventId: NEW, original: null, start: inView(when).start, end: inView(when).end, allDay: when.kind === "allDay", done: task ? task.done : null, meeting: meetingOf(edit.location, edit.notes),
 })
 

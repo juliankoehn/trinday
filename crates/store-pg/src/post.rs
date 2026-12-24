@@ -134,8 +134,12 @@ impl PostStore for PgStore {
     }
 }
 
-/// Mail about this booking goes out as soon as possible.
+/// Mail about this booking goes out as soon as possible. The link to a video call belongs into it, but only gets some time.
 pub(crate) async fn plan(tx: &mut Tx, visit: Visit, booking: Uuid) -> Result<(), Error> {
-    let plan = sqlx::query("insert into booking_job (workspace_id, booking_id, user_id) values ($1, $2, $3) on conflict (workspace_id, booking_id) do update set due_at = now(), failures = 0");
+    let plan = sqlx::query(
+        "insert into booking_job (workspace_id, booking_id, user_id, due_at)
+         values ($1, $2, $3, now() + case when exists (select 1 from booking b join event e on e.workspace_id = $1 and e.id = b.event_id where b.workspace_id = $1 and b.id = $2 and b.status = 'accepted' and e.call is not null) then interval '2 minutes' else interval '0' end)
+         on conflict (workspace_id, booking_id) do update set due_at = excluded.due_at, failures = 0",
+    );
     plan.bind(visit.workspace_id()).bind(booking).bind(visit.user_id()).execute(&mut **tx).await.map(drop).map_err(hide)
 }

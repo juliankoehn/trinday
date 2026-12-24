@@ -1,0 +1,70 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, expect, test } from "vitest"
+import { App } from "../src/App"
+import type { CalendarEvent } from "../src/core"
+import { dayOf, now } from "../src/dates"
+import { A, CLOUD, event, FakeApi, HOME } from "./fake-api"
+
+const GOOGLE = "00000000-0000-4000-8000-0000000000f1"
+const OUTLOOK = "00000000-0000-4000-8000-0000000000f2"
+const today = dayOf(now())
+const when = { kind: "timed" as const, start: `${today}T09:00`, end: `${today}T10:00`, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }
+const user = userEvent.setup()
+let api: FakeApi
+beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
+  api = new FakeApi()
+  const account = { account: "me@example.com", state: "ready" as const, syncedAt: 1, refused: [], unreadable: 0 }
+  api.connections = [{ ...account, id: CLOUD, provider: "googleCalendar" }, { ...account, id: "c2", provider: "microsoft365" }]
+  api.calendars.set(GOOGLE, { id: GOOGLE, name: "Kopexa", color: "green", visible: true, version: 1, connection: CLOUD })
+  api.calendars.set(OUTLOOK, { id: OUTLOOK, name: "Outlook", color: "red", visible: true, version: 1, connection: "c2" })
+})
+const button = (name: string | RegExp) => screen.findByRole("button", { name })
+const put = (over: Partial<CalendarEvent>) => api.events.set(A, event(A, { title: "Runde", location: "", calendarId: GOOGLE, when, version: 1, ...over }))
+async function open(title?: string) {
+  render(<App api={api} retryMs={20} />)
+  await button("Persönlich")
+  if (title) await user.click(await button(new RegExp(`^${title},`)))
+}
+const place = () => screen.findByRole("group", { name: "Location" })
+
+test("a new event gets a call, and the calendar that can make it", async () => {
+  await open()
+  await user.keyboard("n")
+  await user.type(await screen.findByRole("textbox", { name: "Title" }), "Abstimmung")
+  await user.click(await button("Microsoft Teams as the location"))
+  expect((await place()).textContent).toContain("Microsoft Teams")
+  await user.click(await button("Create"))
+  await waitFor(() => expect([...api.events.values()][0]).toMatchObject({ title: "Abstimmung", calendarId: OUTLOOK, call: "teams", location: "" }))
+})
+
+test("an event that exists stays in its calendar", async () => {
+  put({})
+  await open("Runde")
+  await button("Google Meet as the location")
+  expect(screen.queryByRole("button", { name: "Microsoft Teams as the location" })).toBeNull()
+  await user.type(screen.getByRole("textbox", { name: "Location" }), "Büro")
+  expect(screen.queryByRole("button", { name: "Google Meet as the location" }), "a place counts more").toBeNull()
+})
+
+test("a call that is still to come can be taken away, and goes with another calendar", async () => {
+  put({ call: "meet" })
+  await open("Runde")
+  await user.click(within(await place()).getByRole("button", { name: "Remove video call" }))
+  await user.click(await button("Google Meet as the location"))
+  await user.click(screen.getByRole("combobox", { name: "Calendar" }))
+  await user.click(await screen.findByRole("option", { name: /Outlook/ }))
+  await button("Microsoft Teams as the location")
+  await user.click(await button("Save"))
+  await waitFor(() => expect(api.events.get(A)).toMatchObject({ calendarId: OUTLOOK, call: null }))
+})
+
+test("without an account that makes calls nothing is offered", async () => {
+  api.connections = [{ ...api.connections[0], provider: "icloud" }]
+  put({ calendarId: HOME })
+  await open("Runde")
+  await screen.findByRole("textbox", { name: "Location" })
+  expect(screen.queryByRole("button", { name: /as the location$/ })).toBeNull()
+})
