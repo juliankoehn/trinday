@@ -267,7 +267,6 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
             {asksDetail && !(settled && place.kind === "guest") && askDetail(place)}
             {offer.questions.map((question) => <Answer key={question.id} question={question} invalid={wrong === question.id} value={answers[question.id] ?? []} onChange={(value) => setAnswers((now) => ({ ...now, [question.id]: value }))} />)}
             {offer.notes !== "no" && <label className="block"><span className="mb-1 block font-medium">{offer.notes === "required" ? w.messageNeeded : w.message}</span><textarea name="notes" rows={4} required={offer.notes === "required"} aria-invalid={wrong === "notes"} value={visitor.notes} maxLength={2000} onChange={(event) => setVisitor({ ...visitor, notes: event.target.value })} className={`${field} h-auto resize-none py-2`} /></label>}
-            <p className="mt-2 text-mute">{w.privacy(about.name)}</p>
             {notice && <p role="alert" className="mt-3 text-danger">{notice}</p>}
             <div className="mt-5 flex gap-2">
               <button type="button" onClick={onBack} className="button h-10">{w.back}</button>
