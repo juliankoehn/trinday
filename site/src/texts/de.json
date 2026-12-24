@@ -203,6 +203,37 @@
           "Du siehst alles. In einem."
         ]
       ],
+      "app": {
+        "title": "Ein Kalender für deinen ganzen Tag.",
+        "text": "Trinday gleicht nicht nur ab. Es ist die Kalender-App, in der du planst, änderst und Termine vergibst. Im Browser, auf dem Handy und unter Linux.",
+        "choose": "Ansicht",
+        "views": [
+          [
+            "week",
+            "Woche",
+            "Familie, Arbeit und Kunde in einer Woche. Jede Farbe ist ein Kalender.",
+            "Die Wochenansicht von Trinday mit Terminen aus drei Kalendern"
+          ],
+          [
+            "month",
+            "Monat",
+            "Der ganze Monat auf einen Blick, über alle Konten hinweg.",
+            "Die Monatsansicht von Trinday"
+          ],
+          [
+            "event",
+            "Termin",
+            "Wiederholung, Erinnerung und Teilnehmer stellst du direkt am Termin ein.",
+            "Ein Termin in Trinday beim Bearbeiten"
+          ],
+          [
+            "hours",
+            "Verfügbarkeit",
+            "Du bestimmst für jeden Wochentag, wann Gäste buchen können.",
+            "Die Zeiten in Trinday, zu denen Gäste buchen können"
+          ]
+        ]
+      },
       "story": "Im Büro weiß niemand, dass du um drei die Kids abholst. Zu Hause weiß niemand, dass du um zehn präsentierst. Also planen alle über dich hinweg. Trinday sagt beiden Seiten Bescheid. Und dein Tag bekommt endlich Struktur.",
       "freelance": {
         "title": "Drei Konten. Ein Freelancer. Null Nachfragen.",
@@ -1086,5 +1117,59 @@
       "back": "Zur Startseite"
     }
   },
-  "uses": "Anwendungen"
+  "uses": "Anwendungen",
+  "shots": {
+    "person": "Lena Berg",
+    "schedule": "Arbeitszeit",
+    "calendars": [
+      "Familie",
+      "Arbeit",
+      "Kunde"
+    ],
+    "accounts": [
+      "lena@icloud.example",
+      "lena@firma.example",
+      "l.berg@kunde.example"
+    ],
+    "events": [
+      "Team-Runde",
+      "Sprint-Planung",
+      "Schwimmkurs",
+      "Angebot schreiben",
+      "Workshop Konzept",
+      "Kids abholen",
+      "Quartalszahlen",
+      "Review",
+      "Elternabend",
+      "Präsentation",
+      "Kinderarzt",
+      "Vorstellungsgespräch",
+      "Statusrunde",
+      "Kindergeburtstag",
+      "Mittag mit Paul",
+      "Fußball",
+      "Essen bei Oma",
+      "Steuerberater",
+      "Kick-off",
+      "Strategie",
+      "Abnahme",
+      "Kino",
+      "Messe",
+      "Zahnarzt"
+    ],
+    "offers": [
+      [
+        "Erstgespräch",
+        "Kennenlernen und Fragen klären"
+      ],
+      [
+        "Beratung",
+        "Eine Stunde für dein Thema"
+      ],
+      [
+        "Termin vor Ort",
+        "Ich komme zu dir"
+      ]
+    ]
+  }
 }
