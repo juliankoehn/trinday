@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { App } from "../src/App"
 import type { Offer, Ticket } from "../src/booking/api"
 import { forEveryone, keepInvitation, newWho, type Role, turnOf, withTurn } from "../src/booking/team"
+import { JoinTeam } from "../src/booking/JoinTeam"
 import { w } from "../src/booking/words"
 import { Summary } from "../src/book/Summary"
 import { Picker } from "../src/book/Picker"
 import { parse, pathOf } from "../src/route"
 import { t } from "../src/i18n"
+import type { Store } from "../src/store"
 import { FakeApi } from "./fake-api"
 
 beforeEach(() => {
@@ -27,7 +29,7 @@ const soon = (hour: number) => new Date(new Date(Date.now() + 3 * 86_400_000).se
 async function prepared(role: Role = "admin") {
   const api = new FakeApi()
   api.setup.teams = true
-  api.setup.schedules = [{ id: "s1", name: "Praxiszeit", tz: "Europe/Berlin", home: "", weekly: [[], [], [], [], [], [], []], days: {} }]
+  api.setup.schedules = [{ id: "s1", name: "Arbeitszeit", tz: "Europe/Berlin", home: "", weekly: [[], [], [], [], [], [], []], days: {} }]
   await api.foundTeam("ws", "Studio Nord", "Ada")
   Object.assign(api.view!, { role, members: PEOPLE.map(({ id, name, you }) => ({ id, name, you, email: `${name}@example.org`, role: you ? role : role === "admin" ? "member" : "admin" })) })
   Object.assign(api.shared!, { team: { id: "t1", name: "Studio Nord", role }, page: { handle: "studio", lang: "de" }, people: PEOPLE, offers: [{ offer, who: newWho(PEOPLE) }] })
@@ -126,7 +128,7 @@ describe("teams", () => {
   it("let everyone choose their own hours and calendar", async () => {
     const api = await prepared("member")
     const user = open(api, "/bookings/team/t1/people")
-    await pick(user, w.schedule, "Praxiszeit")
+    await pick(user, w.schedule, "Arbeitszeit")
     await waitFor(() => expect(api.shared!.seat.scheduleId).toBe("s1"))
     await user.click(screen.getByRole("combobox", { name: w.calendar }))
     await user.click((await screen.findAllByRole("option")).at(-1)!)
@@ -187,7 +189,7 @@ describe("teams", () => {
     const api = await prepared()
     api.shared!.seat = { scheduleId: null, calendarId: "gone" }
     const user = open(api, "/bookings/team/t1/people")
-    await pick(user, w.schedule, "Praxiszeit")
+    await pick(user, w.schedule, "Arbeitszeit")
     await waitFor(() => expect(api.teamCommands).toContainEqual({ action: "sit", scheduleId: "s1", calendarId: null }))
   })
 
@@ -234,6 +236,12 @@ describe("an invitation", () => {
     expect(await screen.findByText(w.team.yours)).toBeTruthy()
     expect(location.pathname).toBe("/bookings/team/t1/people")
     expect(sessionStorage.getItem("join")).toBeNull()
+  })
+  it("says whose account joins", async () => {
+    arrive("geheim")
+    const store = { invitation: async () => ({ team: "Studio Nord" }) } as unknown as Store
+    render(<JoinTeam store={store} email="cleo@example.org" onJoined={() => {}} onMessage={() => {}} />)
+    expect(await screen.findByText(w.team.joinAs("cleo@example.org"))).toBeTruthy()
   })
   it("says when it is used up", async () => {
     arrive("alt")
