@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.15](https://github.com/juliankoehn/trinday/compare/v0.1.14...v0.1.15) (2026-12-24)
+
+
+### Features
+
+* go straight to the sign-in in a browser ([#44](https://github.com/juliankoehn/trinday/issues/44)) ([38814bc](https://github.com/juliankoehn/trinday/commit/38814bc38f3c490a8d4ad090a2bf3ce0c2b9aa3d))
+* propose another time for invitations from Microsoft 365 ([#32](https://github.com/juliankoehn/trinday/issues/32)) ([811b347](https://github.com/juliankoehn/trinday/commit/811b347b3a98af6368e2d0149b5e2554cc7eb3a8))
+* teams with members, two roles and invitations on the server ([#21](https://github.com/juliankoehn/trinday/issues/21)) ([742290b](https://github.com/juliankoehn/trinday/commit/742290b132908580fec9933a62b79b2fb1c65f55))
+
 ## [0.1.14](https://github.com/juliankoehn/trinday/compare/v0.1.13...v0.1.14) (2026-12-24)
 
 
