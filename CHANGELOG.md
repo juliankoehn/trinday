@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/juliankoehn/trinday/compare/v0.1.1...v0.1.2) (2026-12-24)
+
+
+### Features
+
+* sign in with our own service instead of Auth0 ([#5](https://github.com/juliankoehn/trinday/issues/5)) ([c38224f](https://github.com/juliankoehn/trinday/commit/c38224febc3f88102effcc9cb65fc79036a21391))
+
 ## [0.1.1](https://github.com/juliankoehn/trinday/compare/v0.1.0...v0.1.1) (2026-12-24)
 
 
