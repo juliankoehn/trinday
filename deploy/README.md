@@ -30,6 +30,10 @@ Over SSH the server knows ten commands (`deploy/image/ops/command`) and nothing 
    ```bash
    scripts/deploy secret
    ```
+6. For mail about bookings, fill in the `TRINDAY_MAIL_` settings with a mailbox of its own before the image is built, and enter its password.
+   ```bash
+   scripts/deploy secret mail
+   ```
 
 ## New versions
 

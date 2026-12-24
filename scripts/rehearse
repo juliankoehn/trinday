@@ -15,6 +15,9 @@ TRINDAY_SIGNIN=auth.localhost
 TRINDAY_GOOGLE_CLIENT_ID=rehearsal
 TRINDAY_SSH_KEY=$tmp/ssh
 CALENDAR_AUDIENCE=https://api.example.com
+TRINDAY_MAIL_ADDRESS=post@example.com
+TRINDAY_SMTP_HOST=smtp.invalid
+TRINDAY_IMAP_HOST=imap.invalid
 EOF
 export TRINDAY_SETTINGS=$tmp/settings TRINDAY_BACKUP_KEY=$tmp/backup.key TRINDAY_BACKUPS=$tmp/copies TRINDAY_KNOWN_HOSTS=$tmp/known
 export TRINDAY_ADDRESS=127.0.0.1 TRINDAY_SSH_PORT=4822
@@ -133,6 +136,12 @@ is "the server runs" "$(health)" '{"ok":true}'
 sleep 6
 is "people are sent to Google" "$(page -o /dev/null -w '%{redirect_url}' 'https://auth.localhost:4843/realms/trinday/broker/google/login?client_id=trinday-web&redirect_uri=https://app.localhost/auth/callback&response_type=code&state=x&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256' | cut -d'?' -f1)" https://accounts.google.com/o/oauth2/v2/auth
 is "and the server may delete them" "$(op logs | grep -oE 'without access to the sign-in service|listening on' | tail -2 | sort -u)" "listening on"
+
+printf '%s\n' "CALENDAR_MAIL_PASSWORD=a \$(id) \"b\" \\c" | op secret
+is "a password that would end its quotes is not taken" "$(echo "CALENDAR_MAIL_PASSWORD=a'b" | op secret 2>&1 || true)" "unexpected characters"
+sleep 4
+again
+is "the server runs with a mailbox it cannot reach" "$(health)" '{"ok":true}'
 
 step "power cut and a new image"
 power_cut

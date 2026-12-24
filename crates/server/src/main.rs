@@ -78,13 +78,12 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
     Ok(())
 }
 
-/// The mailbox that writes about bookings and gets the answers. `None` without a password.
+/// The mailbox that writes about bookings and gets the answers. `None` without an address or a password.
 fn mail() -> Result<Option<(Postman, Inbox)>, Failure> {
     let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
-    let Some(password) = read("CALENDAR_MAIL_PASSWORD") else { return Ok(None) };
+    let (Some(address), Some(password)) = (read("CALENDAR_MAIL_ADDRESS"), read("CALENDAR_MAIL_PASSWORD")) else { return Ok(None) };
     let needed = |name: &str| read(name).ok_or(format!("{name} is not set"));
     let port = |name: &str, usual: u16| read(name).map_or(Ok(usual), |port| port.parse::<u16>());
-    let address = needed("CALENDAR_MAIL_ADDRESS")?;
     let user = read("CALENDAR_MAIL_USER").unwrap_or_else(|| address.clone());
     let mailer = Mailer::new(&needed("CALENDAR_SMTP_HOST")?, port("CALENDAR_SMTP_PORT", 587)?, user.clone(), password.clone(), &address).ok_or("the settings for sending mail are wrong")?;
     let inbox = Inbox::new(&needed("CALENDAR_IMAP_HOST")?, port("CALENDAR_IMAP_PORT", 993)?, user, password).ok_or("the settings for reading mail are wrong")?;

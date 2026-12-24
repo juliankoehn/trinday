@@ -16,6 +16,11 @@ TRINDAY_SIGNIN=auth.example.com
 # A web client from https://console.cloud.google.com/auth/clients with
 # https://<TRINDAY_SIGNIN>/realms/trinday/broker/google/endpoint as its only redirect. Its secret goes in with "scripts/deploy secret".
 TRINDAY_GOOGLE_CLIENT_ID=
+# The mailbox that writes to guests and gets their answers. Nobody else should use it. Without an address no mail is sent.
+# Its password goes in with "scripts/deploy secret mail". Mail is sent through port 587 and read through port 993.
+TRINDAY_MAIL_ADDRESS=
+TRINDAY_SMTP_HOST=
+TRINDAY_IMAP_HOST=
 # For scripts/package, so that the desktop app finds the sign-in service.
 CALENDAR_ISSUER=https://auth.example.com/realms/trinday
 CALENDAR_CLIENT_ID=trinday-desktop
