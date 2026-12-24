@@ -6,16 +6,16 @@ import { describeTime } from "../grid/label"
 import { nameOfGuest } from "../guests"
 import { t } from "../i18n"
 import { describeMinutes } from "../reminders"
-import { joinMeeting, placeOf, showOnMap } from "../shell"
-import { Sign, type SignName, signOfService } from "./brands"
+import { placeOf, showOnMap } from "../shell"
+import { Icon, type IconName } from "./icons"
+import { JoinButton } from "./JoinButton"
 import { AnswerButtons, GuestList, summaryOf } from "./Guests"
-import { Icon } from "./icons"
 
 type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; organizer?: CalendarEvent["organizer"]; /** Why it cannot be changed. */ fixed?: Fixed; onAnswer?: (answer: Answer) => void; onEdit: () => void; onDelete: () => void }
 
-const Row = ({ icon, children }: { icon?: SignName; children: ReactNode }) => (
+const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   <div className="grid grid-cols-[1rem_1fr] gap-x-4">
-    <span className="pt-px text-mute">{icon && <Sign name={icon} />}</span>
+    <span className="pt-px text-mute">{icon && <Icon name={icon} />}</span>
     <div className="min-w-0 wrap-anywhere">{children}</div>
   </div>
 )
@@ -41,8 +41,8 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
           </div>
         </div>
         {meeting && (
-          <Row icon={signOfService(meeting.service)}>
-            <button type="button" onClick={() => joinMeeting(meeting.url)} className="button primary -mt-1.5">{t.joinWith(t.services[meeting.service])}</button>
+          <Row icon="video">
+            <div className="-mt-1.5"><JoinButton meeting={meeting} /></div>
             <p className="mt-1.5 truncate text-mute">{meeting.url.replace(/^https:\/\//, "")}</p>
           </Row>
         )}
@@ -63,7 +63,12 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
         {event.done !== null && <Row icon="tasks">{event.done ? t.taskDone : t.task}</Row>}
         {(event.free || event.private) && <Row icon={event.private ? "lock" : "clock"}>{[event.private && t.private, event.free && t.free].filter(Boolean).join(" · ")}</Row>}
         {calendar && <Row icon="calendar">{calendar.name}</Row>}
-        {invitation && answer && onAnswer && <Row icon="mail"><p className="mb-2">{answer === "open" ? t.willYouCome : t.invitationIs[answer]}</p><AnswerButtons value={answer} onAnswer={onAnswer} /></Row>}
+        {invitation && answer && onAnswer && (
+          <div className="-mx-5 -mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
+            <p className="font-medium">{answer === "open" ? t.willYouCome : t.invitationIs[answer]}</p>
+            <AnswerButtons value={answer} onAnswer={onAnswer} />
+          </div>
+        )}
         {fixed && !invitation && <p className="border-t border-line pt-3 text-mute">{t.fixed[fixed]}</p>}
       </div>
     </>

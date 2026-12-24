@@ -434,7 +434,7 @@ pub fn taken_at(event: &Event, tz: &str, from: DateTime<Utc>, until: DateTime<Ut
     let day = TimeDelta::days(1);
     let midnight = |date: NaiveDate| to_utc(date.and_time(NaiveTime::MIN), zone);
     let mut found = vec![];
-    for (when, location) in busy_at(event, from - day, until + day)? {
+    for (when, location, _) in busy_at(event, from - day, until + day)? {
         let times = match &when {
             When::AllDay { start, end } => (midnight(*start), midnight(*end)),
             When::Timed { .. } => span(&when)?.ok_or(Error::InvalidTime)?,

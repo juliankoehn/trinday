@@ -169,11 +169,16 @@ pub fn expand(event: &Event, from: NaiveDate, to: NaiveDate, view_tz: &str) -> R
 
 /// When the event takes time from the user between two moments, without saying what it is.
 pub fn busy(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<When>, Error> {
-    Ok(busy_at(event, from, until)?.into_iter().map(|(when, _)| when).collect())
+    Ok(busy_at(event, from, until)?.into_iter().map(|(when, ..)| when).collect())
 }
 
-/// The same with where it is. Single dates of a series can be somewhere else.
-pub(crate) fn busy_at(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<(When, Text)>, Error> {
+/// The same with the title. Single dates of a series can have another one.
+pub fn busy_with_title(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<(When, Text)>, Error> {
+    Ok(busy_at(event, from, until)?.into_iter().map(|(when, _, title)| (when, title)).collect())
+}
+
+/// When, where and what. Single dates of a series can differ in all of it.
+pub(crate) fn busy_at(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<(When, Text, Text)>, Error> {
     let mut found = Vec::new();
     if matches!(event.locked, Some(Lock::Copy | Lock::Foreign)) {
         return Ok(found);
@@ -182,7 +187,7 @@ pub(crate) fn busy_at(event: &Event, from: DateTime<Utc>, until: DateTime<Utc>) 
         let (start, end) = span(when)?.unwrap_or_else(|| (when.start().and_utc(), (when.start() + when.length()).and_utc()));
         let away = details.free || matches!(details.answer, Some(Answer::Open | Answer::Declined));
         if !away && start < end && end > from && start < until {
-            found.push((when.clone(), details.location.clone()));
+            found.push((when.clone(), details.location.clone(), details.title.clone()));
         }
         Ok(())
     })?;

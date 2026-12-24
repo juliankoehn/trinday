@@ -73,9 +73,9 @@ export class FakeApi implements Api {
     if (command.action !== "choose") return
     for (const one of this.connections.flatMap(({ calendars = [] }) => calendars)) if (one.id === command.calendar) one.chosen = command.chosen
   }
-  async mirror(_: string, target: string, sources: string[]) {
+  async mirror(_: string, target: string, sources: string[], titled: string[]) {
     this.#check()
-    this.mirrors = [...this.mirrors.filter((one) => one.target !== target), ...(sources.length ? [{ target, sources, refused: 0 }] : [])]
+    this.mirrors = [...this.mirrors.filter((one) => one.target !== target), ...(sources.length ? [{ target, sources, titled, refused: 0 }] : [])]
   }
   async disconnect(_: string, connection: string, anyway: boolean) {
     this.#check()

@@ -16,12 +16,13 @@ import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
 import { GuestField } from "./Guests"
 import { Sign, signOfService } from "./brands"
+import { JoinButton } from "./JoinButton"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
 import { nameOf as serviceName } from "../catalog"
-import { joinMeeting, placeOf, showOnMap } from "../shell"
+import { placeOf, showOnMap } from "../shell"
 import { cityOf, zoneOf } from "../zones"
 
 type Props = {
@@ -160,9 +161,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
         className="-mx-1 h-9 rounded-[7px] px-1 text-[17px] font-semibold outline-0 placeholder:font-medium"
       />
       {meeting && (
-        <button type="button" onClick={() => joinMeeting(meeting.url)} className="button justify-center bg-side">
-          <Sign name={signOfService(meeting.service)} /> {t.join} <span className="font-normal text-mute">{t.services[meeting.service]}</span>
-        </button>
+        <JoinButton meeting={meeting} wide />
       )}
       <div role="group" aria-label={t.from} className={row}>
         <span className={label}>{t.from}</span>
