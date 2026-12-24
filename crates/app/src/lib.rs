@@ -11,7 +11,7 @@ mod words;
 use std::fmt;
 use std::future::Future;
 
-use domain::{Event, Text};
+use domain::{Event, Lang, Text};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Notify};
@@ -214,6 +214,8 @@ pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore +
     /// Fails with `Erased` for a login from before a deletion, and while the sign-in still has to go. Also when the
     /// client `known` a workspace of the deleted account: its login is renewed by itself and is no new sign-up.
     fn open_session(&self, login: &Login, known: Option<Uuid>) -> impl Future<Output = Result<Session, Error>> + Send;
+    /// Remembers what the user reads the app in, if nothing is known yet or they have `chosen` it. Whether that is new.
+    fn speak(&self, user_id: Uuid, lang: &Lang, chosen: bool) -> impl Future<Output = Result<bool, Error>> + Send;
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
@@ -286,10 +288,17 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         self.store.ready().await
     }
 
-    /// `known` is the workspace the client already has something of.
-    pub async fn session(&self, token: &str, known: Option<Uuid>) -> Result<Session, Error> {
+    /// `known` is the workspace the client already has something of. `lang` is what it shows its texts in, and `chosen`
+    /// says that the user just picked it. Otherwise two devices in two languages would rename the copies in turns.
+    pub async fn session(&self, token: &str, known: Option<Uuid>, lang: Option<&Lang>, chosen: bool) -> Result<Session, Error> {
         let login = self.login(token).await?;
-        self.store.open_session(&login, known).await
+        let session = self.store.open_session(&login, known).await?;
+        if let Some(lang) = lang
+            && self.store.speak(session.user_id, lang, chosen).await?
+        {
+            self.renew(Access { user_id: session.user_id, workspace_id: session.workspace_id }).await;
+        }
+        Ok(session)
     }
 
     async fn login(&self, token: &str) -> Result<Login, Error> {
@@ -397,7 +406,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     }
 
     async fn authorize(&self, token: &str, workspace_id: Uuid) -> Result<Access, Error> {
-        let user_id = self.session(token, Some(workspace_id)).await?.user_id;
+        let user_id = self.session(token, Some(workspace_id), None, false).await?.user_id;
         if self.store.is_member(user_id, workspace_id).await? { Ok(Access { user_id, workspace_id }) } else { Err(Error::NotFound) }
     }
 }

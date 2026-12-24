@@ -270,7 +270,7 @@ test("titles come along where the user wants it, and syncing ends", async () => 
   api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
   api.mirrors = [{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT], colors: { [SPORT]: "red" }, refused: 0 }]
   await syncPage()
-  within(await row("Persönlich shows up in Familie")).getByText("Only “Belegt”")
+  within(await row("Persönlich shows up in Familie")).getByText("Only “Busy”")
   await user.click(await button("Edit: Persönlich shows up in Familie"))
   const dialog = within(await screen.findByRole("dialog", { name: "Edit calendar sync" }))
   dialog.getByText(/may also see the title/)

@@ -28,5 +28,6 @@
   "guestMoved": ["Verschoben", "{name} hat den Termin verschoben."],
   "guestCancelled": ["Abgesagt", "{name} hat abgesagt. Die Zeit ist wieder frei."],
   "guestWrote": ["Nachricht", "{name} hat geschrieben:"],
-  "declinedButKept": "[Abgesagt. Du hast den Termin geändert, deshalb steht er noch in deinem Kalender. Bitte lösch ihn selbst.]"
+  "declinedButKept": "[Abgesagt. Du hast den Termin geändert, deshalb steht er noch in deinem Kalender. Bitte lösch ihn selbst.]",
+  "busy": "Belegt"
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { LANGUAGE_CHOSEN } from "./api"
 import type { Call } from "./calls"
 import { setViewTz } from "./dates"
 import { guessPlace, type Place } from "./holidays"
@@ -68,7 +69,9 @@ export function useSettings() {
   useEffect(() => localStorage.setItem("settings", JSON.stringify(settings)), [settings])
   const [language] = useState(settings.language)
   useEffect(() => {
-    if (settings.language !== language) location.reload()
+    if (settings.language === language) return
+    localStorage.setItem(LANGUAGE_CHOSEN, "true")
+    location.reload()
   }, [settings.language])
   useEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)")

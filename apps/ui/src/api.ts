@@ -1,6 +1,7 @@
 import type { Free, Range, Where } from "./book/api"
 import type { BookingCommand, Offer, Setup } from "./booking/api"
 import type { CalendarEvent } from "./core"
+import { locale } from "./i18n"
 import { tauri, webAccount } from "./shell"
 
 export type Calendar = {
@@ -155,12 +156,22 @@ function watch(workspace: string, onChange: (id?: string) => void) {
   return () => stopped.abort()
 }
 
+/** Set when the user picks a language, until the server knows. */
+export const LANGUAGE_CHOSEN = "languageChosen"
+
 /** In a browser during development nobody signs in. */
 const web = !tauri && !import.meta.env.DEV
 
 export const api: Api = {
   account: tauri ? async () => (await tauri!.core.invoke<{ id: string | null } | null>("account"))?.id ?? null : web ? async () => (await webAccount())?.id ?? null : undefined,
-  session: (known) => call("GET", `/api/session${known ? `?workspace=${known}` : ""}`),
+  session: async (known) => {
+    // The server writes into calendars in this language. It keeps the one it has, unless the user just picked another.
+    const chosen = localStorage.getItem(LANGUAGE_CHOSEN)
+    const query = new URLSearchParams({ ...(known && { workspace: known }), lang: locale, ...(chosen && { chosen: "true" }) })
+    const session = await call<{ workspaceId: string }>("GET", `/api/session?${query}`)
+    if (chosen) localStorage.removeItem(LANGUAGE_CHOSEN)
+    return session
+  },
   snapshot: (workspace) => call("GET", `/api/workspaces/${workspace}/snapshot`),
   change: (workspace, request) => call("POST", `/api/workspaces/${workspace}/changes`, request),
   connect: (workspace, account) => call("POST", `/api/workspaces/${workspace}/connections`, account),

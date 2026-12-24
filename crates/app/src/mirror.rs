@@ -1,5 +1,5 @@
-//! Copies of events in other calendars, so others see that the time is taken. They say "Belegt", or the calendar
-//! and the title where the user wants it, and are always private.
+//! Copies of events in other calendars, so others see that the time is taken. They say "Belegt" in the
+//! language of the user, or the calendar and the title where the user wants it, and are always private.
 //!
 //! A copy says nothing but when and what. So nobody has to remember what it stands for: the times that should be there are
 //! compared with those that are.
@@ -8,13 +8,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Details, Event, Lock, Text, When, busy_with_title, valid_color};
+use domain::{Details, Event, Lang, Lock, Text, When, busy_with_title, valid_color};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Access, Error, Identity, Service, Store, Versioned, sync::Provider};
+use crate::{Access, Error, Identity, Service, Store, Versioned, sync::Provider, words::{says_busy, words}};
 
-const TITLE: &str = "Belegt";
+/// Until an app says what the user reads it in. All copies were German once, so none is renamed without need.
+const FIRST_LANG: &str = "de";
 /// How far ahead the dates of a series are copied.
 const AHEAD: TimeDelta = TimeDelta::days(183);
 /// What a title may have.
@@ -57,6 +58,8 @@ pub struct Reflection {
     pub target: Uuid,
     /// Nothing is copied there any more.
     pub ended: bool,
+    /// What the user reads the app in, if it is known.
+    pub lang: Option<Lang>,
     /// By the calendar they come from.
     pub looks: HashMap<Uuid, Look>,
     pub events: Vec<Event>,
@@ -144,9 +147,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 }
 
-fn compare(Reflection { target, ended, looks, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
+fn compare(Reflection { target, ended, lang, looks, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
     // Whole days, or a copy would be missing or too much depending on the time of day.
     let until = (now + AHEAD).date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
+    let lang = lang.or_else(|| Lang::try_from(FIRST_LANG.to_owned()).ok()).unwrap_or_default();
+    let busy = words(&lang).busy.as_str();
     let look = |event: &Event| looks.get(&event.calendar_id).cloned().unwrap_or_default();
     // The titles and their colours.
     let mut wanted: HashMap<When, HashMap<Text, Option<String>>> = HashMap::new();
@@ -169,7 +174,7 @@ fn compare(Reflection { target, ended, looks, events, copies }: Reflection, now:
         }
     }
     for (when, titles) in wanted.iter_mut().filter(|(_, titles)| titles.is_empty()) {
-        titles.insert(TITLE.into(), untitled.remove(when).flatten());
+        titles.insert(busy.into(), untitled.remove(when).flatten());
     }
     let known: HashSet<&str> = events.iter().filter(|event| look(event).name.is_some()).flat_map(|event| event.exceptions.iter().filter_map(|one| one.details.as_ref()).chain([&event.details])).map(|details| details.title.expose()).collect();
     let mut spare = vec![];
@@ -179,8 +184,8 @@ fn compare(Reflection { target, ended, looks, events, copies }: Reflection, now:
             let title = copy.details.title.expose();
             // The calendar may have had another name then, or none in front.
             let bare = title.match_indices("] ").map(|(at, found)| &title[at + found.len()..]);
-            if title != TITLE && !known.contains(title) && !(title.starts_with('[') && bare.into_iter().any(|bare| known.contains(bare))) {
-                upsert.push(Event { details: Details { title: TITLE.into(), ..copy.details }, ..copy });
+            if !says_busy(title) && !known.contains(title) && !(title.starts_with('[') && bare.into_iter().any(|bare| known.contains(bare))) {
+                upsert.push(Event { details: Details { title: busy.into(), ..copy.details }, ..copy });
             }
             continue;
         }
@@ -239,6 +244,7 @@ fn copy_at(target: Uuid, when: When, title: Text, color: Option<String>) -> Even
 mod tests {
     use super::*;
 
+    const TITLE: &str = "Belegt";
     const HOME: Uuid = Uuid::from_u128(1);
     const FAMILY: Uuid = Uuid::from_u128(2);
     const WORK: Uuid = Uuid::from_u128(9);
@@ -253,7 +259,7 @@ mod tests {
     /// The titles that are written, and how many copies go.
     fn compared(titled: &[Uuid], events: Vec<Event>, copies: Vec<Event>) -> (Vec<String>, usize) {
         let (mut upsert, mut delete) = (vec![], vec![]);
-        let reflection = Reflection { target: WORK, ended: false, looks: titled.iter().map(|id| (*id, Look { name: Some("Familie".into()), color: None })).collect(), events, copies };
+        let reflection = Reflection { target: WORK, ended: false, lang: None, looks: titled.iter().map(|id| (*id, Look { name: Some("Familie".into()), color: None })).collect(), events, copies };
         compare(reflection, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
         (upsert.iter().map(|copy| copy.details.title.expose().to_owned()).collect(), delete.len())
     }
@@ -281,13 +287,33 @@ mod tests {
     }
 
     #[test]
+    fn copies_take_the_language_of_the_user() {
+        let compared = |lang: &str, copies: Vec<Event>| {
+            let (mut upsert, mut delete) = (vec![], vec![]);
+            let lang = Some(Lang::try_from(lang.to_owned()).unwrap());
+            compare(Reflection { target: WORK, ended: false, lang, looks: HashMap::new(), events: vec![event(HOME, 20, "Therapie")], copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
+            assert!(delete.is_empty());
+            upsert
+        };
+        let title = |copies: &[Event]| copies.iter().map(|copy| copy.details.title.expose().to_owned()).collect::<Vec<_>>();
+        let german = compared("de-AT", vec![]);
+        assert_eq!(title(&german), ["Belegt"]);
+        assert!(compared("de", german.clone()).is_empty());
+        let english = compared("en-GB", german.clone());
+        assert_eq!((title(&english), english[0].id), (vec!["Busy".into()], german[0].id));
+        // What is over stays in the language it was written in, but a real title still goes.
+        assert_eq!(title(&compared("en", vec![english[0].clone(), at(12, "Belegt")])), Vec::<String>::new());
+        assert_eq!(title(&compared("en", vec![english[0].clone(), at(12, "Elternabend")])), ["Busy"]);
+    }
+
+    #[test]
     fn copies_take_the_color_of_their_sync() {
         let compared = |color: &str, copies: Vec<Event>| {
             let (mut upsert, mut delete) = (vec![], vec![]);
             let looks = HashMap::from([(FAMILY, Look { name: None, color: Some(color.into()) })]);
             // The first one has no colour to give.
             let events = vec![event(HOME, 20, "Therapie"), event(FAMILY, 20, "Elternabend"), event(FAMILY, 12, "Elternabend")];
-            compare(Reflection { target: WORK, ended: false, looks, events, copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
+            compare(Reflection { target: WORK, ended: false, lang: None, looks, events, copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
             assert!(delete.is_empty());
             upsert
         };
