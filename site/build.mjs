@@ -51,7 +51,7 @@ const facts = (lang, t, { key, text }) => {
   if (key !== "home" && key !== "prices") return ""
   const us = { "@type": "Organization", "@id": `${SITE}/#trinday`, name: "Trinday", url: `${SITE}/`, logo: `${SITE}/icon-512.png`, email: "hallo@trinday.com", sameAs: [CODE] }
   const site = { "@type": "WebSite", "@id": `${SITE}/#website`, name: "Trinday", url: `${SITE}/`, inLanguage: languages.map((other) => other.lang), publisher: { "@id": us["@id"] } }
-  const app = { "@type": "WebApplication", "@id": `${SITE}/#app`, name: "Trinday", url: APP, description: t.pages.home.description, inLanguage: lang, applicationCategory: "BusinessApplication", operatingSystem: "Web, Linux", license: `${CODE}/blob/main/LICENSE`, offers: { "@type": "Offer", name: t.prices.plans[0][0], price: 0, priceCurrency: "EUR" }, publisher: { "@id": us["@id"] } }
+  const app = { "@type": "WebApplication", "@id": `${SITE}/#app`, name: "Trinday", url: APP, description: t.pages.home.description, inLanguage: lang, applicationCategory: "BusinessApplication", operatingSystem: "Web, macOS, Linux", license: `${CODE}/blob/main/LICENSE`, offers: { "@type": "Offer", name: t.prices.plans[0][0], price: 0, priceCurrency: "EUR" }, publisher: { "@id": us["@id"] } }
   return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [us, site, app] }).replaceAll("<", "\\u003c")}</script>\n`
 }
 

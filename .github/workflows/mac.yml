@@ -2,7 +2,7 @@ name: Mac app
 
 on:
   pull_request:
-    paths: [apps/desktop/**, crates/oauth/**, Cargo.lock, scripts/package, scripts/sign-mac, scripts/build-*, .github/actions/setup/**, .github/workflows/mac.yml]
+    paths: [apps/desktop/**, crates/oauth/**, Cargo.lock, scripts/package, scripts/sign-mac, scripts/sign-installer, scripts/install-mac.test.sh, site/src/assets/install.sh, scripts/build-*, .github/actions/setup/**, .github/workflows/mac.yml]
   # For a release.
   workflow_call:
     inputs:
@@ -56,6 +56,9 @@ jobs:
           osascript -e 'tell application id "com.trinday.desktop" to quit'
           sleep 5
           ! pgrep -x trinday
+      - name: Install
+        if: github.event_name == 'pull_request'
+        run: scripts/install-mac.test.sh mac/Trinday.app.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && github.event_name == 'pull_request'
         with:

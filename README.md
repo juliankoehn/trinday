@@ -1,6 +1,6 @@
 # Trinday
 
-A calendar for Linux and the browser that connects iCloud, Google Calendar, Microsoft 365, Nextcloud and other CalDAV servers, works offline and keeps your data on a server you choose. In early development.
+A calendar for macOS, Linux and the browser that connects iCloud, Google Calendar, Microsoft 365, Nextcloud and other CalDAV servers, works offline and keeps your data on a server you choose. In early development.
 
 - `apps/ui`: the interface (React)
 - `apps/desktop`: the desktop app (Tauri)
@@ -9,13 +9,13 @@ A calendar for Linux and the browser that connects iCloud, Google Calendar, Micr
 
 ## Install
 
-On Ubuntu 24.04, Debian 13 or newer, on a 64-bit PC:
+On macOS 15, or on Ubuntu 24.04 or Debian 13 on a 64-bit PC, or newer:
 
 ```bash
 curl -fsSL https://trinday.com/install.sh | sh
 ```
 
-[The script](site/src/assets/install.sh) checks the signature of the package before it installs it. You can also download the `.deb` from the [latest release](https://github.com/juliankoehn/trinday/releases/latest) and open it. The app tells you when there is a new version and installs it once you agree. In a browser it runs at [app.trinday.com](https://app.trinday.com).
+[The script](site/src/assets/install.sh) checks the signature of the package before it installs it. For Linux you can also download the `.deb` from the [latest release](https://github.com/juliankoehn/trinday/releases/latest) and open it. The app tells you when there is a new version and installs it once you agree. In a browser it runs at [app.trinday.com](https://app.trinday.com).
 
 ## Development
 

@@ -21,7 +21,7 @@
   "signIn": "Anmelden",
   "start": "Kostenlos starten",
   "linux": "Für Linux laden",
-  "terminal": "Für Ubuntu und Debian auch im Terminal:",
+  "terminal": "Für Mac, Ubuntu und Debian im Terminal:",
   "noCard": "Keine Kreditkarte nötig.",
   "about": "Der Kalender, der dir den Rücken freihält. Entwickelt und betrieben in Deutschland.",
   "product": "Produkt",
@@ -132,7 +132,7 @@
           "Alle deine Kalender in einer Ansicht",
           "Zwei Kalender blocken sich gegenseitig",
           "Eine Buchungsseite mit einer Terminart",
-          "Browser und Linux"
+          "Browser, Mac und Linux"
         ]
       ],
       [
@@ -224,7 +224,7 @@
         ],
         [
           "Läuft auch im Funkloch",
-          "Die Linux-App arbeitet ohne Netz weiter und gleicht später ab."
+          "Die App für Mac und Linux arbeitet ohne Netz weiter und gleicht später ab."
         ],
         [
           "Andere Städte, gleiche Spalte",
@@ -597,7 +597,7 @@
         [
           "Verbundene Dienste",
           "Verbindest du einen Kalender oder meldest du dich mit Google an, tauschen wir Daten direkt mit dem Anbieter aus, den du gewählt hast. Diese Anbieter sind für ihre Verarbeitung selbst verantwortlich. Es gelten ihre Datenschutzhinweise, etwa von <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> und <a href=\"https://www.apple.com/legal/privacy/\">Apple</a>.",
-          "Die Linux-App ruft Updates bei GitHub ab und lädt, wenn du dich mit Google anmeldest, dein Profilbild von Google. Öffnest du den Ort eines Termins auf der Karte, führt der Link zu OpenStreetMap. Dabei wird jeweils deine IP-Adresse übertragen. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO)."
+          "Die App für Mac und Linux ruft Updates bei GitHub ab und lädt, wenn du dich mit Google anmeldest, dein Profilbild von Google. Öffnest du den Ort eines Termins auf der Karte, führt der Link zu OpenStreetMap. Dabei wird jeweils deine IP-Adresse übertragen. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO)."
         ],
         [
           "Wer Daten bekommt",
@@ -678,7 +678,7 @@
           ],
           [
             "Gibt es Trinday als App fürs Handy?",
-            "Noch nicht. Trinday läuft im Browser, auch auf dem Handy, und als App für Linux. Eure Termine siehst du daneben weiter im Kalender von Apple oder Google."
+            "Noch nicht. Trinday läuft im Browser, auch auf dem Handy, und als App für Mac und Linux. Eure Termine siehst du daneben weiter im Kalender von Apple oder Google."
           ],
           [
             "Blockt wirklich jeder Familientermin?",
