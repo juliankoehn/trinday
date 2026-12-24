@@ -6,7 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 getrandom = "0.4"
 reqwest = { version = "0.13", features = ["form", "json"] }
 serde = { version = "1", features = ["derive"] }
