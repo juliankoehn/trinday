@@ -2,6 +2,7 @@ import "./app.css"
 import { createRoot } from "react-dom/client"
 import { App } from "./App"
 import { api } from "./api"
+import { prepareBookings } from "./booking/Area"
 import { loadCore } from "./core"
 import { browserDisk } from "./disk"
 import { locale, t } from "./i18n"
@@ -13,3 +14,4 @@ document.title = t.app
 keepScale()
 await loadCore()
 createRoot(document.getElementById("app")!).render(<App api={api} disk={browserDisk()} shell={desktop() ?? (import.meta.env.DEV ? undefined : website())} notice={returned()} />)
+prepareBookings()

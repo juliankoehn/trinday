@@ -7,7 +7,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEff
 import { flushSync } from "react-dom"
 import { type Api, ApiError, type Calendar } from "./api"
 import { type Fixed, fixedBy, isOwn } from "./connections"
-import { Bookings } from "./booking/Bookings"
+import { BookingArea } from "./booking/Area"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
@@ -972,7 +972,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
       {route.area === "bookings" && (
-        <Bookings
+        <BookingArea
           key={state.owner} state={state} store={store} route={route} name={user?.name ?? undefined}
           onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
         />
