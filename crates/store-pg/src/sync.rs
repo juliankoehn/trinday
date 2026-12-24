@@ -234,6 +234,7 @@ impl SyncStore for PgStore {
             .await
             .map_err(hide)?;
         }
+        crate::booking::find_again(&mut tx, ws).await?;
         tx.commit().await.map_err(hide)?;
         Ok(changed)
     }

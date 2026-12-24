@@ -304,7 +304,8 @@ async fn delete_event(tx: &mut Tx, ws: Uuid, id: Uuid, version: i64) -> Result<(
     delete(tx, "delete from event where workspace_id = $1 and id = $2 and version = $3", "select 1 from event where workspace_id = $1 and id = $2", ws, &[item]).await?;
     // If it comes back, its versions start anew.
     let forget = sqlx::query("update remote set version = 0 where workspace_id = $1 and event_id = $2").bind(ws).bind(id);
-    forget.execute(&mut **tx).await.map(drop).map_err(hide)
+    forget.execute(&mut **tx).await.map_err(hide)?;
+    booking::gone(tx, ws, id).await
 }
 
 fn written(rows: u64) -> Result<(), Error> {
@@ -375,7 +376,8 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
         .execute(&mut **tx)
         .await
         .map_err(hide)?;
-    written(done.rows_affected())
+    written(done.rows_affected())?;
+    booking::follow(tx, ws, event.id, &event.details.when).await
 }
 
 /// Everything in the workspace, or only the rows with the given ids.

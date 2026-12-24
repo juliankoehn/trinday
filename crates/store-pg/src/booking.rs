@@ -1,6 +1,6 @@
 use app::booking::{Booking, BookingStore, Command, Entry, Ledger, Page, Setup, Status, Visit, first_schedule};
 use app::{Access, Error};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use domain::{Offer, Schedule, When, moments};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -9,8 +9,7 @@ use uuid::Uuid;
 
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
 
-const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, e.time";
-const EVENT: &str = "left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id";
+const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone";
 
 impl BookingStore for PgStore {
     async fn booking_setup(&self, access: Access) -> Result<Setup, Error> {
@@ -80,21 +79,21 @@ impl BookingStore for PgStore {
         Ok(owner.map(|owner| (Visit::to(owner.get(0), ws), id)))
     }
 
-    async fn ledger(&self, visit: Visit, now: DateTime<Utc>) -> Result<Ledger, Error> {
+    async fn ledger(&self, visit: Visit, now: DateTime<Utc>, all: bool) -> Result<Ledger, Error> {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let page = page(&mut tx, ws).await?.ok_or(Error::NotFound)?;
         let bookings = bookings(&mut tx, ws, Some(now - TimeDelta::days(2))).await?;
         let own: Vec<Uuid> = bookings.iter().filter_map(|booking| booking.event_id).collect();
-        let query = format!("select {} from event e where e.workspace_id = $1 and (e.id = any($3) or not e.calendar_id = any($2)) order by e.id", sync::EVENT);
-        let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(&page.ignored).bind(own).fetch_all(&mut *tx).await.map_err(hide)?;
+        let query = format!("select {} from event e where e.workspace_id = $1 and (e.id = any($3) or $4 and not e.calendar_id = any($2) and (e.rule is not null or e.time ->> 'end' >= $5)) order by e.id", sync::EVENT);
+        let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(&page.ignored).bind(own).bind(all).bind((now - TimeDelta::days(3)).format("%Y-%m-%d").to_string()).fetch_all(&mut *tx).await.map_err(hide)?;
         let events = rows.iter().map(to_event).collect::<Result<_, _>>().map_err(hide)?;
         Ok(Ledger { page, schedules: schedules(&mut tx, ws).await?, offers: offers(&mut tx, ws, true).await?, bookings, events })
     }
 
     async fn booking(&self, visit: Visit, id: Uuid) -> Result<Option<Booking>, Error> {
         let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
-        let query = format!("select {BOOKING} from booking b {EVENT} where b.workspace_id = $1 and b.id = $2");
+        let query = format!("select {BOOKING} from booking b where b.workspace_id = $1 and b.id = $2");
         let row = sqlx::query(sqlx::AssertSqlSafe(query)).bind(visit.workspace_id()).bind(id).fetch_optional(&mut *tx).await.map_err(hide)?;
         row.as_ref().map(to_booking).transpose().map_err(hide)
     }
@@ -111,7 +110,7 @@ impl BookingStore for PgStore {
         let write = if key.is_some() {
             "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, key) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sha256(convert_to($11, 'UTF8')))"
         } else {
-            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7 where workspace_id = $1 and id = $2"
+            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
         let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id);
         if let Some(key) = key {
@@ -165,7 +164,7 @@ async fn offers(tx: &mut Tx, ws: Uuid, open: bool) -> Result<Vec<Offer>, Error> 
 
 /// `since` leaves out those that ended before.
 async fn bookings(tx: &mut Tx, ws: Uuid, since: Option<DateTime<Utc>>) -> Result<Vec<Booking>, Error> {
-    let query = format!("select {BOOKING} from booking b {EVENT} where b.workspace_id = $1 and ($2::timestamptz is null or b.ends_at > $2) order by b.starts_at, b.id");
+    let query = format!("select {BOOKING} from booking b where b.workspace_id = $1 and ($2::timestamptz is null or b.ends_at > $2) order by b.starts_at, b.id");
     let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(since).fetch_all(&mut **tx).await.map_err(hide)?;
     rows.iter().map(to_booking).collect::<Result<_, _>>().map_err(hide)
 }
@@ -176,16 +175,13 @@ pub(crate) async fn requests(tx: &mut Tx, ws: Uuid) -> Result<i64, Error> {
 }
 
 fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
-    let when: Option<Json<When>> = row.try_get("time")?;
     let status = match row.try_get("status")? {
         "pending" => Status::Pending,
-        "accepted" if when.is_some() => Status::Accepted,
+        "accepted" if !row.try_get("gone")? => Status::Accepted,
         "declined" => Status::Declined,
-        // Also when the user deleted the event.
+        // Also when someone deleted the event.
         _ => Status::Cancelled,
     };
-    let now = when.and_then(|when| moments(&when.0));
-    let (start, end) = now.map_or_else(|| Ok::<_, sqlx::Error>((row.try_get("starts_at")?, row.try_get("ends_at")?)), Ok)?;
     Ok(Booking {
         id: row.try_get("id")?,
         offer_id: row.try_get("offer_id")?,
@@ -193,8 +189,46 @@ fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
         visitor: row.try_get::<Json<_>, _>("visitor")?.0,
         status,
         reason: text(row, "reason")?,
-        start,
-        end,
+        start: row.try_get("starts_at")?,
+        end: row.try_get("ends_at")?,
         event_id: row.try_get("event_id")?,
     })
+}
+
+/// Keeps the time of a booking the same as that of its event. An event that comes back brings its booking back.
+pub(crate) async fn follow(tx: &mut Tx, ws: Uuid, event: Uuid, when: &When) -> Result<(), Error> {
+    let midnight = |day: chrono::NaiveDate| day.and_time(NaiveTime::MIN).and_utc();
+    let (start, end) = match when {
+        When::AllDay { start, end } => (midnight(*start), midnight(*end)),
+        When::Timed { .. } => moments(when).ok_or(Error::Invalid)?,
+    };
+    let follow = sqlx::query("update booking set starts_at = $3, ends_at = $4, gone_at = null where workspace_id = $1 and event_id = $2 and status = 'accepted'");
+    follow.bind(ws).bind(event).bind(start).bind(end).execute(&mut **tx).await.map(drop).map_err(hide)
+}
+
+/// Someone deleted the event.
+pub(crate) async fn gone(tx: &mut Tx, ws: Uuid, event: Uuid) -> Result<(), Error> {
+    let gone = sqlx::query("update booking set gone_at = now() where workspace_id = $1 and event_id = $2 and status = 'accepted' and gone_at is null");
+    gone.bind(ws).bind(event).execute(&mut **tx).await.map(drop).map_err(hide)
+}
+
+/// Bookings whose event is now another one here: it moved to another calendar at the provider, or the account was connected anew.
+pub(crate) async fn find_again(tx: &mut Tx, ws: Uuid) -> Result<(), Error> {
+    let learn = sqlx::query(
+        "update booking b set uid = substring(r.raw from '\\nUID:([^\\r\\n]+)') from remote r
+         where b.workspace_id = $1 and b.status = 'accepted' and b.ends_at > now() and b.gone_at is null
+           and r.workspace_id = $1 and r.event_id = b.event_id and r.raw is not null and b.uid is distinct from substring(r.raw from '\\nUID:([^\\r\\n]+)')",
+    );
+    learn.bind(ws).execute(&mut **tx).await.map_err(hide)?;
+    let found = sqlx::query(
+        "update booking b set event_id = e.id from remote r join event e on e.workspace_id = $1 and e.id = r.event_id
+         where b.workspace_id = $1 and b.status = 'accepted' and b.ends_at > now() and b.uid is not null
+           and not exists (select 1 from event o where o.workspace_id = $1 and o.id = b.event_id)
+           and r.workspace_id = $1 and substring(r.raw from '\\nUID:([^\\r\\n]+)') = b.uid
+         returning e.id, e.time",
+    );
+    for row in found.bind(ws).fetch_all(&mut **tx).await.map_err(hide)? {
+        follow(tx, ws, row.get(0), &row.get::<Json<When>, _>(1).0).await?;
+    }
+    Ok(())
 }

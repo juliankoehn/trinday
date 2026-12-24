@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 use crate::Error;
 
 const SPAN: Duration = Duration::from_secs(600);
+const MOST_PEOPLE: usize = 100_000;
 
 /// Only in memory. A restart forgives everyone, which is rare enough.
 pub struct Attempts<K> {
     most: u32,
-    all: Mutex<HashMap<K, (Instant, u32)>>,
+    all: Mutex<(HashMap<K, (Instant, u32)>, Option<Instant>)>,
 }
 
 impl<K: Eq + Hash> Attempts<K> {
@@ -26,10 +27,16 @@ impl<K: Eq + Hash> Attempts<K> {
     }
 
     fn take_at(&self, who: K, now: Instant) -> Result<(), Error> {
-        let mut all = self.all.lock().unwrap();
+        let mut guard = self.all.lock().unwrap();
+        let (all, swept) = &mut *guard;
         // Looking at everyone each time would cost more than what this protects.
-        if !all.contains_key(&who) {
+        if swept.is_none_or(|swept| now.duration_since(swept) > SPAN / 10) {
             all.retain(|_, (since, _)| now.duration_since(*since) < SPAN);
+            *swept = Some(now);
+        }
+        // Someone with that many addresses is not stopped by this anyway, but must not fill the memory.
+        if all.len() >= MOST_PEOPLE {
+            all.clear();
         }
         let entry = all.entry(who).or_insert((now, 0));
         if now.duration_since(entry.0) >= SPAN {

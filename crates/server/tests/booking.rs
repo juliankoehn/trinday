@@ -19,6 +19,11 @@ fn text(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// As the page of the visitor makes it up.
+fn key() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
 struct Host<'a> {
     user: User<'a>,
     handle: String,
@@ -64,8 +69,11 @@ impl<'a> Host<'a> {
         body["slots"].as_array().unwrap().iter().map(|slot| slot.as_str().unwrap()[11..16].to_owned()).collect()
     }
     async fn book(&self, time: &str) -> (StatusCode, Value) {
+        self.book_with(&key(), time).await
+    }
+    async fn book_with(&self, key: &str, time: &str) -> (StatusCode, Value) {
         let visitor = json!({ "name": "Gast", "email": "Gast@Example.com", "notes": "Hallo", "tz": "Asia/Tokyo" });
-        send(self.user.api, None, "POST", &format!("/api/pages/{}/talk", self.handle), Some(json!({ "start": text(wednesday(time)), "visitor": visitor }))).await
+        send(self.user.api, None, "POST", &format!("/api/pages/{}/talk", self.handle), Some(json!({ "key": key, "start": text(wednesday(time)), "visitor": visitor }))).await
     }
     async fn wish(&self, key: &Value, wish: Value) -> (StatusCode, Value) {
         send(self.user.api, None, "POST", "/api/booking", Some(json!({ "key": key, "wish": wish }))).await
@@ -258,4 +266,74 @@ async fn everything_goes_with_the_account() {
     assert_eq!(status, 200);
     assert_eq!(host.wish(&booked["key"], json!({ "action": "show" })).await.0, 404);
     assert_eq!(send(&api, None, "GET", &format!("/api/pages/{}", host.handle), None).await.0, 404);
+}
+
+#[tokio::test]
+async fn asking_again_gives_the_same_booking() {
+    let (api, a, b) = api().await;
+    let host = Host::open(&api, &a).await;
+    let key = key();
+    let (_, first) = host.book_with(&key, "10:00").await;
+    let (status, again) = host.book_with(&key, "10:00").await;
+    assert_eq!((status, &again["ticket"]["start"]), (StatusCode::OK, &first["ticket"]["start"]));
+    assert_eq!(host.events().await.len(), 1);
+    assert_eq!(host.book_with("short", "11:00").await.0, 422);
+    let other = Host::open(&api, &b).await;
+    assert_eq!(other.book_with(&key, "10:00").await.0, 409, "a key of someone else tells nothing");
+}
+
+#[tokio::test]
+async fn far_away_years_cost_nothing() {
+    let (api, a, _) = api().await;
+    let host = Host::open(&api, &a).await;
+    let mut event = host.user.event("Täglich");
+    event["when"] = json!({ "kind": "timed", "start": "2020-01-01T10:00", "end": "2020-01-01T11:00", "tz": "UTC" });
+    event["rule"] = json!("FREQ=DAILY");
+    assert_eq!(host.user.change(json!({ "events": { "upsert": [event] } })).await.0, 200);
+    let begin = std::time::Instant::now();
+    for (from, to) in [("9999-01-01T00:00:00Z", "9999-02-01T00:00:00Z"), ("-200000-01-02T00:00:00Z", "-200000-01-03T00:00:00Z"), ("%2B262000-01-02T00:00:00Z", "%2B262000-01-03T00:00:00Z")] {
+        let (status, body) = send(&api, None, "GET", &format!("/api/pages/{}/talk?from={from}&to={to}", host.handle), None).await;
+        assert!(status == 422 || body["slots"] == json!([]), "{status} {body}");
+    }
+    assert!(begin.elapsed().as_secs() < 2, "{:?}", begin.elapsed());
+}
+
+#[tokio::test]
+async fn one_address_cannot_fill_the_calendar() {
+    let (api, a, _) = api().await;
+    let mut host = Host::open(&api, &a).await;
+    host.save(json!({ "minutes": 15, "step": 15 })).await;
+    let mut last = StatusCode::OK;
+    for n in 0..11 {
+        last = host.book(&format!("{:02}:{:02}", 9 + n / 4, n % 4 * 15)).await.0;
+    }
+    assert_eq!((last, host.events().await.len()), (StatusCode::TOO_MANY_REQUESTS, 10));
+}
+
+#[tokio::test]
+async fn a_moved_booking_still_takes_its_time() {
+    let (api, a, _) = api().await;
+    let host = Host::open(&api, &a).await;
+    host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada", "ignored": [host.user.calendar] }, "tz": "UTC", "hours": "x" })).await;
+    let (_, booked) = host.book("10:00").await;
+    let mut event = host.events().await.remove(0);
+    let local = |time| text(wednesday(time))[..16].to_owned();
+    event["when"] = json!({ "kind": "timed", "start": local("15:00"), "end": local("16:00"), "tz": "UTC" });
+    host.user.change(json!({ "events": { "upsert": [event] } })).await;
+    let free = host.free().await;
+    assert!(free.contains(&"10:00".into()) && !free.contains(&"15:00".into()), "{free:?}");
+    assert_eq!(host.wish(&booked["key"], json!({ "action": "cancel" })).await.0, 200);
+    assert!(host.events().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_series_is_not_cancelled_by_a_guest() {
+    let (api, a, _) = api().await;
+    let host = Host::open(&api, &a).await;
+    let (_, booked) = host.book("10:00").await;
+    let mut event = host.events().await.remove(0);
+    event["rule"] = json!("FREQ=WEEKLY");
+    assert_eq!(host.user.change(json!({ "events": { "upsert": [event] } })).await.0, 200);
+    assert_eq!(host.wish(&booked["key"], json!({ "action": "cancel" })).await.0, 403);
+    assert_eq!(host.events().await.len(), 1);
 }

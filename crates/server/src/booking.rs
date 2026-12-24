@@ -31,7 +31,7 @@ fn from(headers: &HeaderMap) -> String {
     match last.and_then(|address| address.trim().parse().ok()) {
         Some(IpAddr::V4(address)) => address.to_string(),
         // One household has a whole network of these.
-        Some(IpAddr::V6(address)) => format!("{:x?}", &address.segments()[..4]),
+        Some(IpAddr::V6(address)) => format!("{:x?}", &address.octets()[..7]),
         None => String::new(),
     }
 }
@@ -84,10 +84,9 @@ async fn book<I: Identity, S: Store, P: Provider>(
     body: Result<Json<Request>, JsonRejection>,
 ) -> Reply<serde_json::Value> {
     let Json(request) = body.map_err(|_| Error::Invalid)?;
-    let (from, key) = (from(&headers), oauth::random());
-    let secret = key.clone();
+    let (from, key) = (from(&headers), request.key.clone());
     // Whoever hangs up must not leave half of it behind.
-    let ticket = crate::complete(async move { service.book(&from, &handle, &offer, &secret, request).await }).await?;
+    let ticket = crate::complete(async move { service.book(&from, &handle, &offer, request).await }).await?;
     Ok(Json(json!({ "key": key, "ticket": ticket })))
 }
 

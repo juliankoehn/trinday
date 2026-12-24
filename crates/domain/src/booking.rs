@@ -73,6 +73,17 @@ pub struct Visitor {
     #[serde(default)]
     pub notes: Text,
     pub tz: String,
+    /// What they read the page in.
+    #[serde(default)]
+    pub lang: Lang,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    De,
+    En,
 }
 
 /// Lower-case letters, digits and single hyphens in between.
@@ -120,13 +131,13 @@ impl Visitor {
         if name.is_empty() || name.chars().any(char::is_control) || !valid_email(&email) {
             return Err(Error::InvalidGuest);
         }
-        if name.chars().count() > 100 || length(&self.notes) > 2000 {
+        if name.chars().count() > 100 || length(&self.notes) > 2000 || self.notes.expose().contains('\0') {
             return Err(Error::TooLong);
         }
         if !valid_zone(&self.tz) {
             return Err(Error::UnknownZone);
         }
-        Ok(Self { name: name.into(), email: email.as_str().into(), notes: self.notes.expose().trim().into(), tz: self.tz })
+        Ok(Self { name: name.into(), email: email.as_str().into(), notes: self.notes.expose().trim().into(), ..self })
     }
 }
 

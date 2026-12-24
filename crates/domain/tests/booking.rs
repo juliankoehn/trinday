@@ -100,7 +100,7 @@ fn refuses_what_makes_no_sense() {
     ] {
         assert!(wrong.validate().is_err(), "{wrong:?}");
     }
-    let visitor = |name: &str, email: &str| Visitor { name: name.into(), email: email.into(), notes: "".into(), tz: "Asia/Tokyo".into() }.checked();
+    let visitor = |name: &str, email: &str| Visitor { name: name.into(), email: email.into(), notes: "".into(), tz: "Asia/Tokyo".into(), lang: Default::default() }.checked();
     let fine = visitor(" Ada ", " Ada@Example.com ").unwrap();
     assert_eq!((fine.name.expose(), fine.email.expose()), ("Ada", "ada@example.com"));
     for (name, email) in [("", "a@example.com"), ("Ada", "nichts"), ("A\nB", "a@example.com")] {
