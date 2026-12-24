@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use access::Access;
-use app::sync::{Credential, Fault, Found, Listing, Look, Offered, Place, Provider, Resource};
+use app::sync::{Credential, Fault, Found, Listing, Look, Offered, Place, Proposal, Provider, Resource};
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, SecondsFormat, TimeDelta, Utc};
 use domain::Text;
 use futures_util::stream::{self, StreamExt, TryStreamExt};
@@ -387,6 +387,26 @@ impl Provider for Microsoft {
             };
         }
         self.send(credential, Method::DELETE, &event, &[], None).await.map(drop)
+    }
+
+    async fn propose(&self, place: &Place, path: &str, proposal: &Proposal) -> Result<(), Fault> {
+        let (calendar, name) = split(path).ok_or(Fault::Missing)?;
+        let credential = &place.credential;
+        let id = self.id(credential, calendar, name).await?.ok_or(Fault::Missing)?;
+        let item = self.event(credential, calendar, &id).await?.ok_or(Fault::Missing)?;
+        // In calendars of others it would be their answer.
+        if !self.extra(place, calendar).await?.main || item["isOrganizer"] != false || item["isCancelled"] == true {
+            return Err(Fault::Refused);
+        }
+        let series = ["calendars", calendar, "events", &id];
+        let date = match proposal.original {
+            Some(at) => Some(self.instance(credential, &series, &item, Original::Time(at)).await?.ok_or(Fault::Missing)?),
+            None => None,
+        };
+        let event = ["calendars", calendar, "events", date.as_deref().unwrap_or(&id), "tentativelyAccept"];
+        let time = |at: DateTime<Utc>| json!({ "dateTime": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" });
+        let body = json!({ "sendResponse": true, "proposedNewTime": { "start": time(proposal.start), "end": time(proposal.end) } });
+        self.send(credential, Method::POST, &event, &[], Some(body)).await.map(drop)
     }
 }
 

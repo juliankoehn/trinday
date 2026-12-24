@@ -8,7 +8,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use domain::{Call, Details, Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
+use chrono::{DateTime, TimeDelta, Utc};
+use domain::{Call, Details, Event, Lock, Owner, Reading, Text, When, has_guests, merge, read, same_content, with_local, without_answers, write};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -57,6 +58,14 @@ pub enum Fault {
     Refused,
     /// The marker is too old to tell what changed since.
     Marker,
+}
+
+/// Another time for an event that the user is invited to.
+pub struct Proposal {
+    /// When this date of a series was planned first. Empty for all of the event.
+    pub original: Option<DateTime<Utc>>,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
 }
 
 /// Where the calendars of an account are.
@@ -123,6 +132,10 @@ pub trait Provider: Send + Sync + 'static {
     /// Without `etag` only if nothing is there yet.
     fn put(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
     fn delete(&self, place: &Place, path: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
+    /// Asks who invited the user for another time, and answers with maybe until then. Most providers know no such thing.
+    fn propose(&self, _: &Place, _: &str, _: &Proposal) -> impl Future<Output = Result<(), Fault>> + Send {
+        async { Err(Fault::Refused) }
+    }
     /// What takes the place of the password from now on. Some providers replace it again and again.
     fn renewed(&self, _: &Credential) -> Option<Text> {
         None
@@ -186,7 +199,7 @@ pub struct Connect {
     pub tz: String,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
     /// Synchronise now, and try again what was refused.
@@ -195,6 +208,8 @@ pub enum Command {
     Discard { event: Uuid },
     /// Whether a calendar of the account is wanted here. At the provider nothing changes.
     Choose { calendar: Uuid, chosen: bool },
+    /// Asks who invited the user for another time. `original` names one date of a series.
+    Propose { event: Uuid, original: Option<String>, start: DateTime<Utc>, end: DateTime<Utc> },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -303,6 +318,9 @@ pub trait SyncStore: Send + Sync + 'static {
     fn synced(&self, access: Access, calendar: Uuid, path: &str, version: i64) -> impl Future<Output = Result<(), Error>> + Send;
     /// The refused event with its calendar.
     fn refused(&self, access: Access, connection: Uuid, event: Uuid) -> impl Future<Output = Result<(Uuid, Known), Error>> + Send;
+
+    /// An event with its path at the provider, unless it is a copy.
+    fn found(&self, access: Access, connection: Uuid, event: Uuid) -> impl Future<Output = Result<(Event, String), Error>> + Send;
 
     /// Takes over one account, unless a sync is at work there.
     fn take(&self, access: Access, connection: Uuid, lease: Duration) -> impl Future<Output = Result<Option<Job>, Error>> + Send;
@@ -464,10 +482,41 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 self.restore(access).await?;
                 self.renew(access).await;
             }
+            Command::Propose { event, original, start, end } => {
+                self.propose(access, connection, event, original.as_deref(), start, end).await?;
+                self.store.retry(access, connection).await?;
+            }
         }
         self.tell(workspace_id);
         self.wake.notify_one();
         Ok(())
+    }
+
+    async fn propose(&self, access: Access, connection: Uuid, event: Uuid, original: Option<&str>, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<(), Error> {
+        if start >= end || end - start > TimeDelta::days(31) || start <= Utc::now() {
+            return Err(Error::Invalid);
+        }
+        let (event, path) = self.store.found(access, connection, event).await?;
+        let original = original.map(|key| domain::original_at(&event, key)).transpose().map_err(|_| Error::Invalid)?;
+        // One time cannot stand for all dates of a series.
+        if event.details.answer.is_none() || matches!(event.details.when, When::AllDay { .. }) || event.rule.is_some() != original.is_some() {
+            return Err(Error::Invalid);
+        }
+        // Each one sends a mail to somebody else.
+        self.attempts.take(access.user_id())?;
+        let credential = self.store.credential(access, connection, "propose").await?;
+        let home = self.store.origin(access, connection).await?.0.unwrap_or_default();
+        let place = Place { credential, home };
+        let done = timeout(CONNECTING, self.provider.propose(&place, &path, &Proposal { original, start, end })).await;
+        if let Some(new) = self.provider.renewed(&place.credential) {
+            self.store.renew(access, connection, &place.credential.password, &new).await?;
+        }
+        match done {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(Fault::Refused)) => Err(Error::Refused),
+            Ok(Err(Fault::Missing)) => Err(Error::NotFound),
+            _ => Err(Error::Provider),
+        }
     }
 
     /// Lets clients load the new state.

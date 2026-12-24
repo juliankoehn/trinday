@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use app::sync::{Credential, Fault, Look, Place, Provider};
+use app::sync::{Credential, Fault, Look, Place, Proposal, Provider};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use microsoft::{Keys, Microsoft};
 use serde_json::{Value, json};
 
@@ -303,6 +304,28 @@ async fn answers_invitations_and_declines_before_deleting() {
     microsoft.delete(&place(), &path("i"), None).await.unwrap();
     let writes: Vec<_> = fake.writes().into_iter().map(|(what, _)| what).collect();
     assert_eq!(writes, ["POST events/i/decline", "DELETE events/i"]);
+}
+
+#[tokio::test]
+async fn asks_for_another_time() {
+    let fake = Fake::default();
+    for (mut event, own) in [(event("i"), false), (series("s"), false), (event("mine"), true)] {
+        event["isOrganizer"] = json!(own);
+        fake.add(event);
+    }
+    let microsoft = fake.start().await;
+    let at = |text: &str| text.parse::<DateTime<Utc>>().unwrap();
+    let mut proposal = Proposal { original: None, start: at("2027-01-20T13:30:00Z"), end: at("2027-01-20T14:00:00Z") };
+    let body = json!({ "sendResponse": true, "proposedNewTime": { "start": { "dateTime": "2027-01-20T13:30:00", "timeZone": "UTC" }, "end": { "dateTime": "2027-01-20T14:00:00", "timeZone": "UTC" } } });
+    microsoft.propose(&place(), &path("i"), &proposal).await.unwrap();
+    assert_eq!(fake.writes(), [("POST events/i/tentativelyAccept".to_owned(), body.clone())]);
+    assert_eq!(microsoft.propose(&place(), &path("mine"), &proposal).await, Err(Fault::Refused));
+    proposal.original = Some(at("2027-01-18T09:00:00Z"));
+    microsoft.propose(&place(), &path("s"), &proposal).await.unwrap();
+    assert_eq!(fake.writes(), [("POST events/s-hit/tentativelyAccept".to_owned(), body)]);
+    proposal.original = Some(at("2027-01-19T09:00:00Z"));
+    assert_eq!(microsoft.propose(&place(), &path("s"), &proposal).await, Err(Fault::Missing));
+    assert_eq!(fake.writes(), []);
 }
 
 #[tokio::test]

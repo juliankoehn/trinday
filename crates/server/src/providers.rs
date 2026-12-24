@@ -1,6 +1,6 @@
 //! All providers of calendars as one. Each account belongs to one of them.
 
-use app::sync::{Credential, Fault, Found, Listing, Look, Place, Provider};
+use app::sync::{Credential, Fault, Found, Listing, Look, Place, Proposal, Provider};
 use domain::Text;
 use caldav::CalDav;
 use google::{GOOGLE, Google};
@@ -47,6 +47,9 @@ impl Provider for Providers {
     }
     async fn delete(&self, place: &Place, path: &str, etag: Option<&str>) -> Result<(), Fault> {
         at!(self, place.credential, provider => provider.delete(place, path, etag))
+    }
+    async fn propose(&self, place: &Place, path: &str, proposal: &Proposal) -> Result<(), Fault> {
+        at!(self, place.credential, provider => provider.propose(place, path, proposal))
     }
     fn renewed(&self, credential: &Credential) -> Option<Text> {
         self.microsoft.as_ref().filter(|_| credential.provider == MICROSOFT)?.renewed(credential)

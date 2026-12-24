@@ -230,3 +230,25 @@ test("undo does not reach past something others know about", async () => {
   await user.keyboard("{Control>}z{/Control}")
   await waitFor(() => expect(api.events.size).toBe(1))
 })
+
+test("another time is proposed where the provider passes it on", async () => {
+  const tomorrow = addDays(today, 1)
+  const instant = (time: string) => new Date(time).toISOString().replace(".000", "")
+  invitation({ when: { ...when, start: `${tomorrow}T09:00`, end: `${tomorrow}T10:00` } })
+  api.connections[0].provider = "microsoft365"
+  await open()
+  const wide = `${tomorrow}T09:00`
+  history.pushState(null, "", `/day/${tomorrow}`)
+  dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.pointerEnter(await card("Einladung"), { pointerType: "mouse" })
+  await user.click(await button("Propose another time"))
+  const dialog = within(await screen.findByRole("dialog", { name: "Propose another time" }))
+  dialog.getByText(/^Kim gets your proposal by email/)
+  const hour = within(dialog.getByRole("group", { name: "Start time" })).getAllByRole("spinbutton")[0]
+  await user.click(hour)
+  await user.keyboard("{ArrowUp}{ArrowUp}")
+  await user.click(dialog.getByRole("button", { name: "Send proposal" }))
+  await waitFor(() => expect(api.commands).toEqual([{ action: "propose", event: A, original: null, start: instant(wide.replace("09:00", "11:00")), end: instant(wide.replace("09:00", "12:00")) }]))
+  await screen.findByText("Proposal sent")
+  expect(screen.queryByRole("dialog", { name: "Propose another time" })).toBeNull()
+})

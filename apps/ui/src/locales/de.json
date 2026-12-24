@@ -621,6 +621,15 @@
     "tentative": "Vielleicht",
     "declined": "Absagen"
   },
+  "propose": {
+    "button": "Andere Zeit vorschlagen",
+    "text": "{name} bekommt deinen Vorschlag per E-Mail. Bis dahin steht deine Antwort auf „Vielleicht“.",
+    "send": "Vorschlag senden",
+    "sent": "Vorschlag gesendet",
+    "past": "Die neue Zeit muss in der Zukunft liegen.",
+    "refused": "Für diesen Termin sind keine Vorschläge erlaubt.",
+    "failed": "Der Vorschlag ist nicht angekommen. Versuch es später noch einmal."
+  },
   "answered": {
     "accepted": "Zugesagt",
     "tentative": "Mit Vielleicht geantwortet",
