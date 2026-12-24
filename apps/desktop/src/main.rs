@@ -150,6 +150,12 @@ fn show_on_map(place: String) -> Result<(), String> {
     browse(&map_of(&place))
 }
 
+/// Opens the page where people make a password for the app.
+#[tauri::command]
+fn open_apple() -> Result<(), String> {
+    browse("https://account.apple.com")
+}
+
 /// Opens the page of the website where an account at this provider is connected.
 #[tauri::command]
 fn connect_calendar(provider: String) -> Result<(), String> {
@@ -260,7 +266,7 @@ fn main() {
         .manage(update::Ready::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, connect_calendar, export::export, export::show_export, join, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
+            api, background, connect_calendar, export::export, export::show_export, join, open_apple, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
             update::updates, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })

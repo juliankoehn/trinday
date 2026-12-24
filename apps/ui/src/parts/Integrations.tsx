@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react"
 import type { Connection } from "../api"
 import { CATALOG, type Integration } from "../catalog"
 import { t } from "../i18n"
-import type { Grants } from "../shell"
+import { APPLE, type Grants, openApple } from "../shell"
 import type { State, Store } from "../store"
 import { Brand } from "./brands"
 import { Connections } from "./Connections"
@@ -79,10 +79,23 @@ function Detail({ integration, connections, onBack, children }: { integration: I
   )
 }
 
+/** Turns the address of the Apple account in a text into a link. */
+function linked(text: string) {
+  const [before, after] = text.split(APPLE)
+  if (after === undefined) return text
+  return (
+    <>
+      {before}
+      <a href={`https://${APPLE}`} target="_blank" rel="noopener noreferrer" onClick={openApple} className="font-medium underline underline-offset-2">{APPLE}</a>
+      {after}
+    </>
+  )
+}
+
 const Steps = ({ items }: { items: string[] }) => (
   <ol className="mb-5 flex max-w-130 flex-col gap-2.5 leading-relaxed">
     {items.map((item, index) => (
-      <li key={item} className="flex gap-3"><span aria-hidden="true" className="grid size-5.5 shrink-0 place-items-center rounded-full bg-hover text-xs font-semibold">{index + 1}</span>{item}</li>
+      <li key={item} className="flex gap-3"><span aria-hidden="true" className="grid size-5.5 shrink-0 place-items-center rounded-full bg-hover text-xs font-semibold">{index + 1}</span><span className="min-w-0">{linked(item)}</span></li>
     ))}
   </ol>
 )

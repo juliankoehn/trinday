@@ -224,3 +224,12 @@ export function showOnMap(place: string) {
   if (tauri) void tauri.core.invoke("show_on_map", { place }).catch(() => {})
   else window.open(`https://www.openstreetmap.org/search?query=${encodeURIComponent(place)}`, "_blank", "noopener,noreferrer")
 }
+
+/** Where people make a password for an app. */
+export const APPLE = "account.apple.com"
+/** The desktop app opens no links by itself, so its shell does it. */
+export function openApple(event: { preventDefault: () => void }) {
+  if (!tauri) return
+  event.preventDefault()
+  void tauri.core.invoke("open_apple").catch(() => {})
+}

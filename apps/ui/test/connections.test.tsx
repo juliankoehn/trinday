@@ -66,7 +66,7 @@ test("integrations have a page each, and planned ones offer nothing to connect",
   await user.click(main.getByRole("button", { name: "Integrations" }))
   expect(document.activeElement).toBe(await button(/^Zoom/))
   await user.click(await button(/^iCloud/))
-  expect(screen.getByText(/account\.apple\.com/)).toBeTruthy()
+  expect(screen.getByRole("link", { name: "account.apple.com" }).getAttribute("href")).toBe("https://account.apple.com")
   expect(await button("Connect")).toBeTruthy()
   await user.click(within(screen.getByRole("navigation", { name: "Settings" })).getByRole("button", { name: "Integrations" }))
   await screen.findByRole("heading", { name: "Video calls" })
