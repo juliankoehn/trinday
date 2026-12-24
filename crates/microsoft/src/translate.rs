@@ -319,7 +319,13 @@ pub fn text(item: &Value, name: &str, extra: &Extra) -> Option<String> {
 
 /// The way into a meeting is shown as the place when there is no other, so people can join from here.
 fn place(item: &Value) -> &str {
-    Some(string(&item["location"], "displayName")).filter(|place| !place.is_empty()).unwrap_or(string(&item["onlineMeeting"], "joinUrl"))
+    let named = string(&item["location"], "displayName");
+    if named.is_empty() || item["isOnlineMeeting"] == true && only_teams(named) { string(&item["onlineMeeting"], "joinUrl") } else { named }
+}
+
+/// Microsoft names a place "Microsoft Teams Meeting", in the language of the user, when there is no other.
+fn only_teams(place: &str) -> bool {
+    place.contains("Microsoft Teams") && place.len() < 80 && !place.contains(|c: char| c.is_ascii_digit() || ";,/:".contains(c))
 }
 
 /// Up to one reminder, and only before the start.
@@ -489,7 +495,8 @@ fn spoken(mut changed: Map<String, Value>, item: &Value) -> Option<(Map<String, 
         _ => None,
     };
     let link = string(&item["onlineMeeting"], "joinUrl");
-    if changed.get("location").is_some_and(|place| !link.is_empty() && place["displayName"] == link) {
+    let named = string(&item["location"], "displayName");
+    if changed.get("location").is_some_and(|place| [link, named].iter().any(|known| !known.is_empty() && place["displayName"] == *known)) {
         changed.remove("location");
     }
     let mut own = vec![];
