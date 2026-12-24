@@ -1,5 +1,16 @@
 #!/bin/sh
 # FerrisKey never removes attempts to sign in, and anyone can start them.
-gosu postgres psql -v ON_ERROR_STOP=1 -Xqd ferriskey \
+set -eu
+sql() { gosu postgres psql -v ON_ERROR_STOP=1 -Xq "$@"; }
+sql -d ferriskey \
   -c "delete from broker_auth_sessions where expires_at < now() - interval '1 hour'" \
-  -c "delete from auth_sessions where expires_at < now() at time zone 'utc' - interval '1 hour'"
+  -c "delete from auth_sessions where expires_at < now() at time zone 'utc' - interval '1 hour'" \
+  -c "delete from magic_links where expires_at < now() at time zone 'utc'"
+# Anyone can ask for a link to any address, which makes an account. Those that nobody ever opened go after two days.
+[ "$(sql -Atd trinday -c "select to_regclass('app_user') is not null")" = t ] || exit 0
+used=$(sql -Atd trinday -c "select coalesce(json_agg(subject), '[]') from app_user")
+[ -n "$used" ]
+printf '%s' "$used" | sql -d ferriskey -c "create temp table used (all_of json)" -c "\\copy used from stdin with (format csv, quote e'\\x01', delimiter e'\\x02')" -c "
+  delete from users u using realms r where r.id = u.realm_id and r.name = 'trinday' and u.client_id is null and u.created_at < now() at time zone 'utc' - interval '2 days'
+    and not exists (select from identity_provider_links l where l.user_id = u.id)
+    and u.id::text not in (select json_array_elements_text(all_of) from used)"

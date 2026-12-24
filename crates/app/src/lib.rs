@@ -9,6 +9,8 @@ pub mod sync;
 mod travel;
 mod words;
 
+pub use attempts::Attempts;
+
 use std::fmt;
 use std::future::Future;
 

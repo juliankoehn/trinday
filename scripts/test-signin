@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plays signing in through the containers of the server image, with a stand-in for Google on this computer.
 Run it after raising the version of FerrisKey. Needs docker, and requests, PyJWT and cryptography for Python."""
-import base64, hashlib, http.server, json, os, secrets, shutil, subprocess, sys, tempfile, threading, time, urllib.parse
+import base64, email, email.policy, hashlib, http.server, json, os, re, secrets, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse
 import jwt, requests, urllib3
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -42,6 +42,30 @@ GOOGLE = "http://127.0.0.1:4900"
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
+mails = []
+
+
+class Mailbox(socketserver.StreamRequestHandler):
+    """Stands in for our own server, which takes the mail of FerrisKey."""
+    def handle(self):
+        say = lambda text: self.wfile.write(text.encode() + b"\r\n")
+        say("220 ready")
+        while line := self.rfile.readline().decode().strip():
+            word = line[:4].upper()
+            if word == "EHLO": say("250-ready\r\n250 AUTH PLAIN")
+            elif word == "AUTH": say("235 fine")
+            elif word == "DATA":
+                say("354 go on"); body = b""
+                while (part := self.rfile.readline()) != b".\r\n": body += part
+                mails.append(email.message_from_bytes(body, policy=email.policy.default)); say("250 ok")
+            elif word == "QUIT": return say("221 bye")
+            else: say("250 ok")
+
+
+mailbox = socketserver.ThreadingTCPServer((HOST, 0), Mailbox)
+threading.Thread(target=mailbox.serve_forever, daemon=True).start()
+
+
 def run(*command, **more): return subprocess.run(command, check=True, capture_output=True, text=True, **more).stdout.strip()
 def is_(what, got, expected):
     if got != expected: raise SystemExit(f"FAILED {what}: expected {expected!r}, got {got!r}")
@@ -55,7 +79,7 @@ def stop(): subprocess.run(["docker", "rm", "-f", "-v", *names], capture_output=
 
 def setup():
     run("docker", "run", "-d", "--name", names[2], "--memory", "128m", "--network", f"container:{names[0]}", "-v", "trinday-test-data:/data", "-v", "trinday-test-run:/run/trinday", "-v", "trinday-test-run:/run/both",
-        "-e", f"SIGNIN={SIGNIN}", "-e", f"APP={APP}", "-e", f"AUDIENCE={AUDIENCE}", "-e", "GOOGLE_CLIENT_ID=google-client", "-e", f"GOOGLE_URL={GOOGLE}", "-e", "PGHOST=/run/trinday/db", "trinday/ops:test", "/bin/supervise", "/ops/signin")
+        "-e", f"SIGNIN={SIGNIN}", "-e", f"APP={APP}", "-e", f"AUDIENCE={AUDIENCE}", "-e", "GOOGLE_CLIENT_ID=google-client", "-e", f"GOOGLE_URL={GOOGLE}", "-e", f"MAIL_HOST={HOST}", "-e", f"MAIL_PORT={mailbox.server_address[1]}", "-e", "PGHOST=/run/trinday/db", "trinday/ops:test", "/bin/supervise", "/ops/signin")
 
 
 def wait(what, ready):
@@ -130,9 +154,12 @@ try:
     wait("the second setup did not finish", lambda: "with Google is set up" in logs(names[2]))
     is_("and changes nothing the second time", "is set up\n" in logs(names[2]).replace("signing in with Google is set up\n", ""), False)
 
+    is_("links by mail are on, and the rest stays as it was", run("docker", "exec", names[2], "gosu", "postgres", "psql", "-XqAt", "-d", "ferriskey", "-c", "select magic_link_enabled, magic_link_ttl_minutes, refresh_token_lifetime_secs, user_registration_enabled, (select count(*) from email_templates t where t.realm_id = r.id) from realm_settings s join realms r on r.id = s.realm_id where r.name = 'trinday'"), "t|10|2592000|f|1")
+    run("docker", "exec", "-d", names[2], "sh", "-c", "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 4\\r\\nConnection: close\\r\\n\\r\\nours' | nc -l -p 4870")
+    is_("asking for a link reaches our own server", ask("GET", "/signin/link").text, "ours")
     page = ask("GET", f"{REALM}/authentication/login?client_id=a&redirect_uri=b")
     is_("our page opens", (page.status_code, "Mit Google anmelden" in page.text, page.headers["content-security-policy"][:18]), (200, True, "default-src 'none'"))
-    for path in ("/realms/master", REALM, f"{REALM}/users", f"{REALM}/clients", f"{REALM}/identity-providers", f"{REALM}/login-actions/authenticate", "/realms/master/protocol/openid-connect/token", "/config", f"{REALM}%2Fusers", f"{REALM}/protocol/openid-connect/token/../../../users"):
+    for path in ("/realms/master", REALM, f"{REALM}/users", f"{REALM}/clients", f"{REALM}/identity-providers", f"{REALM}/login-actions/authenticate", f"{REALM}/login-actions/send-magic-link", f"{REALM}/login-actions/forgot-password", f"{REALM}/protocol/openid-connect/registrations", "/realms/master/protocol/openid-connect/token", "/config", f"{REALM}%2Fusers", f"{REALM}/protocol/openid-connect/token/../../../users"):
         address = requests.Request("GET", SITE).prepare(); address.url = SITE + path  # Sent exactly like this.
         codes = [session.send(address, verify=False, allow_redirects=False).status_code, ask("POST", path).status_code]
         is_(f"closed from outside: {path}", all(code in (404, 405) for code in codes), True)
@@ -182,10 +209,59 @@ try:
     line = run("docker", "exec", names[2], "grep", "CALENDAR_SIGNIN_CLIENT_SECRET", "/data/secrets/server.env").split("=", 1)[1]
     inside = lambda *c: run("docker", "exec", names[2], "curl", "-s", *c)
     manage = json.loads(inside(f"http://127.0.0.1:4880{REALM}/protocol/openid-connect/token", "-d", "grant_type=client_credentials", "-d", "client_id=trinday-server", "-d", f"client_secret={line}"))["access_token"]
+    # Signing in by mail, the way our server does it.
+    inner = f"http://127.0.0.1:4880{REALM}"
+    post = lambda path, body, *more: inside("-o", "/dev/null", "-w", "%{http_code}", "-H", "content-type: application/json", "-d", json.dumps(body), *more, inner + path)
+    welcome = lambda who: post("/users", {"username": who, "email": who, "email_verified": True}, "-H", f"Authorization: Bearer {manage}")
+    def link(who, client="trinday-web", redirect=f"https://{APP}/auth/callback"):
+        verifier, state, _ = begin(client, redirect)
+        before = len(mails)
+        is_("the service takes the request", post("/login-actions/send-magic-link", {"email": who}, "-H", f"Cookie: FERRISKEY_SESSION={session.cookies.get('FERRISKEY_SESSION')}"), "200")
+        found = re.findall(r"https://\S+", mails[-1].get_body(("plain",)).get_content()) if len(mails) > before else [None]
+        return found[0], verifier, redirect
+    def use(address): return ask("GET", f"{REALM}/login-actions/verify-magic-link?{urllib.parse.urlsplit(address).query}")
+    def enter(address, verifier, redirect):
+        back = use(address).json()["url"]
+        assert back.startswith(redirect), back
+        code = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(back).query))["code"]
+        return ask("POST", f"{REALM}/protocol/openid-connect/token", data={"grant_type": "authorization_code", "client_id": "trinday-web", "code": code, "redirect_uri": redirect, "code_verifier": verifier}).json()
+    is_("whoever is unknown gets no link", link("grace@example.com")[0], None)
+    is_("our server may add people", welcome("grace@example.com"), "200")
+    is_("and hears when they are there already", welcome("grace@example.com"), "400")
+    address, verifier, redirect = link("grace@example.com")
+    is_("the link has the form our server looks for", bool(re.fullmatch(re.escape(f"{issuer}/authentication/magic-link?") + r"[A-Za-z0-9_.=&%~-]+", address)), True)
+    page = ask("GET", urllib.parse.urlsplit(address).path)
+    is_("it opens our page, which may ask the service", (page.status_code, 'id="link"' in page.text, "connect-src 'self'" in page.headers["content-security-policy"]), (200, True, True))
+    kept = dict(session.cookies); session.cookies.clear()
+    is_("another browser cannot use it", use(address).status_code >= 400, True)
+    session.cookies.update(kept)
+    grace, claims = check(enter(address, verifier, redirect))
+    is_("but the one that asked can", (claims.get("email"), claims.get("name") or None), ("grace@example.com", None))
+    is_("and only once", use(address).status_code >= 400, True)
+    ada, verifier, redirect = link("ada@example.com")
+    is_("someone from Google gets into the same account by mail", check(enter(ada, verifier, redirect))[0], subject)
+    google, person_before = dict(person), subject
+    person.update({"sub": "5678", "email": "grace@example.com", "name": "Grace Hopper", "given_name": "Grace", "family_name": "Hopper"})
+    is_("and someone from the mail into the same one with Google", check(sign_in("trinday-web", f"https://{APP}/auth/callback"))[0], grace)
+    person.update(google)
+    for who in ("new@example.com", "old@example.com", "used@example.com"): welcome(who)
+    db("update users set created_at = created_at - interval '3 days' where email not like 'new@%'")
+    used = db("select id from users where email = 'used@example.com'")
+    main = lambda command: run("docker", "exec", names[2], "gosu", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-XqAt", "-d", "trinday", "-c", command)
+    run("docker", "exec", names[2], "/ops/tidy-signin")
+    people = "select string_agg(email, ' ' order by email) from users where email like '%@example.com'"
+    is_("without a list of users nobody is removed", db(people), "ada@example.com grace@example.com new@example.com old@example.com used@example.com")
+    main(f"create table app_user (subject text); insert into app_user values ('{used}')")
+    run("docker", "exec", names[2], "/ops/tidy-signin")
+    is_("accounts nobody ever used are removed", db(people), "ada@example.com grace@example.com new@example.com used@example.com")
+    is_("our server is still there", db("select count(*) from users where client_id is not null") != "0", True)
+
+    fresh = sign_in("trinday-desktop", "http://127.0.0.1:51089/callback")
     remove = lambda: inside("-o", "/dev/null", "-w", "%{http_code}", "-X", "DELETE", "-H", f"Authorization: Bearer {manage}", f"http://127.0.0.1:4880{REALM}/users/{subject}")
     is_("our server may delete people, whatever strangers try", (remove(), remove()), ("200", "404"))
     is_("which ends their sign-in", refresh(fresh["refresh_token"]).status_code, 400)
-    is_("nothing in the logs names a person", any(x in run("docker", "logs", n) + logs(n) for n in names for x in ("ada@", "Lovelace")), False)
+    names_someone = lambda line: any(x in line for x in ("ada@", "grace@", "Lovelace", "magic_token"))
+    is_("nothing in the logs names a person", [f"{n}: {line[:400]}" for n in names for line in (run("docker", "logs", n) + "\n" + logs(n)).splitlines() if names_someone(line)], [])
     print("memory:", run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *names).replace("\n", ", "))
     if "--keep" in sys.argv: input("open " + SITE + ", press Enter to end ")
     print("all good")

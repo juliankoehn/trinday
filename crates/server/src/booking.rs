@@ -28,7 +28,7 @@ pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service
 }
 
 /// Tells visitors apart. The proxy in front of us names their address last and drops what they claim themselves.
-fn from(headers: &HeaderMap) -> String {
+pub(crate) fn from(headers: &HeaderMap) -> String {
     let last = headers.get("x-forwarded-for").and_then(|value| value.to_str().ok()).and_then(|value| value.rsplit(',').next());
     match last.and_then(|address| address.trim().parse().ok()) {
         Some(IpAddr::V4(address)) => address.to_string(),

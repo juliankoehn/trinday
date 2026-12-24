@@ -29,5 +29,8 @@
   "guestCancelled": ["Cancelled", "{name} cancelled. The time is free again."],
   "guestWrote": ["Message", "{name} wrote:"],
   "declinedButKept": "[Declined. You changed the event, so it is still in your calendar. Please delete it yourself.]",
+  "signIn": ["Sign in to Trinday", "This link signs you in to Trinday."],
+  "signInNow": "Sign in",
+  "signInFoot": "The link works for ten minutes, only once and only in the browser where you asked for it. If that was not you, you can delete this mail.",
   "busy": "Busy"
 }
