@@ -7,18 +7,19 @@ mod access;
 mod translate;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use access::Access;
 use app::sync::{Credential, Fault, Found, Listing, Look, Offered, Place, Provider, Resource};
-use chrono::{DateTime, NaiveTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, Days, NaiveDate, NaiveTime, SecondsFormat, TimeDelta, Utc};
 use domain::Text;
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, Method, Url};
 use serde_json::{Map, Value, json};
 use translate::{Changes, Extra, MARK, Original, REMINDERS, Single, changes, original, string, text};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 pub use access::{Keys, SCOPES};
@@ -30,6 +31,7 @@ const LARGEST_EVENT: usize = 1 << 20;
 const MOST_EVENTS: usize = 50_000;
 const MOST_CALENDARS: usize = 200;
 /// Microsoft takes four requests at the same time for one mailbox.
+const ROOM: usize = 4;
 const AT_ONCE: usize = 3;
 /// Events on a page, with all they say and with their versions only.
 const FULL_PAGE: usize = 100;
@@ -37,6 +39,7 @@ const PAGE: usize = 1000;
 /// Pages overlap, so an event deleted meanwhile does not push another one out of sight.
 const OVERLAP: usize = 20;
 /// Tells names of this app from those of others.
+const HOME: &str = "microsoft:";
 const OURS: &str = "trinday-";
 const FIELDS: &str = "id,changeKey,transactionId,type,subject,body,start,end,originalStartTimeZone,location,isAllDay,showAs,sensitivity,isReminderOn,reminderMinutesBeforeStart,attendees,organizer,isOrganizer,responseStatus,recurrence,isCancelled,isOnlineMeeting,onlineMeeting,lastModifiedDateTime";
 
@@ -52,8 +55,10 @@ pub struct Microsoft {
 struct Known {
     /// By account and calendar.
     calendars: HashMap<(String, String), Extra>,
-    /// The ids of events that got their name here, by account and name.
-    ids: HashMap<(String, Uuid), String>,
+    /// The ids of events that got their name here, by account, calendar and name.
+    ids: HashMap<(String, String, Uuid), String>,
+    /// How many more requests each account may have at the same time.
+    room: HashMap<String, Arc<Semaphore>>,
 }
 
 /// A slash would end the name in a path.
@@ -122,6 +127,8 @@ impl Microsoft {
         let mut url = self.api.clone();
         // Ids are escaped one by one, so none of them can lead anywhere else.
         url.path_segments_mut().map_err(|()| Fault::Refused)?.pop_if_empty().push("me").extend(path);
+        let room = self.lock().room.entry(account(credential)).or_insert_with(|| Arc::new(Semaphore::new(ROOM))).clone();
+        let _room = room.acquire().await.map_err(|_| Fault::Later(None))?;
         // A token can be taken back before it ends. Then a fresh one tells whether the user is still signed in.
         for fresh in [false, true] {
             let token = self.access.token(credential, fresh).await?;
@@ -163,12 +170,12 @@ impl Microsoft {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn remember(&self, credential: &Credential, name: Uuid, id: &str) {
+    fn remember(&self, credential: &Credential, calendar: &str, name: Uuid, id: &str) {
         let mut known = self.lock();
         if known.ids.len() > 200_000 {
             known.ids.clear();
         }
-        known.ids.insert((account(credential), name), id.to_owned());
+        known.ids.insert((account(credential), calendar.to_owned(), name), id.to_owned());
     }
 
     /// All events of a calendar, each as itself or as a series.
@@ -195,9 +202,11 @@ impl Microsoft {
             }
             skip += step;
         }
+        let mut named = HashSet::new();
         for item in &found {
-            if let Some(name) = ours(item) {
-                self.remember(credential, name, string(item, "id"));
+            // A copy of an event has its name as well, and is younger.
+            if let Some(name) = ours(item).filter(|name| named.insert(*name)) {
+                self.remember(credential, calendar, name, string(item, "id"));
             }
         }
         Ok(found)
@@ -206,7 +215,7 @@ impl Microsoft {
     /// The id behind a name. After a start of the server only a list knows it.
     async fn id(&self, credential: &Credential, calendar: &str, name: &str) -> Result<Option<String>, Fault> {
         let Some(name) = Uuid::try_parse(name).ok() else { return Ok(Some(name.replace('~', "/"))) };
-        let key = (account(credential), name);
+        let key = (account(credential), calendar.to_owned(), name);
         let known = self.lock().ids.get(&key).cloned();
         if known.is_some() {
             return Ok(known);
@@ -224,14 +233,16 @@ impl Microsoft {
         }
     }
 
-    async fn extra(&self, credential: &Credential, calendar: &str) -> Result<Extra, Fault> {
-        let key = (account(credential), calendar.to_owned());
+    async fn extra(&self, place: &Place, calendar: &str) -> Result<Extra, Fault> {
+        // The main address can change while the account stays connected under the one before.
+        let me = place.home.strip_prefix(HOME).filter(|me| !me.is_empty()).map_or_else(|| account(&place.credential), Into::into);
+        let key = (me, calendar.to_owned());
         let known = self.lock().calendars.get(&key).cloned();
         if let Some(extra) = known {
             return Ok(extra);
         }
-        let entry = self.get(credential, &["calendars", calendar], &[]).await?;
-        Ok(self.keep(&account(credential), calendar, &entry))
+        let entry = self.get(&place.credential, &["calendars", calendar], &[]).await?;
+        Ok(self.keep(&key.0, calendar, &entry))
     }
 
     fn keep(&self, me: &str, calendar: &str, entry: &Value) -> Extra {
@@ -277,13 +288,13 @@ impl Provider for Microsoft {
                 marker: None,
             }
         });
-        Ok(Found { calendars: calendars.collect(), home: format!("microsoft:{main}"), addresses: Some(vec![main]), complete })
+        Ok(Found { calendars: calendars.collect(), home: format!("{HOME}{main}"), addresses: Some(vec![main]), complete })
     }
 
     /// Always everything there is. The first time with what it says, later only which version it has.
     async fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> Result<Listing, Fault> {
         let id = calendar_of(calendar).ok_or(Fault::Missing)?;
-        let extra = self.extra(&place.credential, id).await?;
+        let extra = self.extra(place, id).await?;
         let events = match since {
             None => self.events(&place.credential, id, FULL_PAGE, &[("$select", FIELDS.into()), ("$expand", own_properties())]).await?,
             Some(_) => self.events(&place.credential, id, PAGE, &[("$select", "id,changeKey,transactionId".into())]).await?,
@@ -291,7 +302,7 @@ impl Provider for Microsoft {
         let mut listing = Listing { items: vec![], gone: vec![], marker: Some("seen".into()), complete: true, known: vec![] };
         for item in events {
             // Someone may have copied an event together with its name.
-            let own = ours(&item).filter(|name| self.lock().ids.get(&(account(&place.credential), *name)).is_some_and(|id| id == string(&item, "id")));
+            let own = ours(&item).filter(|name| self.lock().ids.get(&(account(&place.credential), id.to_owned(), *name)).is_some_and(|id| id == string(&item, "id")));
             let name = own.map_or_else(|| file(string(&item, "id")), |name| name.to_string());
             listing.items.push((format!("{id}/{name}.ics"), Some(string(&item, "changeKey").to_owned())));
             // The list does not tell which dates of a series are different.
@@ -304,7 +315,7 @@ impl Provider for Microsoft {
 
     async fn fetch(&self, place: &Place, calendar: &str, paths: &[String]) -> Result<Vec<Look>, Fault> {
         let calendar = calendar_of(calendar).ok_or(Fault::Missing)?;
-        let extra = &self.extra(&place.credential, calendar).await?;
+        let extra = &self.extra(place, calendar).await?;
         let one = |path: &String| {
             let path = path.clone();
             async move {
@@ -319,7 +330,7 @@ impl Provider for Microsoft {
     async fn put(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> Result<(), Fault> {
         let (calendar, name) = split(path).ok_or(Fault::Refused)?;
         let credential = &place.credential;
-        let extra = self.extra(credential, calendar).await?;
+        let extra = self.extra(place, calendar).await?;
         let Some(etag) = etag else { return self.create(credential, calendar, name, &extra, raw).await };
         let id = self.id(credential, calendar, name).await?.ok_or(Fault::Missing)?;
         let item = self.event(credential, calendar, &id).await?.ok_or(Fault::Missing)?;
@@ -333,8 +344,9 @@ impl Provider for Microsoft {
             return Err(Fault::Refused);
         }
         let event = ["calendars", calendar, "events", &id];
+        let told = changed.answer;
         if let Some(answer) = changed.answer {
-            self.answer(credential, &event, answer).await?;
+            self.answer(credential, &event, answer, true).await?;
         }
         if !changed.event.is_empty() {
             self.send(credential, Method::PATCH, &event, &[], Some(std::mem::take(&mut changed.event).into())).await?;
@@ -343,15 +355,15 @@ impl Provider for Microsoft {
         if moved {
             let item = self.event(credential, calendar, &id).await?.ok_or(Fault::Missing)?;
             changed = changes(&item, name, &extra, raw).ok_or(Fault::Refused)?;
-            return self.dates(credential, &event, &item, changed.dates).await;
+            return self.dates(credential, &event, &item, changed.dates, told).await;
         }
-        self.dates(credential, &event, &item, changed.dates).await
+        self.dates(credential, &event, &item, changed.dates, told).await
     }
 
     async fn delete(&self, place: &Place, path: &str, etag: Option<&str>) -> Result<(), Fault> {
         let (calendar, name) = split(path).ok_or(Fault::Missing)?;
         let credential = &place.credential;
-        let extra = self.extra(credential, calendar).await?;
+        let extra = self.extra(place, calendar).await?;
         let id = self.id(credential, calendar, name).await?.ok_or(Fault::Missing)?;
         let item = self.event(credential, calendar, &id).await?.ok_or(Fault::Missing)?;
         if etag.is_some_and(|etag| etag != string(&item, "changeKey")) {
@@ -361,8 +373,8 @@ impl Provider for Microsoft {
         // Guests hear from Microsoft that it is off. Who invited hears from the user, unless it is over.
         let response = string(&item["responseStatus"], "response");
         let open = ["accepted", "tentativelyAccepted", "notResponded"].contains(&response) && item["isCancelled"] != true;
-        if extra.main && item["isOrganizer"] == false && open && (item["recurrence"].is_object() || !over(&item)) {
-            match self.answer(credential, &event, "decline").await {
+        if extra.main && item["isOrganizer"] == false && open && !over(&item) {
+            match self.answer(credential, &event, "decline", true).await {
                 Ok(()) | Err(Fault::Missing | Fault::Refused) => {}
                 failed => return failed,
             }
@@ -381,6 +393,26 @@ fn answers(changed: &Changes) -> bool {
 }
 
 fn over(item: &Value) -> bool {
+    let (range, pattern) = (&item["recurrence"]["range"], &item["recurrence"]["pattern"]);
+    let last = match string(range, "type") {
+        "" => None,
+        "endDate" => NaiveDate::parse_from_str(string(range, "endDate"), "%Y-%m-%d").ok(),
+        "numbered" => {
+            // At the latest. Counting its dates is not worth it.
+            let step = match string(pattern, "type") {
+                "daily" => 1,
+                "weekly" => 7,
+                "absoluteMonthly" | "relativeMonthly" => 31,
+                _ => 366,
+            };
+            let days = step * pattern["interval"].as_u64().unwrap_or(1).max(1) * range["numberOfOccurrences"].as_u64().unwrap_or(u64::from(u16::MAX));
+            NaiveDate::parse_from_str(string(range, "startDate"), "%Y-%m-%d").ok().and_then(|start| start.checked_add_days(Days::new(days)))
+        }
+        _ => return false,
+    };
+    if item["recurrence"].is_object() {
+        return last.is_some_and(|last| last + Days::new(2) < DateTime::<Utc>::from(SystemTime::now()).date_naive());
+    }
     let end = string(&item["end"], "dateTime");
     let now = DateTime::<Utc>::from(SystemTime::now()).format("%Y-%m-%dT%H:%M:%S").to_string();
     // Both are in UTC and in the same form.
@@ -388,15 +420,15 @@ fn over(item: &Value) -> bool {
 }
 
 impl Microsoft {
-    async fn answer(&self, credential: &Credential, event: &[&str], answer: &str) -> Result<(), Fault> {
+    async fn answer(&self, credential: &Credential, event: &[&str], answer: &str, tell: bool) -> Result<(), Fault> {
         let path = [event, &[answer]].concat();
-        self.send(credential, Method::POST, &path, &[], Some(json!({ "sendResponse": true }))).await.map(drop)
+        self.send(credential, Method::POST, &path, &[], Some(json!({ "sendResponse": tell }))).await.map(drop)
     }
 
     async fn create(&self, credential: &Credential, calendar: &str, name: &str, extra: &Extra, raw: &str) -> Result<(), Fault> {
         let own = Uuid::try_parse(name).map_err(|_| Fault::Refused)?;
         // An earlier attempt came through although nobody heard back.
-        if self.lock().ids.contains_key(&(account(credential), own)) {
+        if self.lock().ids.contains_key(&(account(credential), calendar.to_owned(), own)) {
             return Err(Fault::Changed);
         }
         let made = changes(&Value::Null, name, extra, raw).ok_or(Fault::Refused)?;
@@ -404,23 +436,26 @@ impl Microsoft {
         event.insert("transactionId".into(), format!("{OURS}{own}").into());
         let item = self.send(credential, Method::POST, &["calendars", calendar, "events"], &[], Some(event.into())).await?;
         let id = Some(string(&item, "id")).filter(|id| !id.is_empty()).ok_or(Fault::Later(None))?.to_owned();
-        self.remember(credential, own, &id);
+        self.remember(credential, calendar, own, &id);
         if made.dates.is_empty() {
             return Ok(());
         }
         let item = self.event(credential, calendar, &id).await?.ok_or(Fault::Missing)?;
-        self.dates(credential, &["calendars", calendar, "events", &id], &item, made.dates).await
+        self.dates(credential, &["calendars", calendar, "events", &id], &item, made.dates, None).await
     }
 
-    /// Changes single dates of a series.
-    async fn dates(&self, credential: &Credential, series: &[&str], item: &Value, dates: Vec<Single>) -> Result<(), Fault> {
+    /// Changes single dates of a series. `told` is what the host just heard about all of it.
+    async fn dates(&self, credential: &Credential, series: &[&str], item: &Value, dates: Vec<Single>, told: Option<&str>) -> Result<(), Fault> {
+        // One that cannot be does not hold up the others.
+        let mut refused = false;
         for date in dates {
             let id = match date.id {
                 Some(id) => Some(id),
                 None => self.instance(credential, series, item, date.original).await?,
             };
             let Some(id) = id else {
-                if date.loose { continue } else { return Err(Fault::Refused) }
+                refused |= !date.loose;
+                continue;
             };
             let path = [&series[..series.len() - 1], &[id.as_str()]].concat();
             let done = async {
@@ -428,7 +463,7 @@ impl Microsoft {
                     return self.send(credential, Method::DELETE, &path, &[], None).await.map(drop);
                 }
                 if let Some(answer) = date.answer {
-                    self.answer(credential, &path, answer).await?;
+                    self.answer(credential, &path, answer, told != Some(answer)).await?;
                 }
                 if !date.event.is_empty() {
                     self.send(credential, Method::PATCH, &path, &[], Some(date.event.into())).await?;
@@ -437,10 +472,11 @@ impl Microsoft {
             };
             match done.await {
                 Err(Fault::Missing) if date.loose => {}
+                Err(Fault::Refused) => refused = true,
                 done => done?,
             }
         }
-        Ok(())
+        if refused { Err(Fault::Refused) } else { Ok(()) }
     }
 
     async fn instance(&self, credential: &Credential, series: &[&str], item: &Value, at: Original) -> Result<Option<String>, Fault> {

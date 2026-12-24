@@ -371,7 +371,11 @@ async fn nobody_gets_calendars_of_others_slipped_in() {
         assert!(cookies(&headers)[0].contains("Max-Age=0"), "{query}");
     }
 
+    // What began at one provider does not go on at another.
+    let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/microsoft/callback?code=one&state={state}"), &begun, Some("cross-site")).await;
+    assert_eq!(to(&headers), "/settings/integrations/microsoft365?connect=failed");
     let finish = json!({ "workspace": ws, "tz": "Europe/Berlin" });
+    assert_eq!(tell(&api, "/auth/calendar/microsoft/finish", &format!("{session}; {begun}.one"), OWN, finish.clone()).await.0, 403);
     let path = "/auth/calendar/google/finish";
     let both = |code: &str| format!("{session}; {begun}.{code}");
     assert_eq!(tell(&api, path, &both("one"), Some("cross-site"), finish.clone()).await.0, 401);

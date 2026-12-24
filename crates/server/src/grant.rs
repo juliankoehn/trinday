@@ -76,7 +76,7 @@ async fn start<I: Identity, S: Store, P: Provider>(
     let grantor = web.grantor(&to).ok_or(Error::NotFound)?;
     let start = Start::new();
     let url = address(&grantor.config, &grantor.redirect(&web), &start).map_err(|_| Error::Provider)?;
-    let cookie = kept(&format!("{}.{}.{workspace}", start.state, start.verifier), 900);
+    let cookie = kept(&format!("{to}.{}.{}.{workspace}", start.state, start.verifier), 900);
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "url": url }))).into_response())
 }
 
@@ -90,10 +90,10 @@ struct Answer {
 async fn callback(Path(to): Path<String>, Extension(web): Extension<Arc<Web>>, Query(answer): Query<Answer>, headers: HeaderMap) -> Response {
     let Some(grantor) = web.grantor(&to) else { return Failure(Error::NotFound).into_response() };
     // Only the browser that started may go on, or someone could slip their own calendars to others.
-    let begun = cookie(&headers, GRANT).filter(|value| value.split('.').count() == 3);
-    let same = begun.and_then(|value| value.split('.').next()).is_some_and(|state| !state.is_empty() && answer.state.as_deref() == Some(state));
+    let begun = cookie(&headers, GRANT).filter(|value| value.split('.').count() == 4 && value.split('.').next() == Some(to.as_str()));
+    let same = begun.and_then(|value| value.split('.').nth(1)).is_some_and(|state| !state.is_empty() && answer.state.as_deref() == Some(state));
     // The code goes into a cookie, so it must not be able to end one.
-    let code = answer.code.filter(|code| code.len() <= 2048 && code.bytes().all(|b| b.is_ascii_graphic() && !b"\",;\\".contains(&b)));
+    let code = answer.code.filter(|code| code.len() <= 3000 && code.bytes().all(|b| b.is_ascii_graphic() && !b"\",;\\".contains(&b)));
     match (begun, code) {
         (Some(begun), Some(code)) if same => go(&grantor.page("finish"), vec![kept(&format!("{begun}.{code}"), 300)]),
         _ if same && answer.error.as_deref() == Some("access_denied") => go(&grantor.page("denied"), vec![kept("", 0)]),
@@ -119,7 +119,12 @@ async fn finish<I: Identity, S: Store, P: Provider>(
         key(&headers).ok_or(Error::Unauthenticated)?;
         let Json(Finish { workspace, tz }) = body.map_err(|_| Error::Invalid)?;
         let grantor = web.grantor(&to).ok_or(Error::NotFound)?;
-        let mut parts = cookie(&headers, GRANT).ok_or(Error::Refused)?.splitn(4, '.').skip(1);
+        let mut parts = cookie(&headers, GRANT).ok_or(Error::Refused)?.splitn(5, '.');
+        // Each provider gets only its own.
+        if parts.next() != Some(to.as_str()) {
+            return Err(Error::Refused);
+        }
+        parts.next();
         let (Some(verifier), Some(started), Some(code)) = (parts.next(), parts.next(), parts.next()) else { return Err(Error::Refused) };
         // Someone else may have signed in here meanwhile.
         if started != workspace.to_string() {

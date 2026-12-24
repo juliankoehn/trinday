@@ -734,7 +734,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         match self.provider.put(run.place, &paths[0], &text, etag.as_deref()).await {
             Ok(()) => {
                 let news = self.look(run, &item.calendar_path, &paths).await?;
-                if !matches!(news[..], [News::Is(_)]) {
+                // An invitation can leave the calendar once it is declined.
+                let left = !new && event.locked == Some(Lock::Invitation);
+                if !left && !matches!(news[..], [News::Is(_)]) {
                     return Err(Fault::Later(None).into());
                 }
                 // Providers may rewrite what they get, so this is what counts from now on.

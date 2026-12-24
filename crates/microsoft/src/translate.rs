@@ -165,7 +165,7 @@ fn rule(recurrence: &Value, start: NaiveDate) -> Option<String> {
     if every > 1 {
         parts.push(format!("INTERVAL={every}"));
     }
-    if kind.ends_with("Yearly") && !(kind == "absoluteYearly" && pattern["month"] == start.month() && pattern["dayOfMonth"] == start.day() && start.day() < 29) {
+    if kind.ends_with("Yearly") && !(kind == "absoluteYearly" && pattern["month"] == start.month() && pattern["dayOfMonth"] == start.day() && (start.month(), start.day()) != (2, 29)) {
         parts.push(format!("BYMONTH={}", pattern["month"].as_u64()?));
     }
     match kind {
@@ -190,7 +190,7 @@ fn rule(recurrence: &Value, start: NaiveDate) -> Option<String> {
         "absoluteMonthly" | "absoluteYearly" => {
             let date = pattern["dayOfMonth"].as_u64()?;
             // Microsoft takes the last day of a month that is too short.
-            if date > 28 {
+            if date > 28 && (kind == "absoluteMonthly" || pattern["month"] == 2) {
                 parts.extend([format!("BYMONTHDAY={}", (28..=date).map(|day| day.to_string()).collect::<Vec<_>>().join(",")), "BYSETPOS=-1".into()]);
             } else if date != u64::from(start.day()) {
                 parts.push(format!("BYMONTHDAY={date}"));
@@ -240,9 +240,11 @@ fn recurrence(rule: &str, start: NaiveDateTime, zone: Option<Tz>) -> Option<Valu
     let index = |n: &str| INDEXES.iter().find(|(known, _)| *known == n.trim_start_matches('+')).map(|(_, name)| *name);
     let plain = days.iter().all(|(n, _)| n.is_empty());
     let names: Vec<_> = days.iter().map(|(_, name)| *name).collect();
+    let everywhere = freq == "YEARLY" && month.unwrap_or(start.month()) != 2;
     let date = match (&dates[..], position) {
-        ([], None) => Some(start.day()),
-        ([one], None) => Some(*one),
+        // Other calendars skip a month that is too short, which Microsoft cannot do.
+        ([], None) => Some(start.day()).filter(|day| *day < 29 || everywhere),
+        ([one], None) => Some(*one).filter(|day| *day < 29 || everywhere),
         // How the last day of short months is written.
         (many, Some("-1")) if many.first() == Some(&28) && many.windows(2).all(|two| two[1] == two[0] + 1) => many.last().copied(),
         _ => None,
@@ -278,7 +280,7 @@ fn recurrence(rule: &str, start: NaiveDateTime, zone: Option<Tz>) -> Option<Valu
 
 /// Microsoft knows its own names best.
 fn named(zone: Tz) -> &'static str {
-    windows_name(zone.name()).unwrap_or(zone.name())
+    windows_name(zone).unwrap_or(zone.name())
 }
 
 /// The event in iCalendar, with its changed dates if it is a series. `None` for what the app cannot show.
@@ -630,9 +632,24 @@ mod tests {
     #[test]
     fn rules_without_words_at_microsoft_are_refused() {
         let monday = start("20270111T100000");
-        for unknown in ["FREQ=HOURLY", "FREQ=DAILY;BYDAY=MO", "FREQ=MONTHLY;BYMONTHDAY=1,15", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=YEARLY;BYWEEKNO=3", "FREQ=WEEKLY;COUNT=0"] {
+        for unknown in ["FREQ=HOURLY", "FREQ=DAILY;BYDAY=MO", "FREQ=MONTHLY;BYMONTHDAY=1,15", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=YEARLY;BYWEEKNO=3", "FREQ=MONTHLY;BYMONTHDAY=31", "FREQ=WEEKLY;COUNT=0"] {
             assert_eq!(recurrence(unknown, monday, Some(Tz::UTC)), None, "{unknown}");
         }
+    }
+
+    #[test]
+    fn short_months_are_not_filled_up() {
+        let zone = Some(Tz::Europe__Berlin);
+        assert_eq!(recurrence("FREQ=MONTHLY", start("20270131T100000"), zone), None);
+        assert_eq!(recurrence("FREQ=YEARLY", start("20280229T100000"), zone), None);
+        let last = start("20271231T100000");
+        assert_eq!(rule(&recurrence("FREQ=YEARLY", last, zone).unwrap(), last.date()).as_deref(), Some("FREQ=YEARLY"));
+    }
+
+    #[test]
+    fn every_zone_has_a_name_that_microsoft_knows() {
+        assert_eq!((named(Tz::Europe__Vienna), named(Tz::Europe__Dublin), named(Tz::Africa__Nairobi)), ("W. Europe Standard Time", "GMT Standard Time", "E. Africa Standard Time"));
+        assert_eq!(zone_named("Egypt Standard Time"), Some(Tz::Africa__Cairo));
     }
 
     #[test]

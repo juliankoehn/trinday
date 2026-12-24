@@ -289,6 +289,73 @@ async fn answers_invitations_and_declines_before_deleting() {
 }
 
 #[tokio::test]
+async fn an_answer_to_a_series_is_told_once() {
+    let fake = Fake::default();
+    let invited = |mut event: Value| {
+        event["isOrganizer"] = json!(false);
+        event["organizer"]["emailAddress"] = json!({ "name": "Lee", "address": "lee@example.com" });
+        event["responseStatus"]["response"] = json!("notResponded");
+        event
+    };
+    let mut all = invited(series("s"));
+    let mut own = invited(event("s-own"));
+    own["originalStart"] = json!("2027-01-18T09:00:00Z");
+    own["start"] = time("2027-01-18T12:00:00");
+    own["end"] = time("2027-01-18T13:00:00");
+    all["exceptionOccurrences"] = json!([own]);
+    fake.add(all);
+    // The address changed since the account was connected.
+    let place = Place { credential: Credential { account: "old@example.com".into(), ..credential() }, home: "microsoft:kim@example.com".into() };
+    let microsoft = fake.start().await;
+    let Some(Look::Is(one)) = microsoft.fetch(&place, CALENDAR, &[path("s")]).await.unwrap().pop() else { panic!() };
+    let raw = one.raw.expose().replace("PARTSTAT=NEEDS-ACTION:mailto:kim", "PARTSTAT=DECLINED:mailto:kim");
+    microsoft.put(&place, &path("s"), &raw, Some(&one.etag)).await.unwrap();
+    assert_eq!(fake.writes(), [("POST events/s/decline".to_owned(), json!({ "sendResponse": true })), ("POST events/s-own/decline".to_owned(), json!({ "sendResponse": false }))]);
+}
+
+#[tokio::test]
+async fn nobody_hears_that_an_old_series_was_cleared_away() {
+    let fake = Fake::default();
+    for range in [json!({ "type": "endDate", "startDate": "2020-01-06", "endDate": "2020-03-02" }), json!({ "type": "numbered", "startDate": "2020-01-06", "numberOfOccurrences": 5 })] {
+        let mut old = series("s");
+        old["recurrence"]["range"] = range;
+        old["isOrganizer"] = json!(false);
+        old["responseStatus"]["response"] = json!("accepted");
+        fake.add(old);
+        fake.start().await.delete(&place(), &path("s"), None).await.unwrap();
+        let writes: Vec<_> = fake.writes().into_iter().map(|(what, _)| what).collect();
+        assert_eq!(writes, ["DELETE events/s"]);
+        fake.data().tokens = 0;
+    }
+}
+
+#[tokio::test]
+async fn a_date_that_cannot_be_moved_holds_up_no_other() {
+    let fake = Fake::default();
+    fake.add(series("s"));
+    let microsoft = fake.start().await;
+    let (raw, etag) = fetched(&microsoft, "s").await;
+    let own = |day: &str| format!("BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Berlin:202701{day}T100000\r\nDTSTART;TZID=Europe/Berlin:202701{day}T100000\r\nDTEND;TZID=Europe/Berlin:202701{day}T110000\r\nSUMMARY:Anders\r\nEND:VEVENT\r\n");
+    // The first is not among the dates at Microsoft.
+    let new = raw.replace("END:VCALENDAR", &format!("{}{}END:VCALENDAR", own("25"), own("18")));
+    assert_eq!(microsoft.put(&place(), &path("s"), &new, Some(&etag)).await, Err(Fault::Refused));
+    assert_eq!(fake.writes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_copy_does_not_take_the_name_of_its_original() {
+    let fake = Fake::default();
+    for id in ["first", "copy"] {
+        let mut one = event(id);
+        one["transactionId"] = json!(format!("trinday-{NAME}"));
+        fake.add(one);
+    }
+    let listed = fake.start().await.list(&place(), CALENDAR, None).await.unwrap();
+    let paths: Vec<_> = listed.items.iter().map(|(path, _)| path.clone()).collect();
+    assert_eq!(paths, [path(NAME), path("copy")]);
+}
+
+#[tokio::test]
 async fn an_online_meeting_keeps_its_way_in() {
     let fake = Fake::default();
     let mut online = event("o");
