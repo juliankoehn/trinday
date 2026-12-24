@@ -16,7 +16,7 @@ import { longDay, w } from "./words"
 
 const WORK: Hours = [9 * 60, 17 * 60]
 /** The 5th of January 2026 was a Monday. */
-const dayName = (index: number) => format(`2026-01-0${5 + index}`, { weekday: "long" })
+export const dayName = (index: number, weekday: "long" | "short" = "long") => format(`2026-01-${String(5 + index).padStart(2, "0")}`, { weekday })
 const order = Array.from({ length: 7 }, (_, i) => (i + firstDay - 1) % 7)
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
 
@@ -26,7 +26,7 @@ export function Schedules(part: Part) {
   if (schedule || item === "new") return <ScheduleForm key={item} {...part} schedule={schedule} />
   return (
     <>
-      <div className="mb-3 flex items-start gap-6">
+      <div className="mb-3 flex items-start gap-6 phone:flex-col phone:gap-3">
         <p className="flex-1 leading-relaxed text-mute">{w.hoursText}</p>
         <button type="button" onClick={() => onItem("new")} className="button primary"><Icon name="plus" />{w.newSchedule}</button>
       </div>
@@ -35,7 +35,7 @@ export function Schedules(part: Part) {
           <li key={one.id} className="border-t border-line py-2">
             <button type="button" onClick={() => onItem(one.id)} className="-mx-2 block w-full rounded-[7px] px-2 py-1 text-left hover:bg-hover">
               <span className="block truncate font-medium">{one.name}</span>
-              <span className="block truncate text-mute">{[order.filter((day) => one.weekly[day].length).map((day) => format(`2026-01-0${5 + day}`, { weekday: "short" })).join(", ") || w.off, cityOf(one.tz)].join(" · ")}</span>
+              <span className="block truncate text-mute">{[order.filter((day) => one.weekly[day].length).map((day) => dayName(day, "short")).join(", ") || w.off, cityOf(one.tz)].join(" · ")}</span>
             </button>
           </li>
         ))}

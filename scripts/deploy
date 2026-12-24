@@ -13,7 +13,8 @@ usage() { cat >&2 <<'EOF'
 usage: scripts/deploy <command>
   key              create the key that opens the backups, once, on this computer
   create           rent the server and its volume, and point the domain to it
-  release          build a new image and put it on the server
+  update           have the server look for a new release now, not within ten minutes
+  release          build a new image here and put it on the server
   secret [mail]    enter the secret of the Google client people sign in with, or the password of the mailbox
   fetch            copy new backups and the encrypted master key to this computer
   restore <file>   put a backup in place of the data on the server
@@ -45,7 +46,8 @@ wait_healthy() { for _ in $(seq "$1"); do ! healthy || return 0; sleep 2; done; 
 # Builds the image and stores it at Hetzner. Prints its id.
 upload() {
   [ -z "$(git status --porcelain)" ] || { echo "commit first, so that the version says what runs" >&2; exit 1; }
-  version=$(date -u +%Y%m%d%H%M)-$(git rev-parse --short HEAD)
+  # Counts as newer than the last release and older than the next.
+  version=$(jq -r .version apps/desktop/tauri.package.json)-$(date -u +%Y%m%d%H%M)-$(git rev-parse --short HEAD)
   out=$(mktemp -d)
   {
     scripts/limit cargo build --release -p server
@@ -123,6 +125,7 @@ case ${1:-} in
     echo "stored on the server, which uses it in a few seconds"
     ;;
   logs) load; remote logs ;;
+  update) load; remote update ;;
   fetch)
     load
     (umask 077; mkdir -p "$copies")

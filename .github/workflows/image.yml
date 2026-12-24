@@ -1,0 +1,58 @@
+name: Server image
+
+on:
+  pull_request:
+    paths: [deploy/**, crates/**, Cargo.lock, pnpm-lock.yaml, scripts/**, .github/actions/setup/**, .github/workflows/image.yml]
+  # For a release.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release, not whatever is newest on main.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Tools
+        run: |
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils age zstd jq gettext-base
+          sudo chmod 666 /dev/kvm
+          curl -fsSL -o .tools/bin/linuxkit https://github.com/linuxkit/linuxkit/releases/download/v1.8.2/linuxkit-linux-amd64
+          echo "18b97b0d83401dd88ade14f207eb26358d9a7fde5d3dc4b1e24bd8faf087be6f  .tools/bin/linuxkit" | sha256sum -c
+          chmod +x .tools/bin/linuxkit
+      - name: Build
+        run: |
+          cargo build --release -p server
+          scripts/build-ui
+      # Also starts the image, updates it and breaks an update. What does not start here never reaches the server.
+      - name: Rehearse
+        run: scripts/rehearse
+      - name: Image
+        if: inputs.tag
+        run: |
+          mkdir image
+          scripts/image "${TAG#v}" image
+        env:
+          TAG: ${{ inputs.tag }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.tag
+        with:
+          name: image
+          path: image/*.img.zst
+          if-no-files-found: error
+          compression-level: 0

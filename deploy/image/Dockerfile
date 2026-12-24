@@ -45,9 +45,10 @@ RUN setcap -r /usr/bin/caddy || true
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 
 FROM postgres:18-alpine AS ops
-RUN apk add --no-cache openssh-server age openssl curl jq && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
+RUN apk add --no-cache openssh-server age openssl curl jq minisign zstd && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
 COPY ops/ /ops/
 COPY supervise /bin/supervise
 COPY config/ /config/
+COPY empty /etc/resolv.conf
 RUN chmod 755 /ops/* && chmod 600 /config/authorized_keys
 ENTRYPOINT ["/bin/sh"]

@@ -25,7 +25,7 @@ export function Offers(part: Part) {
   const writable = (id: string | null) => id !== null && state.calendars.has(id) && !state.calendars.get(id)!.readOnly
   return (
     <>
-      <div className="mb-3 flex items-start gap-6">
+      <div className="mb-3 flex items-start gap-6 phone:flex-col phone:gap-3">
         <p className="flex-1 leading-relaxed text-mute">{setup.offers.length ? w.offersText : w.noOffers}</p>
         <button type="button" onClick={() => onItem("new")} className="button primary"><Icon name="plus" />{w.newOffer}</button>
       </div>
@@ -171,7 +171,7 @@ export const Field = ({ label, text, children }: { label: string; text?: string;
 )
 
 export const Foot = ({ error, busy, onCancel, onDelete }: { error?: string; busy: boolean; onCancel: () => void; onDelete?: () => void }) => (
-  <div className="sticky bottom-0 -mb-4 border-t border-line bg-paper py-3">
+  <div className="sticky -bottom-4 -mb-4 border-t border-line bg-paper py-3">
     {error && <p role="alert" className="mb-2 text-danger">{error}</p>}
     <div className="flex gap-1.5">
       {onDelete && <button type="button" onClick={onDelete} className="button text-danger">{w.remove}</button>}

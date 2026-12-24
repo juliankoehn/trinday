@@ -14,7 +14,7 @@ root=$(cd ../.. && pwd)
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
 cp -r Dockerfile Caddyfile pg_hba.conf supervise ops signin "$context/"
-cp "$root/target/release/server" "$context/server"
+cp "${TRINDAY_SERVER:-$root/target/release/server}" "$context/server"
 cp -r "$root/apps/ui/dist" "$context/ui"
 cp "$root/apps/desktop/icons/icon.svg" "$context/signin/icon.svg"
 cp "$root"/apps/ui/dist/assets/hanken-grotesk-latin-*.woff2 "$context/signin/hanken-grotesk.woff2"
@@ -24,13 +24,18 @@ cp "${TRINDAY_KEY_FILE:?}" "$context/config/authorized_keys"
 echo "$TRINDAY_BACKUP_PUB" > "$context/config/backup.pub"
 echo "$version" > "$context/config/version"
 echo "https://$TRINDAY_SIGNIN/realms/trinday" > "$context/config/issuer"
+# Two builds at the same time need tags of their own.
+export TRINDAY_TAG=${TRINDAY_TAG:-build}
 for target in server signin db web ops; do
-  docker build -q --target "$target" -t "trinday/$target:build" "$context" >/dev/null
+  docker build -q --target "$target" -t "trinday/$target:$TRINDAY_TAG" "$context" >/dev/null
 done
 export TRINDAY_DOMAIN TRINDAY_APP TRINDAY_SIGNIN CALENDAR_AUDIENCE="${CALENDAR_AUDIENCE:?}" TRINDAY_GOOGLE_CLIENT_ID="${TRINDAY_GOOGLE_CLIENT_ID:?}"
 export TRINDAY_MAIL_ADDRESS="${TRINDAY_MAIL_ADDRESS:-}" TRINDAY_SMTP_HOST="${TRINDAY_SMTP_HOST:-}" TRINDAY_IMAP_HOST="${TRINDAY_IMAP_HOST:-}"
 [ -z "$TRINDAY_MAIL_ADDRESS" ] || : "${TRINDAY_SMTP_HOST:?}" "${TRINDAY_IMAP_HOST:?}"
+# Without an address the server never looks for updates.
+export TRINDAY_UPDATES="${TRINDAY_UPDATES:-}" TRINDAY_UPDATE_KEY="${TRINDAY_UPDATE_KEY:-}" TRINDAY_PATIENCE="${TRINDAY_PATIENCE:-300}"
+[ -z "$TRINDAY_UPDATES" ] || : "${TRINDAY_UPDATE_KEY:?}"
 # shellcheck disable=SC2016 # envsubst wants the names themselves
-envsubst '$TRINDAY_DOMAIN $TRINDAY_APP $TRINDAY_SIGNIN $CALENDAR_AUDIENCE $TRINDAY_GOOGLE_CLIENT_ID $TRINDAY_MAIL_ADDRESS $TRINDAY_SMTP_HOST $TRINDAY_IMAP_HOST' < trinday.yml > "$context/trinday.yml"
+envsubst '$TRINDAY_DOMAIN $TRINDAY_APP $TRINDAY_SIGNIN $CALENDAR_AUDIENCE $TRINDAY_GOOGLE_CLIENT_ID $TRINDAY_MAIL_ADDRESS $TRINDAY_SMTP_HOST $TRINDAY_IMAP_HOST $TRINDAY_UPDATES $TRINDAY_UPDATE_KEY $TRINDAY_PATIENCE $TRINDAY_TAG' < trinday.yml > "$context/trinday.yml"
 "$root/.tools/bin/linuxkit" build --docker --format raw-bios --name trinday --dir "$out" "$context/trinday.yml"
 ls -la "$out"/trinday*

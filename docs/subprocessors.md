@@ -27,6 +27,8 @@ Der Link „Auf der Karte zeigen“ öffnet erst beim Klick des Nutzers openstre
 
 Die Desktop-App von GitHub fragt beim Start und alle sechs Stunden dort nach einer neuen Version und lädt sie herunter. GitHub (Microsoft, USA) sieht dabei die IP-Adresse und die Version der App, aber kein Konto und keine Termine.
 
+Der Server selbst fragt alle zehn Minuten bei GitHub nach einer neuen Version. GitHub sieht dabei nur seine IP-Adresse.
+
 Im Browser setzt der Server nur Cookies, die für die Anmeldung nötig sind. Er merkt sich zu jeder Anmeldung Name und E-Mail für 30 Tage oder bis zum Abmelden, und nie ein Token des Anmeldedienstes.
 
 Feiertage liegen fest in der App (`scripts/build-holidays`, Daten von Vacanza Holidays, MIT-Lizenz). Dafür wird kein Dienst gefragt.

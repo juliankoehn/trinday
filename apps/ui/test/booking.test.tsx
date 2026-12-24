@@ -6,6 +6,8 @@ import type { Booking, Offer, Ticket, Visitor } from "../src/booking/api"
 import { another, isSlug, slugOf, tidy } from "../src/booking/hours"
 import { inTz, longDay, w } from "../src/booking/words"
 import { type PublicApi, PublicError, type Range } from "../src/book/api"
+import * as i18n from "../src/i18n"
+import { dayName } from "../src/booking/Schedules"
 import { Book } from "../src/book/Book"
 import { icsOf } from "../src/book/ics"
 import { rangeOf } from "../src/book/Slots"
@@ -42,6 +44,12 @@ describe("hours", () => {
     expect(another([])).toEqual([540, 1020])
     expect(another([[540, 1380]])).toBeUndefined()
     expect(another([[540, 1350]])).toEqual([1410, 1440])
+  })
+  it("names every day from a date Safari can read, which 2026-01-010 is not", () => {
+    const format = vi.spyOn(i18n, "format")
+    expect(new Set([0, 1, 2, 3, 4, 5, 6].map((day) => dayName(day))).size).toBe(7)
+    for (const [day] of format.mock.calls) expect(day).toMatch(/^\d{4}-\d\d-\d\d$/)
+    format.mockRestore()
   })
   it("makes links from titles", () => {
     expect(slugOf("Kennenlernen & Größe: Übung!")).toBe("kennenlernen-groesse-uebung")
