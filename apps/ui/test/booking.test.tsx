@@ -257,6 +257,43 @@ describe("the area for bookings", () => {
     expect(api.bookingCommands).toEqual([])
   })
 
+  it("can only be set up online, and keeps what was typed until then", async () => {
+    const api = prepared()
+    const user = userEvent.setup()
+    open(api, "/bookings/offers/o1")
+    const title = await screen.findByDisplayValue("Gespräch")
+    await user.type(title, " neu")
+    api.fail = "unavailable"
+    act(() => void dispatchEvent(new Event("focus")))
+    await screen.findByText(w.offline)
+    expect(screen.queryByRole("textbox", { name: w.title })).toBeNull()
+    expect(screen.queryByRole("button", { name: w.save })).toBeNull()
+    api.fail = undefined
+    act(() => void dispatchEvent(new Event("online")))
+    expect(await screen.findByRole<HTMLInputElement>("textbox", { name: w.title })).toHaveProperty("value", "Gespräch neu")
+    expect(screen.queryByText(w.offline)).toBeNull()
+  })
+  it.each(["offers", "hours", "page"])("shows no form for %s while offline", async (tab) => {
+    const api = prepared()
+    open(api, `/bookings/${tab}`)
+    await screen.findByRole("heading", { level: 2, name: w.tabs[tab as "offers"] })
+    api.fail = "unavailable"
+    act(() => void dispatchEvent(new Event("focus")))
+    await screen.findByText(w.offline)
+    expect(within(screen.getByRole("main")).queryAllByRole("button")).toEqual([])
+    expect(within(screen.getByRole("main")).queryAllByRole("textbox")).toEqual([])
+  })
+  it("still shows the bookings while offline", async () => {
+    const api = prepared()
+    api.setup.bookings = [booking("b1", { status: "pending" })]
+    open(api, "/bookings/list")
+    await screen.findByText("gast@example.com")
+    api.fail = "unavailable"
+    act(() => void dispatchEvent(new Event("focus")))
+    await screen.findByText(w.offline)
+    screen.getByText("gast@example.com")
+    expect(screen.getByRole("button", { name: w.accept }).matches(":disabled")).toBe(true)
+  })
   it("shows what came back by mail", async () => {
     const api = prepared()
     api.setup.bookings = [booking("b1", { answer: "accepted", said: "Darf mein Kollege mit?" }), booking("b2", { undelivered: true, place: "Raum 1", answers: [{ question: "Betriebsstätte", answer: "Halle 3" }] })]

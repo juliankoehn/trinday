@@ -70,9 +70,12 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
   else if (found && editor.current?.item !== found) editor.current = { item: found, key: ++count.current }
   const item = found ?? (route.item === editor.current?.item ? route.item : undefined)
   const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
-  if (part?.setup.page && tab === "offers" && item) return <OfferEditor key={editor.current?.key} {...part} onCreated={(id) => void (editor.current = { item: id, key: count.current })} online={online} section={route.section ?? "setup"} />
+  const editing = part?.setup.page && tab === "offers" && item
   return (
     <>
+      {/* Hidden instead of gone, so that what was typed is still there once the server is back. */}
+      {editing && <div hidden={!online} className="contents"><OfferEditor key={editor.current?.key} {...part} onCreated={(id) => void (editor.current = { item: id, key: count.current })} section={route.section ?? "setup"} /></div>}
+      {!(editing && online) && <>
       <nav aria-label={w.area} className={`${setup?.page ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>
         <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{w.area}</h1>
         {setup?.page && BOOKING_TABS.map((name) => (
@@ -85,15 +88,18 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
       <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
         <div className="max-w-160">
           {setup?.page && !item && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
-          {(!online || failed) && <div role="status" className="mb-3 text-mute">{online ? <>{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></> : w.offline}</div>}
-          {!setup && online && !failed && <p className="text-mute">{w.loading}</p>}
-          {part && (
-            <fieldset disabled={!online} className="contents">
+          {!online && state.status !== "loading" && <p role="status" className="mb-3 text-mute">{w.offline}</p>}
+          {online && failed && <div role="status" className="mb-3 text-mute">{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></div>}
+          {!setup && (online ? !failed : state.status === "loading") && <p className="text-mute">{w.loading}</p>}
+          {part && !editing && (
+            // The bookings themselves can still be read.
+            <fieldset disabled={!online} hidden={!online && !(part.setup.page && tab === "list")} className="contents">
               {!part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
             </fieldset>
           )}
         </div>
       </main>
+      </>}
     </>
   )
 }
