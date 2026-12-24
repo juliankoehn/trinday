@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use google::GOOGLE;
+use google::{GOOGLE, SCOPES};
 use oauth::{SignInError, Start, address, redeem};
 use serde::Deserialize;
 use serde_json::json;
@@ -112,6 +112,10 @@ async fn finish<I: Identity, S: Store, P: Provider>(
             }
             _ => Error::Provider,
         })?;
+        // People can leave out parts of what they are asked for.
+        if tokens.scope.is_some_and(|given| SCOPES.iter().any(|scope| !given.split(' ').any(|one| one == *scope))) {
+            return Err(Error::Refused);
+        }
         let grant = tokens.refresh.ok_or(Error::Refused)?;
         service.connect_granted(&token(&headers)?, workspace, GOOGLE, grant.expose(), &tz).await
     };

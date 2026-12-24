@@ -54,6 +54,10 @@ fn list(value: &Value) -> &[Value] {
     value["items"].as_array().map_or(&[], Vec::as_slice)
 }
 
+fn reasons(body: &Value, any: &[&str]) -> bool {
+    body["error"]["errors"].as_array().into_iter().flatten().any(|error| any.contains(&string(error, "reason")))
+}
+
 /// Google takes ids of these characters. A UUID without hyphens is one, so both names lead to each other.
 fn file(id: &str) -> String {
     match Uuid::try_parse(id).ok().filter(|uuid| uuid.simple().to_string() == id) {
@@ -103,10 +107,18 @@ fn look(calendar: &str, name: &str, items: &[Value], extra: &Extra) -> Look {
     if is_gone(items) {
         return Look::Gone;
     }
-    match text(items, name, extra) {
-        Some(raw) if raw.len() <= LARGEST_EVENT => Look::Is(Resource { path: format!("{calendar}/{name}.ics"), etag: version(items), raw: Text::from(raw.as_str()) }),
-        _ => Look::Unclear,
+    // Without a text it counts as one that cannot be shown, and the others go on.
+    let raw = text(items, name, extra).filter(|raw| raw.len() <= LARGEST_EVENT).unwrap_or_default();
+    Look::Is(Resource { path: format!("{calendar}/{name}.ics"), etag: version(items), raw: Text::from(raw.as_str()) })
+}
+
+/// Someone invited to single dates of a series has only those. Each is an event of its own then.
+fn alone(mut date: Value) -> Value {
+    if let Some(date) = date.as_object_mut() {
+        date.remove("recurringEventId");
+        date.remove("originalStartTime");
     }
+    date
 }
 
 impl Google {
@@ -149,7 +161,9 @@ impl Google {
                 200..=299 => Ok(body),
                 401 if !fresh => continue,
                 401 => Err(Fault::SignIn),
-                403 if body["error"]["errors"].as_array().into_iter().flatten().any(|error| ["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"].contains(&string(error, "reason"))) => Err(Fault::Later(after)),
+                // The user gave access to less than asked for, so only asking again helps.
+                403 if reasons(&body, &["insufficientPermissions"]) => Err(Fault::SignIn),
+                403 if reasons(&body, &["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]) => Err(Fault::Later(after)),
                 404 => Err(Fault::Missing),
                 409 | 412 => Err(Fault::Changed),
                 410 => Err(Fault::Marker),
@@ -181,13 +195,21 @@ impl Google {
         Err(Fault::Later(None))
     }
 
+    /// The event by itself, or nothing.
+    async fn main(&self, credential: &Credential, calendar: &str, id: &str) -> Result<Vec<Value>, Fault> {
+        match self.send(credential, get(&["calendars", calendar, "events", id], vec![])).await {
+            Err(Fault::Missing | Fault::Marker) => Ok(vec![]),
+            main => Ok(vec![main?]),
+        }
+    }
+
     /// The event with all its changed dates. Google finds them only by the name it shares with others.
     async fn group(&self, credential: &Credential, calendar: &str, name: &str) -> Result<Vec<Value>, Fault> {
         let id = id_of(name);
-        let main = match self.send(credential, get(&["calendars", calendar, "events", &id], vec![])).await {
-            Err(Fault::Missing | Fault::Marker) => return Ok(vec![]),
-            main => main?,
-        };
+        let Some(main) = self.main(credential, calendar, &id).await?.pop() else { return Ok(vec![]) };
+        if !is_main(&main) {
+            return Ok(vec![alone(main)]);
+        }
         if !main["recurrence"].is_array() || main["status"] == "cancelled" {
             return Ok(vec![main]);
         }
@@ -213,15 +235,16 @@ impl Google {
             return Ok(extra);
         }
         let entry = self.send(credential, get(&["users", "me", "calendarList", calendar], vec![])).await?;
-        let extra = extra_of(credential, &entry);
+        let extra = extra_of(credential, calendar, &entry);
         self.remember(credential, calendar, extra.clone());
         Ok(extra)
     }
 }
 
-fn extra_of(credential: &Credential, entry: &Value) -> Extra {
+fn extra_of(credential: &Credential, calendar: &str, entry: &Value) -> Extra {
+    let me = credential.account.expose().to_lowercase();
     let reminders = entry["defaultReminders"].as_array().into_iter().flatten().filter_map(|one| one["minutes"].as_i64());
-    Extra { me: credential.account.expose().to_lowercase(), reminders: reminders.collect() }
+    Extra { main: calendar.to_lowercase() == me, me, reminders: reminders.collect() }
 }
 
 impl Provider for Google {
@@ -243,7 +266,7 @@ impl Provider for Google {
         // A slash would end the id in a path.
         let calendars = shown.filter(|item| !string(item, "id").contains('/')).take(MOST_CALENDARS).map(|item| {
             let (id, own) = (string(item, "id"), item["accessRole"] == "owner");
-            self.remember(&credential, id, extra_of(&credential, item));
+            self.remember(&credential, id, extra_of(&credential, id, item));
             let name = if string(item, "summaryOverride").is_empty() { string(item, "summary") } else { string(item, "summaryOverride") };
             Offered {
                 path: format!("{id}/"),
@@ -261,7 +284,8 @@ impl Provider for Google {
     async fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> Result<Listing, Fault> {
         let id = calendar_of(calendar).ok_or(Fault::Missing)?;
         // The same questions as for the first list, or the marker does not count.
-        let mut query = vec![("maxResults", "2500".to_owned()), ("showDeleted", "true".into())];
+        // Cancelled dates of a series are always listed, and with a marker everything that was deleted since.
+        let mut query = vec![("maxResults", "2500".to_owned())];
         query.extend(since.map(|since| ("syncToken", since.to_owned())));
         let (items, last) = self.pages(&place.credential, &["calendars", id, "events"], &query).await?;
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -276,16 +300,29 @@ impl Provider for Google {
         let mut listing = Listing { items: vec![], gone: vec![], marker, complete: since.is_none(), known: vec![] };
         let extra = self.extra(&place.credential, id).await?;
         for (main, group) in groups {
-            let file = file(&main);
-            let path = format!("{id}/{file}");
+            let name = file(&main);
+            let path = format!("{id}/{name}");
             let whole = group.iter().any(is_main);
-            if whole && is_gone(&group) {
+            let missing = if whole || since.is_none() { is_gone(&group) } else { is_gone(&self.main(&place.credential, id, &main).await?) };
+            // Each date is either part of its series or an event of its own.
+            for date in group.iter().filter(|item| !is_main(item)) {
+                let one = file(string(date, "id"));
+                let path = format!("{id}/{one}");
+                match look(id, one.trim_end_matches(".ics"), &[alone(date.clone())], &extra) {
+                    Look::Is(resource) if missing => {
+                        listing.items.push((path, Some(resource.etag.clone())));
+                        listing.known.push(resource);
+                    }
+                    _ => listing.gone.push(path),
+                }
+            }
+            if missing {
                 listing.gone.push(path);
                 continue;
             }
             // Of a series only what changed is listed, and dates of a series the user is not invited to have none.
             let series = group.iter().any(|item| item["recurrence"].is_array());
-            if whole && (since.is_none() || !series) && let Look::Is(resource) = look(id, file.trim_end_matches(".ics"), &group, &extra) {
+            if whole && (since.is_none() || !series) && let Look::Is(resource) = look(id, name.trim_end_matches(".ics"), &group, &extra) {
                 listing.items.push((path, Some(resource.etag.clone())));
                 listing.known.push(resource);
             } else {
@@ -362,13 +399,29 @@ impl Google {
         if version(&items) != etag {
             return Err(Fault::Changed);
         }
-        let changed = changes(&items, name, &extra, raw).ok_or(Fault::Refused)?;
+        let mut changed = changes(&items, name, &extra, raw).ok_or(Fault::Refused)?;
+        let tells = changed.tell;
+        let moved = ["start", "recurrence"].iter().any(|name| changed.event.contains_key(*name));
         if !changed.event.is_empty() {
             let known = items.iter().find(|item| is_main(item)).map(|item| string(item, "etag"));
             let path = ["calendars", calendar, "events", &id];
             self.send(credential, Call { method: Method::PATCH, path: &path, query: tell(changed.tell), etag: known, body: Some(changed.event.into()) }).await?;
         }
-        self.dates(credential, calendar, &id, changed.dates, changed.tell).await
+        // Google decides what becomes of changed dates when their series changes, so what is there now counts.
+        if moved && items.len() > 1 {
+            let items = self.group(credential, calendar, name).await?;
+            changed = changes(&items, name, &extra, raw).ok_or(Fault::Refused)?;
+            for date in &changed.left {
+                let path = ["calendars", calendar, "events", date];
+                let body = Some(json!({ "status": "cancelled" }));
+                match self.send(credential, Call { method: Method::PATCH, path: &path, query: tell(tells), etag: None, body }).await {
+                    // It went with the change of the series.
+                    Err(Fault::Missing | Fault::Marker | Fault::Refused) => {}
+                    done => drop(done?),
+                }
+            }
+        }
+        self.dates(credential, calendar, &id, changed.dates, tells).await
     }
 
     /// Changes single dates of a series, each found by when it was planned first.

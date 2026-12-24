@@ -61,6 +61,8 @@ pub struct Tokens {
     #[serde(rename = "id_token")]
     pub id: Option<Secret>,
     pub expires_in: Option<u64>,
+    /// What was allowed, when it is said.
+    pub scope: Option<String>,
 }
 
 #[derive(Debug)]

@@ -161,7 +161,7 @@ export function website(leave = (to: string) => location.assign(to)): Shell {
         const { url } = await post<{ url: string }>("/auth/calendar/google", { workspace })
         leave(url)
       },
-      finish: (_, workspace, tz) => post("/auth/calendar/google/finish", { workspace, tz }),
+      finish: (_, workspace, tz) => post("/auth/calendar/google/finish", { workspace, tz }, 40_000),
     },
     exports: {
       async save(folder, files) {

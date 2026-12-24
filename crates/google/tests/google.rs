@@ -27,6 +27,8 @@ struct Data {
     /// Method, path and query of what changed something.
     writes: Vec<(String, HashMap<String, String>, Value)>,
     asked: Vec<String>,
+    /// Left out of lists, as what did not change.
+    hidden: Vec<String>,
     version: u32,
 }
 
@@ -108,7 +110,7 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
         if query.get("syncToken").is_some_and(|token| token == "old") {
             return fail(StatusCode::GONE);
         }
-        let found: Vec<_> = data.events.iter().filter(|event| query.get("iCalUID").is_none_or(|uid| event["iCalUID"] == uid.as_str())).cloned().collect();
+        let found: Vec<_> = data.events.iter().filter(|event| !data.hidden.iter().any(|id| event["id"] == id.as_str())).filter(|event| query.get("iCalUID").is_none_or(|uid| event["iCalUID"] == uid.as_str())).cloned().collect();
         // One on each page.
         let page: usize = query.get("pageToken").map_or(0, |page| page.parse().unwrap());
         let mut answer = json!({ "items": found.get(page).into_iter().collect::<Vec<_>>() });
@@ -184,7 +186,8 @@ async fn a_list_tells_everything_at_once() {
     let listing = google.list(&place(), CALENDAR, None).await.unwrap();
     assert!(listing.complete);
     assert_eq!(listing.marker.as_deref(), Some("s1"));
-    assert_eq!(listing.gone, ["kim@example.com/away.ics"]);
+    // A date that belongs to its series is none of its own.
+    assert_eq!(listing.gone, ["kim@example.com/away.ics", "kim@example.com/series_1.ics"]);
     let mut paths: Vec<_> = listing.known.iter().map(|one| one.path.as_str()).collect();
     paths.sort_unstable();
     assert_eq!(paths, [PATH, "kim@example.com/series.ics"]);
@@ -195,7 +198,7 @@ async fn a_list_tells_everything_at_once() {
     }
 
     // Of a series only a date may be listed, so all of it has to be read.
-    fake.data().events.retain(|event| event["id"] == "series_1");
+    fake.data().hidden = vec!["series".into(), ID.into(), "away".into()];
     let listing = google.list(&place(), CALENDAR, Some("s1")).await.unwrap();
     assert!(!listing.complete && listing.known.is_empty());
     assert_eq!(listing.items, [("kim@example.com/series.ics".to_owned(), None)]);
@@ -246,6 +249,62 @@ async fn one_date_of_a_series_is_changed() {
 }
 
 #[tokio::test]
+async fn single_dates_of_a_foreign_series_are_events() {
+    let fake = Fake::default();
+    let google = fake.start().await;
+    let mut date = event("other_1");
+    date["recurringEventId"] = json!("other");
+    date["originalStartTime"] = at("2027-01-15T09:00:00+01:00");
+    fake.add(date.clone());
+    let path = "kim@example.com/other_1.ics";
+    for since in [None, Some("s1")] {
+        let listing = google.list(&place(), CALENDAR, since).await.unwrap();
+        let there = read(&google, path).await;
+        assert_eq!(listing.items, [(path.to_owned(), Some(there.etag.clone()))]);
+        assert_eq!(listing.known[0].raw, there.raw);
+        assert!(!there.raw.expose().contains("RECURRENCE-ID"));
+    }
+    // Invited to all of it, the date belongs to the series.
+    let mut series = event("other");
+    series["recurrence"] = json!(["RRULE:FREQ=WEEKLY"]);
+    fake.add(series);
+    let listing = google.list(&place(), CALENDAR, Some("s1")).await.unwrap();
+    assert_eq!((listing.gone, listing.items), (vec![path.to_owned()], vec![("kim@example.com/other.ics".to_owned(), None)]));
+}
+
+#[tokio::test]
+async fn a_changed_date_goes_with_its_series() {
+    let fake = Fake::default();
+    let google = fake.start().await;
+    let mut series = event(ID);
+    series["recurrence"] = json!(["RRULE:FREQ=WEEKLY"]);
+    fake.add(series);
+    let mut date = event("moved");
+    date["iCalUID"] = json!(format!("{ID}@google.com"));
+    date["recurringEventId"] = json!(ID);
+    date["originalStartTime"] = at("2027-01-22T10:00:00+01:00");
+    fake.add(date);
+    let there = read(&google, PATH).await;
+    let raw = there.raw.expose();
+    let (start, end) = (raw.rfind("BEGIN:VEVENT").unwrap(), raw.find("END:VCALENDAR").unwrap());
+    let new = format!("{}{}", &raw[..start], &raw[end..]).replace("RRULE:FREQ=WEEKLY", "RRULE:FREQ=WEEKLY;UNTIL=20270120T000000Z");
+    google.put(&place(), PATH, &new, Some(&there.etag)).await.unwrap();
+    let writes: Vec<_> = fake.data().writes.iter().map(|(what, _, body)| (what.clone(), body.clone())).collect();
+    assert_eq!(writes, [(format!("PATCH {ID}"), json!({ "recurrence": ["RRULE:FREQ=WEEKLY;UNTIL=20270120T000000Z"] })), ("PATCH moved".into(), json!({ "status": "cancelled" }))]);
+}
+
+#[tokio::test]
+async fn an_event_that_is_too_large_holds_nothing_up() {
+    let fake = Fake::default();
+    let google = fake.start().await;
+    let mut large = event("large");
+    large["description"] = json!("x".repeat(2 << 20));
+    fake.add(large);
+    let listing = google.list(&place(), CALENDAR, None).await.unwrap();
+    assert_eq!((listing.known[0].raw.expose(), listing.marker.as_deref()), ("", Some("s1")));
+}
+
+#[tokio::test]
 async fn tokens_are_renewed_until_google_says_no() {
     let fake = Fake::default();
     let google = fake.start().await;
@@ -272,6 +331,8 @@ async fn limits_mean_later_and_other_refusals_do_not() {
     assert!(matches!(google.list(&place(), CALENDAR, None).await, Err(Fault::Later(_))));
     trouble(503, Value::Null);
     assert!(matches!(google.list(&place(), CALENDAR, None).await, Err(Fault::Later(_))));
+    trouble(403, reason("insufficientPermissions"));
+    assert!(matches!(google.list(&place(), CALENDAR, None).await, Err(Fault::SignIn)));
     trouble(403, reason("forbiddenForNonOrganizer"));
     assert!(matches!(google.list(&place(), CALENDAR, None).await, Err(Fault::Refused)));
 }

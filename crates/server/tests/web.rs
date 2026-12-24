@@ -12,7 +12,7 @@ use axum::http::Uri;
 use axum::http::{HeaderMap, Request, StatusCode};
 use common::provider::{AUDIENCE, Provider};
 use common::{database, master, nowhere, send};
-use google::{Google, Keys};
+use google::{Google, Keys, SCOPES};
 use serde_json::{Value, json};
 use server::{Providers, Web, router_with};
 use store_pg::PgStore;
@@ -211,7 +211,10 @@ async fn google_site(provider: &Provider, asked: &Asked) -> Router {
         notes.0.lock().unwrap().push(format!("{} {body}", uri.path()));
         match uri.path() {
             "/token" if body.contains("code=other") => (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" }))),
-            "/token" => (StatusCode::OK, Json(json!({ "access_token": "short", "refresh_token": "1//lasting", "expires_in": 3600 }))),
+            "/token" => {
+                let scope = if body.contains("code=half") { SCOPES[1].to_owned() } else { SCOPES.join(" ") };
+                (StatusCode::OK, Json(json!({ "access_token": "short", "refresh_token": "1//lasting", "expires_in": 3600, "scope": scope })))
+            }
             "/v3/users/me/calendarList" => (StatusCode::OK, Json(json!({ "items": [{ "id": "ada@example.com", "summary": "Ada", "primary": true, "accessRole": "owner" }] }))),
             _ => (StatusCode::OK, Json(json!({}))),
         }
@@ -279,6 +282,20 @@ async fn google_calendars_are_connected_and_given_back() {
     let gone = format!("/api/workspaces/{ws}/connections/{}", body["id"].as_str().unwrap());
     assert_eq!(ask(&api, "DELETE", &gone, &session, OWN).await.0, 200);
     assert!(asked.0.lock().unwrap().iter().any(|one| one.starts_with("/revoke token=1%2F%2Flasting")));
+}
+
+#[tokio::test]
+async fn half_of_the_access_connects_nothing() {
+    let provider = Provider::start().await;
+    let api = google_site(&provider, &Asked::default()).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let ws = workspace(&api, &session).await;
+    let (begun, state) = to_google(&api, &session, &ws).await;
+    let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/google/callback?code=half&state={state}"), &begun, Some("cross-site")).await;
+    let both = format!("{session}; {}", sent(&headers, "__Host-grant"));
+    assert_eq!(tell(&api, "/auth/calendar/google/finish", &both, OWN, json!({ "workspace": ws, "tz": "Europe/Berlin" })).await.0, 403);
+    let snapshot = ask(&api, "GET", &format!("/api/workspaces/{ws}/snapshot"), &session, OWN).await.2;
+    assert_eq!(snapshot["connections"], json!([]));
 }
 
 #[tokio::test]

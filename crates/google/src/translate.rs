@@ -10,6 +10,8 @@ const DAY: &str = "%Y%m%d";
 const LOCAL: &str = "%Y-%m-%dT%H:%M:%S";
 /// Where a copy keeps its mark at Google.
 const MARK: &str = "trindayCopy";
+/// All reminders of an event with some that Google does not take.
+const REMINDERS: &str = "trindayReminders";
 /// Secondary calendars have such an address, and nobody knows it as a person.
 const GROUP: &str = "@group.calendar.google.com";
 
@@ -18,6 +20,8 @@ const GROUP: &str = "@group.calendar.google.com";
 pub struct Extra {
     /// The main address of the account, in lower case.
     pub me: String,
+    /// The calendar with that address, where the user is meant wherever Google says so.
+    pub main: bool,
     /// Minutes before the start.
     pub reminders: Vec<i64>,
 }
@@ -29,6 +33,8 @@ pub struct Changes {
     pub event: Map<String, Value>,
     /// For single dates, by their original start as Google writes it.
     pub dates: Vec<(String, Map<String, Value>)>,
+    /// Ids of changed dates that the new text no longer has.
+    pub left: Vec<String>,
     /// Guests have to know about it.
     pub tell: bool,
 }
@@ -53,6 +59,28 @@ fn quoted(text: &str) -> String {
 
 fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// Who is meant. People are invited by other addresses of theirs, and a calendar of a group stands for the user.
+fn mail(person: &Value, extra: &Extra) -> String {
+    let mail = string(person, "email").to_lowercase();
+    if person["self"] == true && (extra.main || mail.ends_with(GROUP)) { extra.me.clone() } else { mail }
+}
+
+/// What Google takes as reminders: up to four weeks before the start, and no more than five.
+fn taken(minutes: &[i64]) -> Vec<i64> {
+    minutes.iter().copied().filter(|minutes| (0..=40_320).contains(minutes)).take(5).collect()
+}
+
+fn reminders(item: &Value, extra: &Extra) -> Vec<i64> {
+    let own = item["reminders"]["overrides"].as_array().into_iter().flatten().filter_map(|one| one["minutes"].as_i64());
+    let mut minutes = if item["reminders"]["useDefault"] == true { extra.reminders.clone() } else { own.collect() };
+    minutes.sort_unstable();
+    minutes.dedup();
+    let all = item["extendedProperties"]["private"][REMINDERS].as_str().unwrap_or_default();
+    let all: Vec<i64> = all.split(',').filter_map(|one| one.parse().ok()).collect();
+    // They count until someone changes the others at Google.
+    if !all.is_empty() && taken(&all) == minutes { all } else { minutes }
 }
 
 /// Parameters and value of a start or an end.
@@ -115,14 +143,12 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra) -> Option<()>
     if let Some(mark) = item["extendedProperties"]["private"][MARK].as_str().filter(|_| !single) {
         add(format!("{COPY}:{}", quoted(mark)));
     }
-    let known = |person: &Value| {
-        let mail = string(person, "email").to_lowercase();
-        if person["self"] == true && mail.ends_with(GROUP) { extra.me.clone() } else { mail }
-    };
     let guests: Vec<_> = item["attendees"].as_array().into_iter().flatten().filter(|guest| guest["resource"] != true).collect();
     if !guests.is_empty() {
         let organizer = &item["organizer"];
-        add(format!("ORGANIZER;CN=\"{}\":mailto:{}", quoted(string(organizer, "displayName")), known(organizer)));
+        // In a shared calendar its owner invites, whoever of those who may write there does it.
+        let host = if organizer["self"] == true { extra.me.clone() } else { mail(organizer, extra) };
+        add(format!("ORGANIZER;CN=\"{}\":mailto:{host}", quoted(string(organizer, "displayName"))));
         for guest in &guests {
             let answer = match string(guest, "responseStatus") {
                 "accepted" => "ACCEPTED",
@@ -131,7 +157,7 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra) -> Option<()>
                 _ => "NEEDS-ACTION",
             };
             let role = if guest["optional"] == true { "OPT-PARTICIPANT" } else { "REQ-PARTICIPANT" };
-            add(format!("ATTENDEE;CN=\"{}\";ROLE={role};PARTSTAT={answer}:mailto:{}", quoted(string(guest, "displayName")), known(guest)));
+            add(format!("ATTENDEE;CN=\"{}\";ROLE={role};PARTSTAT={answer}:mailto:{}", quoted(string(guest, "displayName")), mail(guest, extra)));
         }
     }
     add(format!("SUMMARY:{}", escape(string(item, "summary"))));
@@ -146,12 +172,9 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra) -> Option<()>
     if ["private", "confidential"].contains(&string(item, "visibility")) {
         add("CLASS:PRIVATE".into());
     }
-    let own = item["reminders"]["overrides"].as_array().into_iter().flatten().filter_map(|one| one["minutes"].as_i64());
-    let mut minutes = if item["reminders"]["useDefault"] == true { extra.reminders.clone() } else { own.collect() };
-    minutes.sort_unstable();
-    minutes.dedup();
-    for minutes in minutes {
-        add(format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:-\r\nTRIGGER:-PT{minutes}M\r\nEND:VALARM"));
+    for minutes in reminders(item, extra) {
+        let sign = if minutes > 0 { "-" } else { "" };
+        add(format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:-\r\nTRIGGER:{sign}PT{}M\r\nEND:VALARM", minutes.abs()));
     }
     add("END:VEVENT".into());
     Some(())
@@ -190,13 +213,17 @@ fn fields(date: &Component) -> Option<Map<String, Value>> {
     let start = time(date.get("DTSTART")?)?;
     let end = date.get("DTEND").map_or(Some(start.clone()), time)?;
     let text = |name: &str| date.get(name).map(Property::text).unwrap_or_default();
-    let minutes = |alarm: &Component| alarm.value("TRIGGER")?.trim().strip_prefix("-PT").or(alarm.value("TRIGGER")?.trim().strip_prefix("PT0M").map(|_| "0M"))?.strip_suffix('M')?.parse::<i64>().ok();
-    let mut reminders: Vec<_> = date.parts("VALARM").filter_map(minutes).filter(|minutes| (0..=40_320).contains(minutes)).collect();
+    let minutes = |alarm: &Component| {
+        let (sign, value) = alarm.value("TRIGGER")?.trim().split_once("PT")?;
+        let minutes = value.strip_suffix('M')?.parse::<i64>().ok()?;
+        Some(if sign == "-" { minutes } else { -minutes })
+    };
+    let mut reminders: Vec<_> = date.parts("VALARM").filter_map(minutes).collect();
     reminders.sort_unstable();
     reminders.dedup();
-    // Google takes no more than five.
-    reminders.truncate(5);
-    let overrides: Vec<_> = reminders.iter().map(|minutes| json!({ "method": "popup", "minutes": minutes })).collect();
+    let taken = taken(&reminders);
+    let all = (taken != reminders).then(|| reminders.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+    let overrides: Vec<_> = taken.iter().map(|minutes| json!({ "method": "popup", "minutes": minutes })).collect();
     let mut fields = Map::new();
     let mut set = |name: &str, value: Value| fields.insert(name.into(), value);
     set("summary", text("SUMMARY").into());
@@ -208,13 +235,16 @@ fn fields(date: &Component) -> Option<Map<String, Value>> {
     set("visibility", if date.get("CLASS").is_some_and(|class| !class.raw().trim().eq_ignore_ascii_case("PUBLIC")) { "private" } else { "default" }.into());
     set("reminders", json!({ "useDefault": false, "overrides": overrides }));
     set("attendees", guests(date).into());
+    // Empty takes it away.
+    let mut private = json!({ REMINDERS: all });
     if date.get("RECURRENCE-ID").is_none() {
         let lines = ["RRULE", "RDATE", "EXDATE"].iter().flat_map(|kind| date.all(kind)).map(Property::line);
         set("recurrence", lines.collect::<Vec<_>>().into());
         if let Some(mark) = date.value(COPY) {
-            set("extendedProperties", json!({ "private": { MARK: mark } }));
+            private[MARK] = mark.into();
         }
     }
+    set("extendedProperties", json!({ "private": private }));
     Some(fields)
 }
 
@@ -224,25 +254,41 @@ fn differing(was: &Map<String, Value>, is: Map<String, Value>) -> Map<String, Va
 }
 
 /// Keeps what Google knows about a guest, like a comment, and everyone the app does not show, like rooms.
-fn with_known(changed: &mut Map<String, Value>, item: &Value) {
+fn with_known(changed: &mut Map<String, Value>, item: &Value, extra: &Extra) {
+    if let Some(reminders) = changed.get_mut("reminders") {
+        let by_mail = |minutes: &Value| item["reminders"]["overrides"].as_array().into_iter().flatten().any(|one| one["method"] == "email" && one["minutes"] == *minutes);
+        for one in reminders["overrides"].as_array_mut().into_iter().flatten() {
+            if by_mail(&one["minutes"]) {
+                one["method"] = "email".into();
+            }
+        }
+    }
     let Some(Value::Array(wanted)) = changed.get_mut("attendees") else { return };
     let empty = vec![];
     let known = item["attendees"].as_array().unwrap_or(&empty);
-    let mut kept: Vec<_> = known.iter().filter(|guest| guest["resource"] == true || guest["self"] == true && string(guest, "email").ends_with(GROUP)).cloned().collect();
+    let named = |mail: &str| wanted.iter().any(|guest| string(guest, "email").eq_ignore_ascii_case(mail));
+    let mut kept: Vec<_> = known.iter().filter(|guest| guest["resource"] == true || guest["self"] == true && string(guest, "email").ends_with(GROUP) && !named(&extra.me)).cloned().collect();
     for guest in wanted.drain(..) {
-        let mail = string(&guest, "email").to_owned();
-        kept.push(match known.iter().find(|known| string(known, "email").eq_ignore_ascii_case(&mail)) {
+        let address = string(&guest, "email").to_owned();
+        match known.iter().find(|known| known["resource"] != true && mail(known, extra).eq_ignore_ascii_case(&address)) {
             Some(known) => {
                 let mut known = known.clone();
-                for name in ["optional", "responseStatus"] {
-                    known[name] = guest[name].clone();
+                if guest["optional"] != (known["optional"] == true) {
+                    known["optional"] = guest["optional"].clone();
                 }
-                known
+                known["responseStatus"] = guest["responseStatus"].clone();
+                kept.push(known);
             }
-            None => guest,
-        });
+            // Elsewhere the calendar itself invites. The user as a guest would get the event a second time.
+            None if !extra.main && address.eq_ignore_ascii_case(&extra.me) => {}
+            None => kept.push(guest),
+        }
     }
-    *wanted = kept;
+    if kept.len() == known.len() && kept.iter().all(|guest| known.contains(guest)) {
+        changed.remove("attendees");
+    } else {
+        *wanted = kept;
+    }
 }
 
 /// Guests need not know about what is only for the user.
@@ -267,11 +313,16 @@ pub fn changes(items: &[Value], name: &str, extra: &Extra, new: &str) -> Option<
     if event.get("location").is_some_and(|place| place == &item["hangoutLink"] && !place.is_null()) {
         event.remove("location");
     }
-    with_known(&mut event, item);
+    with_known(&mut event, item, extra);
     if items.is_empty() {
         event.retain(|_, value| !(value == "" || value.as_array().is_some_and(Vec::is_empty)));
         for name in ["start", "end"] {
             event[name].as_object_mut()?.retain(|_, value| !value.is_null());
+        }
+        let private = event["extendedProperties"]["private"].as_object_mut()?;
+        private.retain(|_, value| !value.is_null());
+        if private.is_empty() {
+            event.remove("extendedProperties");
         }
     }
 
@@ -288,7 +339,7 @@ pub fn changes(items: &[Value], name: &str, extra: &Extra, new: &str) -> Option<
         };
         let mut changed = differing(&was, fields(date)?);
         let known = items.iter().find(|item| item["recurringEventId"].is_string() && moment(&item["originalStartTime"]) == moment(&start_of(&original)));
-        with_known(&mut changed, known.unwrap_or(item));
+        with_known(&mut changed, known.unwrap_or(item), extra);
         if revived {
             changed.insert("status".into(), "confirmed".into());
         }
@@ -296,11 +347,14 @@ pub fn changes(items: &[Value], name: &str, extra: &Extra, new: &str) -> Option<
             dates.push((instant(&original)?, changed));
         }
     }
-    let copy = is.contains_key("extendedProperties");
+    let stays: Vec<_> = new.parts("VEVENT").filter(|date| date.get("RECURRENCE-ID").is_some()).filter_map(|date| start_of(&key(date)?).as_object().cloned()).filter_map(|start| moment(&start.into())).collect();
+    let changed = items.iter().filter(|item| item["recurringEventId"].is_string() && item["status"] != "cancelled");
+    let left = changed.filter(|item| moment(&item["originalStartTime"]).is_some_and(|start| !stays.contains(&start))).map(|item| string(item, "id").to_owned()).collect();
+    let copy = is["extendedProperties"]["private"][MARK].is_string();
     let invited = |fields: &Map<String, Value>| fields.get("attendees").and_then(Value::as_array).is_some_and(|guests| !guests.is_empty());
     let anyone = invited(&was) || invited(&is) || dates.iter().any(|(_, changed)| invited(changed));
     let tell = !copy && anyone && (matters(&event) || dates.iter().any(|(_, changed)| matters(changed)));
-    Some(Changes { event, dates, tell })
+    Some(Changes { event, dates, left, tell })
 }
 
 /// The moment itself, whatever clock it was written with.
@@ -332,7 +386,7 @@ mod tests {
     const NAME: &str = "7f1c0f5e-6f0b-4a0e-9a53-0d0c1b2a3f4e";
 
     fn extra() -> Extra {
-        Extra { me: "kim@example.com".into(), reminders: vec![10] }
+        Extra { me: "kim@example.com".into(), main: true, reminders: vec![10] }
     }
     fn owner() -> Owner {
         Owner { tz: "Europe/Berlin".into(), addresses: vec!["kim@example.com".into()], mark: "m".into(), calendars: vec![] }
@@ -416,8 +470,12 @@ mod tests {
         assert!(event.exceptions[1].details.is_none());
 
         let changed = sent(&items, |event| event.exceptions[0].details.as_mut().unwrap().title = "Anders".into());
-        assert!(changed.event.is_empty());
+        assert!(changed.event.is_empty() && changed.left.is_empty());
         assert_eq!(changed.dates.len(), 1);
+        // A changed date that is cancelled has to go there too.
+        let cancelled = sent(&items, |event| event.exceptions[0].details = None);
+        assert_eq!(cancelled.left, ["a_1"]);
+        assert!(cancelled.event.contains_key("recurrence"));
         assert_eq!(changed.dates[0].0, "2027-01-22T09:00:00Z");
         assert_eq!(Value::from(changed.dates[0].1.clone()), json!({ "summary": "Anders" }));
     }
@@ -456,6 +514,56 @@ mod tests {
         let changed = sent(&items, |event| event.details.answer = Some(Answer::Accepted));
         assert_eq!(changed.event.keys().collect::<Vec<_>>(), ["attendees"]);
         assert!(changed.tell && changed.event["attendees"].as_array().unwrap().iter().all(|guest| guest["responseStatus"] == "accepted"));
+    }
+
+    #[test]
+    fn the_user_is_known_by_every_address() {
+        let items = [with(plain(), json!({ "organizer": { "email": "alex@example.com" }, "attendees": [
+            { "email": "alex@example.com", "organizer": true, "responseStatus": "accepted" }, { "email": "k@example.org", "self": true, "responseStatus": "needsAction" }
+        ] }))];
+        assert_eq!(event(&items).locked, Some(Lock::Invitation));
+        let changed = sent(&items, |event| event.details.answer = Some(Answer::Accepted));
+        let guests = changed.event["attendees"].as_array().unwrap();
+        assert_eq!(guests.len(), 2);
+        assert!(guests.iter().any(|guest| guest["email"] == "k@example.org" && guest["responseStatus"] == "accepted"));
+    }
+
+    #[test]
+    fn a_shared_calendar_does_not_invite_the_user() {
+        let team = Extra { main: false, ..extra() };
+        let guest = domain::Guest { email: "sam@example.com".into(), name: "".into(), optional: false, answer: Answer::Open };
+        let mut new = event(&[plain()]);
+        new.details.guests.push(guest);
+        let raw = write(&new, None, Some(NAME), &owner(), DateTime::UNIX_EPOCH).unwrap();
+        let made = changes(&[], NAME, &team, &raw).unwrap();
+        assert_eq!(made.event["attendees"].as_array().unwrap().len(), 1);
+
+        // Its owner invites, and the event can still be changed from here.
+        let there = [with(plain(), json!({ "organizer": { "email": "boss@example.com", "self": true }, "attendees": made.event["attendees"] }))];
+        let old = text(&there, NAME, &team).unwrap();
+        let Reading::Event(mut event) = read(&old, Uuid::nil(), Uuid::nil(), &owner()) else { panic!("no event") };
+        assert_eq!(event.locked, None);
+        event.details.title = "Neu".into();
+        let new = write(&event, Some(&old), None, &owner(), DateTime::UNIX_EPOCH).unwrap();
+        assert_eq!(Value::from(changes(&there, NAME, &team, &new).unwrap().event), json!({ "summary": "Neu" }));
+    }
+
+    #[test]
+    fn reminders_that_google_does_not_take_are_kept() {
+        let changed = sent(&[plain()], |event| event.details.reminders = vec![-540, 5]);
+        assert_eq!(changed.event["reminders"]["overrides"], json!([{ "method": "popup", "minutes": 5 }]));
+        let there = with(plain(), json!({ "reminders": changed.event["reminders"], "extendedProperties": changed.event["extendedProperties"] }));
+        let mut found = event(std::slice::from_ref(&there)).details.reminders;
+        found.sort_unstable();
+        assert_eq!(found, [-540, 5]);
+        assert_eq!(sent(std::slice::from_ref(&there), |_| {}), Changes::default());
+        let changed = sent(std::slice::from_ref(&there), |event| event.details.reminders = vec![5]);
+        assert_eq!(Value::from(changed.event), json!({ "extendedProperties": { "private": { REMINDERS: null } } }));
+        // Whoever changes them at Google is right.
+        let other = with(there, json!({ "reminders": { "useDefault": false, "overrides": [{ "method": "email", "minutes": 30 }] } }));
+        assert_eq!(event(std::slice::from_ref(&other)).details.reminders, [30]);
+        let changed = sent(&[other], |event| event.details.reminders.push(15));
+        assert_eq!(changed.event["reminders"]["overrides"], json!([{ "method": "popup", "minutes": 15 }, { "method": "email", "minutes": 30 }]));
     }
 
     #[test]
