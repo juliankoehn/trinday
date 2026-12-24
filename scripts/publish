@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Put a signed package and the signed image of the server on their draft release on GitHub and publish it. Usage: publish <tag> <package> <image>
+# Put the signed packages and the signed image of the server on their draft release on GitHub and publish it. Usage: publish <tag> <deb> <mac archive> <image>
 set -euo pipefail
-tag=$1 package=$2 image=$3
+tag=$1 deb=$2 mac=$3 image=$4
 repo=${GITHUB_REPOSITORY:-juliankoehn/trinday}
 notes=$(gh release view "$tag" --repo "$repo" --json body --jq .body)
 info=$(mktemp -d)/latest.json
-# What the app asks for. See the updater of Tauri.
-jq -n --arg version "${tag#v}" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile signature "$package.sig" \
-  --arg url "https://github.com/$repo/releases/download/$tag/$(basename "$package")" \
-  '{version: $version, notes: $notes, pub_date: $date, platforms: {"linux-x86_64-deb": {signature: $signature, url: $url}}}' > "$info"
-gh release upload "$tag" "$package" "$package.sig" "$info" "$image" "$image.sig" --repo "$repo" --clobber
+# What the app asks for. See the updater of Tauri. The Mac app is the same for both kinds of processors.
+jq -n --arg version "${tag#v}" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg from "https://github.com/$repo/releases/download/$tag/" \
+  --arg deb "$(basename "$deb")" --rawfile deb_signature "$deb.sig" --arg mac "$(basename "$mac")" --rawfile mac_signature "$mac.sig" \
+  '{signature: $mac_signature, url: ($from + $mac)} as $both
+  | {version: $version, notes: $notes, pub_date: $date, platforms: {"linux-x86_64-deb": {signature: $deb_signature, url: ($from + $deb)}, "darwin-aarch64": $both, "darwin-x86_64": $both}}' > "$info"
+files=("$deb" "$deb.sig" "$mac" "$mac.sig" "$info" "$image" "$image.sig")
+installer=$(dirname "$mac")/install-mac.txt
+[ ! -f "$installer" ] || files+=("$installer" "$installer.sig")
+gh release upload "$tag" "${files[@]}" --repo "$repo" --clobber
 gh release edit "$tag" --repo "$repo" --draft=false --latest

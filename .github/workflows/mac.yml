@@ -1,0 +1,70 @@
+name: Mac app
+
+on:
+  pull_request:
+    paths: [apps/desktop/**, crates/oauth/**, Cargo.lock, scripts/package, scripts/sign-mac, scripts/build-*, .github/actions/setup/**, .github/workflows/mac.yml]
+  # For a release.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release, not whatever is newest on main.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build
+        run: scripts/package
+        env:
+          TRINDAY_SETTINGS: apps/desktop/official.env
+          TRINDAY_UPDATES: "1"
+      - name: Test
+        if: github.event_name == 'pull_request'
+        run: cargo test -p desktop -p oauth
+      - name: Version
+        if: inputs.tag
+        run: test "$(plutil -extract CFBundleShortVersionString raw target/universal-apple-darwin/release/bundle/macos/Trinday.app/Contents/Info.plist)" = "${TAG#v}"
+        env:
+          TAG: ${{ inputs.tag }}
+      # What does not start here never reaches anyone.
+      - name: Start
+        run: |
+          mkdir mac started
+          scripts/sign-mac target/universal-apple-darwin/release/bundle/macos/Trinday.app mac/Trinday.app.tar.gz
+          tar -xzf mac/Trinday.app.tar.gz -C started
+          codesign --verify --deep --strict started/Trinday.app
+          test "$(lipo -archs started/Trinday.app/Contents/MacOS/trinday | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64"
+          open started/Trinday.app
+          sleep 20
+          screencapture -x started/screen.png || true
+          pgrep -x trinday
+          osascript -e 'tell application id "com.trinday.desktop" to quit'
+          sleep 5
+          ! pgrep -x trinday
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && github.event_name == 'pull_request'
+        with:
+          name: mac-screen
+          path: started/screen.png
+      # Packed, because an artifact forgets which files are programs.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-build
+          path: mac/Trinday.app.tar.gz
+          if-no-files-found: error
+          compression-level: 0

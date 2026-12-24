@@ -85,6 +85,48 @@ jobs:
           path: target/release/bundle/deb/*.deb
           if-no-files-found: error
 
+  mac:
+    needs: release-please
+    if: ${{ !cancelled() && (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/mac.yml
+    with:
+      tag: ${{ inputs.tag || needs.release-please.outputs.tag }}
+
+  # Apart from the build like `publish`, for the same reason. Without the secrets of Apple it signs without a certificate.
+  sign-mac:
+    needs: [release-please, mac]
+    if: ${{ !cancelled() && needs.mac.result == 'success' }}
+    runs-on: macos-15
+    environment: release
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release, not whatever is newest on main.
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-build
+          path: build
+      - run: |
+          mkdir mac
+          tar -xzf build/Trinday.app.tar.gz -C build
+          scripts/sign-mac build/Trinday.app "mac/Trinday_${TAG#v}_universal.app.tar.gz"
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: mac/*.app.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
   image:
     needs: release-please
     if: ${{ !cancelled() && (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
@@ -94,8 +136,8 @@ jobs:
 
   # Apart from the build, so that nothing the build downloads ever runs beside the key.
   publish:
-    needs: [release-please, package, image]
-    if: ${{ !cancelled() && needs.package.result == 'success' && needs.image.result == 'success' }}
+    needs: [release-please, package, sign-mac, image]
+    if: ${{ !cancelled() && needs.package.result == 'success' && needs.sign-mac.result == 'success' && needs.image.result == 'success' }}
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -114,19 +156,27 @@ jobs:
           path: package
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: mac
+          path: mac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: image
           path: image
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: test "$(dpkg-deb -f package/*.deb Version)" = "${TAG#v}" && test -s "image/trinday-server-${TAG#v}.img.zst"
+      - run: test "$(dpkg-deb -f package/*.deb Version)" = "${TAG#v}" && test -s "mac/Trinday_${TAG#v}_universal.app.tar.gz" && test -s "image/trinday-server-${TAG#v}.img.zst"
       - name: Sign
-        run: for file in package/*.deb image/*.img.zst; do pnpm exec tauri signer sign --app-version "${TAG#v}" "$file" > /dev/null; done
+        run: for file in package/*.deb mac/*.app.tar.gz image/*.img.zst; do pnpm exec tauri signer sign --app-version "${TAG#v}" "$file" > /dev/null; done
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      - name: Sign for install.sh
+        run: scripts/sign-installer "${TAG#v}" mac/*.app.tar.gz
+        env:
+          INSTALLER_KEY: ${{ secrets.INSTALLER_KEY }}
       # The release is a draft until everything is there, so neither the app nor the server finds half of it.
       - name: Publish
-        run: scripts/publish "$TAG" package/*.deb image/*.img.zst
+        run: scripts/publish "$TAG" package/*.deb mac/*.app.tar.gz image/*.img.zst
         env:
           GH_TOKEN: ${{ github.token }}
 
