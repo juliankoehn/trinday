@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/juliankoehn/trinday/compare/v0.1.0...v0.1.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* build the package with its update settings ([#2](https://github.com/juliankoehn/trinday/issues/2)) ([7c80bb5](https://github.com/juliankoehn/trinday/commit/7c80bb5cfc8014c97d5a9f7ef01796847c54b525))
+* say what is wrong when signing in on the website, without a flash of an empty calendar ([#4](https://github.com/juliankoehn/trinday/issues/4)) ([d072f61](https://github.com/juliankoehn/trinday/commit/d072f61f1ff9df9ac9bd27148f3498b803d1cad4))
+
 ## 0.1.0 (2026-12-23)
 
 
