@@ -30,11 +30,16 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Tools
         run: |
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils age zstd jq gettext-base
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils zstd jq gettext-base
           sudo chmod 666 /dev/kvm
           curl -fsSL -o .tools/bin/linuxkit https://github.com/linuxkit/linuxkit/releases/download/v1.8.2/linuxkit-linux-amd64
           echo "18b97b0d83401dd88ade14f207eb26358d9a7fde5d3dc4b1e24bd8faf087be6f  .tools/bin/linuxkit" | sha256sum -c
           chmod +x .tools/bin/linuxkit
+          # The one of Ubuntu does not know post-quantum keys.
+          curl -fsSL -o age.tar.gz https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz" | sha256sum -c
+          tar -xzf age.tar.gz -C .tools/bin --strip-components 1 age/age age/age-keygen
+          rm age.tar.gz
       - name: Build
         run: |
           cargo build --release -p server
@@ -56,3 +61,20 @@ jobs:
           path: image/*.img.zst
           if-no-files-found: error
           compression-level: 0
+      # After the image is handed over, so that the scanner cannot change it.
+      - uses: ./.github/actions/trivy
+        if: inputs.tag
+      - name: Bill of materials
+        if: inputs.tag
+        run: |
+          mkdir sbom
+          scripts/scan sbom build "$RUNNER_TEMP/sbom"
+          tar -czf "sbom/trinday-sbom-${TAG#v}.tar.gz" -C "$RUNNER_TEMP/sbom" .
+        env:
+          TAG: ${{ inputs.tag }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.tag
+        with:
+          name: sbom
+          path: sbom/*.tar.gz
+          if-no-files-found: error
