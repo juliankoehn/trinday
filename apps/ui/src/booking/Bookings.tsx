@@ -34,6 +34,8 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
   const [teams, setTeams] = useState<Team[]>([])
   const [shared, setShared] = useState<TeamSetup>()
   const { team } = route
+  const onScreen = useRef(team)
+  useEffect(() => void (onScreen.current = team), [team])
   /** What is on screen: the one of the team, or the user's own. */
   const setup = useMemo(() => (!team ? own : shared?.team.id === team ? setupOf(shared) : undefined), [own, shared, team])
   const [failed, setFailed] = useState(false)
@@ -83,7 +85,12 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
     },
     [],
   )
-  const command = (command: TeamBookingCommand) => attempt(async () => setShared(await store.teamBooking(team!, command)))
+  const command = (command: TeamBookingCommand) =>
+    attempt(async () => {
+      const next = await store.teamBooking(team!, command)
+      // Another team may be on screen by now, with something typed in.
+      if (onScreen.current === team) setShared(next)
+    })
   const run: Run = (next) => (shared && team ? command(teamCommand(next, shared)) : attempt(async () => setOwn(await store.booking(next))))
   const preview = useCallback<Store["preview"]>((offer, range) => (team ? store.teamPreview(team, sharedOf(offer), range) : store.preview(offer, range)), [store, team])
   const go: Part["onGo"] = (to, done) => onRoute({ ...(team && { team }), ...to }, done)

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use app::Error;
-use app::booking::Visit;
+use app::booking::{By, Visit};
 use app::post::{Draft, Job, PostStore, Told};
 use domain::Answer;
 use sqlx::Row;
@@ -28,7 +28,7 @@ impl PostStore for PgStore {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let find = format!(
-            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, coalesce(e.location, '') as location, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, coalesce(e.location, '') as location, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
                coalesce(s.tz, (select h.tz from team_seat t join booking_schedule h on h.workspace_id = t.workspace_id and h.id = t.schedule_id where t.workspace_id = $1 and t.team_id = b.team_id), (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
              from booking b left join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = coalesce(b.user_id, p.user_id)
                left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
@@ -63,7 +63,7 @@ impl PostStore for PgStore {
             host_told: told("host_told"),
             sequence: row.get("sequence"),
             unsaid: text(&row, "unsaid").map_err(hide)?,
-            by_guest: row.get("by_guest"),
+            by: if row.get("by_guest") { By::Guest } else if row.get("by_team") { By::Team } else { By::Host },
             host,
             with,
             host_tz: row.get("host_tz"),

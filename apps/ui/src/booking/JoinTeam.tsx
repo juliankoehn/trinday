@@ -7,7 +7,7 @@ import { dropInvitation, keptInvitation } from "./team"
 import { w } from "./words"
 
 /** Asks whoever came with the link of an invitation. */
-export function JoinTeam({ store, name, onJoined, onMessage }: { store: Store; name?: string; onJoined: (id: string) => void; onMessage: (text: string) => void }) {
+export function JoinTeam({ store, name, email, onJoined, onMessage }: { store: Store; name?: string; /** Whose account it is. */ email?: string; onJoined: (id: string) => void; onMessage: (text: string) => void }) {
   const [key, setKey] = useState(keptInvitation)
   const [team, setTeam] = useState<string>()
   const [typed, setOwn] = useState<string>()
@@ -34,7 +34,7 @@ export function JoinTeam({ store, name, onJoined, onMessage }: { store: Store; n
       <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
       <DialogContent className={popup}>
         <DialogTitle className="text-[15px] font-semibold">{w.team.joinTitle(team ?? "")}</DialogTitle>
-        <DialogDescription className="mt-1 mb-4 leading-relaxed text-mute">{w.team.joinText}</DialogDescription>
+        <DialogDescription className="mt-1 mb-4 leading-relaxed text-mute">{w.team.joinText}{email && <span className="mt-2 block wrap-anywhere">{w.team.joinAs(email)}</span>}</DialogDescription>
         <form
           noValidate
           onSubmit={submit(async () => {

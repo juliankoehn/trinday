@@ -1,6 +1,6 @@
 //! Who of a team gets a booking when several could take it.
 
-use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,11 @@ pub struct Turn {
     pub priority: Priority,
     #[serde(default = "full")]
     pub share: u16,
+}
+impl Turn {
+    pub fn usual(id: Uuid) -> Self {
+        Self { id, priority: Priority::Normal, share: full() }
+    }
 }
 fn full() -> u16 {
     100
@@ -105,7 +110,7 @@ impl Who {
     }
     /// Nothing for someone who does not take part.
     pub fn turn(&self, id: Uuid) -> Option<Turn> {
-        self.hosts.iter().find(|turn| turn.id == id).copied().or(self.everyone.then_some(Turn { id, priority: Priority::Normal, share: full() }))
+        self.hosts.iter().find(|turn| turn.id == id).copied().or(self.everyone.then(|| Turn::usual(id)))
     }
 }
 
@@ -115,31 +120,41 @@ pub fn valid_share(share: u16) -> bool {
 
 /// The one of `able` whose turn it is. `hosts` are all who take turns, in the order that decides when nothing else does.
 pub fn next(hosts: &[Host], able: &[Uuid], taken: &[Taken]) -> Option<Uuid> {
-    let turn = |a: &&Host, b: &&Host| {
-        let last = |host: &Host| taken.iter().filter(|one| one.host == host.id).map(|one| one.at).max();
+    let levels = levels(hosts, taken);
+    let turn = |host: &&Host| {
+        let last = taken.iter().filter(|one| one.host == host.id).map(|one| one.at).max();
         // Without a booking comes before any time.
-        a.priority.cmp(&b.priority).then_with(|| fuller(load(a, hosts, taken), load(b, hosts, taken))).then_with(|| last(a).cmp(&last(b)))
+        (host.priority, levels.get(&host.id).copied(), last)
     };
     // The first of equals.
-    hosts.iter().filter(|host| able.contains(&host.id)).min_by(turn).map(|host| host.id)
+    hosts.iter().filter(|host| able.contains(&host.id)).min_by_key(turn).map(|host| host.id)
 }
 
-/// Bookings for each percent of the share, as a fraction, so that equal is equal.
-type Load = (u128, u128);
+/// One booking of someone with a share of one percent.
+const ONE: u128 = 1_000_000_000_000_000;
+/// What rounding can make of the same level is less than this.
+const SAME: u128 = 1_000_000;
 
-fn fuller(a: Load, b: Load) -> Ordering {
-    (a.0 * b.1).cmp(&(b.0 * a.1))
-}
-
-/// Whoever came later is treated as if they had taken their share of what the others got before. Otherwise they
-/// would get every booking until they caught up.
-fn load(host: &Host, hosts: &[Host], taken: &[Taken]) -> Load {
-    let share = u128::from(host.share.max(1));
-    let own = taken.iter().filter(|one| one.host == host.id).count() as u128;
-    let earlier: Vec<_> = hosts.iter().filter(|other| other.since < host.since).collect();
-    let missed = taken.iter().filter(|one| one.at < host.since && earlier.iter().any(|other| other.id == one.host)).count() as u128;
-    let shares: u128 = earlier.iter().map(|other| u128::from(other.share.max(1))).sum::<u128>().max(1);
-    (own * shares + missed * share, share * shares)
+/// Bookings for each percent of the share. Whoever comes later starts level with those who were there, and what they
+/// took before no longer counts. Otherwise they would get every booking until they caught up, or none after a break.
+fn levels(hosts: &[Host], taken: &[Taken]) -> BTreeMap<Uuid, u128> {
+    let mut order: Vec<&Host> = hosts.iter().collect();
+    order.sort_by_key(|host| host.since);
+    // Where each of them started.
+    let mut starts: Vec<(&Host, u128)> = vec![];
+    let level = |starts: &[(&Host, u128)], (host, start): (&Host, u128), until: Option<DateTime<Utc>>| {
+        // Those who were first have nobody to be level with, so all of theirs counts.
+        let first = starts.first().is_none_or(|(one, _)| one.since == host.since);
+        let own = taken.iter().filter(|one| one.host == host.id && (first || one.at >= host.since) && until.is_none_or(|until| one.at < until)).count() as u128;
+        start + own * ONE / u128::from(host.share.max(1))
+    };
+    for host in order {
+        let before: Vec<_> = starts.iter().copied().filter(|(other, _)| other.since < host.since).collect();
+        let shares: u128 = before.iter().map(|(other, _)| u128::from(other.share.max(1))).sum();
+        let sum: u128 = before.iter().map(|one| level(&starts, *one, Some(host.since)) * u128::from(one.0.share.max(1))).sum();
+        starts.push((host, sum.checked_div(shares).unwrap_or(0)));
+    }
+    starts.iter().map(|one| (one.0.id, (level(&starts, *one, None) + SAME / 2) / SAME)).collect()
 }
 
 /// Those who may still take one, when there is a limit: `counts` says how many each has in the day or week.
@@ -222,6 +237,24 @@ mod tests {
         assert_eq!(give(&half, before, 40, 50), [20, 20, 10]);
         // Also when nobody was there before.
         assert_eq!(give(&[Host { since: at(5), ..host(A) }], vec![], 6, 3), [3]);
+    }
+
+    #[test]
+    fn whoever_comes_back_starts_level_too() {
+        let before = [many(A, 1..11), many(B, 11..21)].concat();
+        let back = [host(A), Host { since: at(30), ..host(B) }];
+        assert_eq!(give(&back, before.clone(), 40, 20), [10, 10]);
+        // Also when the other one did the same later.
+        let both = [Host { since: at(35), ..host(A) }, Host { since: at(30), ..host(B) }];
+        assert_eq!(give(&both, before, 40, 20), [10, 10]);
+        // And when others joined in between, at different shares.
+        let first = [host(A), Host { since: at(5), share: 50, ..host(B) }];
+        let mut taken = many(A, 1..5);
+        for hour in 6..36 {
+            taken.push(Taken { host: next(&first, &[A, B], &taken).unwrap(), at: at(hour) });
+        }
+        let three = [first[0], first[1], Host { since: at(50), ..host(C) }];
+        assert_eq!(give(&three, taken, 60, 50), [20, 10, 20]);
     }
 
     #[test]

@@ -190,6 +190,41 @@ async fn both_hosts_hear_when_a_booking_of_a_team_changes_hands() {
 }
 
 #[tokio::test]
+async fn a_host_hears_what_the_team_decided_for_them() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    let ben = format!("{other}@example.org");
+    sqlx::query("update app_user set email = $1 where subject = $2").bind(&ben).bind(&other).execute(world.store.pool()).await.unwrap();
+    crew.save(json!({ "confirm": true }), json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }] })).await;
+    world.sent().await;
+    let to_ben = async || {
+        let (rest, own) = world.sent().await;
+        rest.into_iter().chain(own).filter(|letter| letter.to == ben).collect::<Vec<_>>()
+    };
+    let first = crew.book("09:00").await.1["ticket"]["id"].clone();
+    let second = crew.book("10:00").await.1["ticket"]["id"].clone();
+    assert_eq!(to_ben().await.len(), 2);
+    for (action, id, subject) in [("accept", &first, "Für dich zugesagt"), ("cancel", &first, "Für dich abgesagt"), ("decline", &second, "Für dich abgelehnt")] {
+        let mut command = json!({ "action": action, "id": id });
+        if action != "accept" {
+            command["reason"] = json!("Krank");
+        }
+        assert_eq!(crew.command(0, command).await.0, 200);
+        let mails = to_ben().await;
+        assert_eq!(mails.len(), 1, "{action}");
+        assert!(mails[0].subject.starts_with(subject) && mails[0].text.contains("Gast") && !mails[0].text.contains('{'), "{}", mails[0].text);
+        assert_eq!(mails[0].text.contains("Krank"), action != "accept");
+    }
+    // They know what they did themselves.
+    let third = crew.book("11:00").await.1["ticket"]["id"].clone();
+    to_ben().await;
+    assert_eq!(crew.command(1, json!({ "action": "accept", "id": third })).await.0, 200);
+    assert!(to_ben().await.is_empty());
+}
+
+#[tokio::test]
 async fn pressing_no_in_the_mail_program_cancels() {
     let world = World::new().await;
     let host = world.open().await;

@@ -305,3 +305,124 @@ async fn whoever_joins_later_does_not_get_everything() {
     got.sort();
     assert_eq!(got, ["Ada", "Ben", "Cleo"]);
 }
+
+#[tokio::test]
+async fn whoever_was_away_neither_catches_up_nor_waits() {
+    let (api, tokens) = api_for(2).await;
+    let mut crew = Crew::open(&api, &tokens).await;
+    let [ada, ben] = [0, 1].map(|i| crew.ids[i].clone());
+    let both = json!({ "everyone": false, "hosts": [{ "id": ada }, { "id": ben }] });
+    crew.save(json!({}), both.clone()).await;
+    for time in ["09:00", "10:00", "11:00", "12:00"] {
+        crew.with(time).await;
+    }
+    crew.save(json!({}), json!({ "hosts": [{ "id": ada }] })).await;
+    crew.save(json!({}), both).await;
+    let mut got = [crew.with("13:00").await, crew.with("14:00").await, crew.with("15:00").await, crew.with("16:00").await];
+    got.sort();
+    assert_eq!(got, ["Ada", "Ada", "Ben", "Ben"]);
+}
+
+#[tokio::test]
+async fn whoever_sits_down_late_does_not_get_everything() {
+    let (api, tokens) = api_for(2).await;
+    let crew = Crew::open(&api, &tokens).await;
+    let ben = &crew.people[1];
+    assert_eq!(crew.command(1, json!({ "action": "sit", "scheduleId": null, "calendarId": null })).await.0, 200);
+    for time in ["09:00", "10:00", "11:00", "12:00"] {
+        assert_eq!(crew.with(time).await, "Ada");
+    }
+    ben.sit(&crew.team).await;
+    let mut got = [crew.with("13:00").await, crew.with("14:00").await];
+    got.sort();
+    assert_eq!(got, ["Ada", "Ben"]);
+}
+
+#[tokio::test]
+async fn members_answer_only_for_themselves() {
+    let (api, tokens) = api_for(2).await;
+    let mut crew = Crew::open(&api, &tokens).await;
+    crew.save(json!({ "confirm": true }), json!({ "hosts": [{ "id": crew.ids[0], "priority": "low" }] })).await;
+    let bens = crew.book("09:00").await.1["ticket"].clone();
+    let adas = crew.book("09:00").await.1["ticket"].clone();
+    assert_eq!([&bens["with"], &adas["with"]], ["Ben", "Ada"]);
+    for id in [adas["id"].clone(), json!(Uuid::new_v4())] {
+        assert_eq!(crew.command(1, json!({ "action": "accept", "id": id })).await.0, 403);
+    }
+    assert_eq!(crew.command(1, json!({ "action": "accept", "id": bens["id"] })).await.0, 200);
+    assert_eq!(crew.people[1].titles().await, ["Beratung: Gast"]);
+    assert_eq!(crew.command(1, json!({ "action": "cancel", "id": bens["id"] })).await.0, 200);
+    assert!(crew.people[1].titles().await.is_empty() && crew.people[0].titles().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_preview_does_not_tell_where_the_others_are() {
+    let (api, tokens) = api_for(2).await;
+    let mut crew = Crew::open(&api, &tokens).await;
+    let common = json!({ "home": "Kai 1, 24103 Kiel" }).as_object().unwrap().clone();
+    let mut at_home = hours("Kiel");
+    at_home.as_object_mut().unwrap().extend(common);
+    crew.ask(json!({ "action": "saveSchedule", "schedule": at_home })).await;
+    let visit = Uuid::new_v4();
+    let offer = json!({ "places": [{ "id": visit, "kind": "guest" }], "travel": { "most": 120 } });
+    crew.save(offer, json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }], "scheduleId": at_home["id"] })).await;
+    let range = json!({ "from": text(wednesday("00:00")), "to": text(wednesday("23:00")), "place": visit, "detail": "Marienplatz 1, 80331 München" });
+    let preview = format!("teams/{}/booking/preview", crew.team);
+    let ask = |shared: serde_json::Value| crew.people[0].at("POST", &preview, Some(json!({ "shared": shared, "range": range })));
+    // Too far for Ben, but only his guests learn that.
+    let (status, seen) = ask(crew.shared.clone()).await;
+    assert_eq!((status, times(&seen).len()), (200, 8), "{seen}");
+    let mut own = crew.shared.clone();
+    own["who"]["hosts"] = json!([{ "id": crew.ids[0] }]);
+    assert_eq!(times(&ask(own).await.1).len(), 0);
+}
+
+#[tokio::test]
+async fn places_nobody_can_find_are_refused() {
+    let (api, tokens) = api_for(1).await;
+    let mut crew = Crew::open(&api, &tokens).await;
+    let mut common = hours("Kiel");
+    common["home"] = json!("Kai 1, 24103 Kiel");
+    crew.ask(json!({ "action": "saveSchedule", "schedule": common })).await;
+    let mut shared = crew.shared.clone();
+    shared["offer"]["travel"] = json!({ "most": 120 });
+    let place = |text: &str| json!([{ "id": Uuid::new_v4(), "kind": "address", "text": text }]);
+    for hours in [json!(null), common["id"].clone()] {
+        shared["who"]["scheduleId"] = hours;
+        for (address, status) in [("Kiel", 422), ("Kai 1, 24103 Kiel", 200)] {
+            shared["offer"]["places"] = place(address);
+            assert_eq!(crew.command(0, json!({ "action": "saveOffer", "shared": shared })).await.0, status, "{address}");
+        }
+    }
+    common["home"] = json!("");
+    assert_eq!(crew.command(0, json!({ "action": "saveSchedule", "schedule": common })).await.0, 422, "an offer needs it");
+    // A code of four digits is Austrian or Swiss.
+    shared["who"]["scheduleId"] = json!(null);
+    shared["offer"]["places"] = place("Stephansplatz 1, 1010 Wien");
+    assert_eq!(crew.command(0, json!({ "action": "saveOffer", "shared": shared })).await.0, 200);
+    crew.shared = shared;
+}
+
+#[tokio::test]
+async fn whoever_takes_no_new_ones_keeps_theirs() {
+    let (api, tokens) = api_for(2).await;
+    let mut crew = Crew::open(&api, &tokens).await;
+    let (_, booked) = crew.book("09:00").await;
+    assert_eq!(booked["ticket"]["with"], "Ada");
+    crew.save(json!({}), json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }], "moving": "always" })).await;
+    let (status, moved) = crew.to(&booked["key"], "10:00").await;
+    assert_eq!((status, &moved["with"]), (200, &json!("Ada")), "{moved}");
+}
+
+#[tokio::test]
+async fn guests_of_a_team_never_see_the_page_of_a_person() {
+    let (api, tokens) = api_for(1).await;
+    let crew = Crew::open(&api, &tokens).await;
+    let handle = format!("p-{}", &Uuid::new_v4().simple().to_string()[..20]);
+    let page = json!({ "action": "savePage", "page": { "handle": handle, "name": "Ada privat" }, "tz": "UTC", "hours": "x" });
+    assert_eq!(crew.people[0].at("POST", "booking", Some(page)).await.0, 200);
+    let (_, booked) = crew.book("09:00").await;
+    assert_eq!(crew.people[0].at("POST", &format!("teams/{}", crew.team), Some(json!({ "action": "delete" }))).await.0, 200);
+    let (status, seen) = crew.wish(&booked["key"], json!({ "action": "show" })).await;
+    assert_eq!((status, &seen["host"], &seen["handle"]), (200, &json!("Ada"), &json!("")), "{seen}");
+}

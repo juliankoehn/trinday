@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { App } from "../src/App"
@@ -162,6 +162,33 @@ describe("teams", () => {
     await user.click(screen.getByRole("button", { name: w.team.removeNamed("Ben") }))
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: w.team.remove }))
     await waitFor(() => expect(api.view!.members).toHaveLength(1))
+  })
+
+  it("keep the other team on screen when an answer comes late", async () => {
+    const api = await prepared()
+    const first = api.shared!
+    const second = { ...structuredClone(first), team: { ...first.team, id: "t2", name: "Studio Süd" } }
+    let answer = () => {}
+    api.teamBooking = async (_, team, command) => {
+      if (command) await new Promise<void>((done) => (answer = done))
+      return structuredClone(team === "t2" ? second : first)
+    }
+    const user = open(api, "/bookings/team/t1/page")
+    await user.click(await screen.findByRole("button", { name: w.save }))
+    history.pushState(null, "", "/bookings/team/t2/page")
+    act(() => void dispatchEvent(new PopStateEvent("popstate")))
+    const name = await screen.findByDisplayValue("Studio Süd")
+    await user.type(name, " neu")
+    await act(async () => answer())
+    expect(screen.getByDisplayValue("Studio Süd neu")).toBeTruthy()
+  })
+
+  it("send a calendar that takes no changes no further", async () => {
+    const api = await prepared()
+    api.shared!.seat = { scheduleId: null, calendarId: "gone" }
+    const user = open(api, "/bookings/team/t1/people")
+    await pick(user, w.schedule, "Praxiszeit")
+    await waitFor(() => expect(api.teamCommands).toContainEqual({ action: "sit", scheduleId: "s1", calendarId: null }))
   })
 
   it("show who has a booking, and answer for them", async () => {

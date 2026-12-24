@@ -1,5 +1,5 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Failure } from "../api"
 import { format, locale } from "../i18n"
 import { Choice, Swatch } from "../parts/Choice"
@@ -47,6 +47,8 @@ export function NewTeam({ store, name, onFounded }: { store: Store; name?: strin
 export function TeamPage({ setup, run, manage, onMessage }: Part & { manage: (command: TeamCommand) => Promise<TeamView> }) {
   const { team, page } = setup.team!
   const [name, setName] = useState(team.name)
+  /** What the form started from. Someone else may give it a new name meanwhile. */
+  const known = useRef(team.name)
   const [handle, setHandle] = useState(page?.handle ?? slugOf(team.name))
   const { busy, error, submit } = useSubmit()
   const link = page && `${siteOf(setup)}/b/${page.handle}`
@@ -56,9 +58,10 @@ export function TeamPage({ setup, run, manage, onMessage }: Part & { manage: (co
       onSubmit={submit(async () => {
         if (!name.trim()) return w.nameMissing
         if (!isSlug(handle) || handle.length < 3) return w.handleWrong
-        if (name.trim() !== team.name) {
+        if (name.trim() !== known.current) {
           const failure = await manage({ action: "rename", name: name.trim() }).then(() => undefined, kindOf)
           if (failure) return problemOf(failure)
+          known.current = name.trim()
         }
         const failure = await run({ action: "savePage", page: { handle, name: name.trim(), ignored: [], notify: true, lang: locale }, tz: "", hours: "" })
         if (failure) return failure === "stale" ? w.handleTaken : w.failed
@@ -86,6 +89,7 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
   const { team, people, seat } = setup.team!
   const admin = team.role === "admin"
   const [view, setView] = useState<TeamView>()
+  const [sitting, setSitting] = useState(false)
   // Someone joined, left or got another role whenever the people of the setup change too.
   useEffect(() => {
     let current = true
@@ -100,7 +104,10 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
     }
   }
   const sit = async (next: Partial<Chosen>) => {
-    if (await onSit({ ...seat, ...next })) onMessage(w.failed)
+    setSitting(true)
+    // A calendar that takes no changes any more would keep the hours from being saved too.
+    if (await onSit({ scheduleId: seat.scheduleId, calendarId: target ? seat.calendarId : null, ...next })) onMessage(w.failed)
+    setSitting(false)
   }
   const writable = [...state.calendars.values()].filter((one) => !one.readOnly)
   const hours = own.schedules.some(({ id }) => id === seat.scheduleId)
@@ -112,11 +119,11 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
         <p className="mb-1 text-mute">{w.team.yoursText}</p>
         <Row title={w.schedule}>
           {own.schedules.length ? (
-            <span className="w-56 phone:w-full"><Choice label={w.schedule} value={hours ? seat.scheduleId! : ""} items={[...(hours ? [] : [{ value: "", label: w.team.choose }]), ...own.schedules.map(({ id, name }) => ({ value: id, label: name }))]} onChange={(scheduleId) => void sit({ scheduleId })} /></span>
+            <span className="w-56 phone:w-full"><Choice label={w.schedule} disabled={sitting} value={hours ? seat.scheduleId! : ""} items={[...(hours ? [] : [{ value: "", label: w.team.choose }]), ...own.schedules.map(({ id, name }) => ({ value: id, label: name }))]} onChange={(scheduleId) => void sit({ scheduleId })} /></span>
           ) : <button type="button" onClick={onHours} className="button bg-side">{w.newSchedule}</button>}
         </Row>
         <Row title={w.calendar}>
-          <span className="w-56 phone:w-full"><Choice label={w.calendar} value={target ? seat.calendarId! : ""} items={[...(target ? [] : [{ value: "", label: w.noCalendar }]), ...writable.map(({ id, name, color }) => ({ value: id, label: name, mark: <Swatch color={color} /> }))]} onChange={(calendarId) => void sit({ calendarId })} /></span>
+          <span className="w-56 phone:w-full"><Choice label={w.calendar} disabled={sitting} value={target ? seat.calendarId! : ""} items={[...(target ? [] : [{ value: "", label: w.noCalendar }]), ...writable.map(({ id, name, color }) => ({ value: id, label: name, mark: <Swatch color={color} /> }))]} onChange={(calendarId) => void sit({ calendarId })} /></span>
         </Row>
       </section>
       <div className="mb-1 flex max-w-250 items-center gap-4"><h3 className="flex-1 font-semibold">{w.team.people}</h3>{admin && <Invite setup={setup} manage={manage} onDone={setView} onMessage={onMessage} />}</div>

@@ -87,14 +87,19 @@ pub(crate) async fn table(tx: &mut Tx, ws: Uuid, user: Uuid) -> Result<(Vec<Stan
 }
 
 /// Notes since when each of them takes part. Who is new does not have to catch up.
-async fn since(tx: &mut Tx, team: Uuid, who: &Who, before: Option<&Since>) -> Result<Since, Error> {
-    let rows = sqlx::query("select user_id, now() from membership where workspace_id = $1 order by joined_at, user_id").bind(team).fetch_all(&mut **tx).await.map_err(hide)?;
-    let members: Since = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+async fn since(tx: &mut Tx, team: Uuid, who: &Who, before: Option<&Shared>) -> Result<Since, Error> {
+    let rows = sqlx::query("select user_id, joined_at, now() from membership where workspace_id = $1 order by joined_at, user_id").bind(team).fetch_all(&mut **tx).await.map_err(hide)?;
+    let members: BTreeMap<Uuid, (DateTime<Utc>, DateTime<Utc>)> = rows.iter().map(|row| (row.get(0), (row.get(1), row.get(2)))).collect();
     let known = who.hosts.iter().all(|turn| members.contains_key(&turn.id));
     if !known || who.everyone && members.len() > MOST_HOSTS {
         return Err(Error::Invalid);
     }
-    Ok(members.into_iter().filter(|(id, _)| who.turn(*id).is_some()).map(|(id, now)| (id, before.and_then(|before| before.get(&id)).copied().unwrap_or(now))).collect())
+    let start = |id: Uuid, joined, now| match before {
+        // Those who joined since the last time took part from that day on.
+        Some(before) if before.who.turn(id).is_some() => before.since.get(&id).copied().unwrap_or(joined),
+        _ => now,
+    };
+    Ok(members.into_iter().filter(|(id, _)| who.turn(*id).is_some()).map(|(id, (joined, now))| (id, start(id, joined, now))).collect())
 }
 
 impl TurnStore for PgStore {
@@ -163,7 +168,8 @@ impl TurnStore for PgStore {
             }
             let sit = sqlx::query(
                 "insert into team_seat (workspace_id, team_id, user_id, schedule_id, calendar_id) values ($1, $2, $3, $4, $5)
-                 on conflict (workspace_id, team_id) do update set schedule_id = excluded.schedule_id, calendar_id = excluded.calendar_id",
+                 on conflict (workspace_id, team_id) do update set schedule_id = excluded.schedule_id, calendar_id = excluded.calendar_id,
+                   ready_at = case when team_seat.calendar_id is null or team_seat.schedule_id is null and excluded.schedule_id is not null then now() else team_seat.ready_at end",
             );
             sit.bind(workspace).bind(team).bind(user).bind(schedule_id).bind(calendar_id).execute(&mut *tx).await.map_err(hide)?;
             return tx.commit().await.map_err(hide);
@@ -198,7 +204,7 @@ impl TurnStore for PgStore {
                     let known = sqlx::query("select 1 from booking_schedule where workspace_id = $1 and id = $2").bind(team).bind(id);
                     known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
                 }
-                let since = since(&mut tx, team, &next.who, stored.as_ref().map(|stored| &stored.since)).await?;
+                let since = since(&mut tx, team, &next.who, stored.as_ref()).await?;
                 let save = sqlx::query(
                     "insert into team_offer (workspace_id, id, slug, offer, who, since) values ($1, $2, $3, $4, $5, $6)
                      on conflict (workspace_id, id) do update set slug = excluded.slug, offer = excluded.offer, who = excluded.who, since = excluded.since",
@@ -216,9 +222,9 @@ impl TurnStore for PgStore {
     async fn shop(&self, team: Uuid) -> Result<Shop, Error> {
         let mut tx = self.begin(Uuid::nil(), team).await?;
         let row = sqlx::query("select name from workspace where id = $1 and kind = 'team'").bind(team).fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
-        let people = sqlx::query("select m.user_id, m.name, m.joined_at, s.workspace_id from membership m left join team_seat s on s.team_id = m.workspace_id and s.user_id = m.user_id where m.workspace_id = $1 order by m.joined_at, m.user_id");
+        let people = sqlx::query("select m.user_id, m.name, greatest(m.joined_at, s.ready_at), s.workspace_id from membership m left join team_seat s on s.team_id = m.workspace_id and s.user_id = m.user_id where m.workspace_id = $1 order by m.joined_at, m.user_id");
         let people = people.bind(team).fetch_all(&mut *tx).await.map_err(hide)?;
-        let read = |row: &sqlx::postgres::PgRow| Ok(Person { id: row.try_get(0)?, name: text(row, "name")?, joined_at: row.try_get(2)?, visit: row.try_get::<Option<Uuid>, _>(3)?.map(|own| Visit::to(row.get(0), own)) });
+        let read = |row: &sqlx::postgres::PgRow| Ok(Person { id: row.try_get(0)?, name: text(row, "name")?, since: row.try_get(2)?, visit: row.try_get::<Option<Uuid>, _>(3)?.map(|own| Visit::to(row.get(0), own)) });
         let people = people.iter().map(read).collect::<Result<_, sqlx::Error>>().map_err(hide)?;
         Ok(Shop { name: text(&row, "name").map_err(hide)?, offers: offers(&mut tx, team).await?, people })
     }
@@ -253,7 +259,7 @@ impl TurnStore for PgStore {
         let (note, nobodys) = (Uuid::new_v4(), format!("{}{}", Uuid::new_v4(), Uuid::new_v4()));
         sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2").bind(old).bind(booking.id).execute(&mut *tx).await.map_err(hide)?;
         let leave = sqlx::query(
-            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = true, passed_to = $5, team_id = null, unsaid = ''
+            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = true, by_team = false, passed_to = $5, team_id = null, unsaid = ''
              where workspace_id = $1 and id = $2",
         );
         leave.bind(old).bind(booking.id).bind(note).bind(nobodys).bind(booking.host_name.expose()).execute(&mut *tx).await.map_err(hide)?;

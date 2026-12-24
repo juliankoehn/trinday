@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::attempts::Attempts;
-use crate::booking::{Booking, Status, Visit};
+use crate::booking::{Booking, By, Status, Visit};
 use crate::words::{Pair, fill, words};
 use crate::{Error, Identity, Service, Store, sync::Provider};
 
@@ -95,7 +95,7 @@ pub struct Draft {
     pub sequence: i32,
     /// What they wrote and the user was not mailed yet.
     pub unsaid: Text,
-    pub by_guest: bool,
+    pub by: By,
     /// The user, or the team.
     pub host: Text,
     /// Who of the team it is with.
@@ -361,7 +361,7 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
     if !now.location.expose().is_empty() {
         facts.push((&w.place_name, now.location.expose().to_owned()));
     }
-    if !open && !draft.by_guest && !booking.reason.expose().is_empty() {
+    if !open && draft.by != By::Guest && !booking.reason.expose().is_empty() {
         facts.push((&w.reason, booking.reason.expose().to_owned()));
     }
     let event = format!("{title} · {host}");
@@ -429,13 +429,14 @@ pub fn sign_in_letter(to: String, lang: &Lang, link: &str) -> Letter {
     Letter { to, from: "Trinday".into(), reply_to: None, id: format!("sign-in-{}", Uuid::new_v4()), subject: subject.clone(), text, html, invite: None }
 }
 
-/// Only about what the visitor did. The user knows what they did themselves.
+/// Only about what others did. The user knows what they did themselves.
 fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
-    if !draft.by_guest {
-        return None;
-    }
     let (booking, w) = (&draft.booking, words(&draft.host_lang));
     let pair = match (now.status, &draft.host_told) {
+        _ if draft.by == By::Host => return None,
+        (Status::Accepted, _) if draft.by == By::Team => &w.team_accepted,
+        (Status::Declined, Some(_)) if draft.by == By::Team => &w.team_declined,
+        (Status::Cancelled, Some(_)) if draft.by == By::Team => &w.team_cancelled,
         (Status::Pending, None) => &w.new_request,
         (Status::Pending, Some(_)) => &w.other_request,
         (Status::Accepted, None) => &w.new_booking,
@@ -445,7 +446,7 @@ fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
         _ => return None,
     };
     let pair = &[pair[0].clone(), fill(&pair[1], &[("host", booking.passed_to.expose()), ("name", "{name}")])];
-    let message = if now.status == Status::Cancelled { &booking.reason } else { &booking.visitor.notes };
+    let message = if matches!(now.status, Status::Cancelled | Status::Declined) { &booking.reason } else { &booking.visitor.notes };
     host_letter(draft, pair, (now.start, now.end), message.expose(), None, Some((&w.bookings, format!("{site}/bookings"))))
 }
 

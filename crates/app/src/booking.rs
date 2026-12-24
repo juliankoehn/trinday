@@ -347,6 +347,15 @@ pub enum Reply {
     Slots { slots: Vec<DateTime<Utc>> },
 }
 
+/// Who changed a booking. The user has to hear of what others did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Guest,
+    Host,
+    /// Someone else of the team.
+    Team,
+}
+
 /// How a booking and its event change together.
 pub struct Entry<'a> {
     pub booking: &'a Booking,
@@ -354,8 +363,7 @@ pub struct Entry<'a> {
     pub key: Option<&'a str>,
     pub event: Option<&'a Event>,
     pub gone: Option<Versioned>,
-    /// The visitor did it, so the user has to hear about it.
-    pub by_guest: bool,
+    pub by: By,
 }
 
 pub trait BookingStore: Send + Sync + 'static {
@@ -473,7 +481,7 @@ impl Ledger {
         let trip = |booking: &Booking| self.offer_of(booking).and_then(|offer| self.spot_of(booking, offer));
         let Ok(schedule) = self.schedule_of(offer) else { return slots };
         // An offer that takes place at the desk still has to wait until the user is back from another one.
-        let home = locate(&schedule.home, None).or_else(|| self.offers.iter().find_map(|offer| self.home_of(offer)));
+        let home = locate(&schedule.home, None).or_else(|| self.offers.iter().chain(&self.shared).find_map(|offer| self.home_of(offer)));
         let Some(home) = home.filter(|_| there.is_some() || others().any(|booking| trip(booking).is_some())) else { return slots };
         let mut stops: Vec<Stop> = others().map(|booking| {
             let own = trip(booking);
@@ -558,6 +566,8 @@ impl Ledger {
     pub(crate) fn ticket(&self, booking: &Booking, mail: bool) -> Ticket {
         let offer = self.open_offer_of(booking);
         let face = self.face_of(booking);
+        // Also when the team is gone. The page of the user is none of the visitor's business.
+        let of_team = !booking.host_name.expose().is_empty();
         let location = match booking.status {
             Status::Accepted => self.event_of(booking).map(|event| event.details.location.clone()),
             // Not a link before the user agreed.
@@ -567,7 +577,7 @@ impl Ledger {
         let words = |words: fn(&Offer) -> &Text| offer.filter(|_| booking.counts()).map(words).cloned().unwrap_or_default();
         Ticket {
             id: booking.id,
-            host: face.map_or(if booking.team_id.is_some() { &booking.host_name } else { &self.page.name }, |face| &face.name).clone(),
+            host: face.map_or(if of_team { &booking.host_name } else { &self.page.name }, |face| &face.name).clone(),
             with: face.map(|face| face.person.clone()),
             title: booking.title.clone(),
             location: location.unwrap_or_default(),
@@ -582,7 +592,7 @@ impl Ledger {
             status: booking.status,
             reason: booking.reason.clone(),
             visitor: booking.visitor.clone(),
-            handle: face.map_or(if booking.team_id.is_some() { "" } else { &self.page.handle }, |face| &face.handle).to_owned(),
+            handle: face.map_or(if of_team { "" } else { &self.page.handle }, |face| &face.handle).to_owned(),
             confirm: offer.is_some_and(|offer| offer.confirm),
             slug: offer.map(|offer| offer.slug.clone()),
             mail: mail && !booking.undelivered,
@@ -657,9 +667,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Err(Error::Invalid);
         }
         match command {
-            Command::Accept { id } => self.decide(Visit(access), id, Status::Accepted, Text::default()).await?,
-            Command::Decline { id, reason: why } => self.decide(Visit(access), id, Status::Declined, reason(why)?).await?,
-            Command::Cancel { id, reason: why } => self.decide(Visit(access), id, Status::Cancelled, reason(why)?).await?,
+            Command::Accept { id } => self.decide(Visit(access), id, Status::Accepted, Text::default(), By::Host).await?,
+            Command::Decline { id, reason: why } => self.decide(Visit(access), id, Status::Declined, reason(why)?, By::Host).await?,
+            Command::Cancel { id, reason: why } => self.decide(Visit(access), id, Status::Cancelled, reason(why)?, By::Host).await?,
             setup => {
                 let _turn = self.counter.turn(workspace_id).lock().await;
                 if let Command::SaveOffer { offer, .. } = &setup {
@@ -693,8 +703,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         })
     }
 
-    pub(crate) async fn decide(&self, visit: Visit, id: Uuid, status: Status, reason: Text) -> Result<(), Error> {
-        self.rebook(visit, id, false, |ledger, booking| {
+    pub(crate) async fn decide(&self, visit: Visit, id: Uuid, status: Status, reason: Text, by: By) -> Result<(), Error> {
+        self.rebook(visit, id, by, |ledger, booking| {
             let fits = if status == Status::Cancelled { booking.status == Status::Accepted && booking.end > Utc::now() } else { booking.status == Status::Pending };
             if !fits {
                 return Err(Error::Stale);
@@ -711,7 +721,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     /// Changes one booking and its event. Without an event afterwards the one from before goes.
-    pub(crate) async fn rebook(&self, visit: Visit, id: Uuid, by_guest: bool, change: impl Fn(&Ledger, &Booking) -> Result<(Booking, Option<Event>), Error>) -> Result<(Ledger, Booking), Error> {
+    pub(crate) async fn rebook(&self, visit: Visit, id: Uuid, by: By, change: impl Fn(&Ledger, &Booking) -> Result<(Booking, Option<Event>), Error>) -> Result<(Ledger, Booking), Error> {
         let turn = self.counter.turn(visit.workspace_id()).lock().await;
         for _ in 0..3 {
             let mut ledger = self.store.ledger(visit, Utc::now(), true).await?;
@@ -722,7 +732,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             let (next, event) = change(&ledger, &booking)?;
             let gone = if event.is_none() { ledger.event_of(&booking).map(|event| Versioned { id: event.id, version: event.version }) } else { None };
-            match self.store.enter(visit, Entry { booking: &next, key: None, event: event.as_ref(), gone, by_guest }).await {
+            match self.store.enter(visit, Entry { booking: &next, key: None, event: event.as_ref(), gone, by }).await {
                 // A sync touched the event at this moment.
                 Err(Error::Stale) => {}
                 done => {
@@ -848,7 +858,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let mut booking = Booking::new(offer, visitor, agreed, request.start);
         let event = if offer.confirm { None } else { Some(ledger.event_for(offer, &booking)?) };
         booking.event_id = event.as_ref().map(|event| event.id);
-        self.store.enter(visit, Entry { booking: &booking, key: Some(&request.key), event: event.as_ref(), gone: None, by_guest: true }).await?;
+        self.store.enter(visit, Entry { booking: &booking, key: Some(&request.key), event: event.as_ref(), gone: None, by: By::Guest }).await?;
         drop(turn);
         ledger.events.extend(event);
         self.spread(visit).await;
@@ -856,7 +866,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     async fn guest_moves(&self, visit: Visit, id: Uuid, start: DateTime<Utc>) -> Result<(Ledger, Booking), Error> {
-        self.rebook(visit, id, true, |ledger, booking| {
+        self.rebook(visit, id, By::Guest, |ledger, booking| {
             let (now, offer) = (Utc::now(), ledger.open_offer_of(booking).cloned().ok_or(Error::NotFound)?);
             let minutes = booking.minutes(&offer);
             if !booking.is_ahead(now) || !ledger.is_free(&offer, minutes, ledger.spot_of(booking, &offer).as_ref(), Some(booking), now, start)? {
@@ -886,7 +896,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     async fn guest_cancels(&self, visit: Visit, id: Uuid, why: Text) -> Result<(Ledger, Booking), Error> {
-        self.rebook(visit, id, true, |_, booking| {
+        self.rebook(visit, id, By::Guest, |_, booking| {
             if !booking.is_ahead(Utc::now()) {
                 return Err(Error::Stale);
             }

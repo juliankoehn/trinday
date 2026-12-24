@@ -8,7 +8,7 @@ import { flushSync } from "react-dom"
 import { type Api, ApiError, type Calendar } from "./api"
 import { type Fixed, fixedBy, isOwn } from "./connections"
 import { BookingArea, JoinTeam } from "./booking/Area"
-import { keptInvitation } from "./booking/team"
+import { dropInvitation, keptInvitation } from "./booking/team"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
 import { firstHome, CALLS, MAKERS } from "./calls"
@@ -259,6 +259,8 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
     await clear()
   }
   const clear = async (notice?: string) => {
+    // Whoever signs in next was not invited.
+    dropInvitation()
     shell?.plan?.([])
     // If this fails, the disk does it before its next load.
     await store.forget().catch(() => {})
@@ -269,6 +271,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
     () =>
       shell?.account?.onTold?.(() => {
         setLeaving("leaving")
+        dropInvitation()
         void store.forget().catch(() => {}).then(() => onSignedOut())
       }),
     [shell, store],
@@ -1007,7 +1010,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
         open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
-      {state.status === "ready" && keptInvitation() && <JoinTeam store={store} name={user?.name ?? undefined} onMessage={(text) => void toaster(text)} onJoined={(id) => {
+      {state.status === "ready" && keptInvitation() && <JoinTeam store={store} name={user?.name ?? undefined} email={user?.email ?? undefined} onMessage={(text) => void toaster(text)} onJoined={(id) => {
         navigate({ area: "bookings", team: id, tab: "people" })
         toaster(w.team.joined)
       }} />}

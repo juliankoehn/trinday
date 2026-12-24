@@ -26,6 +26,8 @@ create table team_seat (
   user_id uuid not null,
   schedule_id uuid,
   calendar_id uuid,
+  -- Since when they can be booked. Nobody has to catch up with what the others got before.
+  ready_at timestamptz not null default now(),
   primary key (workspace_id, team_id),
   foreign key (team_id, user_id) references membership (workspace_id, user_id) on delete cascade,
   foreign key (workspace_id, schedule_id) references booking_schedule on delete set null (schedule_id),
@@ -48,6 +50,8 @@ alter table booking
   add column host_name text not null default '',
   -- Who has it now. This one is only a note.
   add column passed_to text not null default '',
+  -- Someone else of the team decided about it, so whoever has it has to hear of it.
+  add column by_team boolean not null default false,
   -- When whoever has it got it.
   add column given_at timestamptz not null default now();
 create index on booking (team_id) where team_id is not null;

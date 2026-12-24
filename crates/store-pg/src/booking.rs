@@ -1,4 +1,4 @@
-use app::booking::{Booking, BookingStore, Command, Door, Entry, Ledger, Page, Setup, Status, Visit, first_schedule};
+use app::booking::{Booking, BookingStore, By, Command, Door, Entry, Ledger, Page, Setup, Status, Visit, first_schedule};
 use app::sync::maker_of;
 use app::{Access, Error};
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
@@ -132,7 +132,7 @@ impl BookingStore for PgStore {
         row.as_ref().map(to_booking).transpose().map_err(hide)
     }
 
-    async fn enter(&self, visit: Visit, Entry { booking, key, event, gone, by_guest }: Entry<'_>) -> Result<(), Error> {
+    async fn enter(&self, visit: Visit, Entry { booking, key, event, gone, by }: Entry<'_>) -> Result<(), Error> {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let status = status_word(booking.status);
@@ -142,9 +142,12 @@ impl BookingStore for PgStore {
         let write = if key.is_some() {
             "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name) values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, sha256(convert_to($12, 'UTF8')), $13, $14, $15, $16, $17, $18, $19, $20, $21)"
         } else {
-            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
+            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, by_team = $9, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
-        let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by_guest);
+        let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by == By::Guest);
+        if key.is_none() {
+            query = query.bind(by == By::Team);
+        }
         if let Some(key) = key {
             let secret = seal(&self.user_key(&mut tx, visit.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
             let (own, shared) = if booking.team_id.is_some() { (None, booking.offer_id) } else { (booking.offer_id, None) };
@@ -263,7 +266,7 @@ pub(crate) async fn follow(tx: &mut Tx, ws: Uuid, event: Uuid, when: &When, link
         When::AllDay { start, end } => (midnight(*start), midnight(*end)),
         When::Timed { .. } => moments(when).ok_or(Error::Invalid)?,
     };
-    let follow = sqlx::query("update booking set starts_at = $3, ends_at = $4, gone_at = null, by_guest = false
+    let follow = sqlx::query("update booking set starts_at = $3, ends_at = $4, gone_at = null, by_guest = false, by_team = false
          where workspace_id = $1 and event_id = $2 and status = 'accepted' and (starts_at <> $3 or ends_at <> $4 or gone_at is not null)");
     follow.bind(ws).bind(event).bind(start).bind(end).execute(&mut **tx).await.map_err(hide)?;
     // The place may be another one too. Whoever drags an event around is not done at once.
@@ -272,7 +275,7 @@ pub(crate) async fn follow(tx: &mut Tx, ws: Uuid, event: Uuid, when: &When, link
 
 /// Someone deleted the event.
 pub(crate) async fn gone(tx: &mut Tx, ws: Uuid, event: Uuid) -> Result<(), Error> {
-    let gone = sqlx::query("update booking set gone_at = now(), by_guest = false where workspace_id = $1 and event_id = $2 and status = 'accepted' and gone_at is null");
+    let gone = sqlx::query("update booking set gone_at = now(), by_guest = false, by_team = false where workspace_id = $1 and event_id = $2 and status = 'accepted' and gone_at is null");
     if gone.bind(ws).bind(event).execute(&mut **tx).await.map_err(hide)?.rows_affected() == 0 {
         return Ok(());
     }
