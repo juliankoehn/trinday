@@ -7,6 +7,7 @@ import { format, formatTime, t } from "../i18n"
 import { type Grants, isGranted, takeGrant } from "../shell"
 import type { State, Store } from "../store"
 import { nameOf } from "../catalog"
+import { Tick } from "./Tick"
 
 /** Looks again while a synchronisation runs, because one without changes tells nobody. */
 const LOOKS = 6
@@ -124,9 +125,9 @@ function describeSync({ provider, state, syncedAt }: Connection) {
   return [state === "unavailable" && t.connectionStates.unavailable, last].filter(Boolean).join(" ")
 }
 
-type CardProps = { connection: Connection; state: State; store: Store; grants?: Grants; online: boolean; onDisconnect: () => void; onFailed: () => void; onLate: () => void }
+type CardProps = { connection: Connection; state: State; store: Store; grants?: Grants; online: boolean; onDisconnect: () => void; onFailed: () => void; onMessage: (text: string) => void }
 
-function Card({ connection, state, store, grants, online, onDisconnect, onFailed, onLate }: CardProps) {
+function Card({ connection, state, store, grants, online, onDisconnect, onFailed, onMessage }: CardProps) {
   const { id, account, refused, unreadable } = connection
   const [syncing, setSyncing] = useState(false)
   const stopped = useRef(false)
@@ -144,14 +145,28 @@ function Card({ connection, state, store, grants, online, onDisconnect, onFailed
         const next = store.get().connections.find((other) => other.id === id)
         if (!next || next.syncedAt !== connection.syncedAt || next.state !== connection.state) return
       }
-      if (!stopped.current) onLate()
+      if (!stopped.current) onMessage(t.syncLate)
     } catch {
       onFailed()
     } finally {
       setSyncing(false)
     }
   }
-  const calendars = [...state.calendars.values()].filter((calendar) => calendar.connection === id)
+  const [choosing, setChoosing] = useState(false)
+  async function choose(calendar: string, chosen: boolean) {
+    if (choosing) return
+    setChoosing(true)
+    try {
+      await store.command(id, { action: "choose", calendar, chosen })
+    } catch (reason) {
+      const kind = reason instanceof ApiError ? reason.kind : "unavailable"
+      if (kind === "refused" || kind === "stale") onMessage(kind === "refused" ? t.calendarInUse : t.calendarWaiting)
+      else onFailed()
+    } finally {
+      setChoosing(false)
+    }
+  }
+  const offered = connection.calendars ?? []
   return (
     <section aria-label={`${nameOf(connection.provider)}, ${account}`} className="flex flex-col gap-3 border-t border-line py-5">
       <div className="flex items-start gap-2">
@@ -159,12 +174,25 @@ function Card({ connection, state, store, grants, online, onDisconnect, onFailed
           <h3 className="font-semibold">{account}</h3>
           {connection.server && <p className="truncate text-mute">{connection.server.replace(/^https:\/\/|\/$/g, "")}</p>}
           <p role="status" className={connection.state === "signIn" ? "text-danger" : "text-mute"}>{syncing ? t.syncing : describeSync(connection)}</p>
-          {calendars.length > 0 && <p className="text-mute">{calendars.map((calendar) => calendar.name).join(", ")}</p>}
           {unreadable > 0 && <p className="text-mute">{t.unreadable(unreadable)}</p>}
         </div>
         {connection.state !== "signIn" && <button type="button" disabled={!online || syncing} onClick={() => void sync()} className="button shrink-0 bg-side">{t.syncNow}</button>}
         <button type="button" disabled={!online} onClick={onDisconnect} className="button shrink-0 bg-side text-danger">{t.disconnect}</button>
       </div>
+      {offered.length > 0 && (
+        <fieldset disabled={!online} className="min-w-0">
+          <legend className="font-medium">{t.calendarsHere}</legend>
+          <p className="mb-1.5 max-w-130 leading-relaxed text-mute">{t.calendarsHereText}</p>
+          <div className="-mx-1.5 max-h-96 overflow-y-auto px-1.5">
+            {offered.map(({ id, name, shared, chosen }) => (
+              <Tick key={id} label={name} disabled={!online} checked={chosen} onChange={() => void choose(id, !chosen)}>
+                <span className="truncate">{name}</span>
+                {shared && <span className="shrink-0 text-mute">{t.shared}</span>}
+              </Tick>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {connection.state === "signIn" && (GRANTED.includes(connection.provider)
         ? <GrantButton again provider={connection.provider} disabled={!online} store={store} grants={grants} onConnected={() => {}} />
         : <SignInForm provider={connection.provider} known={connection} disabled={!online} onConnect={(login) => store.connect(login)} />)}
@@ -222,7 +250,7 @@ export function Connections({ provider, state, store, grants, guide, onMessage }
       {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} grants={grants} online={online} onDisconnect={() => {
         setLeft(false)
         setLeaving(connection)
-      }} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
+      }} onFailed={failed} onMessage={onMessage} />)}
       <section aria-label={title} className="border-t border-line py-5">
         {adding || !connections.length ? (
           <>

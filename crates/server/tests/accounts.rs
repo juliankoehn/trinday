@@ -974,6 +974,13 @@ async fn not_every_calendar_can_be_copied_to() {
     let world = World::connected().await;
     assert_eq!(world.mirror("Schule", &["Persönlich"]).await, 422);
     assert_eq!(world.mirror("Privat", &["Privat"]).await, 422);
+    // One that became read only can lose sources but not gain any.
+    assert_eq!(world.mirror("Familie", &["Persönlich", "Privat"]).await, 200);
+    world.fake.data().calendars.iter_mut().find(|one| one.name == "Familie").unwrap().writable = false;
+    world.sync().await;
+    assert_eq!(world.mirror("Familie", &["Persönlich", "Schule"]).await, 422);
+    assert_eq!(world.mirror("Familie", &["Persönlich"]).await, 200);
+    assert_eq!(world.mirror("Familie", &[]).await, 200);
     // An own calendar with copies in it can be deleted like any other.
     let id = Uuid::new_v4();
     world.change(json!({ "calendars": { "upsert": [{ "id": id, "name": "Arbeit", "color": "red", "visible": true }] } })).await;

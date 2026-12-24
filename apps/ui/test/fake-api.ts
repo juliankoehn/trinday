@@ -70,6 +70,8 @@ export class FakeApi implements Api {
   async command(_: string, __: string, command: ConnectionCommand) {
     this.#check()
     this.commands.push(command)
+    if (command.action !== "choose") return
+    for (const one of this.connections.flatMap(({ calendars = [] }) => calendars)) if (one.id === command.calendar) one.chosen = command.chosen
   }
   async mirror(_: string, target: string, sources: string[]) {
     this.#check()
