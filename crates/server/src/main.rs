@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use app::{Identity, Service};
 use caldav::{CalDav, Site};
+use google::{Google, Keys};
 use mail::{Inbox, Mailer};
 use server::post::{Postman, collect_forever};
-use server::{DevIdentity, FerrisKey, OidcIdentity, Web, router_with};
+use server::{DevIdentity, FerrisKey, OidcIdentity, Providers, Web, router_with};
 use store_pg::{MasterKey, PgStore};
 
 type Failure = Box<dyn std::error::Error>;
@@ -46,7 +47,16 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
     tracing::info!("listening on {}", listener.local_addr()?);
     let site = env::var("CALENDAR_WEB_URL").unwrap_or_default();
     let mail = if site.is_empty() { None } else { mail()? };
-    let service = Service::new(identity, store, CalDav::new(icloud()?)?);
+    let keys = google_keys();
+    let google = keys.clone().map(Google::new).transpose()?;
+    let web = match keys {
+        Some(keys) => web.map(|web| web.with_google(keys)),
+        None => {
+            tracing::warn!("without access to Google nobody can connect a Google calendar");
+            web
+        }
+    };
+    let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google });
     let service = Arc::new(if mail.is_some() { service.with_mail() } else { service });
     match mail {
         Some((postman, inbox)) => {
@@ -88,6 +98,12 @@ fn mail() -> Result<Option<(Postman, Inbox)>, Failure> {
     let mailer = Mailer::new(&needed("CALENDAR_SMTP_HOST")?, port("CALENDAR_SMTP_PORT", 587)?, user.clone(), password.clone(), &address).ok_or("the settings for sending mail are wrong")?;
     let inbox = Inbox::new(&needed("CALENDAR_IMAP_HOST")?, port("CALENDAR_IMAP_PORT", 993)?, user, password).ok_or("the settings for reading mail are wrong")?;
     Ok(Some((Postman::new(mailer, address), inbox)))
+}
+
+/// What Google gave this server to ask people for their calendars.
+fn google_keys() -> Option<Keys> {
+    let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+    Some(Keys::new(read("CALENDAR_GOOGLE_CLIENT_ID")?, read("CALENDAR_GOOGLE_CLIENT_SECRET")?))
 }
 
 /// The real one, unless a server on this computer stands in for it.

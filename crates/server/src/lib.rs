@@ -2,8 +2,10 @@
 
 mod booking;
 mod ferriskey;
+mod grant;
 mod oidc;
 pub mod post;
+mod providers;
 mod web;
 
 use std::collections::HashMap;
@@ -29,6 +31,7 @@ use uuid::Uuid;
 
 pub use ferriskey::FerrisKey;
 pub use oidc::OidcIdentity;
+pub use providers::Providers;
 pub use web::Web;
 
 /// Fixed tokens for development and tests. Must never listen beyond this computer.

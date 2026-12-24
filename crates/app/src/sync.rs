@@ -121,6 +121,10 @@ pub trait Provider: Send + Sync + 'static {
     /// Without `etag` only if nothing is there yet.
     fn put(&self, place: &Place, path: &str, raw: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
     fn delete(&self, place: &Place, path: &str, etag: Option<&str>) -> impl Future<Output = Result<(), Fault>> + Send;
+    /// Gives access back that the user granted at the provider. A password has nothing to give back.
+    fn leave(&self, _: &Credential) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -367,11 +371,40 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Ok(Err(Fault::SignIn)) => return Err(Error::Refused),
             _ => return Err(Error::Provider),
         };
-        let id = self.store.connect(access, &request.tz, &credential, &found.home).await?;
-        self.store.link(access, id, &found).await?;
-        self.tell(workspace_id);
+        self.join(access, &request.tz, &credential, &found).await
+    }
+
+    /// Connects the account that someone just signed in to at its provider. Only the provider knows its name.
+    pub async fn connect_granted(&self, token: &str, workspace_id: Uuid, provider: &str, grant: &str, tz: &str) -> Result<Uuid, Error> {
+        let access = self.authorize(token, workspace_id).await?;
+        if !domain::valid_zone(tz) || !(1..=4096).contains(&grant.len()) {
+            return Err(Error::Invalid);
+        }
+        let mut credential = Credential { provider: provider.to_owned(), server: String::new(), account: "".into(), password: grant.into() };
+        let found = match timeout(CONNECTING, self.provider.find(&credential, None)).await {
+            Ok(Ok(found)) => found,
+            // Also when the user left out the access to calendars.
+            Ok(Err(Fault::SignIn | Fault::Refused)) => return Err(Error::Refused),
+            _ => return Err(Error::Provider),
+        };
+        let account = found.addresses.as_ref().and_then(|all| all.first()).filter(|account| account.len() <= 254).ok_or(Error::Provider)?;
+        credential.account = Text::from(account.as_str());
+        self.join(access, tz, &credential, &found).await
+    }
+
+    async fn join(&self, access: Access, tz: &str, credential: &Credential, found: &Found) -> Result<Uuid, Error> {
+        let id = self.store.connect(access, tz, credential, &found.home).await?;
+        self.store.link(access, id, found).await?;
+        self.tell(access.workspace_id());
         self.wake.notify_one();
         Ok(id)
+    }
+
+    /// Whatever goes wrong here, the account goes.
+    pub(crate) async fn leave(&self, credential: Option<Credential>) {
+        if let Some(credential) = credential {
+            let _ = timeout(Duration::from_secs(5), self.provider.leave(&credential)).await;
+        }
     }
 
     /// Removes the credentials and everything that came from the account. At the provider only the copies go.
@@ -381,7 +414,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if !anyway && !self.withdraw(access, connection, CONNECTING).await? {
             return Err(Error::Left);
         }
+        let credential = self.store.credential(access, connection, "disconnect").await.ok();
         self.store.disconnect(access, connection).await?;
+        self.leave(credential).await;
         self.restore(access).await?;
         self.renew(access).await;
         self.tell(workspace_id);

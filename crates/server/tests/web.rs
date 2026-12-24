@@ -3,16 +3,18 @@
 mod common;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use app::Service;
-use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::{Json, Router};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::Uri;
 use axum::http::{HeaderMap, Request, StatusCode};
 use common::provider::{AUDIENCE, Provider};
 use common::{database, master, nowhere, send};
+use google::{Google, Keys};
 use serde_json::{Value, json};
-use server::{Web, router_with};
+use server::{Providers, Web, router_with};
 use store_pg::PgStore;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -194,4 +196,130 @@ async fn the_key_of_a_cookie_is_no_token_and_is_not_stored() {
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let found: bool = sqlx::query_scalar("select exists (select 1 from web_session s where position($1 in s::text) > 0)").bind(key).fetch_one(store.pool()).await.unwrap();
     assert!(!found);
+}
+
+/// Stands in for Google: gives out tokens for the code `one` and has one calendar.
+#[derive(Clone, Default)]
+struct Asked(Arc<Mutex<Vec<String>>>);
+
+async fn google_site(provider: &Provider, asked: &Asked) -> Router {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let notes = asked.clone();
+    let answer = move |uri: Uri, body: Bytes| async move {
+        let body = String::from_utf8_lossy(&body).into_owned();
+        notes.0.lock().unwrap().push(format!("{} {body}", uri.path()));
+        match uri.path() {
+            "/token" if body.contains("code=other") => (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" }))),
+            "/token" => (StatusCode::OK, Json(json!({ "access_token": "short", "refresh_token": "1//lasting", "expires_in": 3600 }))),
+            "/v3/users/me/calendarList" => (StatusCode::OK, Json(json!({ "items": [{ "id": "ada@example.com", "summary": "Ada", "primary": true, "accessRole": "owner" }] }))),
+            _ => (StatusCode::OK, Json(json!({}))),
+        }
+    };
+    let app = Router::new().fallback(answer);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let keys = Keys { token_url: format!("{address}/token"), revoke_url: format!("{address}/revoke"), api: format!("{address}/v3"), ..Keys::new("calendar".into(), "hidden".into()) };
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let web = Web::new(SITE, provider.issuer.clone(), "web".into(), AUDIENCE.into()).unwrap().with_google(keys.clone());
+    let providers = Providers { caldav: nowhere(), google: Some(Google::new(keys).unwrap()) };
+    router_with(Arc::new(Service::new(provider.identity(), store, providers)), Some(web))
+}
+
+async fn tell(api: &Router, path: &str, cookie: &str, from: Option<&str>, body: Value) -> (StatusCode, HeaderMap, Value) {
+    let mut request = Request::builder().method("POST").uri(path).header("cookie", cookie).header("content-type", "application/json");
+    if let Some(from) = from {
+        request = request.header("sec-fetch-site", from);
+    }
+    let response = api.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, headers, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn workspace(api: &Router, session: &str) -> String {
+    ask(api, "GET", "/api/session", session, OWN).await.2["workspaceId"].as_str().unwrap().into()
+}
+
+/// The way to Google. Returns the cookie of the attempt and its state.
+async fn to_google(api: &Router, session: &str, workspace: &str) -> (String, String) {
+    let (status, headers, body) = tell(api, "/auth/calendar/google", session, OWN, json!({ "workspace": workspace })).await;
+    assert_eq!(status, 200);
+    let url = reqwest::Url::parse(body["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("accounts.google.com"));
+    let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!((query["redirect_uri"].as_str(), query["access_type"].as_str(), query["code_challenge_method"].as_str()), ("https://app.example.com/auth/calendar/google/callback", "offline", "S256"));
+    assert_eq!(query["scope"], "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly");
+    (sent(&headers, "__Host-grant"), query["state"].clone())
+}
+
+#[tokio::test]
+async fn google_calendars_are_connected_and_given_back() {
+    let provider = Provider::start().await;
+    let asked = Asked::default();
+    let api = google_site(&provider, &asked).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let ws = workspace(&api, &session).await;
+    let (begun, state) = to_google(&api, &session, &ws).await;
+    // Google sends the browser back from another site, so without who is signed in.
+    let (status, headers, _) = ask(&api, "GET", &format!("/auth/calendar/google/callback?code=4%2F0one&state={state}"), &begun, Some("cross-site")).await;
+    assert_eq!((status.as_u16(), to(&headers)), (303, "/settings/integrations/googleCalendar?connect=finish"));
+    let whole = cookies(&headers)[0].to_owned();
+    assert!(whole.contains("HttpOnly") && whole.contains("Secure"));
+    let both = format!("{session}; {}", sent(&headers, "__Host-grant"));
+    let finish = json!({ "workspace": ws, "tz": "Europe/Berlin" });
+    let (status, headers, body) = tell(&api, "/auth/calendar/google/finish", &both, OWN, finish.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(cookies(&headers)[0].contains("Max-Age=0"));
+
+    let snapshot = ask(&api, "GET", &format!("/api/workspaces/{ws}/snapshot"), &session, OWN).await.2;
+    assert_eq!((&snapshot["connections"][0]["provider"], &snapshot["connections"][0]["account"]), (&json!("googleCalendar"), &json!("ada@example.com")));
+    assert!(snapshot["calendars"].as_array().unwrap().iter().any(|calendar| calendar["name"] == "Ada"));
+    assert!(!snapshot.to_string().contains("lasting"));
+
+    let gone = format!("/api/workspaces/{ws}/connections/{}", body["id"].as_str().unwrap());
+    assert_eq!(ask(&api, "DELETE", &gone, &session, OWN).await.0, 200);
+    assert!(asked.0.lock().unwrap().iter().any(|one| one.starts_with("/revoke token=1%2F%2Flasting")));
+}
+
+#[tokio::test]
+async fn nobody_gets_calendars_of_others_slipped_in() {
+    let provider = Provider::start().await;
+    let asked = Asked::default();
+    let api = google_site(&provider, &asked).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let ws = workspace(&api, &session).await;
+    let (begun, state) = to_google(&api, &session, &ws).await;
+    for (cookie, query, why) in [
+        ("", format!("code=one&state={state}"), "failed"),
+        (begun.as_str(), "code=one&state=made-up".into(), "failed"),
+        (begun.as_str(), "code=one".into(), "failed"),
+        (begun.as_str(), format!("code=one%3B%20x&state={state}"), "failed"),
+        (begun.as_str(), format!("error=access_denied&state={state}"), "denied"),
+    ] {
+        let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/google/callback?{query}"), cookie, Some("cross-site")).await;
+        assert_eq!(to(&headers), format!("/settings/integrations/googleCalendar?connect={why}"), "{query}");
+        assert!(cookies(&headers)[0].contains("Max-Age=0"), "{query}");
+    }
+
+    let finish = json!({ "workspace": ws, "tz": "Europe/Berlin" });
+    let path = "/auth/calendar/google/finish";
+    let both = |code: &str| format!("{session}; {begun}.{code}");
+    assert_eq!(tell(&api, path, &both("one"), Some("cross-site"), finish.clone()).await.0, 401);
+    assert_eq!(tell(&api, path, &format!("{begun}.one"), OWN, finish.clone()).await.0, 401);
+    assert_eq!(tell(&api, path, &format!("{session}; {begun}"), OWN, finish.clone()).await.0, 403, "without a code");
+    assert_eq!(tell(&api, path, &both("other"), OWN, finish.clone()).await.0, 403, "a code that does not work");
+    assert_eq!(tell(&api, path, &both("one"), OWN, json!({ "workspace": ws, "tz": "Nowhere" })).await.0, 422);
+    // Someone else signed in meanwhile.
+    let other = sign_in(&api, &provider, &someone()).await;
+    let theirs = workspace(&api, &other).await;
+    let mixed = format!("{other}; {begun}.one");
+    assert_eq!(tell(&api, path, &mixed, OWN, json!({ "workspace": theirs, "tz": "Europe/Berlin" })).await.0, 403);
+    assert_eq!(tell(&api, path, &mixed, OWN, finish).await.0, 404);
+    assert_eq!(tell(&api, "/auth/calendar/google", &session, Some("cross-site"), json!({ "workspace": ws })).await.0, 401);
+    // A password of an app has no meaning there.
+    let typed = json!({ "provider": "googleCalendar", "account": "ada@example.com", "password": "x", "tz": "Europe/Berlin" });
+    assert_eq!(tell(&api, &format!("/api/workspaces/{ws}/connections"), &session, OWN, typed).await.0, 422);
+    // This server has no access to Google.
+    let plain = site(&provider).await;
+    assert_eq!(tell(&plain, "/auth/calendar/google", &session, OWN, json!({ "workspace": ws })).await.0, 404);
 }

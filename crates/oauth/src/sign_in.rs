@@ -118,7 +118,7 @@ impl Start {
 }
 
 /// Where the browser has to go.
-pub(crate) fn address(cfg: &ProviderConfig, redirect: &str, start: &Start) -> Result<String, SignInError> {
+pub fn address(cfg: &ProviderConfig, redirect: &str, start: &Start) -> Result<String, SignInError> {
     let mut url = Url::parse(&cfg.auth_url).map_err(|_| SignInError::Network)?;
     url.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -132,7 +132,8 @@ pub(crate) fn address(cfg: &ProviderConfig, redirect: &str, start: &Start) -> Re
     Ok(url.into())
 }
 
-pub(crate) async fn redeem(cfg: &ProviderConfig, redirect: &str, code: &str, verifier: &str) -> Result<Tokens, SignInError> {
+/// Trades the code that came back for tokens.
+pub async fn redeem(cfg: &ProviderConfig, redirect: &str, code: &str, verifier: &str) -> Result<Tokens, SignInError> {
     request_tokens(cfg, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("code_verifier", verifier)]).await
 }
 

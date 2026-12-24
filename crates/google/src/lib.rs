@@ -120,11 +120,6 @@ impl Google {
         })
     }
 
-    /// Takes the access back at Google.
-    pub async fn revoke(&self, credential: &Credential) -> Result<(), Fault> {
-        self.access.revoke(credential).await
-    }
-
     async fn send(&self, credential: &Credential, call: Call<'_>) -> Result<Value, Fault> {
         let mut url = self.api.clone();
         // Ids are escaped one by one, so none of them can lead anywhere else.
@@ -230,8 +225,13 @@ fn extra_of(credential: &Credential, entry: &Value) -> Extra {
 }
 
 impl Provider for Google {
-    fn login(&self, provider: &str, server: &str, account: &str) -> Option<(String, String)> {
-        (provider == GOOGLE && server.is_empty() && account.contains('@')).then(|| (String::new(), account.to_lowercase()))
+    /// Nobody types in access to Google. It comes from signing in there.
+    fn login(&self, _: &str, _: &str, _: &str) -> Option<(String, String)> {
+        None
+    }
+
+    async fn leave(&self, credential: &Credential) {
+        let _ = self.access.revoke(credential).await;
     }
 
     async fn find(&self, credential: &Credential, _: Option<&str>) -> Result<Found, Fault> {
