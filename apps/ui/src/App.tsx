@@ -23,6 +23,7 @@ import { firstDay, format, isoWeek, t } from "./i18n"
 import { Mirrors } from "./parts/Mirrors"
 import { Integrations } from "./parts/Integrations"
 import { Editor, endsBeforeStart } from "./parts/Editor"
+import { Sign, signOfService } from "./parts/brands"
 import { EventCard } from "./parts/EventCard"
 import { EventMenu, type MenuEntry } from "./parts/EventMenu"
 import { Icon } from "./parts/icons"
@@ -956,7 +957,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   )
   const joinButton = running?.meeting && (
     <button type="button" onClick={joinRunning} aria-label={t.joinNamed(running.title || t.untitled)} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 shrink-0 bg-side">
-      <Icon name="video" /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
+      <Sign name={signOfService(running.meeting.service)} /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
     </button>
   )
   /** Beside the calendar, or over it on a phone. */

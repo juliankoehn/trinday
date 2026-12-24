@@ -215,41 +215,60 @@ test("the export names the accounts", () => {
   expect(JSON.parse(files.at(-1)!.text).connections).toEqual([{ id: CLOUD, provider: "icloud", account: "a@example.com" }])
 })
 
-test("busy copies start at the calendar the events come from", async () => {
+test("syncing starts at the calendar the events come from", async () => {
   link()
   api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
   api.mirrors = [{ target: FAMILY, sources: [SPORT], refused: 1 }]
   show()
   await accounts()
-  await user.click(await button("Busy copies"))
+  await user.click(await button("Calendar sync"))
   within(await screen.findByRole("region", { name: "Events from Sport" })).getByText(/refused one copy/)
-  await user.click(await screen.findByRole("combobox", { name: "Which calendar to copy from?" }))
+  await user.click(await screen.findByRole("combobox", { name: "Which calendar to sync from?" }))
   expect((await screen.findAllByRole("option")).map((one) => one.textContent)).toHaveLength(3)
   await user.click(await screen.findByRole("option", { name: "Persönlich" }))
   const home = await screen.findByRole("region", { name: "Events from Persönlich" })
   expect(within(home).queryByRole("checkbox", { name: "Persönlich" })).toBeNull()
   await user.click(within(home).getByRole("checkbox", { name: "Familie" }))
   // What came from elsewhere stays.
-  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], refused: 0 }]))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [], refused: 0 }]))
   await waitFor(() => expect(within(home).getByRole("checkbox", { name: "Familie" }).getAttribute("aria-checked")).toBe("true"))
   expect(document.activeElement).toBe(within(home).getByRole("checkbox", { name: "Familie" }))
   await user.click(within(home).getByRole("checkbox", { name: "Sport" }))
   await waitFor(() => expect(api.mirrors).toHaveLength(2))
   await waitFor(() => expect(within(home).getByRole("checkbox", { name: "Sport" }).getAttribute("aria-checked")).toBe("true"))
-  await user.click(within(home).getByRole("button", { name: "Stop copying: Persönlich" }))
-  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT], refused: 0 }]))
+  await user.click(within(home).getByRole("button", { name: "Stop syncing: Persönlich" }))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT], titled: [], refused: 0 }]))
   await waitFor(() => expect(screen.queryByRole("region", { name: "Events from Persönlich" })).toBeNull())
 })
 
-test("a calendar that can only be read takes no new busy copies", async () => {
+test("titles come along where the user wants it", async () => {
+  link()
+  api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
+  api.mirrors = [{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT], refused: 0 }]
+  show()
+  await accounts()
+  await user.click(await button("Calendar sync"))
+  const home = await screen.findByRole("region", { name: "Events from Persönlich" })
+  const shown = within(home).getByRole("combobox", { name: "How Persönlich shows in Familie" })
+  expect(shown.textContent).toContain("Only “Belegt”")
+  await user.click(shown)
+  await user.click(await screen.findByRole("option", { name: "With title, private" }))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT, HOME], titled: [SPORT, HOME], refused: 0 }]))
+  await within(home).findByText(/may also see the title/)
+  // The choice of the other one stays.
+  await user.click(within(home).getByRole("checkbox", { name: "Familie" }))
+  await waitFor(() => expect(api.mirrors).toEqual([{ target: FAMILY, sources: [SPORT], titled: [SPORT], refused: 0 }]))
+})
+
+test("a calendar that can only be read takes no new copies", async () => {
   link(true)
   api.calendars.set(SPORT, { id: SPORT, name: "Sport", color: "red", visible: true, version: 1 })
   api.mirrors = [{ target: FAMILY, sources: [SPORT], refused: 0 }]
   show()
   await accounts()
-  await user.click(await button("Busy copies"))
+  await user.click(await button("Calendar sync"))
   const sport = await screen.findByRole("region", { name: "Events from Sport" })
-  await user.click(await screen.findByRole("combobox", { name: "Which calendar to copy from?" }))
+  await user.click(await screen.findByRole("combobox", { name: "Which calendar to sync from?" }))
   await user.click(await screen.findByRole("option", { name: "Persönlich" }))
   const home = await screen.findByRole("region", { name: "Events from Persönlich" })
   within(home).getByRole("checkbox", { name: "Sport" })
@@ -272,7 +291,7 @@ test("the user chooses which calendars of an account show up", async () => {
   await waitFor(() => expect(ben.getAttribute("aria-checked")).toBe("false"))
   expect(document.activeElement).toBe(ben)
   expect(api.commands).toEqual([{ action: "choose", calendar: "c2", chosen: false }])
-  for (const [fail, text] of [["refused", /^Bookings or busy copies go to this calendar/], ["stale", /^The provider does not have all changes/]] as const) {
+  for (const [fail, text] of [["refused", /^Bookings or events from the calendar sync go to this calendar/], ["stale", /^The provider does not have all changes/]] as const) {
     api.fail = fail
     await user.click(within(list).getByRole("checkbox", { name: "Ich" }))
     await screen.findByText(text)
@@ -300,7 +319,7 @@ test("copies that could not be deleted are named after the end", async () => {
   api.mirrors = [{ target: FAMILY, sources: [], refused: 2 }]
   show()
   await accounts()
-  await user.click(await button("Busy copies"))
+  await user.click(await button("Calendar sync"))
   const family = await screen.findByRole("region", { name: "Remaining copies in Familie" })
   within(family).getByText(/2 copies cannot be deleted/)
   expect(within(family).queryByRole("button", { name: /^Stop/ })).toBeNull()

@@ -26,9 +26,11 @@ export function GuestList({ guests }: { guests: Guest[] }) {
 
 export function AnswerButtons({ value, onAnswer }: { value: Answer; onAnswer: (answer: Answer) => void }) {
   return (
-    <div role="group" aria-label={t.yourAnswer} className="flex gap-1.5">
+    <div role="group" aria-label={t.yourAnswer} className="flex flex-wrap gap-1.5">
       {(["accepted", "tentative", "declined"] as const).map((answer) => (
-        <button key={answer} type="button" aria-pressed={value === answer} onClick={() => value !== answer && onAnswer(answer)} className="button flex-1 justify-center bg-side aria-pressed:bg-ink aria-pressed:text-paper">{t.respond[answer]}</button>
+        <button key={answer} type="button" aria-pressed={value === answer} onClick={() => value !== answer && onAnswer(answer)} data-color="blue" className="button h-8 rounded-full border border-edge/60 px-3.5 aria-pressed:border-transparent aria-pressed:bg-(--tint) aria-pressed:text-(--tone)">
+          {value === answer && <Icon name="check" />}{t.respond[answer]}
+        </button>
       ))}
     </div>
   )

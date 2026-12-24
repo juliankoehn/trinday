@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use app::mirror::{Mirror, MirrorStore, Reflection};
+use app::mirror::{Mirror, MirrorStore, Reflection, Sources};
 use app::{Access, Error, Versioned};
 use domain::Event;
 use sqlx::Row;
@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::{PgStore, Tx, delete_event, hide, sync, to_event, write_event};
 
 impl MirrorStore for PgStore {
-    async fn mirror(&self, access: Access, target: Uuid, sources: &[Uuid]) -> Result<(), Error> {
+    async fn mirror(&self, access: Access, target: Uuid, wished: &Sources) -> Result<(), Error> {
+        let Sources { sources, titled } = wished;
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(target);
@@ -22,7 +23,7 @@ impl MirrorStore for PgStore {
             }
         }
         sqlx::query("delete from mirror_source where workspace_id = $1 and target_id = $2").bind(ws).bind(target).execute(&mut *tx).await.map_err(hide)?;
-        let add = sqlx::query("insert into mirror_source (workspace_id, target_id, source_id) select $1, $2, unnest($3::uuid[])").bind(ws).bind(target).bind(sources);
+        let add = sqlx::query("insert into mirror_source (workspace_id, target_id, source_id, titled) select $1, $2, s.id, s.id = any($4) from unnest($3::uuid[]) s(id)").bind(ws).bind(target).bind(sources).bind(titled);
         add.execute(&mut *tx).await.map_err(hide)?;
         let job = sqlx::query("insert into mirror_job (workspace_id, user_id) values ($1, $2) on conflict (workspace_id) do update set user_id = excluded.user_id");
         job.bind(ws).bind(access.user_id()).execute(&mut *tx).await.map_err(hide)?;
@@ -42,16 +43,17 @@ impl MirrorStore for PgStore {
         let mut tx = self.begin(access.user_id(), ws).await?;
         // A calendar that takes no changes at the moment keeps what it has.
         let rows = sqlx::query(
-            "select c.id, array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id) as sources from calendar c
+            "select c.id, array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id) as sources,
+               array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id and m.titled) as titled from calendar c
              where c.workspace_id = $1 and not c.read_only and (exists (select 1 from mirror_source m where m.workspace_id = $1 and m.target_id = c.id)
                or exists (select 1 from event e where e.workspace_id = $1 and e.calendar_id = c.id and e.locked = 'copy'))",
         );
-        let targets: Vec<(Uuid, Vec<Uuid>)> = rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1))).collect();
+        let targets: Vec<(Uuid, Vec<Uuid>, Vec<Uuid>)> = rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1), row.get(2))).collect();
         let mut out = vec![];
-        for (target, sources) in targets {
+        for (target, sources, titled) in targets {
             let copies = events(&mut tx, "e.calendar_id = any($2) and e.locked = 'copy'", ws, &[target]).await?;
             let events = events(&mut tx, "e.calendar_id = any($2) and e.locked is distinct from 'copy'", ws, &sources).await?;
-            out.push(Reflection { target, ended: sources.is_empty(), events, copies });
+            out.push(Reflection { target, ended: sources.is_empty(), titled, events, copies });
         }
         Ok(out)
     }
@@ -107,7 +109,7 @@ async fn events(tx: &mut Tx, which: &'static str, ws: Uuid, calendars: &[Uuid]) 
 }
 
 pub(crate) async fn mirrors(tx: &mut Tx, ws: Uuid) -> Result<Vec<Mirror>, Error> {
-    let rows = sqlx::query("select target_id, source_id from mirror_source where workspace_id = $1 order by target_id, source_id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
+    let rows = sqlx::query("select target_id, source_id, titled from mirror_source where workspace_id = $1 order by target_id, source_id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
     let refused = sqlx::query(
         "select r.calendar_id, count(*) from remote r join calendar c on c.workspace_id = $1 and c.id = r.calendar_id left join event e on e.workspace_id = $1 and e.id = r.event_id and e.calendar_id = r.calendar_id
          where r.workspace_id = $1 and ((e.locked = 'copy' and r.refused = e.version) or (r.copy and (r.refused = -1 or (c.read_only and not exists (select 1 from mirror_source m where m.workspace_id = $1 and m.target_id = c.id))))) group by r.calendar_id",
@@ -116,13 +118,16 @@ pub(crate) async fn mirrors(tx: &mut Tx, ws: Uuid) -> Result<Vec<Mirror>, Error>
     let mut out: Vec<Mirror> = vec![];
     for row in &rows {
         let (target, source) = (row.get(0), row.get(1));
-        match out.last_mut().filter(|last| last.target == target) {
-            Some(last) => last.sources.push(source),
-            None => out.push(Mirror { target, sources: vec![source], refused: refused.remove(&target).unwrap_or(0) }),
+        if out.last().is_none_or(|last| last.target != target) {
+            out.push(Mirror { target, sources: vec![], titled: vec![], refused: refused.remove(&target).unwrap_or(0) });
+        }
+        if let Some(last) = out.last_mut() {
+            last.sources.push(source);
+            last.titled.extend(row.get::<bool, _>(2).then_some(source));
         }
     }
     // Nothing is copied there any more, but not everything could be removed.
-    let mut left: Vec<_> = refused.into_iter().map(|(target, refused)| Mirror { target, sources: vec![], refused }).collect();
+    let mut left: Vec<_> = refused.into_iter().map(|(target, refused)| Mirror { target, sources: vec![], titled: vec![], refused }).collect();
     left.sort_by_key(|mirror| mirror.target);
     out.append(&mut left);
     Ok(out)

@@ -133,7 +133,7 @@ describe("video calls", () => {
     await user.click(await screen.findByRole("button", { name: "Join: Standup" }))
     expect(opened).toHaveBeenCalledTimes(2)
     await user.click(await screen.findByRole("button", { name: /^Standup/ }))
-    expect(await screen.findByRole("button", { name: "Join Google Meet" })).toBeTruthy()
+    expect(await screen.findByRole("button", { name: "Join with Google Meet" })).toBeTruthy()
     opened.mockRestore()
   })
 })

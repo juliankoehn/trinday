@@ -1,13 +1,14 @@
-//! Copies of events as "Belegt" in other calendars, so others see that the time is taken and nothing else.
+//! Copies of events in other calendars, so others see that the time is taken. They say "Belegt", or the title where the
+//! user wants it, and are always private.
 //!
-//! A copy says nothing but when. So nobody has to remember what it stands for: the times that should be there are
+//! A copy says nothing but when and what. So nobody has to remember what it stands for: the times that should be there are
 //! compared with those that are.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Details, Event, Lock, When, busy};
+use domain::{Details, Event, Lock, Text, When, busy_with_title};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -23,6 +24,8 @@ const MOST_SOURCES: usize = 50;
 pub struct Mirror {
     pub target: Uuid,
     pub sources: Vec<Uuid>,
+    /// Those of them whose titles come along.
+    pub titled: Vec<Uuid>,
     /// How many copies the provider did not accept.
     pub refused: i64,
 }
@@ -31,6 +34,8 @@ pub struct Mirror {
 #[serde(deny_unknown_fields)]
 pub struct Sources {
     pub sources: Vec<Uuid>,
+    #[serde(default)]
+    pub titled: Vec<Uuid>,
 }
 
 /// What there is to compare for one target.
@@ -38,13 +43,15 @@ pub struct Reflection {
     pub target: Uuid,
     /// Nothing is copied there any more.
     pub ended: bool,
+    /// The calendars whose titles come along.
+    pub titled: Vec<Uuid>,
     pub events: Vec<Event>,
     pub copies: Vec<Event>,
 }
 
 pub trait MirrorStore: Send + Sync + 'static {
     /// Without sources nothing is copied to the target any more.
-    fn mirror(&self, access: Access, target: Uuid, sources: &[Uuid]) -> impl Future<Output = Result<(), Error>> + Send;
+    fn mirror(&self, access: Access, target: Uuid, sources: &Sources) -> impl Future<Output = Result<(), Error>> + Send;
     /// Copies nothing more to any calendar of the account.
     fn unmirror(&self, access: Access, connection: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     fn reflections(&self, access: Access) -> impl Future<Output = Result<Vec<Reflection>, Error>> + Send;
@@ -61,12 +68,13 @@ pub trait MirrorStore: Send + Sync + 'static {
 }
 
 impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
-    pub async fn mirror(&self, token: &str, workspace_id: Uuid, target: Uuid, sources: &[Uuid]) -> Result<(), Error> {
+    pub async fn mirror(&self, token: &str, workspace_id: Uuid, target: Uuid, wished: &Sources) -> Result<(), Error> {
+        let Sources { sources, titled } = wished;
         let access = self.authorize(token, workspace_id).await?;
-        if sources.len() > MOST_SOURCES || sources.contains(&target) || sources.iter().collect::<HashSet<_>>().len() != sources.len() {
+        if sources.len() > MOST_SOURCES || sources.contains(&target) || sources.iter().collect::<HashSet<_>>().len() != sources.len() || titled.iter().any(|id| !sources.contains(id)) {
             return Err(Error::Invalid);
         }
-        self.store.mirror(access, target, sources).await?;
+        self.store.mirror(access, target, wished).await?;
         self.reflect(access).await?;
         self.tell(workspace_id);
         Ok(())
@@ -122,35 +130,61 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 }
 
-fn compare(Reflection { target, ended, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
+fn compare(Reflection { target, ended, titled, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
     // Whole days, or a copy would be missing or too much depending on the time of day.
     let until = (now + AHEAD).date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
+    let shows = |event: &&Event| titled.contains(&event.calendar_id);
+    let mut wanted: HashMap<When, HashSet<Text>> = HashMap::new();
     // An event nobody can read is not shown either.
-    let mut wanted: HashSet<When> = if ended { HashSet::new() } else { events.iter().flat_map(|event| busy(event, now, until).unwrap_or_default()).collect() };
+    for event in events.iter().filter(|_| !ended) {
+        for (when, title) in busy_with_title(event, now, until).unwrap_or_default() {
+            let titles = wanted.entry(when).or_default();
+            if shows(&event) && !title.expose().trim().is_empty() {
+                titles.insert(title);
+            }
+        }
+    }
+    for titles in wanted.values_mut().filter(|titles| titles.is_empty()) {
+        titles.insert(TITLE.into());
+    }
+    let known: HashSet<&Text> = events.iter().filter(shows).flat_map(|event| event.exceptions.iter().filter_map(|one| one.details.as_ref()).chain([&event.details])).map(|details| &details.title).collect();
     let mut spare = vec![];
     for copy in copies {
-        // What is over stays as it was.
-        let over = !ended && copy.details.when.ended(now);
-        if !over && !wanted.remove(&copy.details.when) {
+        if !ended && copy.details.when.ended(now) {
+            // What is over stays as it was, but shows no title that is not to be seen any more.
+            if copy.details.title.expose() != TITLE && !known.contains(&copy.details.title) {
+                upsert.push(Event { details: Details { title: TITLE.into(), ..copy.details }, ..copy });
+            }
+        } else if !wanted.get_mut(&copy.details.when).is_some_and(|titles| titles.remove(&copy.details.title)) {
             spare.push(copy);
         }
     }
-    let mut missing: Vec<_> = wanted.into_iter().collect();
-    missing.sort_by_cached_key(When::sort_key);
+    let mut missing: Vec<_> = wanted.into_iter().flat_map(|(when, titles)| titles.into_iter().map(move |title| (when.clone(), title))).collect();
+    missing.sort_by_cached_key(|(when, title)| (when.sort_key(), title.expose().to_owned()));
+    // One that only gets another title keeps its time.
+    for (when, title) in std::mem::take(&mut missing) {
+        match spare.iter().position(|copy| copy.details.when == when) {
+            Some(at) => {
+                let copy = spare.swap_remove(at);
+                upsert.push(Event { details: Details { title, ..copy.details }, ..copy });
+            }
+            None => missing.push((when, title)),
+        }
+    }
     let mut spare = spare.into_iter();
-    for when in missing {
+    for (when, title) in missing {
         // Moving one is less to send than removing it and adding another.
         upsert.push(match spare.next() {
-            Some(copy) => Event { details: Details { when, ..copy.details }, ..copy },
-            None => copy_at(target, when),
+            Some(copy) => Event { details: Details { when, title, ..copy.details }, ..copy },
+            None => copy_at(target, when, title),
         });
     }
     delete.extend(spare.map(|copy| Versioned { id: copy.id, version: copy.version }));
 }
 
-fn copy_at(target: Uuid, when: When) -> Event {
+fn copy_at(target: Uuid, when: When, title: Text) -> Event {
     let details = Details {
-        title: TITLE.into(),
+        title,
         location: "".into(),
         notes: "".into(),
         reminders: vec![],
@@ -162,4 +196,44 @@ fn copy_at(target: Uuid, when: When) -> Event {
         when,
     };
     Event { id: Uuid::new_v4(), calendar_id: target, details, rule: None, exceptions: vec![], task: None, locked: Some(Lock::Copy), organizer: None, call: None, version: 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: Uuid = Uuid::from_u128(1);
+    const FAMILY: Uuid = Uuid::from_u128(2);
+    const WORK: Uuid = Uuid::from_u128(9);
+
+    fn at(day: u32, title: &str) -> Event {
+        let when = When::timed(&format!("2027-01-{day}T10:00"), &format!("2027-01-{day}T11:00"), "Europe/Berlin").unwrap();
+        copy_at(WORK, when, title.into())
+    }
+    fn event(calendar_id: Uuid, day: u32, title: &str) -> Event {
+        Event { calendar_id, locked: None, ..at(day, title) }
+    }
+    /// The titles that are written, and how many copies go.
+    fn compared(titled: &[Uuid], events: Vec<Event>, copies: Vec<Event>) -> (Vec<String>, usize) {
+        let (mut upsert, mut delete) = (vec![], vec![]);
+        let reflection = Reflection { target: WORK, ended: false, titled: titled.to_vec(), events, copies };
+        compare(reflection, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
+        (upsert.iter().map(|copy| copy.details.title.expose().to_owned()).collect(), delete.len())
+    }
+
+    #[test]
+    fn a_title_says_more_than_belegt_at_the_same_time() {
+        let events = || vec![event(HOME, 20, "Therapie"), event(FAMILY, 20, "Elternabend"), event(FAMILY, 21, " ")];
+        assert_eq!(compared(&[FAMILY], events(), vec![]), (vec!["Elternabend".into(), TITLE.into()], 0));
+        assert_eq!(compared(&[], events(), vec![]), (vec![TITLE.into(), TITLE.into()], 0));
+        assert_eq!(compared(&[FAMILY], events(), vec![at(20, "Elternabend"), at(21, TITLE)]), (vec![], 0));
+    }
+
+    #[test]
+    fn what_is_over_loses_a_title_nobody_should_see_any_more() {
+        let events = || vec![event(FAMILY, 12, "Elternabend")];
+        assert_eq!(compared(&[FAMILY], events(), vec![at(12, "Elternabend")]), (vec![], 0));
+        assert_eq!(compared(&[], events(), vec![at(12, "Elternabend")]), (vec![TITLE.into()], 0));
+        assert_eq!(compared(&[], events(), vec![at(12, TITLE)]), (vec![], 0));
+    }
 }

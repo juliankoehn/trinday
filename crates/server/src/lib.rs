@@ -280,7 +280,7 @@ async fn mirror<I: Identity, S: Store, P: Provider>(
     body: Result<Json<Sources>, JsonRejection>,
 ) -> Reply<serde_json::Value> {
     let token = token(&headers)?;
-    let Json(Sources { sources }) = body.map_err(|_| Error::Invalid)?;
+    let Json(sources) = body.map_err(|_| Error::Invalid)?;
     service.mirror(&token, workspace, calendar, &sources).await?;
     Ok(Json(json!({})))
 }

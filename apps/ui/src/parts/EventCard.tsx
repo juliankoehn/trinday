@@ -6,8 +6,9 @@ import { describeTime } from "../grid/label"
 import { nameOfGuest } from "../guests"
 import { t } from "../i18n"
 import { describeMinutes } from "../reminders"
-import { joinMeeting, placeOf, showOnMap } from "../shell"
+import { placeOf, showOnMap } from "../shell"
 import { Sign, type SignName, signOfService } from "./brands"
+import { JoinButton } from "./JoinButton"
 import { AnswerButtons, GuestList, summaryOf } from "./Guests"
 import { Icon } from "./icons"
 
@@ -42,7 +43,7 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
         </div>
         {meeting && (
           <Row icon={signOfService(meeting.service)}>
-            <button type="button" onClick={() => joinMeeting(meeting.url)} className="button primary -mt-1.5">{t.joinWith(t.services[meeting.service])}</button>
+            <div className="-mt-1.5"><JoinButton meeting={meeting} /></div>
             <p className="mt-1.5 truncate text-mute">{meeting.url.replace(/^https:\/\//, "")}</p>
           </Row>
         )}
@@ -63,7 +64,12 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
         {event.done !== null && <Row icon="tasks">{event.done ? t.taskDone : t.task}</Row>}
         {(event.free || event.private) && <Row icon={event.private ? "lock" : "clock"}>{[event.private && t.private, event.free && t.free].filter(Boolean).join(" · ")}</Row>}
         {calendar && <Row icon="calendar">{calendar.name}</Row>}
-        {invitation && answer && onAnswer && <Row icon="mail"><p className="mb-2">{answer === "open" ? t.willYouCome : t.invitationIs[answer]}</p><AnswerButtons value={answer} onAnswer={onAnswer} /></Row>}
+        {invitation && answer && onAnswer && (
+          <div className="-mx-5 -mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
+            <p className="font-medium">{answer === "open" ? t.willYouCome : t.invitationIs[answer]}</p>
+            <AnswerButtons value={answer} onAnswer={onAnswer} />
+          </div>
+        )}
         {fixed && !invitation && <p className="border-t border-line pt-3 text-mute">{t.fixed[fixed]}</p>}
       </div>
     </>

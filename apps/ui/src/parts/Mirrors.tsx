@@ -22,6 +22,8 @@ export function Mirrors({ state, store, onMessage }: Props) {
     const connection = state.connections.find((one) => one.id === calendar.connection)
     return connection && `${nameOf(connection.provider)}, ${connection.account}`
   }
+  /** Whether others see private events there only as busy. */
+  const hides = (calendar: Calendar) => ["googleCalendar", "microsoft365"].includes(state.connections.find((one) => one.id === calendar.connection)?.provider ?? "")
   const into = (target: string) => state.mirrors.find((mirror) => mirror.target === target)
   const copied = (source: string) => state.mirrors.some((mirror) => mirror.sources.includes(source))
   const shown = calendars.filter(({ id }) => copied(id) || added.includes(id))
@@ -29,15 +31,16 @@ export function Mirrors({ state, store, onMessage }: Props) {
   const left = state.mirrors.filter((mirror) => !mirror.sources.length && mirror.refused > 0 && state.calendars.has(mirror.target))
 
   const add = (source: string) => setAdded((all) => (all.includes(source) ? all : [...all, source]))
-  async function save(source: string, targets: string[], on: boolean) {
+  async function save(source: string, targets: string[], on: boolean, withTitle = false) {
     if (busy) return false
     setBusy(true)
     // Keeps the block in place when its last calendar is switched off.
     add(source)
     try {
       for (const target of targets) {
-        const others = (into(target)?.sources ?? []).filter((id) => id !== source)
-        await store.mirror(target, on ? [...others, source] : others)
+        const { sources = [], titled = [] } = into(target) ?? {}
+        const and = (ids: string[], more: boolean) => [...ids.filter((id) => id !== source), ...(more ? [source] : [])]
+        await store.mirror(target, and(sources, on), and(titled, on && withTitle))
       }
       return true
     } catch {
@@ -78,6 +81,7 @@ export function Mirrors({ state, store, onMessage }: Props) {
                 {targets.map((one) => {
                   const mirror = into(one.id)
                   const on = Boolean(mirror?.sources.includes(source))
+                  const titled = Boolean(mirror?.titled?.includes(source))
                   return (
                     <div key={one.id}>
                       <Tick label={one.name} disabled={!online} checked={on} onChange={() => void save(source, [one.id], !on)}>
@@ -85,6 +89,19 @@ export function Mirrors({ state, store, onMessage }: Props) {
                         <span className="truncate">{one.name}</span>
                         <span className="truncate text-mute">{one.readOnly ? t.mirrorReadOnly : account(one)}</span>
                       </Tick>
+                      {on && !one.readOnly && (
+                        <div className="mb-2 pl-7">
+                          <span className="block w-56 max-w-full">
+                            <Choice
+                              label={t.mirrorShownAs(calendar.name, one.name)}
+                              value={titled ? "title" : "busy"}
+                              items={[{ value: "busy", label: t.mirrorBusy }, { value: "title", label: t.mirrorTitled }]}
+                              onChange={(next) => online && void save(source, [one.id], true, next === "title")}
+                            />
+                          </span>
+                          {titled && <p className="mt-1 max-w-110 text-mute">{hides(one) ? t.mirrorEditorsSee : t.mirrorAllSee}</p>}
+                        </div>
+                      )}
                       {on && mirror!.refused > 0 && <p className="pl-7 text-danger">{t.mirrorRefused(mirror!.refused)}</p>}
                     </div>
                   )
