@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/juliankoehn/trinday/compare/v0.1.8...v0.1.9) (2026-12-24)
+
+
+### Features
+
+* one page for calendars, with a default calendar for new events ([#28](https://github.com/juliankoehn/trinday/issues/28)) ([9aea56b](https://github.com/juliankoehn/trinday/commit/9aea56b9c9ffdb6cbe554fe03c2a97cc44ae17b3))
+
 ## [0.1.8](https://github.com/juliankoehn/trinday/compare/v0.1.7...v0.1.8) (2026-12-24)
 
 
