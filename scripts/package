@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the installable desktop app for the server in deploy/production.local. Only our own releases set TRINDAY_UPDATES. Result: target/release/bundle/deb
+# Build the installable desktop app for the server in deploy/production.local. Only our own releases set TRINDAY_UPDATES. Result: target/release/bundle/deb, on a Mac target/universal-apple-darwin/release/bundle/macos
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 settings=${TRINDAY_SETTINGS:-deploy/production.local}
@@ -10,5 +10,11 @@ export TRINDAY_SERVER="${TRINDAY_SERVER:-https://${TRINDAY_DOMAIN:?}}"
 export TRINDAY_ISSUER="${CALENDAR_ISSUER:?}" TRINDAY_CLIENT_ID="${CALENDAR_CLIENT_ID:?}" TRINDAY_AUDIENCE="${CALENDAR_AUDIENCE:?}"
 scripts/build-ui
 cd apps/desktop
+if [ "$(uname)" = Darwin ]; then
+  # Not signed yet, see scripts/sign-mac.
+  ../../scripts/limit pnpm exec tauri build --bundles app --target universal-apple-darwin --config "$PWD/tauri.package.json" --config "$PWD/tauri.package.macos.json"
+  ls -1d ../../target/universal-apple-darwin/release/bundle/macos/*.app
+  exit
+fi
 ../../scripts/limit pnpm exec tauri build --bundles deb --config "$PWD/tauri.package.json"
 ls -1 ../../target/release/bundle/deb/*.deb

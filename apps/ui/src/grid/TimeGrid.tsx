@@ -94,7 +94,7 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
     const el = scroller.current!
     // React listens passively, and the page itself must not zoom.
     const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey) return
+      if (!event.ctrlKey && !event.metaKey) return
       event.preventDefault()
       zoomed.current.y = event.clientY - el.getBoundingClientRect().top
       zoom.current(-event.deltaY / 100)

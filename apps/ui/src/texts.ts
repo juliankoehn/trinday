@@ -42,6 +42,12 @@ function build(texts: Tree, values: Tree, lang: string): Tree {
 }
 export const textsOf = (texts: Tree, lang: string) => build(texts, VALUES as unknown as Tree, lang) as Texts<typeof en, typeof VALUES>
 
+/** A Mac has other keys, and people there look for their signs. */
+export function forMac<T extends Tree>(texts: T): T {
+  const word = (key: unknown) => new RegExp(`\\b${key}\\b`, "g")
+  return JSON.parse(JSON.stringify(texts).replace(word(texts.controlKey), "⌘").replace(word(texts.deleteKey), "⌫").replace(/\bAlt \+/g, "⌥ +"))
+}
+
 /** The first wanted language that there are texts for, and the wanted tag it came from, which knows more about dates. */
 export function choose(wanted: readonly string[], available: string[]): { lang: string; locale: string } {
   for (const locale of wanted) {
