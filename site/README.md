@@ -1,0 +1,30 @@
+# trinday.com
+
+The public pages of Trinday: plain HTML, one style sheet, one script, no cookies and nothing loaded from others.
+
+```bash
+node site/build.mjs
+```
+
+writes everything to `site/dist`. `src/pages.mjs` has the structure of the pages, `src/parts.mjs` what they share and the prices, `src/assets` looks and motion. The pages use absolute addresses, so look at them through a web server that serves `site/dist`.
+
+## Languages
+
+Every text is in `src/texts/<language>.json`. To add a language, copy `en.json`, translate it and give the pages their own addresses, such as `/fr/`. Menus, links between the languages and the sitemap follow by themselves. The build stops and names the place when a text is missing or empty. The font in `src/assets` covers Western European languages; others need a further subset of Hanken Grotesk.
+
+Titles and descriptions for search engines are `meta` and `description` of each page. They follow what people search for in that language, not a literal translation.
+
+## Keep it true
+
+- Prices are net, and paid plans are only for businesses.
+- Everything on the security page has to match the server. Change `processors` together with `docs/subprocessors.md`.
+- `security.txt` in `build.mjs` expires on 2027-12-01 and has to be renewed before.
+- The page about Calendly states prices and features as of 2026-12-24. Check them once in a while.
+- The build reads the word `busy` from `crates/app/locales` and stops without it, so a new language needs it in the app first.
+- `imprint` and `privacy` are `unlisted` in `src/pages.mjs`: search engines leave them out.
+
+## Publishing
+
+The website has versions of its own. release-please collects the changes under `site/` in a pull request, and merging it uploads the site: the job `website` in `.github/workflows/main.yml` replaces the folder `public_html/trinday` on the web space at Hetzner and nothing else there. The release is never marked as the latest one, because the app and the server look there for their updates.
+
+The environment `website` on GitHub holds `SITE_SFTP_USER` and `SITE_SFTP_PASSWORD`. If Hetzner changes the key of the server, compare the new one with konsoleH and enter it in the job.
