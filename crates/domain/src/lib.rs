@@ -10,6 +10,7 @@ mod meeting;
 mod merge;
 mod recur;
 mod resource;
+pub mod share;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
