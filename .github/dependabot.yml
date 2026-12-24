@@ -8,6 +8,10 @@ updates:
     commit-message: { prefix: fix }
     groups:
       containers: { patterns: ["*"] }
+    ignore:
+      # A new major version cannot read the data of the one before, so that is a move of its own and not an update.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directories: [/, /.github/actions/*]
     schedule: { interval: monthly }
