@@ -35,13 +35,18 @@ case ${1:-} in
       ;;
     esac
     file=/data/secrets/server.env
+    printf '%s\n' "$line" > /tmp/line
+    if grep -qxFf /tmp/line $file; then rm /tmp/line; exit 0; fi
+    rm /tmp/line
     { grep -v "^${line%%=*}=" $file || true; printf '%s\n' "$line"; } > $file.new
     chown 7001:7001 $file.new
     sync
     mv $file.new $file
     sync
     /ops/derive
-    touch /run/trinday/server/restart /run/trinday/signin/restart
+    # The sign-in service cannot open what the key before sealed. It starts empty, and a restore can fill it.
+    gosu postgres psql -v ON_ERROR_STOP=1 -Xqc 'alter role ferriskey nologin' -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'ferriskey'" -c "alter database ferriskey rename to ferriskey_before_$(date -u +%Y%m%d%H%M%S)" -c 'create database ferriskey owner ferriskey' -c 'alter role ferriskey login' > /dev/null
+    touch /run/trinday/server/restart /run/trinday/signin/restart /run/trinday/setup
     ;;
   move-accounts) /ops/move-accounts ;;
   restore) /ops/restore trinday ;;

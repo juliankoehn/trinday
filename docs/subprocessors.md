@@ -8,7 +8,7 @@ Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetr
 | --- | --- | --- | --- | --- |
 | Hetzner | Server und Sicherungen | alle, Zugangsdaten verschlüsselt | Deutschland | in Betrieb |
 
-Die Anmeldung läuft mit FerrisKey auf unserem eigenen Server. Dort liegen Name, E-Mail und die Kennung des Google-Kontos, bis der Nutzer sein Konto löscht.
+Die Anmeldung läuft mit FerrisKey auf unserem eigenen Server. Dort liegen Name, E-Mail, die Kennung des Google-Kontos und die IP-Adressen der Anmeldungen, bis der Nutzer sein Konto löscht.
 
 ## Vom Nutzer selbst verbundene Anbieter
 

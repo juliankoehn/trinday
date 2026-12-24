@@ -45,6 +45,8 @@ Security updates arrive the same way and never by themselves: raise the tags in 
 
 FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People see only our page on `TRINDAY_SIGNIN`; Caddy passes on what signing in needs and nothing that manages FerrisKey. There are no passwords, because without a mail service nobody could reset one.
 
+FerrisKey keeps the IP address of each sign-in. It refuses a second Google account with the same mail address.
+
 Follow its [security advisories](https://github.com/ferriskey/ferriskey/security/advisories). For a new version raise the tag and digest in `deploy/image/Dockerfile`, then run `scripts/test-signin`, which plays signing in with a stand-in for Google.
 
 ## Backups
@@ -57,7 +59,7 @@ scripts/deploy fetch
 
 This also fetches the master key, encrypted. Without it the credentials of connected calendars cannot be read after moving to another server, and nobody could sign in with the old accounts.
 
-`scripts/deploy restore <file>` replaces the data on the server and keeps the replaced database beside it. Accounts that were deleted after the backup stay deleted, as long as the replaced database is still there. Restore both copies of one night, first the calendars and then the sign-ins.
+`scripts/deploy restore <file>` replaces the data on the server and keeps the replaced database beside it. Accounts that were deleted after the backup stay deleted, as long as the replaced database is still there. Restore both copies of one night, first the calendars and then the sign-ins. Everyone has to sign in again after that.
 
 After losing the volume: `create` a new server, send it the old master key with `age -d -i ~/.config/trinday/backup.key master-key-….age | ssh root@… secret`, then `restore`.
 

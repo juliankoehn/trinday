@@ -94,9 +94,9 @@ case ${1:-} in
     "$0" fetch
     point
     cloud server rebuild $name --image "$image"
-    if wait_healthy 60; then
+    # Its first certificate can take a moment.
+    if wait_healthy 60 && curl -fsS --retry 30 --retry-delay 3 --retry-all-errors -o /dev/null "https://$TRINDAY_SIGNIN/realms/trinday/.well-known/openid-configuration"; then
       echo "the new version runs"
-      # Its first certificate can take a moment.
       curl -fsS --retry 20 --retry-delay 3 --retry-all-errors -o /dev/null "https://$TRINDAY_APP/" || echo "https://$TRINDAY_APP does not answer yet" >&2
       # The last three stay, for going back by hand.
       cloud image list --type snapshot --selector app=$name --sort created:desc -o noheader -o columns=id | tail -n +4 | while read -r old; do
@@ -113,7 +113,7 @@ case ${1:-} in
     load
     read -rsp "Client secret: " secret; echo
     printf 'GOOGLE_CLIENT_SECRET=%s\n' "$secret" | remote secret
-    echo "stored on the server"
+    echo "stored on the server, takes a few seconds until people can sign in"
     ;;
   logs) load; remote logs ;;
   fetch)

@@ -48,10 +48,15 @@
 	import every
 	header Referrer-Policy no-referrer
 	header Cache-Control no-store
+	# FerrisKey keeps the whole request of everyone who starts to sign in.
+	@long expression `size({http.request.uri}) > 4096`
+	handle @long {
+		respond 414
+	}
 	@signin path /realms/trinday/.well-known/openid-configuration /realms/trinday/protocol/openid-connect/auth /realms/trinday/protocol/openid-connect/token /realms/trinday/protocol/openid-connect/jwks.json /realms/trinday/protocol/openid-connect/revoke
 	handle @signin {
 		request_body {
-			max_size 64KB
+			max_size 16KB
 		}
 		reverse_proxy 127.0.0.1:4880 {
 			header_up Host {$SIGNIN}

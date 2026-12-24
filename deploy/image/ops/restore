@@ -40,6 +40,8 @@ if [ "$name" = trinday ]; then
 else
   # The same for their sign-in. The server removes it again within the hour, and one that is gone already does no harm.
   sql -d trinday -c "update erasure set pending = true where issuer = '$(cat /config/issuer)'"
+  # Whoever signed out since must not be signed in again, so everyone signs in anew.
+  sql -1 -d ferriskey_restored -c 'delete from refresh_tokens' -c 'delete from access_tokens' -c 'delete from broker_auth_sessions' -c 'delete from auth_sessions' -c 'delete from user_sessions'
   # The setup compares the secret of our server.
   touch /run/trinday/setup
 fi

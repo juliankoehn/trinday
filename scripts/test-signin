@@ -114,7 +114,7 @@ try:
       echo CALENDAR_MASTER_KEY=$(openssl rand -hex 32) > /data/secrets/server.env; echo wrong > /data/secrets/google; /ops/derive""")
     run("docker", "run", "-d", "--name", names[0], "--memory", "256m", "--user", "7003:7003", "--read-only", "--tmpfs", "/tmp", "-p", "127.0.0.1:4843:443", "--mount", "type=volume,src=trinday-test-data,dst=/secrets,volume-subpath=secrets,readonly",
         "--mount", "type=volume,src=trinday-test-run,dst=/run/postgresql,volume-subpath=db", "-e", "SETTINGS=/secrets/signin.env", "-e", "RESTART=", "-e", "ENV=production", "-e", "SERVER_HOST=127.0.0.1", "-e", "SERVER_PORT=4880",
-        "-e", f"WEBAPP_URL=https://{SIGNIN}", "-e", f"ALLOWED_ORIGINS=https://{SIGNIN}", "-e", "DATABASE_HOST=%2Frun%2Fpostgresql", "-e", "DATABASE_USER=ferriskey", "-e", "DATABASE_NAME=ferriskey", "-e", "DATABASE_MAX_CONNECTIONS=8", "-e", "LOG_FILTER=error",
+        "-e", f"WEBAPP_URL=https://{SIGNIN}", "-e", f"ALLOWED_ORIGINS=https://{SIGNIN}", "-e", "DATABASE_HOST=%2Frun%2Fpostgresql", "-e", "DATABASE_USER=ferriskey", "-e", "DATABASE_NAME=ferriskey", "-e", "DATABASE_MAX_CONNECTIONS=8", "-e", "LOG_FILTER=error", "-e", "SERVER_TRUST_FORWARDED_FOR=true",
         "-e", "WEBHOOK_ALLOW_PRIVATE_ENDPOINTS=true",  # Only here, for the stand-in.
         "trinday/signin:test")
     run("docker", "run", "-d", "--name", names[1], "--memory", "384m", "--network", "none", "--user", "70:70", "--mount", "type=volume,src=trinday-test-data,dst=/var/lib/postgresql,volume-subpath=db", "--mount", "type=volume,src=trinday-test-run,dst=/run/postgresql,volume-subpath=db",
@@ -164,11 +164,26 @@ try:
     is_("whoever cancels gets a page or goes back to the app", location == "/failed" or "error=access_denied" in location, True)
     is_("and that page opens", "nicht geklappt" in ask("GET", "/failed").text, True)
 
+    db = lambda command: run("docker", "exec", names[2], "gosu", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-XqAt", "-d", "ferriskey", "-c", command)
+    is_("endless addresses are refused", ask("GET", f"{REALM}/protocol/openid-connect/auth", params={"client_id": "trinday-web", "state": "x" * 5000}).status_code, 414)
+    count = "select (select count(*) from auth_sessions), (select count(*) from broker_auth_sessions)"
+    db("update auth_sessions set expires_at = expires_at - interval '1 day'; update broker_auth_sessions set expires_at = expires_at - interval '1 day'")
+    begin("trinday-web", f"https://{APP}/auth/callback")
+    run("docker", "exec", names[2], "/ops/tidy-signin")
+    is_("old attempts are removed, running ones stay", db(count), "1|1")
+    db("update roles set name = 'gone' where name = 'complete'")
+    run("docker", "restart", "-t", "1", names[2])
+    wait("the setup to refuse", lambda: "unknown state" in logs(names[2]))
+    is_("the setup never starts over once people have signed in", refresh(fresh["refresh_token"]).status_code, 200)
+    db("update roles set name = 'complete' where name = 'gone'")
+    fresh = sign_in("trinday-desktop", "http://127.0.0.1:51089/callback")
+    for _ in range(15): ask("POST", f"{REALM}/protocol/openid-connect/token", data={"grant_type": "client_credentials", "client_id": "trinday-server", "client_secret": "wrong"})
+
     line = run("docker", "exec", names[2], "grep", "CALENDAR_SIGNIN_CLIENT_SECRET", "/data/secrets/server.env").split("=", 1)[1]
     inside = lambda *c: run("docker", "exec", names[2], "curl", "-s", *c)
     manage = json.loads(inside(f"http://127.0.0.1:4880{REALM}/protocol/openid-connect/token", "-d", "grant_type=client_credentials", "-d", "client_id=trinday-server", "-d", f"client_secret={line}"))["access_token"]
     remove = lambda: inside("-o", "/dev/null", "-w", "%{http_code}", "-X", "DELETE", "-H", f"Authorization: Bearer {manage}", f"http://127.0.0.1:4880{REALM}/users/{subject}")
-    is_("our server may delete people", (remove(), remove()), ("200", "404"))
+    is_("our server may delete people, whatever strangers try", (remove(), remove()), ("200", "404"))
     is_("which ends their sign-in", refresh(fresh["refresh_token"]).status_code, 400)
     is_("nothing in the logs names a person", any(x in run("docker", "logs", n) + logs(n) for n in names for x in ("ada@", "Lovelace")), False)
     print("memory:", run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *names).replace("\n", ", "))

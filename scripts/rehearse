@@ -70,6 +70,8 @@ is "nor another file" "$(op 'get ../secrets/server.env' 2>&1 || true)" "not a ba
 is "nor a password" "$(ssh -p 4822 -o PubkeyAuthentication=no -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 status 2>&1 | grep -oE 'Permission denied \([a-z,-]+\)')" "Permission denied (publickey)"
 
 step "backup"
+keys() { page https://auth.localhost:4843/realms/trinday/protocol/openid-connect/jwks.json | jq -r '.keys[].kid' | sort | tr '\n' ' '; }
+before=$(keys)
 file=$(op backup)
 scripts/deploy fetch
 master=$(age -d -i "$tmp/backup.key" "$tmp"/copies/master-key-*.age)
@@ -111,9 +113,8 @@ if echo rubbish | op restore > /dev/null 2>&1; then echo "FAILED: rubbish was re
 is "a broken backup changes nothing" "$(people)" stays
 again
 is "the server found its new database" "$(health)" '{"ok":true}'
-keys() { page https://auth.localhost:4843/realms/trinday/protocol/openid-connect/jwks.json | jq -r '.keys[].kid' | sort | tr '\n' ' '; }
-before=$(keys)
 scripts/deploy restore "$tmp/copies/signin-$file" --yes
+sleep 5 # Until then the service from before the restore answers.
 is_signin "the sign-ins can be restored too"
 is "with the same keys" "$(keys)" "$before"
 is "nobody is moved who is not there" "$(op move-accounts)" "0 moved, 1 left"
@@ -135,8 +136,15 @@ is "runs again" "$(health)" '{"ok":true}'
 is "with the same data" "$(people)" stays
 is_signin "and the sign-in service too"
 is "still with the same keys" "$(keys)" "$before"
+is "and was never set up again" "$(op logs | grep -c "starting over" || true)" 0
 scripts/deploy fetch > /dev/null
 is "and the same master key" "$(find "$tmp/copies" -name 'master-key-*' | wc -l)" 1
 is "every kernel setting was taken" "$(op logs | grep -c 'sysctl.*WARN' || true)" 0
-is "nothing complained" "$(op logs | grep -cE 'level=error|panicked|ERROR' || true)" 0
+echo "CALENDAR_MASTER_KEY=$(openssl rand -hex 32)" | op secret
+sleep 8
+is_signin "another master key sets the sign-in service up again"
+is "with new keys" "$([ "$(keys)" != "$before" ] && [ -n "$(keys)" ] && echo yes)" yes
+# FerrisKey gives its own admin the same role at every start and expects this one.
+complaints=$(op logs | grep -E 'level=error|panicked|ERROR' | grep -v unique_user_id_role_id || true)
+is "nothing complained" "$complaints" ""
 echo "all good"

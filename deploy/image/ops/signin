@@ -32,11 +32,17 @@ id() { jq -er '.id // .data.id'; }
 named() { jq -r --arg key "$1" --arg name "$2" '.data[] | select(.[$key] == $name) | .id'; }
 
 login
-if [ "$(sql -d ferriskey -c "select count(*) from realms where name = 'trinday'")" = 1 ] && [ -z "$(call GET '/trinday/roles?limit=100' | named name complete)" ]; then
+# Asked of the database in one go: a request that fails must never look like a setup that stopped halfway.
+state=$(sql -d ferriskey -c "select case when not exists (select from realms where name = 'trinday') then 'new' when exists (select from roles r join realms m on m.id = r.realm_id where m.name = 'trinday' and r.name = 'complete') then 'done' when exists (select from identity_provider_links) then 'used' else 'halfway' end")
+case $state in
+  new | done | halfway) ;;
+  *) say "the sign-in service is in an unknown state, changing nothing"; exit 1 ;;
+esac
+if [ "$state" = halfway ]; then
   say "the last setup stopped halfway, starting over"
   call DELETE /trinday > /dev/null
 fi
-if [ "$(sql -d ferriskey -c "select count(*) from realms where name = 'trinday'")" = 0 ]; then
+if [ "$state" != "done" ]; then
   jq -n '{name: "trinday"}' | call POST "" body > /dev/null
   login # A token only knows the realms that were there when it was made.
   # Thirty days, as before. Nobody can register with a password, because without a mail service nobody could reset it.
@@ -59,21 +65,24 @@ if [ "$(sql -d ferriskey -c "select count(*) from realms where name = 'trinday'"
   role=$(jq -n '{name: "delete-users", description: "", permissions: ["manage_users"]}' | call POST /trinday/roles body | id)
   person=$(call GET '/trinday/users?service_account=true&limit=100' | jq -er --arg client "$client" '.data[] | select(.client_id == $client) | .id')
   call POST "/trinday/users/$person/roles/$role" > /dev/null
+  # The first request makes the signing key, so every backup has it.
+  curl -fsS -o /dev/null --max-time 20 "$base/realms/trinday/protocol/openid-connect/jwks.json"
   jq -n '{name: "complete", description: "The setup went through", permissions: []}' | call POST /trinday/roles body > /dev/null
   say "the sign-in service is set up"
 fi
 
 client=$(call GET '/trinday/clients?limit=100' | named client_id trinday-server)
-line=CALENDAR_SIGNIN_CLIENT_SECRET=$(call GET "/trinday/clients/$client/client-secret" | jq -er .client_secret)
-grep -qxF "$line" "$env" || {
-  { grep -v '^CALENDAR_SIGNIN_CLIENT_SECRET=' "$env" || true; printf '%s\n' "$line"; } > "$env.new"
+call GET "/trinday/clients/$client/client-secret" | jq -er '"CALENDAR_SIGNIN_CLIENT_SECRET=" + .client_secret' > /tmp/line
+[ -s /tmp/line ]
+grep -qxFf /tmp/line "$env" || {
+  { grep -v '^CALENDAR_SIGNIN_CLIENT_SECRET=' "$env" || true; cat /tmp/line; } > "$env.new"
   chown 7001:7001 "$env.new"
   sync
   mv "$env.new" "$env"
   sync
   touch /run/trinday/server/restart
 }
-rm -f /tmp/token
+rm -f /tmp/token /tmp/line
 
 # The secret of Google comes from outside and stays only in the database of the service, which seals it.
 while :; do

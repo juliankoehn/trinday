@@ -113,6 +113,8 @@ services:
       - SERVER_PORT=4880
       - WEBAPP_URL=https://${TRINDAY_SIGNIN}
       - ALLOWED_ORIGINS=https://${TRINDAY_SIGNIN}
+      # Only Caddy can reach it, and that sets the header itself. Without this, strangers could use up the attempts of our own server.
+      - SERVER_TRUST_FORWARDED_FOR=true
       # The folder of the socket. The service puts it into an address as it is.
       - DATABASE_HOST=%2Frun%2Fpostgresql
       - DATABASE_USER=ferriskey
