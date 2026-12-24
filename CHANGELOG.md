@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.6](https://github.com/juliankoehn/trinday/compare/v0.1.5...v0.1.6) (2026-12-24)
+
+
+### Features
+
+* connect Microsoft 365 calendars ([#18](https://github.com/juliankoehn/trinday/issues/18)) ([5dc73c6](https://github.com/juliankoehn/trinday/commit/5dc73c6b6f5ff546c29080cb6fb1749d973b3cf2))
+* fade from page to page, unless less motion is wanted ([#20](https://github.com/juliankoehn/trinday/issues/20)) ([8410144](https://github.com/juliankoehn/trinday/commit/8410144cf7018bbc4bb303b62137f774f4a88595))
+* Google calendars ([#17](https://github.com/juliankoehn/trinday/issues/17)) ([52a3cff](https://github.com/juliankoehn/trinday/commit/52a3cff3d89b903d1d9de1458d40457ad420e049))
+* show the logo in the browser tab ([#16](https://github.com/juliankoehn/trinday/issues/16)) ([947e97c](https://github.com/juliankoehn/trinday/commit/947e97cd25aeaabedd473394d4bfe4f1c7a59d24))
+
 ## [0.1.5](https://github.com/juliankoehn/trinday/compare/v0.1.4...v0.1.5) (2026-12-24)
 
 
