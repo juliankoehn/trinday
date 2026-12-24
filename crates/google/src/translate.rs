@@ -14,7 +14,7 @@ const MARK: &str = "trindayCopy";
 const GROUP: &str = "@group.calendar.google.com";
 
 /// What events leave out because it is the same for the whole calendar.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Extra {
     /// The main address of the account, in lower case.
     pub me: String,

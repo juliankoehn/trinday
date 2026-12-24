@@ -93,6 +93,8 @@ pub struct Listing {
     pub marker: Option<String>,
     /// Lists everything there is, so what is missing is gone.
     pub complete: bool,
+    /// What the provider told along with the list, so nobody has to ask for it again.
+    pub known: Vec<Resource>,
 }
 
 pub struct Resource {
@@ -594,10 +596,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         for chunk in gone.chunks(CHUNK) {
             *changed |= self.settle(run, link.calendar, chunk, None).await?;
         }
+        let mut told: HashMap<_, _> = listing.known.into_iter().map(|resource| (resource.path.clone(), resource)).collect();
         let new: Vec<String> = items.into_iter().filter(|(path, etag)| etag.is_none() || etags.get(path).and_then(Option::as_ref) != etag.as_ref()).map(|(path, _)| path).collect();
         let mut all = true;
         for paths in new.chunks(CHUNK) {
-            let news = self.look(run, &link.path, paths).await?;
+            let (had, missing): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|path| told.contains_key(path));
+            let mut news: Vec<_> = had.iter().filter_map(|path| told.remove(path)).map(News::Is).collect();
+            if !missing.is_empty() {
+                news.extend(self.look(run, &link.path, &missing).await?);
+            }
             *changed |= self.settle(run, link.calendar, &news, None).await?;
             if news.len() == paths.len() {
                 continue;

@@ -1806,10 +1806,17 @@ dependencies = [
 name = "google"
 version = "0.0.0"
 dependencies = [
+ "app",
+ "axum",
  "chrono",
  "chrono-tz",
  "domain",
+ "oauth",
+ "reqwest",
  "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
  "uuid",
 ]
 
