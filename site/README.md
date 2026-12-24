@@ -8,6 +8,16 @@ node site/build.mjs
 
 writes everything to `site/dist`. `src/pages.mjs` has the structure of the pages, `src/parts.mjs` what they share and the prices, `src/assets` looks and motion. The pages use absolute addresses, so look at them through a web server that serves `site/dist`.
 
+## Previews
+
+What people see when they share a page is drawn from the page itself:
+
+```bash
+node site/previews.mjs
+```
+
+needs Chrome and writes a picture for each page and language to `src/assets/previews`, and the icons. Run it after changing a headline, the looks or a language, and commit the pictures. The build stops when a picture is missing or shows an old headline. `node site/previews.mjs home` draws only the pictures with that name.
+
 ## Languages
 
 Every text is in `src/texts/<language>.json`. To add a language, copy `en.json`, translate it and give the pages their own addresses, such as `/fr/`. Menus, links between the languages and the sitemap follow by themselves. The build stops and names the place when a text is missing or empty. The font in `src/assets` covers Western European languages; others need a further subset of Hanken Grotesk.
@@ -20,6 +30,7 @@ Titles and descriptions for search engines are `meta` and `description` of each 
 - Everything on the security page has to match the server. Change `processors` together with `docs/subprocessors.md`.
 - `security.txt` in `build.mjs` expires on 2027-12-01 and has to be renewed before.
 - The page about Calendly states prices and features as of 2026-12-24. Check them once in a while.
+- The structured data in `build.mjs` offers only the free plan, because nobody can buy the others yet. Add them once people can.
 - The build reads the word `busy` from `crates/app/locales` and stops without it, so a new language needs it in the app first.
 - `imprint` and `privacy` are `unlisted` in `src/pages.mjs`: search engines leave them out.
 

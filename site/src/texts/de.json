@@ -1,5 +1,6 @@
 {
   "name": "Deutsch",
+  "locale": "de_DE",
   "languages": "Sprache",
   "menuNames": {
     "sync": "Kalendersync",
@@ -1138,6 +1139,14 @@
         "title": "Geplant: Stripe für Zahlungen",
         "text": "Stripe ist noch nicht im Einsatz und betrifft nur, wer bezahlt. Karten- und Kontodaten gibst du auf der Seite von Stripe ein, Trinday sieht sie nicht. Stripe arbeitet im Auftrag der Kopexa GmbH, die für uns die Zahlungen abwickelt, ist aber für einige Zwecke wie den Schutz vor Betrug selbst verantwortlich. <a href=\"https://stripe.com/privacy\">Datenschutz bei Stripe</a>"
       }
+    },
+    "lost": {
+      "path": "/404.html",
+      "meta": "Seite nicht gefunden | Trinday",
+      "description": "Diese Adresse gibt es bei Trinday nicht.",
+      "title": "Hier ist nichts eingetragen.",
+      "lead": "Diese Seite gibt es nicht oder nicht mehr. Vielleicht ist ein Tippfehler in der Adresse.",
+      "back": "Zur Startseite"
     }
   },
   "uses": "Anwendungen"
