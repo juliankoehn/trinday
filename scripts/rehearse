@@ -1,13 +1,43 @@
 #!/usr/bin/env bash
-# Starts the server image in a virtual machine and plays through backup, restore, a new image and a power cut.
+# Starts the server image in a virtual machine and plays through backup, restore, a power cut and updates.
 # Needs target/release/server (scripts/limit cargo build --release -p server), apps/ui/dist (scripts/build-ui), KVM, qemu and docker.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The two halves share nothing, so they run at the same time.
+case ${1:-} in
+  '')
+    out=$(mktemp -d)
+    "$0" data > "$out/data" 2>&1 & data=$!
+    "$0" updates > "$out/updates" 2>&1 & updates=$!
+    failed=
+    wait $data || failed=1
+    wait $updates || failed=1
+    cat "$out/data" "$out/updates"
+    rm -rf "$out"
+    [ -z "$failed" ] || { echo "FAILED" >&2; exit 1; }
+    exit 0
+    ;;
+  data) ssh=4822 https=4843 watch='server|onboot|ops|db|web' ;;
+  updates) ssh=4922 https=4943 watch='server|update' ;;
+  *) echo "usage: scripts/rehearse [data|updates]" >&2; exit 2 ;;
+esac
+export TRINDAY_TAG=rehearse-$1
 [ -x target/release/server ] || { echo "build the server first" >&2; exit 1; }
 tmp=$(mktemp -d)
-stop() { [ ! -e "$tmp/pid" ] || { kill "$(cat "$tmp/pid")" 2>/dev/null || true; while [ -e "$tmp/pid" ]; do sleep 0.2; done; }; }
-trap 'stop; rm -rf "$tmp"' EXIT
+# A machine of GitHub is thrown away and needs no limit.
+cap=(systemd-run --user --scope -q -p MemoryMax=5G --)
+[ -z "${GITHUB_ACTIONS:-}" ] || cap=()
+stop() { [ -z "${web:-}" ] || kill "$web" 2>/dev/null || true; [ ! -e "$tmp/pid" ] || { kill "$(cat "$tmp/pid")" 2>/dev/null || true; while [ -e "$tmp/pid" ]; do sleep 0.2; done; }; }
+tidy() {
+  stop
+  [ "$ssh" != 4822 ] || docker rm -f trinday-rehearsal-db > /dev/null 2>&1 || true
+  # shellcheck disable=SC2046 # one word each
+  docker image rm $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^trinday/[a-z]+:$TRINDAY_TAG(-good|-bad)?$") > /dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap tidy EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/ssh"
+pnpm exec tauri signer generate --ci -p '' -w "$tmp/update.key" > /dev/null
 cat > "$tmp/settings" <<EOF
 TRINDAY_DOMAIN=localhost
 TRINDAY_APP=app.localhost
@@ -18,9 +48,12 @@ CALENDAR_AUDIENCE=https://api.example.com
 TRINDAY_MAIL_ADDRESS=post@example.com
 TRINDAY_SMTP_HOST=smtp.invalid
 TRINDAY_IMAP_HOST=imap.invalid
+TRINDAY_UPDATES=http://10.0.2.2:$((https + 1))/releases
+TRINDAY_UPDATE_KEY=$(base64 -d "$tmp/update.key.pub" | sed -n 2p)
+TRINDAY_PATIENCE=30
 EOF
 export TRINDAY_SETTINGS=$tmp/settings TRINDAY_BACKUP_KEY=$tmp/backup.key TRINDAY_BACKUPS=$tmp/copies TRINDAY_KNOWN_HOSTS=$tmp/known
-export TRINDAY_ADDRESS=127.0.0.1 TRINDAY_SSH_PORT=4822
+export TRINDAY_ADDRESS=127.0.0.1 TRINDAY_SSH_PORT=$ssh
 
 power_cut() {
   local old; old=$(cat "$tmp/pid")
@@ -29,56 +62,67 @@ power_cut() {
   rm "$tmp/pid"
 }
 step() { echo "== $*"; }
-is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; cat "$tmp/qemu" >&2; { op logs 2>&1 || true; } | { grep -v 'route="/health"' | grep -E ' (server|onboot|ops|db|web)' || true; } | tail -40 >&2; tail -c 1500 "$tmp/serial" >&2; exit 1; }; echo "ok $1"; }
-op() { ssh -i "$tmp/ssh" -p 4822 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$tmp/known" -o HostKeyAlias=trinday -o LogLevel=ERROR root@127.0.0.1 "$@"; }
-health() { curl -sk --max-time 2 https://localhost:4843/health || true; }
+is() { [ "$2" = "$3" ] || { echo "FAILED $1: expected '$3', got '$2'" >&2; cat "$tmp/qemu" >&2; { op logs 2>&1 || true; } | { grep -v 'route="/health"' | grep -E " ($watch)(\.out)? " || true; } | tail -40 >&2; tail -c 1500 "$tmp/serial" >&2; exit 1; }; echo "ok $1"; }
+op() { ssh -i "$tmp/ssh" -p $ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$tmp/known" -o HostKeyAlias=trinday -o LogLevel=ERROR root@127.0.0.1 "$@"; }
+health() { curl -sk --max-time 2 https://localhost:$https/health || true; }
 # A new system disk every time, as after a rebuild at Hetzner. The second disk is the volume.
 start() {
   rm -f "$tmp/system"
   qemu-img create -q -f qcow2 -b "$tmp/trinday-bios.img" -F raw "$tmp/system" 40G
-  systemd-run --user --scope -q -p MemoryMax=5G -- qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -display none -serial "file:$tmp/serial" \
+  "${cap[@]}" qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -display none -serial "file:$tmp/serial" \
     -device virtio-scsi-pci -drive "if=none,id=a,file=$tmp/system" -device scsi-hd,drive=a -drive "if=none,id=b,file=$tmp/volume" -device scsi-hd,drive=b \
-    -netdev user,id=n,hostfwd=tcp:127.0.0.1:4822-:22,hostfwd=tcp:127.0.0.1:4843-:443 -device virtio-net-pci,netdev=n -pidfile "$tmp/pid" < /dev/null > "$tmp/qemu" 2>&1 &
+    -netdev user,id=n,hostfwd=tcp:127.0.0.1:$ssh-:22,hostfwd=tcp:127.0.0.1:$https-:443 -device virtio-net-pci,netdev=n -pidfile "$tmp/pid" < /dev/null > "$tmp/qemu" 2>&1 &
   again
 }
 again() { for _ in $(seq 40); do [ "$(health)" != '{"ok":true}' ] || return 0; sleep 1; done; }
 
 step "first start"
 scripts/deploy key > /dev/null
-TRINDAY_KEY_FILE=$tmp/ssh.pub TRINDAY_BACKUP_PUB=$(age-keygen -y "$tmp/backup.key") deploy/image/build "$tmp/settings" rehearsal "$tmp" > "$tmp/build" 2>&1 || { tail -20 "$tmp/build"; exit 1; }
+image() { TRINDAY_KEY_FILE=$tmp/ssh.pub TRINDAY_BACKUP_PUB=$(age-keygen -y "$tmp/backup.key") deploy/image/build "$tmp/settings" "$1" "$2" > "$2/build" 2>&1 || { tail -20 "$2/build"; exit 1; }; }
+image 0.0.1 "$tmp"
+if [ "$1" = updates ]; then
+  # The next versions, one that works and one that does not. Built while the first one is tried.
+  mkdir "$tmp/good" "$tmp/bad"
+  TRINDAY_TAG=$TRINDAY_TAG-good image 0.0.4 "$tmp/good" & good=$!
+  TRINDAY_TAG=$TRINDAY_TAG-bad TRINDAY_SERVER=/bin/false image 0.0.5 "$tmp/bad" & bad=$!
+fi
 qemu-img create -q -f qcow2 "$tmp/volume" 10G
 start
 is "health through Caddy" "$(health)" '{"ok":true}'
+if [ "$1" = data ]; then
 master=$(op master-key | age -d -i "$tmp/backup.key")
 power_cut
 start
 is "runs again after a power cut right away" "$(health)" '{"ok":true}'
 is "with the same master key and the same host key" "$(op master-key | age -d -i "$tmp/backup.key")" "$master"
-is "nobody gets in without a sign-in" "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:4843/api/session)" 401
-web() { curl -sSk --max-time 10 --resolve app.localhost:4843:127.0.0.1 -o /dev/null -w "$1" "https://app.localhost:4843$2"; }
-is "the plain address leads to the app" "$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' https://localhost:4843/)" "302 https://app.localhost/"
+is "nobody gets in without a sign-in" "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:$https/api/session)" 401
+web() { curl -sSk --max-time 10 --resolve app.localhost:$https:127.0.0.1 -o /dev/null -w "$1" "https://app.localhost:$https$2"; }
+is "the plain address leads to the app" "$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' https://localhost:$https/)" "302 https://app.localhost/"
 is "the app opens in a browser" "$(web '%{http_code} %{content_type}' /)" "200 text/html; charset=utf-8"
 is "with a policy for its content" "$(web '%header{content-security-policy}' / | grep -o "^default-src 'none'")" "default-src 'none'"
 is "and names that change with their content" "$(web '%header{cache-control}' /) $(web '%header{cache-control}' "/assets/$(basename apps/ui/dist/assets/*.wasm)")" "no-cache public, max-age=31536000, immutable"
 is "and WebAssembly" "$(web '%{http_code} %{content_type}' "/assets/$(basename apps/ui/dist/assets/*.wasm)")" "200 application/wasm"
-title() { curl -sSk --max-time 10 --resolve app.localhost:4843:127.0.0.1 "https://app.localhost:4843$1" | grep -oE 'name="robots"|<title>[^<]*' | tr '\n' ' '; }
+title() { curl -sSk --max-time 10 --resolve app.localhost:$https:127.0.0.1 "https://app.localhost:$https$1" | grep -oE 'name="robots"|<title>[^<]*' | tr '\n' ' '; }
 is "every address in the app opens the app" "$(title /bookings/offers) $(web '%{http_code}' /settings/calendars)" "$(title /) 200"
 is "visitors get their own page" "$(title /b/ada/intro) $(web '%{http_code}' /b)" 'name="robots" <title>Trinday  200'
 is "a name that is gone is an error nobody keeps" "$(web '%{http_code} %header{cache-control}' /assets/gone.js)" "404 no-cache"
 is "strangers learn nothing about a page that is not there" "$(web '%{http_code}' /api/pages/nobody)" 404
 is "its API asks for a sign-in" "$(web '%{http_code}' /api/session) $(web '%{http_code}' /auth/account)" "401 401"
-page() { curl -sSk --max-time 10 --resolve auth.localhost:4843:127.0.0.1 "$@"; }
-signin() { page "https://auth.localhost:4843/realms/trinday/.well-known/openid-configuration" | jq -r .issuer 2>/dev/null || true; }
+page() { curl -sSk --max-time 10 --resolve auth.localhost:$https:127.0.0.1 "$@"; }
+signin() { page "https://auth.localhost:$https/realms/trinday/.well-known/openid-configuration" | jq -r .issuer 2>/dev/null || true; }
 is_signin() { for _ in $(seq 30); do [ "$(signin)" != https://auth.localhost/realms/trinday ] || break; sleep 1; done; is "$1" "$(signin)" https://auth.localhost/realms/trinday; }
-is_signin "the sign-in service is set up"
-is "with our page" "$(page https://auth.localhost:4843/realms/trinday/authentication/login | grep -c 'Mit Google anmelden')" 1
-is "and nobody manages it from outside" "$(page -o /dev/null -w '%{http_code}' https://auth.localhost:4843/realms/trinday/users)" 404
+is_signin "the sign-in service answers"
+# It answers before its setup is through, and a backup from in between makes the setup start over.
+for _ in $(seq 30); do ! op logs | grep -q 'the sign-in service is set up' || break; sleep 1; done
+is "and is set up" "$(op logs | grep -c 'the sign-in service is set up')" 1
+is "with our page" "$(page https://auth.localhost:$https/realms/trinday/authentication/login | grep -c 'Mit Google anmelden')" 1
+is "and nobody manages it from outside" "$(page -o /dev/null -w '%{http_code}' https://auth.localhost:$https/realms/trinday/users)" 404
 is "there is no shell" "$(op 'sh -c id' 2>/dev/null || echo refused)" refused
 is "nor another file" "$(op 'get ../secrets/server.env' 2>&1 || true)" "not a backup"
-is "nor a password" "$(ssh -p 4822 -o PubkeyAuthentication=no -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 status 2>&1 | grep -oE 'Permission denied \([a-z,-]+\)')" "Permission denied (publickey)"
+is "nor a password" "$(ssh -p $ssh -o PubkeyAuthentication=no -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 status 2>&1 | grep -oE 'Permission denied \([a-z,-]+\)')" "Permission denied (publickey)"
 
 step "backup"
-keys() { page https://auth.localhost:4843/realms/trinday/protocol/openid-connect/jwks.json | jq -r '.keys[].kid' | sort | tr '\n' ' '; }
+keys() { page https://auth.localhost:$https/realms/trinday/protocol/openid-connect/jwks.json | jq -r '.keys[].kid' | sort | tr '\n' ' '; }
 before=$(keys)
 file=$(op backup)
 scripts/deploy fetch
@@ -92,7 +136,6 @@ age -d -i "$tmp/backup.key" "$tmp/copies/$file" > "$tmp/dump"
 pg=trinday-rehearsal-db
 docker rm -f $pg > /dev/null 2>&1 || true
 docker run -d --rm --name $pg --memory 512m --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine > /dev/null
-trap 'stop; docker rm -f $pg > /dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 db() { docker exec -i $pg psql -U postgres -v ON_ERROR_STOP=1 -XqAt "$@"; }
 for _ in $(seq 30); do db -h 127.0.0.1 -c 'select 1' > /dev/null 2>&1 && break; sleep 1; done
 db -c 'create role trinday' -c 'create database trinday owner trinday'
@@ -134,7 +177,7 @@ sleep 3
 again
 is "the server runs" "$(health)" '{"ok":true}'
 sleep 6
-is "people are sent to Google" "$(page -o /dev/null -w '%{redirect_url}' 'https://auth.localhost:4843/realms/trinday/broker/google/login?client_id=trinday-web&redirect_uri=https://app.localhost/auth/callback&response_type=code&state=x&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256' | cut -d'?' -f1)" https://accounts.google.com/o/oauth2/v2/auth
+is "people are sent to Google" "$(page -o /dev/null -w '%{redirect_url}' "https://auth.localhost:$https/realms/trinday/broker/google/login?client_id=trinday-web&redirect_uri=https://app.localhost/auth/callback&response_type=code&state=x&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" | cut -d'?' -f1)" https://accounts.google.com/o/oauth2/v2/auth
 is "and the server may delete them" "$(op logs | grep -oE 'without access to the sign-in service|listening on' | tail -2 | sort -u)" "listening on"
 
 printf '%s\n' "CALENDAR_MAIL_PASSWORD=a \$(id) \"b\" \\c" | op secret
@@ -158,7 +201,67 @@ echo "CALENDAR_MASTER_KEY=$(openssl rand -hex 32)" | op secret
 sleep 8
 is_signin "another master key sets the sign-in service up again"
 is "with new keys" "$([ "$(keys)" != "$before" ] && [ -n "$(keys)" ] && echo yes)" yes
+else
+step "updates"
+master=$(op master-key | age -d -i "$tmp/backup.key")
+same() { [ "$(op master-key | age -d -i "$tmp/backup.key")" = "$master" ] && echo yes; }
+# Like the releases on GitHub: "latest" leads to a tag, and the files lie below it.
+mkdir -p "$tmp/www/releases/download"
+cat > "$tmp/www.py" <<'EOF'
+import http.server, os, sys
+root = sys.argv[1]
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args): super().__init__(*args, directory=root)
+    def do_GET(self):
+        if self.path != "/releases/latest": return super().do_GET()
+        self.send_response(302)
+        self.send_header("Location", "/releases/tag/v" + open(root + "/latest").read().strip())
+        self.end_headers()
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Handler).serve_forever()
+EOF
+python3 "$tmp/www.py" "$tmp/www" $((https + 1)) 2> /dev/null &
+web=$!
+# Usage: offer <version> <image> [what the signature says instead]
+offer() {
+  local dir=$tmp/www/releases/download/v$1 name=trinday-server-$1.img.zst
+  mkdir -p "$dir"
+  zstd -q -1 -T2 -f "$2" -o "$dir/$name"
+  pnpm exec tauri signer sign --app-version "${3:-$1}" -f "$tmp/update.key" -p '' "$dir/$name" > /dev/null
+}
+latest() { echo "$1" > "$tmp/www/latest"; op update; }
+version() { op status 2>/dev/null | head -1 || true; }
+said() { for _ in $(seq "$2"); do ! op logs 2>/dev/null | grep -q "$1" || { echo yes; return; }; sleep 1; done; echo no; }
+echo rubbish > "$tmp/rubbish"
+offer 0.0.2 "$tmp/rubbish" 0.0.9
+latest 0.0.2
+is "an image signed for another version is refused" "$(said 'the signature belongs to something else' 40)" yes
+offer 0.0.3 "$tmp/rubbish"
+printf x >> "$tmp/www/releases/download/v0.0.3/trinday-server-0.0.3.img.zst"
+latest 0.0.3
+is "so is one that was changed" "$(said 'the signature is wrong' 40)" yes
+is "the server still runs the version before" "$(version) $(health)" '0.0.1 {"ok":true}'
+wait "$good"
+offer 0.0.4 "$tmp/good/trinday-bios.img"
+latest 0.0.4
+is "a signed one is installed" "$(said 'version 0.0.4 works' 90)" yes
+is "and runs" "$(version) $(health)" '0.0.4 {"ok":true}'
+is "with the same data" "$(same)" yes
+wait "$bad"
+offer 0.0.5 "$tmp/bad/trinday-bios.img"
+latest 0.0.5
+for _ in $(seq 100); do ! op status 2>/dev/null | grep -q "version 0.0.5 did not work" || break; sleep 1; done
+again
+is "one that does not work is taken back" "$(version)" 0.0.4
+is "and the version before runs again" "$(health)" '{"ok":true}'
+is "with the same data" "$(same)" yes
+latest 0.0.5
+sleep 8
+is "it is not tried again" "$(op logs | grep -c 'getting version 0.0.5' || true)" 0
+latest 0.0.1
+sleep 8
+is "and nothing goes back to an older one" "$(op logs | grep -c 'getting version' || true)" 0
+fi
 # FerrisKey gives its own admin the same role at every start and expects this one.
 complaints=$(op logs | grep -E 'level=error|panicked|ERROR' | grep -v unique_user_id_role_id || true)
 is "nothing complained" "$complaints" ""
-echo "all good"
+echo "all good: $1"

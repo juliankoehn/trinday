@@ -1,0 +1,109 @@
+#!/bin/sh
+# Keeps the server on the newest release. Nobody has to reach the server for that: it looks for a new image itself and
+# takes only one that is signed. If the new version does not work, the one before comes back.
+# The system runs from memory, so its disk can be written while it runs.
+set -eu
+umask 077
+exec 2>&1
+[ -n "$UPDATES" ] || { echo "updates are off"; while :; do sleep 86400; done; }
+dir=/data/images
+version=$(cat /config/version)
+mkdir -p $dir
+
+restart() { sync; echo "restarting"; kill -TERM 1; sleep 600; }
+# The names of the disks change between starts. The system is on the one that does not hold the data.
+system_disk() {
+  data=$(sed -n 's|^/dev/\(sd[a-z]\)[0-9]* /data ext4 .*|\1|p' /proc/mounts)
+  [ -n "$data" ] || return 1
+  found=
+  for disk in /sys/block/sd?; do
+    disk=${disk##*/}
+    [ "$disk" != "$data" ] || continue
+    [ -z "$found" ] && [ -e "/sys/block/$disk/${disk}1" ] || return 1
+    found=$disk
+  done
+  [ -n "$found" ] && echo "$found"
+}
+# Writes the image $1 and reads it again.
+write() {
+  disk=/dev/$(system_disk) || { echo "it is not clear which disk holds the system"; return 1; }
+  size=$(zstd -dcq "$1" | wc -c)
+  sum=$(zstd -dcq "$1" | sha256sum)
+  [ "$size" -gt 50000000 ] || return 1
+  zstd -dcq "$1" | dd of="$disk" bs=4M conv=fsync 2> /dev/null
+  # "direct" asks the disk and not the memory.
+  [ "$(dd if="$disk" iflag=direct bs=4M count=$((size / 4194304 + 1)) 2> /dev/null | head -c "$size" | sha256sum)" = "$sum" ]
+}
+go_back() {
+  echo "$1" > $dir/failed
+  sync
+  write $dir/previous.img.zst || { echo "the version before could not be written"; return 1; }
+  rm -f $dir/pending
+  restart
+}
+answers() { curl -fsSk --max-time 5 --noproxy '*' --resolve "$1:443:127.0.0.1" -o /dev/null "https://$1$2" 2> /dev/null; }
+works() { answers "$DOMAIN" /health && answers "$APP" / && answers "$SIGNIN" /realms/trinday/.well-known/openid-configuration; }
+
+# The first start after an update decides whether it stays.
+if [ -s $dir/pending ]; then
+  next=$(cat $dir/pending)
+  if [ "$next" = "$version" ]; then
+    end=$(($(date +%s) + PATIENCE))
+    until works; do
+      [ "$(date +%s)" -lt "$end" ] || { echo "version $version does not work, going back"; go_back "$version"; exit 1; }
+      sleep 2
+    done
+    echo "version $version works"
+  else
+    echo "version $next was not installed"
+  fi
+  rm -f $dir/pending
+fi
+rm -f $dir/new.*
+
+# Only a number like 1.2.3 comes out of here.
+newest() {
+  tag=$(gosu nobody curl -fsS --max-time 30 -o /dev/null -w '%{redirect_url}' "$UPDATES/latest") || echo "curl ended with $?" >&2
+  echo "${tag##*/v}" | grep -xE '[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}' || { echo "unexpected answer: $tag" >&2; return 1; }
+}
+newer() { [ "$1" != "$version" ] && [ "$(printf '%s\n%s\n' "$1" "$version" | sort -V | tail -1)" = "$1" ]; }
+get() { gosu nobody curl -fsSL --max-time 900 --max-filesize "$3" "$UPDATES/download/v$next/$1" | head -c "$3" > "$2"; }
+update() {
+  next=$(newest) || { echo "could not look for a new version"; return 0; }
+  newer "$next" || return 0
+  [ "$next" != "$(cat $dir/failed 2> /dev/null)" ] || return 0
+  name=trinday-server-$next.img.zst
+  echo "getting version $next"
+  get "$name.sig" $dir/new.sig 4096
+  get "$name" $dir/new.img.zst 1000000000
+  base64 -d $dir/new.sig > $dir/new.minisig || return 1
+  # The signature also covers the name and version, so nobody can pass off an older image or another file.
+  about=$(minisign -VQm $dir/new.img.zst -x $dir/new.minisig -P "$UPDATE_KEY") || { echo "the signature is wrong"; return 1; }
+  [ "$(echo "$about" | tr '\t' '\n' | grep -cxF -e "file:$name" -e "version:$next")" = 2 ] || { echo "the signature belongs to something else"; return 1; }
+  /ops/backup
+  disk=$(system_disk) || { echo "it is not clear which disk holds the system"; return 1; }
+  end=$((($(cat "/sys/block/$disk/${disk}1/start") + $(cat "/sys/block/$disk/${disk}1/size")) * 512))
+  head -c "$end" "/dev/$disk" | zstd -q -1 -f -o $dir/previous.new
+  zstd -tq $dir/previous.new
+  sync
+  mv $dir/previous.new $dir/previous.img.zst
+  echo "$next" > $dir/pending
+  sync
+  if ! write $dir/new.img.zst; then
+    echo "version $next could not be written"
+    go_back "$next"
+    return 1
+  fi
+  restart
+}
+while :; do
+  # In a shell of its own, because "set -e" does not count on the left of "||".
+  update_failed=
+  (set -e; update) & wait $! || update_failed=1
+  [ -z "$update_failed" ] || echo "the update did not happen"
+  rm -f $dir/new.*
+  # Every ten minutes, or when "update" was sent.
+  n=0
+  while [ $n -lt 120 ] && [ ! -e /run/trinday/update ]; do sleep 5; n=$((n + 1)); done
+  rm -f /run/trinday/update
+done

@@ -41,9 +41,9 @@ export function PageForm({ setup, state, run, onMessage, confirm, page }: Part &
         void save()
       }}
     >
-      <div className="mb-6 flex items-center gap-1.5 rounded-[10px] bg-side p-2 pl-3">
-        <span className="min-w-0 flex-1 truncate font-medium select-text">{link.replace(/^https?:\/\//, "")}</span>
-        <button type="button" onClick={() => void copyLink(link, onMessage)} className="button"><Icon name="copy" />{w.copyLink}</button>
+      <div className="mb-6 flex items-center gap-1.5 rounded-[10px] bg-side p-2 pl-3 phone:flex-wrap">
+        <span className="min-w-0 flex-1 truncate font-medium select-text phone:basis-full phone:py-1.5">{link.replace(/^https?:\/\//, "")}</span>
+        <button type="button" onClick={() => void copyLink(link, onMessage)} className="button phone:-ml-2"><Icon name="copy" />{w.copyLink}</button>
         {!tauri && <a href={link} target="_blank" rel="noopener" className="button">{w.openPage}</a>}
       </div>
       <Field label={w.pageName} text={w.pageNameText}><input value={edit.name} maxLength={100} onChange={(event) => setEdit({ ...edit, name: event.target.value })} className="field max-w-90" /></Field>

@@ -21,6 +21,10 @@ TRINDAY_GOOGLE_CLIENT_ID=
 TRINDAY_MAIL_ADDRESS=
 TRINDAY_SMTP_HOST=
 TRINDAY_IMAP_HOST=
+# Where the server finds its updates. The releases of this repository are built for app.trinday.com, so leave it empty unless you publish your own.
+TRINDAY_UPDATES=
+# The public key they are signed with (minisign, the line without the comment).
+TRINDAY_UPDATE_KEY=
 # For scripts/package, so that the desktop app finds the sign-in service.
 CALENDAR_ISSUER=https://auth.example.com/realms/trinday
 CALENDAR_CLIENT_ID=trinday-desktop

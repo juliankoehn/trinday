@@ -8,7 +8,12 @@
 }
 
 /* The same as in phone.ts. */
-@custom-variant phone (@media (max-width: 767px), (max-height: 500px) and (pointer: coarse));
+/* A block, because the short form splits at the comma and the build then drops whole rules. */
+@custom-variant phone {
+  @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+    @slot;
+  }
+}
 
 @theme {
   --color-*: initial;
@@ -66,9 +71,11 @@
 
 @layer base {
   html, body, #app { height: 100%; }
+  /* Two quick taps are two taps and no zoom. */
+  html { touch-action: manipulation; }
   body { @apply overflow-hidden bg-paper font-sans text-[13px] text-ink tabular-nums antialiased phone:text-sm; }
   /* iOS zooms into anything smaller. */
-  input, textarea { @apply phone:text-base!; }
+  input, textarea, select, [contenteditable="true"] { @apply phone:text-base!; }
   button { @apply cursor-pointer; }
   :focus-visible { @apply outline-2 outline-offset-1 outline-ink; }
   ::placeholder { @apply text-mute opacity-100; }

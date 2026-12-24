@@ -9,6 +9,7 @@ set -- ${SSH_ORIGINAL_COMMAND:-}
 case ${1:-} in
   status)
     cat /config/version
+    [ ! -s /data/images/failed ] || echo "version $(cat /data/images/failed) did not work and is skipped"
     date -u +%FT%TZ
     df -h /data | tail -1
     find $backups -name "trinday-*.age" | sort | tail -1
@@ -57,8 +58,9 @@ case ${1:-} in
     gosu postgres psql -v ON_ERROR_STOP=1 -Xqc 'alter role ferriskey nologin' -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'ferriskey'" -c "alter database ferriskey rename to ferriskey_before_$(date -u +%Y%m%d%H%M%S)" -c 'create database ferriskey owner ferriskey' -c 'alter role ferriskey login' > /dev/null
     touch /run/trinday/server/restart /run/trinday/signin/restart /run/trinday/setup
     ;;
+  update) touch /run/trinday/update ;;
   move-accounts) /ops/move-accounts ;;
   restore) /ops/restore trinday ;;
   restore-signin) /ops/restore ferriskey ;;
-  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore, restore-signin, move-accounts" >&2; exit 2 ;;
+  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore, restore-signin, update, move-accounts" >&2; exit 2 ;;
 esac
