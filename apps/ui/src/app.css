@@ -7,6 +7,9 @@
   src: url("./hanken-grotesk-latin.woff2") format("woff2");
 }
 
+/* The same as in phone.ts. */
+@custom-variant phone (@media (max-width: 767px), (max-height: 500px) and (pointer: coarse));
+
 @theme {
   --color-*: initial;
   --color-white: #fff;
@@ -63,21 +66,25 @@
 
 @layer base {
   html, body, #app { height: 100%; }
-  body { @apply overflow-hidden bg-paper font-sans text-[13px] text-ink tabular-nums antialiased; }
+  body { @apply overflow-hidden bg-paper font-sans text-[13px] text-ink tabular-nums antialiased phone:text-sm; }
+  /* iOS zooms into anything smaller. */
+  input, textarea { @apply phone:text-base!; }
   button { @apply cursor-pointer; }
   :focus-visible { @apply outline-2 outline-offset-1 outline-ink; }
   ::placeholder { @apply text-mute opacity-100; }
 }
 
 @layer components {
-  .icon-button { @apply grid size-7.5 shrink-0 place-items-center rounded-[7px] hover:bg-hover; }
-  .button { @apply flex h-7.5 items-center gap-1.5 rounded-[7px] px-3 font-semibold whitespace-nowrap hover:bg-hover disabled:pointer-events-none disabled:opacity-45; }
+  .icon-button { @apply grid size-7.5 shrink-0 place-items-center rounded-[7px] hover:bg-hover phone:size-10; }
+  .button { @apply flex h-7.5 items-center gap-1.5 rounded-[7px] px-3 font-semibold whitespace-nowrap hover:bg-hover disabled:pointer-events-none disabled:opacity-45 phone:h-10; }
   .primary { @apply bg-ink text-paper hover:bg-ink/88; }
-  .field { @apply flex h-7.5 w-full min-w-0 items-center rounded-[7px] border border-transparent bg-side px-2 hover:bg-hover focus-visible:border-ink focus-visible:bg-paper focus-visible:outline-0; }
-  .segments { @apply flex h-7.5 items-center rounded-[7px] bg-side px-1.5 whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover; }
-  .date-field { @apply flex h-7.5 items-center rounded-[7px] bg-side whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover has-data-disabled:opacity-45; }
+  .field { @apply phone:h-10 flex h-7.5 w-full min-w-0 items-center rounded-[7px] border border-transparent bg-side px-2 hover:bg-hover focus-visible:border-ink focus-visible:bg-paper focus-visible:outline-0; }
+  .segments { @apply phone:h-10 flex h-7.5 items-center rounded-[7px] bg-side px-1.5 whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover; }
+  .date-field { @apply phone:h-10 flex h-7.5 items-center rounded-[7px] bg-side whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover has-data-disabled:opacity-45; }
   .popup { @apply z-20 rounded-xl border border-line bg-paper text-ink shadow-pop transition-[opacity,scale] duration-100 motion-reduce:transition-none data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0; transform-origin: var(--transform-origin); }
-  .event { @apply relative flex size-full touch-none cursor-grab overflow-hidden bg-(--tint) text-left text-xs leading-tight text-(--tone) select-none hover:shadow-md focus-visible:-outline-offset-2 focus-visible:outline-(--tone) data-dragging:z-10 data-dragging:cursor-grabbing data-dragging:shadow-xl motion-safe:data-dragging:transition-transform motion-safe:data-dragging:duration-75; }
+  /* The drawer places and moves it. */
+  .sheet { @apply w-full rounded-t-2xl border-t border-line bg-paper text-ink shadow-pop outline-0; }
+  .event { @apply relative flex size-full cursor-grab [-webkit-touch-callout:none] overflow-hidden bg-(--tint) text-left text-xs leading-tight text-(--tone) select-none hover:shadow-md focus-visible:-outline-offset-2 focus-visible:outline-(--tone) data-dragging:z-10 data-dragging:cursor-grabbing data-dragging:shadow-xl motion-safe:data-dragging:transition-transform motion-safe:data-dragging:duration-75; }
   .event[data-past] { background: color-mix(in oklab, var(--tint) 55%, var(--color-paper)); color: color-mix(in oklab, var(--tone) 84%, var(--color-paper)); }
   .event[data-state]::after, [data-key][data-state]::after { content: ""; @apply absolute top-1 right-1 size-1.75 rounded-full border-[1.5px] border-(--tone) bg-paper; }
   [data-key][data-state="issue"]::after { @apply border-accent bg-accent; }
@@ -102,5 +109,5 @@
 
 /* A fixed width keeps the day headings in line with the columns below. */
 [data-scroll]:focus-visible { outline: 1px solid var(--color-edge); outline-offset: -1px; }
-[data-scroll]::-webkit-scrollbar { width: 12px; }
+[data-scroll]::-webkit-scrollbar { width: 12px; @apply phone:hidden; }
 [data-scroll]::-webkit-scrollbar-thumb { border: 3px solid var(--color-paper); border-radius: 6px; background: color-mix(in oklab, var(--color-edge) 55%, var(--color-paper)); }

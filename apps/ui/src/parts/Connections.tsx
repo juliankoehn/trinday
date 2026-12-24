@@ -198,7 +198,7 @@ export function Connections({ provider, state, store, guide, onMessage }: Props)
       </section>
       <AlertDialog open={leaving !== undefined} onOpenChange={(open) => !open && !busy && setLeaving(undefined)}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-        <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 p-5">
+        <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-100 max-w-[calc(100vw-2rem)] p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{t.disconnectNamed(shown.current?.account ?? "")}</AlertDialogTitle>
           <AlertDialogDescription className="mt-1 mb-4 text-mute">{left ? t.copiesLeft : t.disconnectText}</AlertDialogDescription>
           <div className="flex justify-end gap-1.5">

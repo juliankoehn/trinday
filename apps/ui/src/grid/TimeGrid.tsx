@@ -3,6 +3,7 @@ import { type CSSProperties, memo, type MouseEvent, useEffect, useLayoutEffect, 
 import { convertTime, viewTz } from "../core"
 import { addDays, dayOf, minutesOf, timeAt } from "../dates"
 import { cityOf, offsetOf } from "../zones"
+import { usePhone } from "../phone"
 import { axisTime, format, t } from "../i18n"
 import { DAY, type Item, type Items, snapRange } from "./item"
 import { labelOf, time } from "./label"
@@ -29,7 +30,7 @@ const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes,
       <Parts.Event
         value={id}
         {...marks(item, shared)}
-        className={`event rounded-[7px] px-2 ${low ? "items-center gap-1.5" : "flex-col items-start py-1"} ${rest ? "rounded-t-none" : ""} ${item.endMin > DAY && !rest ? "rounded-b-none" : ""}`}
+        className={`event rounded-[7px] px-2 phone:px-1 phone:text-[11px] ${low ? "items-center gap-1.5" : "flex-col items-start py-1"} ${rest ? "rounded-t-none" : ""} ${item.endMin > DAY && !rest ? "rounded-b-none" : ""}`}
       >
         <strong className="max-w-full truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
         <span className="whitespace-nowrap">{lanes === 1 && !low ? `${time(item.startMin)}–${time(item.endMin)}` : time(item.startMin)}</span>
@@ -42,7 +43,7 @@ const PieceCard = memo(function PieceCard({ id, item, day, top, to, lane, lanes,
 const BarCard = memo(function BarCard({ item, first, last, before, after, row, ...shared }: Bar & Shared) {
   return (
     <div className="absolute p-px" style={{ left: pct(first, shared.columns), width: pct(last - first + 1, shared.columns), top: row * ROW, height: ROW }}>
-      <Parts.Event value={item.id} {...marks(item, shared)} className={`event items-center gap-1.5 px-2 ${before ? "" : "rounded-l-[7px]"} ${after ? "" : "rounded-r-[7px]"}`}>
+      <Parts.Event value={item.id} {...marks(item, shared)} className={`event items-center gap-1.5 px-2 phone:px-1 phone:text-[11px] ${before ? "" : "rounded-l-[7px]"} ${after ? "" : "rounded-r-[7px]"}`}>
         <strong className="truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
         {item.days === undefined && <span className="shrink-0">{time(item.startMin)}</span>}
         {!item.fixed && item.days !== undefined && !after && <span data-edge="" className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize" />}
@@ -115,7 +116,7 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
     () => zones.map((zone) => ({ zone, times: Array.from({ length: 23 }, (_, i) => convertTime(timeAt(reference, (i + 1) * 60), viewTz(), zone)) })),
     [zones, reference],
   )
-  const gutter = 52 * (zones.length + 1)
+  const gutter = (usePhone() ? 40 : 52) * (zones.length + 1)
 
   const click = (event: MouseEvent) => {
     const id = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
@@ -140,15 +141,15 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
       onClick={click}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <div className="relative border-b border-line pr-3" style={{ paddingLeft: gutter }}>
+      <div className="relative border-b border-line pr-3 phone:pr-0" style={{ paddingLeft: gutter }}>
         {zones.length > 0 && (
           <div className="absolute bottom-1 left-0 flex text-[11.5px] text-mute">
-            {[...zones, viewTz()].map((zone) => <span key={zone} title={`${zone} (${offsetOf(zone)})`} className="w-13 truncate pr-2 pl-1 text-right">{cityOf(zone)}</span>)}
+            {[...zones, viewTz()].map((zone) => <span key={zone} title={`${zone} (${offsetOf(zone)})`} className="w-13 phone:w-10 truncate pr-2 pl-1 text-right">{cityOf(zone)}</span>)}
           </div>
         )}
         <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
           {days.map((day) => (
-            <button key={day} type="button" onClick={() => onDay(day)} aria-current={day === today ? "date" : undefined} aria-label={format(day, { weekday: "long", day: "numeric", month: "long" })} className="flex h-10 items-center gap-1.5 rounded-[7px] px-2.5 text-mute hover:bg-side">
+            <button key={day} type="button" onClick={() => onDay(day)} aria-current={day === today ? "date" : undefined} aria-label={format(day, { weekday: "long", day: "numeric", month: "long" })} className="flex h-10 items-center gap-1.5 rounded-[7px] px-2.5 text-mute hover:bg-side phone:h-12 phone:flex-col-reverse phone:justify-center phone:gap-0 phone:px-0 phone:text-xs">
               <b className={day === today ? "grid size-6.5 place-items-center rounded-full bg-accent text-sm text-on-accent" : "text-[15px] font-semibold text-ink"}>{Number(day.slice(8))}</b>
               <span className={day === today ? "font-semibold text-ink" : ""}>{format(day, { weekday: columns === 1 ? "long" : "short" })}</span>
             </button>
@@ -179,17 +180,17 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
       <div ref={scroller} data-scroll="" className="min-h-0 flex-1 overflow-y-scroll" tabIndex={0} role="region" aria-label={t.grid}>
         <div className="flex" style={{ height: hour * 24, "--hour": `${hour}px` } as CSSProperties}>
           {axis.map(({ zone, times }) => (
-            <div key={zone} data-zone={zone} className="relative w-13 shrink-0 whitespace-nowrap text-[11.5px] text-mute">
+            <div key={zone} data-zone={zone} className="relative w-13 shrink-0 phone:w-10 whitespace-nowrap text-[11.5px] text-mute">
               {times.map((at, i) => (
-                <span key={i} title={dayOf(at) === reference ? undefined : format(dayOf(at), { weekday: "long" })} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{axisTime(at)}</span>
+                <span key={i} title={dayOf(at) === reference ? undefined : format(dayOf(at), { weekday: "long" })} className="absolute right-2 -translate-y-1/2 phone:right-1.5" style={{ top: pct(i + 1, 24) }}>{axisTime(at)}</span>
               ))}
             </div>
           ))}
-          <div className="relative w-13 shrink-0 whitespace-nowrap text-[11.5px] text-mute">
+          <div className="relative w-13 shrink-0 phone:w-10 whitespace-nowrap text-[11.5px] text-mute">
             {Array.from({ length: 23 }, (_, i) => Math.abs((i + 1) * 60 - nowMin) > (16 / hour) * 60 || todayColumn < 0 ? (
-              <span key={i} className="absolute right-2 -translate-y-1/2" style={{ top: pct(i + 1, 24) }}>{axisTime(timeAt(reference, (i + 1) * 60))}</span>
+              <span key={i} className="absolute right-2 -translate-y-1/2 phone:right-1.5" style={{ top: pct(i + 1, 24) }}>{axisTime(timeAt(reference, (i + 1) * 60))}</span>
             ) : null)}
-            {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{axisTime(now, true)}</span>}
+            {todayColumn >= 0 && <span className="absolute right-2 -translate-y-1/2 phone:right-1.5 font-bold text-accent" style={{ top: pct(nowMin, DAY) }}>{axisTime(now, true)}</span>}
           </div>
           <Parts.Surface
             data-cells={columns}

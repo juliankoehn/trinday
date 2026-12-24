@@ -19,7 +19,7 @@ export function Choice({ label, value, items, onChange }: Props) {
       </SelectTrigger>
       <SelectContent className="popup z-30 max-h-72 min-w-(--anchor-width) overflow-auto p-1">
         {items.map((item) => (
-          <SelectItem key={item.value} value={item.value} className="flex h-7.5 cursor-pointer items-center gap-2 rounded-[7px] px-2 outline-0 data-highlighted:bg-hover">
+          <SelectItem key={item.value} value={item.value} className="flex h-7.5 cursor-pointer phone:h-11 items-center gap-2 rounded-[7px] px-2 outline-0 data-highlighted:bg-hover">
             {item.mark}
             <span className="flex-1">{item.label}</span>
             <SelectItemIndicator><Icon name="check" /></SelectItemIndicator>

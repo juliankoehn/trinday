@@ -13,6 +13,7 @@ initSync({ module: readFileSync(`${import.meta.dirname}/../src/core-pkg/domain_b
 HTMLElement.prototype.showPopover = function () {}
 HTMLElement.prototype.hidePopover = function () {}
 Element.prototype.getAnimations = () => []
+Element.prototype.animate = () => ({ finished: Promise.resolve(), cancel() {}, finish() {}, pause() {}, play() {}, addEventListener() {}, removeEventListener() {} }) as unknown as Animation
 Element.prototype.scrollIntoView = function () {}
 Element.prototype.checkVisibility = () => true
 Element.prototype.getClientRects = () => [] as unknown as DOMRectList

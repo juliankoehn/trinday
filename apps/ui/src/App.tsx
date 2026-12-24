@@ -3,10 +3,10 @@ import { HoverCard, HoverCardContent } from "@ui-sdk/react/hover-card"
 import { Popover, PopoverContent } from "@ui-sdk/react/popover"
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
-import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { type Api, ApiError, type Calendar } from "./api"
-import { fixedBy, isOwn } from "./connections"
+import { type Fixed, fixedBy, isOwn } from "./connections"
 import { Bookings } from "./booking/Bookings"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
@@ -27,11 +27,13 @@ import { EventMenu, type MenuEntry } from "./parts/EventMenu"
 import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
+import { EventSheet, PhoneHeader, PhoneNav, SideDrawer, useSwipe } from "./parts/Phone"
 import { Preferences } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { UpdateNotice, useUpdates } from "./parts/Updates"
 import { inSet, Sidebar } from "./parts/Sidebar"
 import { type TaskChange, Tasks } from "./parts/Tasks"
+import { usePhone } from "./phone"
 import { type Quick, whenOfQuick } from "./quick"
 import { contactsOf, invited, publicPart, mergeGuests } from "./guests"
 import { exportFiles } from "./export"
@@ -47,6 +49,7 @@ import { isHoliday, useHolidays } from "./holidays"
 import { type Change, sameEvent, type State, Store } from "./store"
 
 const NEW = "new"
+const NO_ZONES: string[] = []
 type EditorState = { key: string; event?: CalendarEvent; original: string | null; initial: Edit; edit: Edit; error?: string }
 type Choices<T extends string> = { title: string; text: string; choices: { value: T; label: string; primary?: boolean }[] }
 type Question = Choices<string> & { answer: (value?: string) => void }
@@ -156,7 +159,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const path = usePath()
   const route = useMemo(() => parse(path), [path])
   const area = route.area
-  const [lastView, setLastView] = useStored<View>("view", "week")
+  const phone = usePhone()
+  // A week is too narrow to start with on a phone. Both keep their own.
+  const [started] = useState(phone)
+  const [lastView, setLastView] = useStored<View>(started ? "phoneView" : "view", started ? "days" : "week")
   const [lastCount, setLastCount] = useStored<string>("days", "3")
   /** Where the calendar stays while another area is open. */
   const place = useRef<CalendarRoute>({ area: "calendar" })
@@ -186,12 +192,18 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   const [pending, setPending] = useState<{ key: string; edit: Edit }>()
   const [question, setQuestion] = useState<Question>()
   const [preview, setPreview] = useState<string>()
+  /** On a phone: the sidebar over the calendar, and the event whose details are up. */
+  const [drawer, setDrawer] = useState(false)
+  const [sheet, setSheet] = useState<string>()
   const [deciding, setDeciding] = useState(false)
   const [dialog, setDialog] = useState<"palette">()
   /** Counts how often the editor opened, so each time finds its place anew. */
   const [opened, setOpened] = useState(0)
 
-  const [tasks, setTasks] = useStored<"open" | "closed">("tasks", "closed")
+  const [taskPanel, setTaskPanel] = useStored<"open" | "closed">("tasks", "closed")
+  // On a phone they cover the calendar, so it never starts with them.
+  const [taskPage, setTaskPage] = useState<"open" | "closed">("closed")
+  const [tasks, setTasks] = phone ? [taskPage, setTaskPage] : [taskPanel, setTaskPanel]
   const calendars = useMemo(() => [...state.calendars.values()], [state.calendars])
   const writable = useMemo(() => calendars.filter((calendar) => !calendar.readOnly), [calendars])
   const own = useMemo(() => calendars.filter(isOwn), [calendars])
@@ -591,6 +603,9 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     setEditor({ key, event, original: o.original, initial: edit, edit })
   }
 
+  /** A finger cannot rest on an event, so there the details come first. */
+  const show = (key: string) => (phone ? setSheet(key) : open(key))
+
   /** A new event as the calendar and the settings want it. */
   function blank(when: When, home = homeOf()): Edit | undefined {
     if (!home) return
@@ -614,11 +629,15 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** Shows the calendar, with whatever changes. */
   function look(part: { view?: View; day?: string; count?: number }, replace?: boolean) {
     calm()
+    setDrawer(false)
+    // There is no room beside each other.
+    if (phone) setTasks("closed")
     const next = { view, day, count: Number(count), ...part }
     navigate({ area: "calendar", view: next.view, count: next.count, ...(next.day !== today && { day: next.day }) }, replace)
   }
   const configure = (section: Section, integration?: string) => {
     calm()
+    setDrawer(false)
     navigate({ area: "settings", section, integration })
   }
 
@@ -670,13 +689,13 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     setWanted(undefined)
     if (!saved.occurrences.some((o) => keyOf(o) === wanted)) return
     find(wanted)?.scrollIntoView({ block: "center" })
-    open(wanted)
+    show(wanted)
   }, [wanted, saved, area])
 
   const go = (next: Area) => (next === "calendar" ? look({}) : next === "bookings" ? navigate({ area: "bookings", tab: "offers" }) : configure("general"))
   /** Runs something that needs the calendar on screen. */
   const inCalendar = (run: () => void) => () => {
-    if (area !== "calendar") flushSync(() => go("calendar"))
+    if (area !== "calendar" || (phone && tasks === "open")) flushSync(() => go("calendar"))
     run()
   }
 
@@ -804,6 +823,19 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const there = ownWhen(o, state.events.get(o.eventId)!)
     return t.elsewhere(describeTime({ ...there, allDay: false }), cityOf(when.tz))
   }
+  const cardOf = (o: Occurrence) => ({
+    event: o, elsewhere: elsewhere(o), repeats: o.original ? repeatsOf(o, o.original) : undefined, calendar: calendarOf(o.calendarId),
+    fixed: fixedOf(eventOf(o.eventId)) as Fixed | undefined, organizer: state.events.get(o.eventId)?.organizer,
+  })
+  const sheetEvent = sheet ? occurrences.find((o) => idOf(o) === sheet) : undefined
+  const shownSheet = useRef<Occurrence>(undefined)
+  if (sheetEvent) shownSheet.current = sheetEvent
+  /** What opens next needs the focus the sheet gives back first. */
+  const leaveSheet = (next: (key: string) => void) => {
+    const key = sheet
+    setSheet(undefined)
+    if (key) setTimeout(() => next(key))
+  }
   const shownFixed = fixedOf(shownEditor.current?.event)
   // The answer changes while the details are open.
   const live = saved.occurrences.find((o) => keyOf(o) === editorKey)
@@ -831,7 +863,12 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
 
   const control = t.controlKey
   /** What the right click hit: an event or a place in the grid. */
+  const swipe = useSwipe(step)
   const [hit, setHit] = useState<{ key?: string; cell?: ReturnType<typeof cellAt> }>({})
+  const aim = (event: MouseEvent) => {
+    const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
+    setHit({ key, cell: key ? undefined : cellAt(event.clientX, event.clientY) })
+  }
   const target = known(hit.key)
   const targetFixed = fixedOf(target?.event)
   const task = target && isTask(target.event) ? target.event : undefined
@@ -868,7 +905,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     { id: "weekends", label: settings.weekends ? t.hideWeekends : t.showWeekends, icon: "calendar", run: inCalendar(() => setSettings({ weekends: !settings.weekends })) },
     ...(state.canUndo ? [{ id: "undo", label: t.undo, icon: "undo" as const, keys: `${control} Z`, run: undo }] : []),
     { id: "tasks", label: t.toggleTasks, icon: "tasks", keys: "U", run: toggleTasks },
-    { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => setSidebar(sidebar === "open" ? "closed" : "open")) },
+    { id: "sidebar", label: t.toggleSidebar, icon: "sidebar", run: inCalendar(() => (phone ? setDrawer(true) : setSidebar(sidebar === "open" ? "closed" : "open"))) },
     { id: "settings", label: t.settings, icon: "settings", keys: `${control} ,`, run: () => go("settings") },
     ...(shell?.quit ? [{ id: "quit", label: t.quit, icon: "quit" as const, keys: `${control} Q`, run: quit }] : []),
   ]
@@ -896,9 +933,30 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   if (gate === "other") return <OtherAccount count={state.waiting + state.issues.length} signIn={signIn} onDiscard={() => store.discard()} />
   if (gate) return <SignIn signIn={signIn} notice={notice} />
 
+  const news = away || state.issues.length > 0 || saved.failed.length > 0
+  const status = (
+    <div role="status" className="ml-2 flex min-w-0 phone:ml-0 flex-1 items-center gap-1.5">
+      {(away || (state.atRisk && state.issues.length > 0)) && (
+        <span className={`truncate rounded-[7px] px-2.5 py-1.5 ${state.atRisk ? "text-danger" : "bg-side text-mute"}`}>
+          {[state.status === "offline" && t.offline, state.status === "signedOut" && t.signedOut, state.atRisk ? t.notKept : state.waiting > 0 && t.waiting(state.waiting)].filter(Boolean).join(" · ")}
+        </span>
+      )}
+      {state.status === "signedOut" && signIn && <SignInButton signIn={signIn} />}
+      {state.issues.length > 0 && <button type="button" onClick={() => setDeciding(true)} className="button min-w-0 bg-side text-accent"><span className="truncate">{t.issues(state.issues.length)}</span></button>}
+      {saved.failed.length > 0 && <span className="truncate text-mute">{t.unreadable(saved.failed.length)}</span>}
+    </div>
+  )
+  const joinButton = running?.meeting && (
+    <button type="button" onClick={joinRunning} aria-label={t.joinNamed(running.title || t.untitled)} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 shrink-0 bg-side">
+      <Icon name="video" /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
+    </button>
+  )
+  /** Beside the calendar, or over it on a phone. */
+  const beside = (sidebar: ReactNode) => (phone ? <SideDrawer open={drawer} onClose={() => setDrawer(false)}>{sidebar}</SideDrawer> : sidebar)
+
   return (
-    <div className="flex h-full">
-      <Rail area={area} requests={state.requests} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")}>
+    <div className="flex h-full phone:flex-col">
+      {!phone && <Rail area={area} requests={state.requests} tasks={area === "calendar" && tasks === "open"} onTasks={toggleTasks} onArea={go} onSearch={() => setDialog("palette")}>
         {shell?.account && (
           <AccountMenu
             user={user} signedOut={signedOut} onSignIn={signIn?.start} onSignOut={() => setAskSignOut(true)}
@@ -907,7 +965,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             }}
           />
         )}
-      </Rail>
+      </Rail>}
       <SignOutDialog open={askSignOut} unsent={state.waiting + state.issues.length} onOpenChange={setAskSignOut} onSignOut={() => void signOut()} />
       <DeleteAccountDialog
         open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
@@ -923,7 +981,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         setCopiesLeft(false)
         setAskDelete(true)
       }} />} integrations={<Integrations state={state} store={store} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={route.section === "account" && !shell?.account ? "general" : route.section} onSection={configure} onChange={setSettings} />}
-      {area === "calendar" && sidebar === "open" && (
+      {area === "calendar" && (phone || sidebar === "open") && beside(
         <Sidebar
           day={day}
           days={view === "month" || view === "agenda" ? [] : Array.from({ length: days }, (_, i) => addDays(from, i))}
@@ -950,29 +1008,20 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           }}
         />
       )}
-      {area === "calendar" && <main className="flex min-w-0 flex-1 flex-col">
-        <header className="@container"><div className="flex items-center gap-2 px-3 py-3">
+      {area === "calendar" && !(phone && tasks === "open") && <main className="relative flex min-w-0 flex-1 flex-col phone:min-h-0">
+        {phone ? (
+          <PhoneHeader title={format(day, { month: "long", ...(day.slice(0, 4) !== today.slice(0, 4) && { year: "numeric" }) })} view={view} count={Number(count)} today={Number(today.slice(8))} onMenu={() => setDrawer(true)} onToday={() => look({ day: today })} onView={(view) => look({ view })}>
+            {(news || running?.meeting) && <div className="flex items-center gap-1.5 px-1">{status}{joinButton}</div>}
+          </PhoneHeader>
+        ) : <header className="@container"><div className="flex items-center gap-2 px-3 py-3">
           <button type="button" aria-label={t.sidebar} aria-expanded={sidebar === "open"} onClick={() => setSidebar(sidebar === "open" ? "closed" : "open")} className="icon-button"><Icon name="sidebar" /></button>
           <h1 className="text-xl font-semibold tracking-tight whitespace-nowrap">
             {format(day, { month: "long" })} <span className="hidden font-normal text-mute @2xl:inline">{day.slice(0, 4)}</span>
           </h1>
           {view !== "month" && view !== "agenda" && <span className={`ml-1 whitespace-nowrap text-mute ${view === "week" ? "hidden @min-[52rem]:inline" : "hidden @5xl:inline"}`}>{t.weekNumber(isoWeek(addDays(from, view === "week" && firstDay === 7 ? 1 : 0)))}</span>}
           {/* In the header, so the grid never moves when the connection comes and goes. */}
-          <div role="status" className="ml-2 flex min-w-0 flex-1 items-center gap-1.5">
-            {(away || (state.atRisk && state.issues.length > 0)) && (
-              <span className={`truncate rounded-[7px] px-2.5 py-1.5 ${state.atRisk ? "text-danger" : "bg-side text-mute"}`}>
-                {[state.status === "offline" && t.offline, state.status === "signedOut" && t.signedOut, state.atRisk ? t.notKept : state.waiting > 0 && t.waiting(state.waiting)].filter(Boolean).join(" · ")}
-              </span>
-            )}
-            {state.status === "signedOut" && signIn && <SignInButton signIn={signIn} />}
-            {state.issues.length > 0 && <button type="button" onClick={() => setDeciding(true)} className="button min-w-0 bg-side text-accent"><span className="truncate">{t.issues(state.issues.length)}</span></button>}
-            {saved.failed.length > 0 && <span className="truncate text-mute">{t.unreadable(saved.failed.length)}</span>}
-          </div>
-          {running?.meeting && (
-            <button type="button" onClick={joinRunning} aria-label={t.joinNamed(running.title || t.untitled)} title={t.joinNamed(running.title || t.untitled)} className="button max-w-56 min-w-0 shrink-0 bg-side">
-              <Icon name="video" /><span className="hidden @min-[52rem]:inline @5xl:hidden">{t.join}</span><span className="hidden truncate @5xl:inline">{t.joinNamed(running.title || t.untitled)}</span>
-            </button>
-          )}
+          {status}
+          {joinButton}
           <button type="button" aria-label={t.previous} onClick={() => step(-1)} className="icon-button"><Icon name="left" /></button>
           <button type="button" onClick={() => look({ day: today })} className={`button hidden ${view === "two" || view === "days" ? "@3xl:flex" : "@xl:flex"}`}>{t.today}</button>
           <button type="button" aria-label={t.next} onClick={() => step(1)} className="icon-button"><Icon name="right" /></button>
@@ -983,29 +1032,38 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             ))}
           </SegmentedControl>
           <button type="button" onClick={createNow} aria-label={t.newEvent} className="button primary shrink-0 px-2 @min-[52rem]:pr-3"><Icon name="plus" /> <span className="hidden @min-[52rem]:inline">{t.newEvent}</span></button>
-        </div></header>
+        </div></header>}
         <EventMenu
           entries={entries}
           color={target && !isHoliday(target.event.calendarId) ? { value: target.o.color, onChange: (color) => void mark(hit.key!, { color }) } : undefined}
           onOpen={(event) => {
             calm()
-            const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key
-            setHit({ key, cell: key ? undefined : cellAt(event.clientX, event.clientY) })
+            aim(event)
           }}
           onClickCapture={(event) => {
             const el = event.target as Element
+            // The month is too small to hit an event in, so a tap leads to the day.
+            const cell = phone && (view === "month" || view === "two") && cellAt(event.clientX, event.clientY)
+            if (cell) {
+              event.stopPropagation()
+              return showDay(addDays(from, cell.day))
+            }
             const found = el.closest("[data-tick]") && known(el.closest<HTMLElement>("[data-key]")?.dataset.key)
             if (!found || !isTask(found.event)) return
             event.stopPropagation()
             setDone(found.event, !found.event.task.done)
           }}
-          className="flex min-h-0 flex-1 flex-col" onPointerOver={rest} onPointerLeave={calm} onPointerDown={calm} onWheel={calm} aria-busy={state.status === "loading"}
+          className="flex min-h-0 flex-1 flex-col phone:select-none" {...(phone && view !== "agenda" && swipe)} onPointerOver={rest} onPointerLeave={calm} onPointerDown={(event) => {
+            calm()
+            // A long press opens the menu too, and not every browser says so with an event of its own.
+            if (event.pointerType === "touch") aim(event)
+          }} onWheel={calm} aria-busy={state.status === "loading"}
         >
           {view === "agenda" ? (
-            <Agenda from={from} items={items} places={places} now={now} open={editor?.key} onOpen={open} onDay={showDay} onMore={() => setAgenda({ day, days: days + 30 })} />
+            <Agenda from={from} items={items} places={places} now={now} open={editor?.key} onOpen={show} onDay={showDay} onMore={() => setAgenda({ day, days: days + 30 })} />
           ) : !isHours ? (
             <MonthGrid
-              from={from} weeks={days / 7} columns={columns} month={view === "two" ? "" : day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
+              from={from} weeks={days / 7} columns={columns} month={view === "two" ? "" : day.slice(0, 7)} items={items} now={now} open={editor?.key} onOpen={show} onDay={showDay}
               onMove={(key, by, copying) => {
                 const item = items[key]
                 // One day on from Friday is Monday when weekends are hidden.
@@ -1016,20 +1074,21 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             />
           ) : (
             <TimeGrid
-              hour={settings.hour} zones={settings.zones} onZoom={(steps) => setSettings({ hour: zoom(settings.hour, steps) })}
-              from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={open} onDay={showDay}
+              hour={settings.hour} zones={phone ? NO_ZONES : settings.zones} onZoom={(steps) => setSettings({ hour: zoom(settings.hour, steps) })}
+              from={from} columns={days} items={items} now={now} open={editor?.key} onOpen={show} onDay={showDay}
               onMove={(item, copying) => void move(item.id, toWhen(item, from, viewTz()), copying)}
               onCreate={(range) => create(toWhen(range, from, viewTz()))}
             />
           )}
         </EventMenu>
+        {phone && <button type="button" aria-label={t.newEvent} onClick={createNow} className="absolute right-4 bottom-4 grid size-14 place-items-center rounded-2xl bg-ink text-paper shadow-pop [&_svg]:size-6"><Icon name="plus" /></button>}
       </main>}
       {area === "calendar" && tasks === "open" && (
         <Tasks events={visible} calendars={state.calendars} now={now} onAdd={addTask} open={openTask} onOpen={setOpenTask} onSave={(id, change) => saveTask(id, change, t.taskChanged)} onDone={setDone} onDelete={removeTask} onPlan={plan} onClose={() => setTasks("closed")} />
       )}
 
-      <Popover open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
-        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} aria-label={shownFixed && t.details} className={`popup max-h-[calc(100vh-24px)] overflow-y-auto ${shownFixed ? "w-100" : "w-96 p-4"}`}>
+      <Popover presentation={phone ? "sheet" : "popover"} open={editor !== undefined} onOpenChange={(next, details) => close(next, details.reason, details.cancel)}>
+        <PopoverContent anchor={editorAnchor} side="right" align="start" sideOffset={8} collisionPadding={12} finalFocus={() => find(shownEditor.current?.key ?? "")} aria-label={shownFixed && t.details} className={phone ? "sheet h-[calc(100dvh-1.5rem)] overflow-y-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]" : `popup max-h-[calc(100vh-24px)] overflow-y-auto ${shownFixed ? "w-100" : "w-96 p-4"}`}>
           {shownEditor.current && shownFixed && (
             <EventCard
               event={shownOccurrence!} fixed={shownFixed} elsewhere={elsewhere(shownOccurrence!)} calendar={calendarOf(shownOccurrence!.calendarId)}
@@ -1064,12 +1123,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         >
           {card && (
             <EventCard
-              event={card}
-              elsewhere={elsewhere(card)}
-              repeats={card.original ? repeatsOf(card, card.original) : undefined}
-              calendar={calendarOf(card.calendarId)}
-              fixed={fixedOf(eventOf(card.eventId))}
-              organizer={state.events.get(card.eventId)?.organizer}
+              {...cardOf(card)}
               onAnswer={(answer) => void respond(cardKey, answer)}
               onEdit={() => open(cardKey)}
               onDelete={() => {
@@ -1080,6 +1134,16 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
           )}
         </HoverCardContent>
       </HoverCard>
+
+      {phone && (
+        <EventSheet open={sheetEvent !== undefined} onClose={() => setSheet(undefined)}>
+          {shownSheet.current && (
+            <div className={fixedOf(eventOf(shownSheet.current.eventId)) && fixedOf(eventOf(shownSheet.current.eventId)) !== "invitation" ? "pt-9" : ""}>
+              <EventCard {...cardOf(shownSheet.current)} onAnswer={(answer) => void respond(idOf(shownSheet.current!), answer)} onEdit={() => leaveSheet(open)} onDelete={() => leaveSheet((key) => void remove(key))} />
+            </div>
+          )}
+        </EventSheet>
+      )}
 
       <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} onAdd={addQuick} onAddTask={addTask} onShowTask={showTask} />
 
@@ -1109,10 +1173,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         </AlertDialogContent>
       </AlertDialog>
 
+      {phone && <PhoneNav area={area} tasks={tasks === "open"} requests={state.requests} onArea={go} onTasks={() => {
+        look({})
+        setTasks("open")
+      }} onSearch={() => setDialog("palette")} />}
       <UpdateNotice updates={updates} onInstall={() => (state.atRisk ? void toaster(t.notQuit) : updates!.install())} />
-      <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max">
+      <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max phone:right-3 phone:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] phone:left-3 phone:w-auto">
         {() => (
-          <Toast className="flex w-max items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
+          <Toast className="flex w-max max-w-full items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
             <ToastTitle className="py-1.5 pr-2.5" />
             <ToastAction className="h-7.5 rounded-[7px] px-2.5 font-semibold hover:bg-paper/15 focus-visible:outline-paper" />
           </Toast>

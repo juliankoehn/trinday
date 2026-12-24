@@ -1,5 +1,5 @@
 import { bindDrag, css, definePrimitive, dragThreshold, live, selects } from "@ui-sdk/core"
-import { isCopy } from "./press"
+import { isCopy, isTouch } from "./press"
 
 export type MonthGridOptions = {
   weeks?: number
@@ -26,7 +26,7 @@ export const monthGrid = definePrimitive({
         surface = el
       },
       grab(event: PointerEvent, key: string, el: HTMLElement) {
-        if (event.button !== 0 || !surface) return
+        if (event.button !== 0 || isTouch(event) || !surface) return
         stop?.()
         const box = surface.getBoundingClientRect()
         const [width, height] = [box.width / context.store.get().columns, box.height / context.store.get().weeks]

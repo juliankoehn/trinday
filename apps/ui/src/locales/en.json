@@ -28,6 +28,7 @@
   "name": "Name",
   "color": "Colour",
   "hint": "Click or drag in the grid to create your first event.",
+  "hintTouch": "Tap a free spot to create your first event.",
   "event": "Edit event",
   "eventTitle": "Title",
   "addTitle": "Add a title",
@@ -198,6 +199,7 @@
   "remindAfter": "{n} min after the start",
   "remindBefore": "{unit, select, minute{{n} min} hour{{n, plural, one{{n} hour} other{{n} hours}}} day{{n, plural, one{{n} day} other{{n} days}}} other{{n, plural, one{{n} week} other{{n} weeks}}}} before",
   "remindDay": "{days, plural, =0{On the day} =1{The day before} =7{1 week before} other{{days} days before}}, {time}",
+  "search": "Search",
   "areas": "Areas",
   "sections": {
     "general": "General",

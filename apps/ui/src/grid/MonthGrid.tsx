@@ -51,7 +51,7 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="grid border-b border-line" style={template}>
         {Array.from({ length: columns }, (_, i) => (
-          <span key={i} className="px-2.5 pb-2 font-medium text-mute">{format(addDays(from, i), { weekday: "short" })}</span>
+          <span key={i} className="px-2.5 pb-2 font-medium text-mute phone:px-0 phone:text-center phone:text-xs">{format(addDays(from, i), { weekday: "short" })}</span>
         ))}
       </div>
       <div ref={frame} className="min-h-0 flex-1">
@@ -69,7 +69,7 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
                         {Number(day.slice(8))}
                       </button>
                       {count > 0 && (
-                        <button type="button" onClick={() => onDay(day)} aria-label={`${t.more(count)}, ${name}`} className="absolute truncate rounded-[5px] px-1.5 text-left text-[11.5px] font-medium text-mute hover:bg-hover" style={{ left: pct(column), width: pct(1), top: HEAD + (rows - 1) * ROW, height: ROW }}>
+                        <button type="button" onClick={() => onDay(day)} aria-label={`${t.more(count)}, ${name}`} className="absolute truncate rounded-[5px] px-1.5 text-left phone:px-0.5 text-[11.5px] font-medium text-mute hover:bg-hover" style={{ left: pct(column), width: pct(1), top: HEAD + (rows - 1) * ROW, height: ROW }}>
                           {t.more(count)}
                         </button>
                       )}
@@ -91,11 +91,11 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
                         data-color={item.color}
                         data-past={item.end <= now ? "" : undefined}
                         data-open={open === item.id ? "" : undefined}
-                        className={`event items-center gap-1.5 px-1.5 text-[11.5px] ${before ? "" : "rounded-l-[5px]"} ${after ? "" : "rounded-r-[5px]"} ${filled ? "" : "bg-paper! hover:bg-(--tint)! data-dragging:bg-(--tint)!"}`}
+                        className={`event items-center gap-1.5 px-1.5 text-[11.5px] phone:gap-1 phone:px-0.5 phone:text-[11px] ${before ? "" : "rounded-l-[5px]"} ${after ? "" : "rounded-r-[5px]"} ${filled ? "" : "bg-paper! hover:bg-(--tint)! data-dragging:bg-(--tint)!"}`}
                       >
                         {!filled && <span className="size-1.5 shrink-0 rounded-full bg-(--tone)" />}
                         <strong className="truncate font-semibold"><Marks item={item} />{item.title || t.untitled}</strong>
-                        {item.days === undefined && !before && <span className="ml-auto shrink-0">{formatTime(`2000-01-01T${clock(item.startMin)}`)}</span>}
+                        {item.days === undefined && !before && <span className="ml-auto shrink-0 phone:hidden">{formatTime(`2000-01-01T${clock(item.startMin)}`)}</span>}
                       </Parts.Event>
                     </div>
                   )

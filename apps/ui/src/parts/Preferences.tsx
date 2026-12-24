@@ -15,8 +15,8 @@ import { ZonePicker } from "./ZonePicker"
 type Props = { settings: Settings; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (
-  <div className="flex min-h-14 items-center gap-6 border-t border-line py-2.5 first:border-t-0">
-    <div className="flex-1">
+  <div className="flex min-h-14 items-center gap-6 border-t border-line py-2.5 first:border-t-0 phone:flex-wrap phone:gap-y-2">
+    <div className="flex-1 phone:basis-48">
       <div className="font-medium">{title}</div>
       {text && <div className="text-mute">{text}</div>}
     </div>
@@ -39,15 +39,15 @@ export function Preferences({ settings, hasShell, updates, account, integrations
   )
   return (
     <>
-      <nav aria-label={t.settings} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3">
-        <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight">{t.settings}</h1>
+      <nav aria-label={t.settings} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]">
+        <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{t.settings}</h1>
         {(Object.keys(ICONS) as Section[]).filter((name) => name !== "account" || account).map((name) => (
-          <button key={name} type="button" aria-current={section === name ? "page" : undefined} onClick={() => onSection(name)} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
+          <button key={name} type="button" aria-current={section === name ? "page" : undefined} onClick={() => onSection(name)} className={`${name === "keys" ? "phone:hidden" : ""} flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold`}>
             <Icon name={ICONS[name]} />{t.sections[name]}
           </button>
         ))}
       </nav>
-      <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4">
+      <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
         <div className="max-w-160">
           {section !== "integrations" && <h2 className="mb-2 text-xl font-semibold tracking-tight">{t.sections[section]}</h2>}
           {section === "general" && (
@@ -55,7 +55,7 @@ export function Preferences({ settings, hasShell, updates, account, integrations
               <Row title={t.appearance}>
                 <SegmentedControl aria-label={t.appearance} value={settings.theme} onValueChange={(theme) => theme && onChange({ theme: theme as Settings["theme"] })} className="flex gap-0.5 rounded-[9px] bg-hover p-0.5">
                   {(["light", "dark", "system"] as const).map((name) => (
-                    <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{t.themes[name]}</SegmentedControlItem>
+                    <SegmentedControlItem key={name} value={name} className="h-6.5 phone:h-9 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{t.themes[name]}</SegmentedControlItem>
                   ))}
                 </SegmentedControl>
               </Row>
@@ -66,7 +66,7 @@ export function Preferences({ settings, hasShell, updates, account, integrations
               <Row title={t.zones} text={t.zonesText}>
                 <div className="flex w-56 flex-col gap-1.5">
                   {settings.zones.map((zone) => (
-                    <span key={zone} className="flex h-7.5 items-center rounded-[7px] bg-side pl-2">
+                    <span key={zone} className="flex h-7.5 phone:h-10 items-center rounded-[7px] bg-side pl-2">
                       <span className="flex-1 truncate">{cityOf(zone)} <span className="text-mute">{offsetOf(zone)}</span></span>
                       <button type="button" aria-label={t.removeZone(cityOf(zone))} onClick={() => onChange({ zones: settings.zones.filter((other) => other !== zone) })} className="icon-button"><Icon name="close" /></button>
                     </span>
