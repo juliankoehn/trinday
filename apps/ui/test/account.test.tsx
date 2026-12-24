@@ -188,7 +188,7 @@ test("there is no account section without a shell", async () => {
   render(<App api={api} retryMs={20} />)
   await button("Persönlich")
   await user.keyboard("{Control>},{/Control}")
-  await button("Events")
+  await button("Calendars and events")
   expect(screen.queryByRole("button", { name: "Account" })).toBeNull()
 })
 

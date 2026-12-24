@@ -285,19 +285,19 @@ test("the user chooses which calendars of an account show up", async () => {
   show()
   await accounts()
   await user.click(await button(/^iCloud Connected/))
-  const list = await screen.findByRole("group", { name: "Which calendars should show up here?" })
-  const ben = within(list).getByRole("checkbox", { name: "Ben" })
+  const list = await screen.findByRole("group", { name: "Your calendars" })
+  const ben = within(list).getByRole("switch", { name: "Ben" })
   await user.click(ben)
   await waitFor(() => expect(ben.getAttribute("aria-checked")).toBe("false"))
   expect(document.activeElement).toBe(ben)
   expect(api.commands).toEqual([{ action: "choose", calendar: "c2", chosen: false }])
   for (const [fail, text] of [["refused", /^Bookings or events from the calendar sync go to this calendar/], ["stale", /^The provider does not have all changes/]] as const) {
     api.fail = fail
-    await user.click(within(list).getByRole("checkbox", { name: "Ich" }))
+    await user.click(within(list).getByRole("switch", { name: "Ich" }))
     await screen.findByText(text)
     api.fail = undefined
   }
-  expect(within(list).getByRole("checkbox", { name: "Ich" }).getAttribute("aria-checked")).toBe("true")
+  expect(within(list).getByRole("switch", { name: "Ich" }).getAttribute("aria-checked")).toBe("true")
   await user.click(ben)
   await waitFor(() => expect(ben.getAttribute("aria-checked")).toBe("true"))
 })

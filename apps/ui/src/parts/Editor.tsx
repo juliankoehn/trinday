@@ -3,7 +3,7 @@ import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import type { Calendar, Connection } from "../api"
-import { type Call, callHome, CALLS, MAKERS } from "../calls"
+import { type Call, firstHome, CALLS, MAKERS } from "../calls"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
 import type { Contact } from "../guests"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
@@ -123,7 +123,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
   /** Where the call can be made. An event that exists stays in its calendar. */
   const homeOf = (call: Call) => {
     const able = calendars.filter((calendar) => makesCalls(call, calendar) && (isNew || calendar.id === edit.calendarId))
-    return able.find((calendar) => calendar.id === edit.calendarId) ?? callHome(able)
+    return able.find((calendar) => calendar.id === edit.calendarId) ?? firstHome(able)
   }
   /** Microsoft keeps the way into the call in the notes and refuses to change them. */
   const notesFixed = !isNew && connection?.provider === MAKERS.teams && meeting?.service === "teams" && meetingOf("", edit.notes)?.service === "teams"

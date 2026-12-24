@@ -20,11 +20,11 @@ const reveal = (tab: HTMLElement | null) => tab?.scrollIntoView?.({ block: "near
 
 /** One booking type on several pages, which are saved together, next to what guests see. */
 export function OfferEditor(part: Part & { section: OfferSection; /** Before its address changes. */ onCreated: (id: string) => void }) {
-  const { setup, state, run, item, section, onItem, onGo, onMessage, confirm, onCreated } = part
+  const { setup, state, home, run, item, section, onItem, onGo, onMessage, confirm, onCreated } = part
   const page = setup.page!
   const calendars = [...state.calendars.values()].filter((one) => !one.readOnly)
   const makes = (call: Call, calendar?: Calendar) => state.connections.some((one) => one.id === calendar?.connection && one.provider === MAKERS[call])
-  const [saved, setSaved] = useState<Offer>(() => setup.offers.find((one) => one.id === item) ?? newOffer(setup, calendars[0]?.id ?? null))
+  const [saved, setSaved] = useState<Offer>(() => setup.offers.find((one) => one.id === item) ?? newOffer(setup, home ?? calendars[0]?.id ?? null))
   const [draft, setDraft] = useState(saved)
   const known = setup.offers.find((one) => one.id === saved.id)
   const [error, setError] = useState<string>()

@@ -7,7 +7,7 @@ import { format, formatTime, t } from "../i18n"
 import { type Grants, isGranted, takeGrant } from "../shell"
 import type { State, Store } from "../store"
 import { nameOf } from "../catalog"
-import { Tick } from "./Tick"
+import { CalendarSwitches } from "./CalendarSwitches"
 
 /** Looks again while a synchronisation runs, because one without changes tells nobody. */
 const LOOKS = 6
@@ -152,20 +152,6 @@ function Card({ connection, state, store, grants, online, onDisconnect, onFailed
       setSyncing(false)
     }
   }
-  const [choosing, setChoosing] = useState(false)
-  async function choose(calendar: string, chosen: boolean) {
-    if (choosing) return
-    setChoosing(true)
-    try {
-      await store.command(id, { action: "choose", calendar, chosen })
-    } catch (reason) {
-      const kind = reason instanceof ApiError ? reason.kind : "unavailable"
-      if (kind === "refused" || kind === "stale") onMessage(kind === "refused" ? t.calendarInUse : t.calendarWaiting)
-      else onFailed()
-    } finally {
-      setChoosing(false)
-    }
-  }
   const offered = connection.calendars ?? []
   return (
     <section aria-label={`${nameOf(connection.provider)}, ${account}`} className="flex flex-col gap-3 border-t border-line py-5">
@@ -183,14 +169,7 @@ function Card({ connection, state, store, grants, online, onDisconnect, onFailed
         <fieldset disabled={!online} className="min-w-0">
           <legend className="font-medium">{t.calendarsHere}</legend>
           <p className="mb-1.5 max-w-130 leading-relaxed text-mute">{t.calendarsHereText}</p>
-          <div className="-mx-1.5 max-h-96 overflow-y-auto px-1.5">
-            {offered.map(({ id, name, shared, chosen }) => (
-              <Tick key={id} label={name} disabled={!online} checked={chosen} onChange={() => void choose(id, !chosen)}>
-                <span className="truncate">{name}</span>
-                {shared && <span className="shrink-0 text-mute">{t.shared}</span>}
-              </Tick>
-            ))}
-          </div>
+          <CalendarSwitches connection={connection} store={store} online={online} onMessage={onMessage} />
         </fieldset>
       )}
       {connection.state === "signIn" && (GRANTED.includes(connection.provider)
