@@ -253,7 +253,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           <input id={locationId} value={edit.location} maxLength={1000} onChange={(event) => set({ location: event.target.value })} className="field" />
           {place && <button type="button" aria-label={t.showOnMap} title={t.showOnMap} onClick={() => showOnMap(place)} className="icon-button"><Icon name="pin" /></button>}
           {calls.map((call) => (
-            <button key={call} type="button" aria-label={t.addCall(t.services[call])} onClick={() => set({ ...moveTo(homeOf(call)!.id), call })} className="button h-8 bg-side"><Icon name="video" /> {t.services[call]}</button>
+            <button key={call} type="button" aria-label={t.addCall(t.services[call])} onClick={() => set({ ...moveTo(homeOf(call)!.id), call })} className="button bg-side px-2"><Icon name="video" /> {t.services[call]}</button>
           ))}
         </span>
       </div>}

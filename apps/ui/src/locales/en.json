@@ -93,7 +93,7 @@
   "deleteCalendarText": "“{name}” will be deleted{n, plural, =0{} one{ with one entry} other{ with {n} entries}}.",
   "showOnMap": "Show on map",
   "addCall": "{service} as the location",
-  "callComes": "· link follows once saved",
+  "callComes": "· link follows",
   "removeCall": "Remove video call",
   "changeSeries": "Change recurring event",
   "deleteSeries": "Delete recurring event",

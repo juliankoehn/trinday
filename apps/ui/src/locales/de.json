@@ -93,7 +93,7 @@
   "deleteCalendarText": "„{name}“ wird {n, plural, =0{} one{mit einem Eintrag } other{mit {n} Einträgen }}gelöscht.",
   "showOnMap": "Auf der Karte zeigen",
   "addCall": "{service} als Ort",
-  "callComes": "· Link kommt nach dem Speichern",
+  "callComes": "· Link folgt",
   "removeCall": "Videoanruf entfernen",
   "changeSeries": "Serientermin ändern",
   "deleteSeries": "Serientermin löschen",
