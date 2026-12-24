@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 app = { path = "../app" }
 aws-lc-rs = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 domain = { path = "../domain" }
-sqlx = { version = "0.9", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
+sqlx = { version = "0.9", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
 uuid = { version = "1", features = ["v4"] }

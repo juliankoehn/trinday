@@ -1,3 +1,4 @@
+mod booking;
 mod mirror;
 mod sync;
 mod vault;
@@ -126,7 +127,7 @@ impl Store for PgStore {
         let mut snapshot = read(&mut tx, access.workspace_id(), None).await?;
         // The user sees the events they stand for.
         snapshot.events.retain(|event| event.locked != Some(Lock::Copy));
-        Ok(Snapshot { mirrors: mirror::mirrors(&mut tx, access.workspace_id()).await?, connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
+        Ok(Snapshot { requests: booking::requests(&mut tx, access.workspace_id()).await?, mirrors: mirror::mirrors(&mut tx, access.workspace_id()).await?, connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
     }
 
     async fn apply(&self, access: Access, mut changes: ChangeSet) -> Result<Snapshot, Error> {
@@ -396,6 +397,7 @@ async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot,
         events: events.iter().map(to_event).collect::<Result<_, _>>().map_err(hide)?,
         connections: vec![],
         mirrors: vec![],
+        requests: 0,
     })
 }
 

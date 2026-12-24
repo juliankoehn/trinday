@@ -6,7 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["now", "serde", "std"] }
 domain = { path = "../domain" }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }

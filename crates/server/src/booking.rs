@@ -1,0 +1,93 @@
+//! Booking: the setup for the user, and the only routes that need no sign-in.
+
+use std::net::IpAddr;
+use std::sync::Arc;
+
+use app::booking::{Command, Free, Range, Reply as Granted, Request, Setup, Welcome, Wish};
+use app::sync::Provider;
+use app::{Error, Identity, Service, Store};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::HeaderMap;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{Reply, token};
+
+pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service<I, S, P>>> {
+    Router::new()
+        .route("/api/pages/{handle}", get(welcome::<I, S, P>))
+        .route("/api/pages/{handle}/{offer}", get(free::<I, S, P>).post(book::<I, S, P>))
+        .route("/api/booking", post(wish::<I, S, P>))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+}
+
+/// Tells visitors apart. The proxy in front of us names their address last and drops what they claim themselves.
+fn from(headers: &HeaderMap) -> String {
+    let last = headers.get("x-forwarded-for").and_then(|value| value.to_str().ok()).and_then(|value| value.rsplit(',').next());
+    match last.and_then(|address| address.trim().parse().ok()) {
+        Some(IpAddr::V4(address)) => address.to_string(),
+        // One household has a whole network of these.
+        Some(IpAddr::V6(address)) => format!("{:x?}", &address.segments()[..4]),
+        None => String::new(),
+    }
+}
+
+pub(crate) async fn setup<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(workspace): Path<Uuid>, headers: HeaderMap) -> Reply<Setup> {
+    Ok(Json(service.booking_setup(&token(&headers)?, workspace).await?))
+}
+
+pub(crate) async fn manage<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<Json<Command>, JsonRejection>,
+) -> Reply<Setup> {
+    let token = token(&headers)?;
+    let Json(command) = body.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.manage_booking(&token, workspace, command).await?))
+}
+
+async fn welcome<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(handle): Path<String>, headers: HeaderMap) -> Reply<Welcome> {
+    Ok(Json(service.welcome(&from(&headers), &handle).await?))
+}
+
+async fn free<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path((handle, offer)): Path<(String, String)>,
+    range: Result<Query<Range>, QueryRejection>,
+    headers: HeaderMap,
+) -> Reply<Free> {
+    let Query(range) = range.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.free(&from(&headers), &handle, &offer, range).await?))
+}
+
+async fn book<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Path((handle, offer)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Result<Json<Request>, JsonRejection>,
+) -> Reply<serde_json::Value> {
+    let Json(request) = body.map_err(|_| Error::Invalid)?;
+    let (from, key) = (from(&headers), oauth::random());
+    let secret = key.clone();
+    // Whoever hangs up must not leave half of it behind.
+    let ticket = crate::complete(async move { service.book(&from, &handle, &offer, &secret, request).await }).await?;
+    Ok(Json(json!({ "key": key, "ticket": ticket })))
+}
+
+/// The secret comes in the body, because addresses end up in logs.
+#[derive(Deserialize)]
+struct Held {
+    key: String,
+    wish: Wish,
+}
+
+async fn wish<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, headers: HeaderMap, body: Result<Json<Held>, JsonRejection>) -> Reply<Granted> {
+    let Json(Held { key, wish }) = body.map_err(|_| Error::Invalid)?;
+    let from = from(&headers);
+    Ok(Json(crate::complete(async move { service.wish(&from, &key, wish).await }).await?))
+}

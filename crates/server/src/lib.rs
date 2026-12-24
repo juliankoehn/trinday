@@ -1,5 +1,6 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
+mod booking;
 mod ferriskey;
 mod oidc;
 mod web;
@@ -64,10 +65,11 @@ pub enum Endpoint {
     Connections,
     Connection,
     Mirror,
+    Booking,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 8] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror];
+    pub const ALL: [Self; 9] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -79,6 +81,7 @@ impl Endpoint {
             Self::Connections => "/api/workspaces/{workspace}/connections",
             Self::Connection => "/api/workspaces/{workspace}/connections/{connection}",
             Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
+            Self::Booking => "/api/workspaces/{workspace}/booking",
         }
     }
 
@@ -92,6 +95,7 @@ impl Endpoint {
             Self::Connections => post(connect::<I, S, P>),
             Self::Connection => post(command::<I, S, P>).delete(disconnect::<I, S, P>),
             Self::Mirror => post(mirror::<I, S, P>),
+            Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
         }
     }
 }
@@ -107,6 +111,7 @@ pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .route("/health", get(health::<I, S, P>))
+        .merge(booking::router())
         .merge(sign_in)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))

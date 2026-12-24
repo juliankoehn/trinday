@@ -1,0 +1,200 @@
+use app::booking::{Booking, BookingStore, Command, Entry, Ledger, Page, Setup, Status, Visit, first_schedule};
+use app::{Access, Error};
+use chrono::{DateTime, TimeDelta, Utc};
+use domain::{Offer, Schedule, When, moments};
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
+
+const BOOKING: &str = "b.id, b.offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, e.time";
+const EVENT: &str = "left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id";
+
+impl BookingStore for PgStore {
+    async fn booking_setup(&self, access: Access) -> Result<Setup, Error> {
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        Ok(Setup { page: page(&mut tx, ws).await?, schedules: schedules(&mut tx, ws).await?, offers: offers(&mut tx, ws, false).await?, bookings: bookings(&mut tx, ws, None).await? })
+    }
+
+    async fn set_up(&self, access: Access, command: Command) -> Result<(), Error> {
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        match command {
+            Command::SavePage { page, tz } => {
+                let save = sqlx::query(
+                    "insert into booking_page (workspace_id, user_id, handle, name, ignored) values ($1, $2, $3, $4, $5)
+                     on conflict (workspace_id) do update set handle = excluded.handle, name = excluded.name, ignored = excluded.ignored",
+                );
+                save.bind(ws).bind(access.user_id()).bind(&page.handle).bind(page.name.expose().trim()).bind(&page.ignored).execute(&mut *tx).await.map_err(hide)?;
+                if schedules(&mut tx, ws).await?.is_empty() {
+                    save_schedule(&mut tx, ws, &first_schedule(&tz)).await?;
+                }
+            }
+            Command::SaveSchedule { schedule } => save_schedule(&mut tx, ws, &schedule).await?,
+            Command::DeleteSchedule { id } => {
+                let used = sqlx::query("select 1 from booking_offer where workspace_id = $1 and schedule_id = $2 limit 1").bind(ws).bind(id);
+                if used.fetch_optional(&mut *tx).await.map_err(hide)?.is_some() {
+                    return Err(Error::Invalid);
+                }
+                sqlx::query("delete from booking_schedule where workspace_id = $1 and id = $2").bind(ws).bind(id).execute(&mut *tx).await.map_err(hide)?;
+            }
+            Command::SaveOffer { offer } => {
+                if let Some(calendar) = offer.calendar_id {
+                    let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(calendar);
+                    if known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get(0) {
+                        return Err(Error::Invalid);
+                    }
+                }
+                let save = sqlx::query(
+                    "insert into booking_offer (workspace_id, id, slug, offer, schedule_id, calendar_id) values ($1, $2, $3, $4, $5, $6)
+                     on conflict (workspace_id, id) do update set slug = excluded.slug, offer = excluded.offer, schedule_id = excluded.schedule_id, calendar_id = excluded.calendar_id",
+                );
+                save.bind(ws).bind(offer.id).bind(&offer.slug).bind(Json(&offer)).bind(offer.schedule_id).bind(offer.calendar_id).execute(&mut *tx).await.map_err(hide)?;
+            }
+            Command::DeleteOffer { id } => {
+                sqlx::query("delete from booking_offer where workspace_id = $1 and id = $2").bind(ws).bind(id).execute(&mut *tx).await.map_err(hide)?;
+            }
+            Command::Accept { .. } | Command::Decline { .. } | Command::Cancel { .. } => return Err(Error::Invalid),
+        }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn visit(&self, handle: &str) -> Result<Option<Visit>, Error> {
+        let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
+        sqlx::query("select set_config('app.handle', $1, true)").bind(handle).execute(&mut *tx).await.map_err(hide)?;
+        let row = sqlx::query("select user_id, workspace_id from booking_page where handle = $1").bind(handle).fetch_optional(&mut *tx).await.map_err(hide)?;
+        Ok(row.map(|row| Visit::to(row.get(0), row.get(1))))
+    }
+
+    async fn visit_with(&self, key: &str) -> Result<Option<(Visit, Uuid)>, Error> {
+        let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
+        sqlx::query("select set_config('app.booking', $1, true)").bind(key).execute(&mut *tx).await.map_err(hide)?;
+        let row = sqlx::query("select workspace_id, id from booking where key = sha256(convert_to($1, 'UTF8'))").bind(key).fetch_optional(&mut *tx).await.map_err(hide)?;
+        let Some(row) = row else { return Ok(None) };
+        let (ws, id): (Uuid, Uuid) = (row.get(0), row.get(1));
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(ws.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        let owner = sqlx::query("select user_id from booking_page where workspace_id = $1").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?;
+        Ok(owner.map(|owner| (Visit::to(owner.get(0), ws), id)))
+    }
+
+    async fn ledger(&self, visit: Visit, now: DateTime<Utc>) -> Result<Ledger, Error> {
+        let ws = visit.workspace_id();
+        let mut tx = self.begin(visit.user_id(), ws).await?;
+        let page = page(&mut tx, ws).await?.ok_or(Error::NotFound)?;
+        let bookings = bookings(&mut tx, ws, Some(now - TimeDelta::days(2))).await?;
+        let own: Vec<Uuid> = bookings.iter().filter_map(|booking| booking.event_id).collect();
+        let query = format!("select {} from event e where e.workspace_id = $1 and (e.id = any($3) or not e.calendar_id = any($2)) order by e.id", sync::EVENT);
+        let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(&page.ignored).bind(own).fetch_all(&mut *tx).await.map_err(hide)?;
+        let events = rows.iter().map(to_event).collect::<Result<_, _>>().map_err(hide)?;
+        Ok(Ledger { page, schedules: schedules(&mut tx, ws).await?, offers: offers(&mut tx, ws, true).await?, bookings, events })
+    }
+
+    async fn booking(&self, visit: Visit, id: Uuid) -> Result<Option<Booking>, Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let query = format!("select {BOOKING} from booking b {EVENT} where b.workspace_id = $1 and b.id = $2");
+        let row = sqlx::query(sqlx::AssertSqlSafe(query)).bind(visit.workspace_id()).bind(id).fetch_optional(&mut *tx).await.map_err(hide)?;
+        row.as_ref().map(to_booking).transpose().map_err(hide)
+    }
+
+    async fn enter(&self, visit: Visit, Entry { booking, key, event, gone }: Entry<'_>) -> Result<(), Error> {
+        let ws = visit.workspace_id();
+        let mut tx = self.begin(visit.user_id(), ws).await?;
+        let status = match booking.status {
+            Status::Pending => "pending",
+            Status::Accepted => "accepted",
+            Status::Declined => "declined",
+            Status::Cancelled => "cancelled",
+        };
+        let write = if key.is_some() {
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, key) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sha256(convert_to($11, 'UTF8')))"
+        } else {
+            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7 where workspace_id = $1 and id = $2"
+        };
+        let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id);
+        if let Some(key) = key {
+            query = query.bind(booking.offer_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key);
+        }
+        query.execute(&mut *tx).await.map_err(hide)?;
+        let (mut events, mut calendars) = (vec![], vec![]);
+        if let Some(event) = event {
+            write_event(&mut tx, ws, event).await?;
+            events.push(event.id);
+            calendars.push(event.calendar_id);
+        }
+        if let Some(gone) = gone {
+            delete_event(&mut tx, ws, gone.id, gone.version).await?;
+            sync::meant(&mut tx, ws, &[gone.id], true).await?;
+            events.push(gone.id);
+        }
+        sync::touch(&mut tx, ws, &events, &calendars).await?;
+        tx.commit().await.map_err(hide)
+    }
+}
+
+async fn page(tx: &mut Tx, ws: Uuid) -> Result<Option<Page>, Error> {
+    let row = sqlx::query("select handle, name, ignored from booking_page where workspace_id = $1").bind(ws).fetch_optional(&mut **tx).await.map_err(hide)?;
+    row.map(|row| Ok(Page { handle: row.try_get("handle")?, name: text(&row, "name")?, ignored: row.try_get("ignored")? })).transpose().map_err(hide)
+}
+
+async fn save_schedule(tx: &mut Tx, ws: Uuid, schedule: &Schedule) -> Result<(), Error> {
+    let save = sqlx::query(
+        "insert into booking_schedule (workspace_id, id, name, tz, weekly, days) values ($1, $2, $3, $4, $5, $6)
+         on conflict (workspace_id, id) do update set name = excluded.name, tz = excluded.tz, weekly = excluded.weekly, days = excluded.days",
+    );
+    let save = save.bind(ws).bind(schedule.id).bind(schedule.name.expose().trim()).bind(&schedule.tz).bind(Json(&schedule.weekly)).bind(Json(&schedule.days));
+    save.execute(&mut **tx).await.map(drop).map_err(hide)
+}
+
+async fn schedules(tx: &mut Tx, ws: Uuid) -> Result<Vec<Schedule>, Error> {
+    let rows = sqlx::query("select id, name, tz, weekly, days from booking_schedule where workspace_id = $1 order by created_at, id").bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
+    let read = |row: &PgRow| Ok(Schedule { id: row.try_get("id")?, name: text(row, "name")?, tz: row.try_get("tz")?, weekly: row.try_get::<Json<_>, _>("weekly")?.0, days: row.try_get::<Json<_>, _>("days")?.0 });
+    rows.iter().map(read).collect::<Result<_, _>>().map_err(hide)
+}
+
+/// With `open` a calendar that takes no changes counts as none.
+async fn offers(tx: &mut Tx, ws: Uuid, open: bool) -> Result<Vec<Offer>, Error> {
+    let rows = sqlx::query("select o.offer, o.calendar_id, coalesce(c.read_only, true) from booking_offer o left join calendar c on c.workspace_id = $1 and c.id = o.calendar_id where o.workspace_id = $1 order by o.created_at, o.id");
+    let rows = rows.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
+    let read = |row: &PgRow| Ok((Offer { calendar_id: row.try_get(1)?, ..row.try_get::<Json<Offer>, _>(0)?.0 }, row.try_get(2)?));
+    let all: Vec<(Offer, bool)> = rows.iter().map(read).collect::<Result<_, _>>().map_err(hide)?;
+    Ok(all.into_iter().map(|(offer, fixed)| Offer { calendar_id: offer.calendar_id.filter(|_| !open || !fixed), ..offer }).collect())
+}
+
+/// `since` leaves out those that ended before.
+async fn bookings(tx: &mut Tx, ws: Uuid, since: Option<DateTime<Utc>>) -> Result<Vec<Booking>, Error> {
+    let query = format!("select {BOOKING} from booking b {EVENT} where b.workspace_id = $1 and ($2::timestamptz is null or b.ends_at > $2) order by b.starts_at, b.id");
+    let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(ws).bind(since).fetch_all(&mut **tx).await.map_err(hide)?;
+    rows.iter().map(to_booking).collect::<Result<_, _>>().map_err(hide)
+}
+
+pub(crate) async fn requests(tx: &mut Tx, ws: Uuid) -> Result<i64, Error> {
+    let count = sqlx::query("select count(*) from booking where workspace_id = $1 and status = 'pending' and ends_at > now()").bind(ws);
+    Ok(count.fetch_one(&mut **tx).await.map_err(hide)?.get(0))
+}
+
+fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
+    let when: Option<Json<When>> = row.try_get("time")?;
+    let status = match row.try_get("status")? {
+        "pending" => Status::Pending,
+        "accepted" if when.is_some() => Status::Accepted,
+        "declined" => Status::Declined,
+        // Also when the user deleted the event.
+        _ => Status::Cancelled,
+    };
+    let now = when.and_then(|when| moments(&when.0));
+    let (start, end) = now.map_or_else(|| Ok::<_, sqlx::Error>((row.try_get("starts_at")?, row.try_get("ends_at")?)), Ok)?;
+    Ok(Booking {
+        id: row.try_get("id")?,
+        offer_id: row.try_get("offer_id")?,
+        title: text(row, "title")?,
+        visitor: row.try_get::<Json<_>, _>("visitor")?.0,
+        status,
+        reason: text(row, "reason")?,
+        start,
+        end,
+        event_id: row.try_get("event_id")?,
+    })
+}
