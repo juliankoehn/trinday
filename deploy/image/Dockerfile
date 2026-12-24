@@ -26,7 +26,7 @@ COPY supervise /bin/supervise
 COPY signin/start /start
 ENTRYPOINT ["/bin/busybox", "sh", "/bin/supervise", "/bin/busybox", "sh", "/start"]
 
-FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 AS db
+FROM postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS db
 # Peer authentication looks the user of the other side up here.
 RUN addgroup -g 7001 trinday && adduser -D -H -u 7001 -G trinday -s /sbin/nologin trinday \
  && addgroup -g 7003 ferriskey && adduser -D -H -u 7003 -G ferriskey -s /sbin/nologin ferriskey
@@ -45,7 +45,7 @@ COPY empty /etc/resolv.conf
 RUN setcap -r /usr/bin/caddy || true
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 
-FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 AS ops
+FROM postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS ops
 RUN apk add --no-cache openssh-server age openssl curl jq minisign zstd && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
 COPY ops/ /ops/
 COPY supervise /bin/supervise
