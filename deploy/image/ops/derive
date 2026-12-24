@@ -1,0 +1,20 @@
+#!/bin/sh
+# Everything the sign-in service keeps secret follows from the master key, so that one key opens every backup.
+set -eu
+umask 077
+master=$(sed -n 's/^CALENDAR_MASTER_KEY=//p' /data/secrets/server.env)
+[ -n "$master" ] || { echo "there is no master key" >&2; exit 1; }
+from() { printf %s "$1" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$master" -binary; }
+from 'trinday sign-in admin' | openssl base64 -A | tr '+/' '-_' | tr -d = > /tmp/password
+printf 'ADMIN_PASSWORD=%s\nSECRETS_ENCRYPTION_KEYS=v1:%s\n' "$(cat /tmp/password)" "$(from 'trinday sign-in storage' | openssl base64 -A)" > /tmp/env
+cd /data/secrets
+if ! cmp -s /tmp/env signin.env || ! cmp -s /tmp/password signin.password; then
+  cp /tmp/password signin.password.new
+  cp /tmp/env signin.env.new
+  chown 7003:7003 signin.env.new
+  sync
+  mv signin.password.new signin.password
+  mv signin.env.new signin.env
+  sync
+fi
+rm -f /tmp/password /tmp/env

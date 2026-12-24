@@ -9,14 +9,13 @@ TRINDAY_ADDRESS=
 TRINDAY_TYPE=cx23
 # The private key that may operate the server; the public one lies beside it.
 TRINDAY_SSH_KEY=~/.ssh/id_ed25519
-# Exactly as the sign-in service writes it, with the slash at the end.
-CALENDAR_ISSUER=https://login.example.com/
+# What the access tokens are for. Any address of yours, it is never called.
 CALENDAR_AUDIENCE=https://api.example.com
-# The native application, for the desktop app.
-CALENDAR_CLIENT_ID=
-# The application for browsers: without a secret, with https://<TRINDAY_APP>/auth/callback as its only callback.
-CALENDAR_WEB_CLIENT_ID=
-# Only with Auth0: an access that may delete users and nothing else. Its secret goes in with "scripts/deploy secret".
-CALENDAR_AUTH0_CLIENT_ID=
-# Only with an own domain at Auth0: its original address.
-CALENDAR_AUTH0_TENANT=
+# The page to sign in on, in the same zone.
+TRINDAY_SIGNIN=auth.example.com
+# A web client from https://console.cloud.google.com/auth/clients with
+# https://<TRINDAY_SIGNIN>/realms/trinday/broker/google/endpoint as its only redirect. Its secret goes in with "scripts/deploy secret".
+TRINDAY_GOOGLE_CLIENT_ID=
+# For scripts/package, so that the desktop app finds the sign-in service.
+CALENDAR_ISSUER=https://auth.example.com/realms/trinday
+CALENDAR_CLIENT_ID=trinday-desktop

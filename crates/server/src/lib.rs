@@ -1,6 +1,6 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
-mod auth0;
+mod ferriskey;
 mod oidc;
 mod web;
 
@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-pub use auth0::Auth0;
+pub use ferriskey::FerrisKey;
 pub use oidc::OidcIdentity;
 pub use web::Web;
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+# FerrisKey never removes attempts to sign in, and anyone can start them.
+gosu postgres psql -v ON_ERROR_STOP=1 -Xqd ferriskey \
+  -c "delete from broker_auth_sessions where expires_at < now() - interval '1 hour'" \
+  -c "delete from auth_sessions where expires_at < now() at time zone 'utc' - interval '1 hour'"

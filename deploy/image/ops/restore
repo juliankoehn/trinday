@@ -1,34 +1,50 @@
 #!/bin/sh
-# Replaces the database with a dump from standard input. The replaced one is kept beside it.
+# Replaces a database with a dump from standard input: trinday with the calendars, or ferriskey with the people who can sign in.
+# The replaced one is kept beside it.
 set -eu
+name=$1
+case $name in
+  trinday) table=_sqlx_migrations; service=server ;;
+  ferriskey) table=realms; service=signin ;;
+  *) exit 2 ;;
+esac
 exec 9>/run/trinday/restore.lock
 flock -n 9 || { echo "a restore is running" >&2; exit 1; }
 sql() { gosu postgres psql -v ON_ERROR_STOP=1 -XqAt "$@"; }
-old=trinday_before_$(date -u +%Y%m%d%H%M%S)
-sql -c 'drop database if exists trinday_restored' -c 'create database trinday_restored owner trinday'
-gosu postgres pg_restore --exit-on-error --single-transaction -d trinday_restored
-[ "$(sql -d trinday_restored -c 'select count(*) > 0 from _sqlx_migrations')" = t ] || { echo "the backup is empty" >&2; exit 1; }
+old=${name}_before_$(date -u +%Y%m%d%H%M%S)
+sql -c "drop database if exists ${name}_restored" -c "create database ${name}_restored owner $name"
+gosu postgres pg_restore --exit-on-error --single-transaction -d "${name}_restored"
+[ "$(sql -d "${name}_restored" -c "select count(*) > 0 from $table")" = t ] || { echo "the backup is empty" >&2; exit 1; }
 
 # Nobody may write while the databases change places.
 back() {
   code=$?
-  sql -c 'alter role trinday login'
+  sql -c "alter role $name login"
   [ $code = 0 ] || echo "the restore failed, the data from before stays" >&2
-  touch /run/trinday/server/restart
+  touch /run/trinday/$service/restart
 }
 trap back EXIT
-sql -c 'alter role trinday nologin' -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'trinday'" >/dev/null
-# Whoever deleted their account after the backup must not come back with it, nor a browser that signed out since.
-sql -d trinday -c 'copy (select issuer, subject, erased_at, pending from erasure) to stdout' > /tmp/later
-sql -1 -d trinday_restored \
-  -c 'create temp table later (issuer text, subject text, erased_at timestamptz, pending boolean)' \
-  -c 'copy later from stdin' \
-  -c 'create temp table gone as select u.id from app_user u join later using (issuer, subject) where later.erased_at > u.created_at' \
-  -c 'delete from workspace where id in (select workspace_id from membership where user_id in (select id from gone))' \
-  -c 'delete from app_user where id in (select id from gone)' \
-  -c "do \$\$ begin if to_regclass('web_session') is not null then delete from web_session; end if; end \$\$" \
-  -c 'insert into erasure (issuer, subject, erased_at, pending) select issuer, subject, erased_at, pending from later on conflict (issuer, subject) do update set erased_at = excluded.erased_at, pending = excluded.pending' < /tmp/later
-rm /tmp/later
+sql -c "alter role $name nologin" -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = '$name'" >/dev/null
+if [ "$name" = trinday ]; then
+  # Whoever deleted their account after the backup must not come back with it, nor a browser that signed out since.
+  sql -d trinday -c 'copy (select issuer, subject, erased_at, pending from erasure) to stdout' > /tmp/later
+  sql -1 -d trinday_restored \
+    -c 'create temp table later (issuer text, subject text, erased_at timestamptz, pending boolean)' \
+    -c 'copy later from stdin' \
+    -c 'create temp table gone as select u.id from app_user u join later using (issuer, subject) where later.erased_at > u.created_at' \
+    -c 'delete from workspace where id in (select workspace_id from membership where user_id in (select id from gone))' \
+    -c 'delete from app_user where id in (select id from gone)' \
+    -c "do \$\$ begin if to_regclass('web_session') is not null then delete from web_session; end if; end \$\$" \
+    -c 'insert into erasure (issuer, subject, erased_at, pending) select issuer, subject, erased_at, pending from later on conflict (issuer, subject) do update set erased_at = excluded.erased_at, pending = excluded.pending' < /tmp/later
+  rm /tmp/later
+else
+  # The same for their sign-in. The server removes it again within the hour, and one that is gone already does no harm.
+  sql -d trinday -c "update erasure set pending = true where issuer = '$(cat /config/issuer)'"
+  # Whoever signed out since must not be signed in again, so everyone signs in anew.
+  sql -1 -d ferriskey_restored -c 'delete from refresh_tokens' -c 'delete from access_tokens' -c 'delete from broker_auth_sessions' -c 'delete from auth_sessions' -c 'delete from user_sessions'
+  # The setup compares the secret of our server.
+  touch /run/trinday/setup
+fi
 # Both or neither.
-sql -c "begin; alter database trinday rename to $old; alter database trinday_restored rename to trinday; commit"
+sql -c "begin; alter database $name rename to $old; alter database ${name}_restored rename to $name; commit"
 echo "restored; the replaced data stays in $old for 29 days"

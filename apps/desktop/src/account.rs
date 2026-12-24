@@ -75,7 +75,7 @@ pub async fn account(auth: State<'_, Auth>) -> Result<Option<Account>, ()> {
 }
 
 /// The picture as a data URL, so the web view itself never contacts anyone. Only Google's comes from a service the
-/// user already chose; Auth0 names Gravatar for everyone else.
+/// user already chose; a sign-in service may name others.
 #[tauri::command]
 pub async fn picture(auth: State<'_, Auth>) -> Result<Option<String>, ()> {
     const LIMIT: usize = 512 * 1024;

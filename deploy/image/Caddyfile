@@ -43,3 +43,49 @@
 		file_server
 	}
 }
+# Signing in. The page is ours. Of FerrisKey behind it only what signing in needs is reachable, and nothing that manages it.
+{$SIGNIN} {
+	import every
+	header Referrer-Policy no-referrer
+	header Cache-Control no-store
+	# FerrisKey keeps the whole request of everyone who starts to sign in.
+	@long expression `size({http.request.uri}) > 4096`
+	handle @long {
+		respond 414
+	}
+	@signin path /realms/trinday/.well-known/openid-configuration /realms/trinday/protocol/openid-connect/auth /realms/trinday/protocol/openid-connect/token /realms/trinday/protocol/openid-connect/jwks.json /realms/trinday/protocol/openid-connect/revoke
+	handle @signin {
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy 127.0.0.1:4880 {
+			header_up Host {$SIGNIN}
+			lb_try_duration 10s
+			lb_try_interval 250ms
+		}
+	}
+	# People come through here in their browser, so they get a page instead of an error in JSON.
+	@google path /realms/trinday/broker/google/login /realms/trinday/broker/google/endpoint
+	handle @google {
+		reverse_proxy 127.0.0.1:4880 {
+			# It builds its own address from this one.
+			header_up Host {$SIGNIN}
+			lb_try_duration 10s
+			lb_try_interval 250ms
+			@bad status 4xx 5xx
+			handle_response @bad {
+				redir * /failed 303
+			}
+		}
+	}
+	redir / https://{$APP}/ 302
+	handle {
+		root * /srv-signin
+		@login path /realms/trinday/authentication/login
+		rewrite @login /login.html
+		rewrite /failed /failed.html
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		header Cross-Origin-Opener-Policy same-origin
+		file_server
+	}
+}

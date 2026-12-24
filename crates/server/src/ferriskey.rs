@@ -1,4 +1,4 @@
-//! Removes users at Auth0. The only part that knows more about it than OpenID Connect.
+//! Removes users at FerrisKey. The only part that knows more about it than OpenID Connect.
 
 use std::fmt;
 use std::time::Duration;
@@ -6,19 +6,18 @@ use std::time::Duration;
 use app::Error;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
-use serde_json::json;
 
-/// Needs an application that may use the management API with `delete:users` and nothing else.
-pub struct Auth0 {
-    base: Url,
+/// Needs a client whose service account may manage users and nothing else.
+pub struct FerrisKey {
+    realm: String,
     client: Client,
     id: String,
     secret: String,
 }
 
-impl fmt::Debug for Auth0 {
+impl fmt::Debug for FerrisKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Auth0")
+        f.write_str("FerrisKey")
     }
 }
 
@@ -27,16 +26,16 @@ struct Token {
     access_token: String,
 }
 
-impl Auth0 {
-    /// `tenant` is the address Auth0 gave the tenant. The management API does not answer to an own domain.
-    pub fn new(tenant: &str, id: String, secret: String) -> Result<Self, &'static str> {
-        if !oauth::is_safe(tenant) {
-            return Err("the tenant needs https");
+impl FerrisKey {
+    /// `realm` is its address with the name of the realm. It can be another one than the issuer, because users are not managed from outside.
+    pub fn new(realm: &str, id: String, secret: String) -> Result<Self, &'static str> {
+        if !oauth::is_safe(realm) {
+            return Err("the realm needs https");
         }
-        let base = Url::parse(tenant).map_err(|_| "the tenant is no address")?;
+        let realm = realm.trim_end_matches('/').to_owned();
         // Both requests have to fit into the time the app waits for an answer.
         let client = Client::builder().timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build();
-        Ok(Self { base, client: client.map_err(|_| "no connection possible")?, id, secret })
+        Ok(Self { realm, client: client.map_err(|_| "no connection possible")?, id, secret })
     }
 
     pub async fn delete(&self, subject: &str) -> Result<(), Error> {
@@ -52,15 +51,13 @@ impl Auth0 {
         if ["", ".", ".."].contains(&subject) {
             return Err("no user");
         }
-        let audience = self.base.join("api/v2/").map_err(|_| "address")?;
-        let body = json!({ "grant_type": "client_credentials", "client_id": self.id, "client_secret": self.secret, "audience": audience.as_str() });
-        let url = self.base.join("oauth/token").map_err(|_| "address")?;
-        let answer = self.client.post(url).json(&body).send().await.map_err(|_| "not reachable")?;
+        let form = [("grant_type", "client_credentials"), ("client_id", &self.id), ("client_secret", &self.secret)];
+        let answer = self.client.post(format!("{}/protocol/openid-connect/token", self.realm)).form(&form).send().await.map_err(|_| "not reachable")?;
         if !answer.status().is_success() {
             return Err("credentials refused");
         }
         let token: Token = answer.json().await.map_err(|_| "unexpected answer")?;
-        let url = Url::parse(&format!("{audience}users/{}", segment(subject))).map_err(|_| "address")?;
+        let url = Url::parse(&format!("{}/users/{}", self.realm, segment(subject))).map_err(|_| "address")?;
         let answer = self.client.delete(url).bearer_auth(token.access_token).send().await.map_err(|_| "not reachable")?;
         match answer.status() {
             StatusCode::NO_CONTENT | StatusCode::OK | StatusCode::NOT_FOUND => Ok(()),
@@ -70,7 +67,7 @@ impl Auth0 {
     }
 }
 
-/// Subjects look like `auth0|1`. As one encoded segment nothing in them can lead elsewhere.
+/// As one encoded segment nothing in it can lead elsewhere.
 fn segment(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {

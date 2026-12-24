@@ -6,8 +6,9 @@ Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetr
 
 | Dienst | Zweck | Daten | Ort | Stand |
 | --- | --- | --- | --- | --- |
-| Auth0 (Okta, USA) | Anmeldung | Name, E-Mail, Bild-Adresse, Anmeldezeiten | EU-Region | in Betrieb (Entwicklung) |
 | Hetzner | Server und Sicherungen | alle, Zugangsdaten verschlüsselt | Deutschland | in Betrieb |
+
+Die Anmeldung läuft mit FerrisKey auf unserem eigenen Server. Dort liegen Name, E-Mail, die Kennung des Google-Kontos und die IP-Adressen der Anmeldungen, bis der Nutzer sein Konto löscht.
 
 ## Vom Nutzer selbst verbundene Anbieter
 
@@ -15,6 +16,7 @@ Hier verbindet der Nutzer sein eigenes Konto. Der Anbieter hat die Daten bereits
 
 | Anbieter | Zweck | Daten | Verbindung |
 | --- | --- | --- | --- |
+| Google-Anmeldung | anmelden | Name, E-Mail und Kennung, keine Kalender | OpenID Connect, nur `openid email profile` |
 | Apple iCloud | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu `*.icloud.com`, app-spezifisches Passwort |
 | Nextcloud und andere CalDAV-Server | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu der Adresse, die der Nutzer eingibt, nie ins interne Netz |
 

@@ -1,13 +1,13 @@
 # Running a Trinday server
 
-The server is one image, built here with [LinuxKit](https://github.com/linuxkit/linuxkit): a kernel, PostgreSQL, Caddy and Trinday, each in a read-only container without privileges it does not need. There is no package manager, no shell to log in to, and nothing changes while it runs. A new version, also of the kernel, is a new image. The data lives on a volume of its own.
+The server is one image, built here with [LinuxKit](https://github.com/linuxkit/linuxkit): a kernel, PostgreSQL, Caddy, Trinday and [FerrisKey](https://github.com/ferriskey/ferriskey) for signing in, each in a read-only container without privileges it does not need. There is no package manager, no shell to log in to, and nothing changes while it runs. A new version, also of the kernel, is a new image. The data lives on a volume of its own.
 
-Over SSH the server knows eight commands (`deploy/image/ops/command`) and nothing else.
+Over SSH the server knows ten commands (`deploy/image/ops/command`) and nothing else.
 
 ## What you need
 
 - A project at [Hetzner Cloud](https://console.hetzner.cloud) that holds the DNS zone of your domain, and an API token with read and write access
-- An OpenID Connect provider with two applications, both without a secret: a native one for the desktop app, and one for browsers with `https://<TRINDAY_APP>/auth/callback` as its only callback
+- A [web client at Google](https://console.cloud.google.com/auth/clients) with `https://<TRINDAY_SIGNIN>/realms/trinday/broker/google/endpoint` as its only redirect. It asks for name and address only.
 - Rust, Docker, `age`, `jq` and `zstd`, and in `.tools/bin`: `linuxkit` 1.8.2, `hcloud` and `hcloud-upload-image`
 
 ## Once
@@ -21,12 +21,12 @@ Over SSH the server knows eight commands (`deploy/image/ops/command`) and nothin
    ```bash
    scripts/deploy key
    ```
-4. Rent the server and its volume, and point both domains to it. This costs money every month.
+4. Rent the server and its volume, and point its domains to it. This costs money every month.
    ```bash
    scripts/deploy create
    ```
    Without a token it also works by hand in the console: create the server, volume, firewall (`deploy/firewall.json`) and DNS records, start the rescue system, write the image from `deploy/image/build` to the system disk, clear the volume with `wipefs -a` and restart. The names `sda` and `sdb` change between starts, so tell the two apart by their size. The first server was made this way; `create` and `release` have not run against Hetzner yet.
-5. With Auth0: enter the secret of the access that deletes sign-ins.
+5. Enter the secret of the Google client.
    ```bash
    scripts/deploy secret
    ```
@@ -41,17 +41,25 @@ Builds an image, makes and fetches a backup, and swaps the image. The server is 
 
 Security updates arrive the same way and never by themselves: raise the tags in `deploy/image/trinday.yml`, then release. Do this at least once a month.
 
+## Signing in
+
+FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People see only our page on `TRINDAY_SIGNIN`; Caddy passes on what signing in needs and nothing that manages FerrisKey. There are no passwords, because without a mail service nobody could reset one.
+
+FerrisKey keeps the IP address of each sign-in. It refuses a second Google account with the same mail address.
+
+Follow its [security advisories](https://github.com/ferriskey/ferriskey/security/advisories). For a new version raise the tag and digest in `deploy/image/Dockerfile`, then run `scripts/test-signin`, which plays signing in with a stand-in for Google.
+
 ## Backups
 
-The server writes an encrypted copy every night and keeps it for 28 days. The key never reaches the server. Fetch copies regularly, because those on the server are lost together with it:
+The server writes two encrypted copies every night, the calendars and the sign-ins (`signin-…`), and keeps them for 28 days. The key never reaches the server. Fetch copies regularly, because those on the server are lost together with it:
 
 ```bash
 scripts/deploy fetch
 ```
 
-This also fetches the master key, encrypted. Without it the credentials of connected calendars cannot be read after moving to another server.
+This also fetches the master key, encrypted. Without it the credentials of connected calendars cannot be read after moving to another server, and nobody could sign in with the old accounts.
 
-`scripts/deploy restore <file>` replaces the data on the server and keeps the replaced database beside it. Accounts that were deleted after the backup stay deleted, as long as the replaced database is still there.
+`scripts/deploy restore <file>` replaces the data on the server and keeps the replaced database beside it. Accounts that were deleted after the backup stay deleted, as long as the replaced database is still there. Restore both copies of one night, first the calendars and then the sign-ins. Everyone has to sign in again after that.
 
 After losing the volume: `create` a new server, send it the old master key with `age -d -i ~/.config/trinday/backup.key master-key-….age | ssh root@… secret`, then `restore`.
 
