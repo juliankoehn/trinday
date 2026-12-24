@@ -37,6 +37,8 @@ jobs:
         run: |
           scripts/dev-setup
           cargo test --workspace --exclude server
+          # The settings of the package bring in code that no test sees.
+          TAURI_CONFIG=$(cat apps/desktop/tauri.package.json) TRINDAY_UPDATES=1 cargo check -p desktop
           scripts/test-server
 
   release-please:

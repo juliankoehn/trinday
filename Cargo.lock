@@ -968,6 +968,7 @@ dependencies = [
  "oauth",
  "reqwest",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
