@@ -6,6 +6,7 @@ mod grant;
 mod oidc;
 pub mod post;
 mod providers;
+mod team;
 mod web;
 
 use std::collections::HashMap;
@@ -71,10 +72,13 @@ pub enum Endpoint {
     Mirror,
     Booking,
     Preview,
+    Teams,
+    Team,
+    Invitation,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 10] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview];
+    pub const ALL: [Self; 13] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Teams, Self::Team, Self::Invitation];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -88,6 +92,9 @@ impl Endpoint {
             Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
             Self::Booking => "/api/workspaces/{workspace}/booking",
             Self::Preview => "/api/workspaces/{workspace}/booking/preview",
+            Self::Teams => "/api/workspaces/{workspace}/teams",
+            Self::Team => "/api/workspaces/{workspace}/teams/{team}",
+            Self::Invitation => "/api/workspaces/{workspace}/invitation",
         }
     }
 
@@ -103,6 +110,9 @@ impl Endpoint {
             Self::Mirror => post(mirror::<I, S, P>),
             Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
             Self::Preview => post(booking::preview::<I, S, P>),
+            Self::Teams => get(team::list::<I, S, P>).post(team::found::<I, S, P>),
+            Self::Team => get(team::show::<I, S, P>).post(team::manage::<I, S, P>),
+            Self::Invitation => post(team::invitation::<I, S, P>),
         }
     }
 }

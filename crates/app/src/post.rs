@@ -149,6 +149,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Runs as long as the server does. `site` is where the public pages are.
     pub async fn post_forever(self: Arc<Self>, post: Arc<impl Post>, site: String) {
         loop {
+            if let Err(error) = self.invite_due(&*post, &site).await {
+                tracing::warn!(%error, "invitations could not be sent");
+            }
             if let Err(error) = self.post_due(&*post, &site).await {
                 tracing::warn!(%error, "mail about bookings could not be sent");
             }
@@ -425,7 +428,7 @@ fn said_to_host(draft: &Draft, said: &str) -> Option<Letter> {
 }
 
 /// The same as text and as a page. Everything that comes in is escaped here.
-fn write(lang: &Lang, lead: &str, facts: &[(&str, String)], quote: Option<&str>, button: Option<&(&str, String)>, foot: &str) -> (String, String) {
+pub(crate) fn write(lang: &Lang, lead: &str, facts: &[(&str, String)], quote: Option<&str>, button: Option<&(&str, String)>, foot: &str) -> (String, String) {
     let safe = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "<br>");
     let hello = &words(lang).hello;
     let mut text = format!("{hello}\n\n{lead}\n");
@@ -435,12 +438,14 @@ fn write(lang: &Lang, lead: &str, facts: &[(&str, String)], quote: Option<&str>,
         rows.push_str(&format!("<p style=\"margin:0 0 20px;padding:12px 16px;background:#f6f6f4;border-radius:10px\">{}</p>", safe(words)));
     }
     text.push('\n');
+    if !facts.is_empty() {
     rows.push_str("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 24px\">");
     for (name, value) in facts {
         text.push_str(&format!("{name}: {value}\n"));
         rows.push_str(&format!("<tr><td style=\"padding:4px 20px 4px 0;color:#6b6b66;vertical-align:top\">{}</td><td style=\"padding:4px 0;vertical-align:top\">{}</td></tr>", safe(name), safe(value)));
     }
     rows.push_str("</table>");
+    }
     if let Some((label, link)) = button {
         text.push_str(&format!("\n{label}:\n{link}\n"));
         rows.push_str(&format!("<p style=\"margin:0 0 24px\"><a href=\"{}\" style=\"display:inline-block;padding:10px 18px;border-radius:10px;background:#1c1c1a;color:#ffffff;text-decoration:none;font-weight:600\">{}</a></p>", safe(link), safe(label)));

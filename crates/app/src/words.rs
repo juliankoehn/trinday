@@ -48,6 +48,9 @@ pub(crate) struct Words {
     pub guest_cancelled: Pair,
     pub guest_wrote: Pair,
     pub declined_but_kept: String,
+    pub invited: Pair,
+    pub see_invitation: String,
+    pub invited_foot: String,
 }
 
 static ALL: LazyLock<HashMap<&str, Words>> = LazyLock::new(|| FILES.into_iter().map(|(lang, text)| (lang, serde_json::from_str(text).expect("tested"))).collect());

@@ -28,5 +28,8 @@
   "guestMoved": ["Moved", "{name} moved the appointment."],
   "guestCancelled": ["Cancelled", "{name} cancelled. The time is free again."],
   "guestWrote": ["Message", "{name} wrote:"],
-  "declinedButKept": "[Declined. You changed the event, so it is still in your calendar. Please delete it yourself.]"
+  "declinedButKept": "[Declined. You changed the event, so it is still in your calendar. Please delete it yourself.]",
+  "invited": ["Invitation to the team {team}", "{name} invites you to join the team {team}."],
+  "seeInvitation": "See invitation",
+  "invitedFoot": "The link works for seven days and only once. If you did not expect this invitation, there is nothing you need to do."
 }

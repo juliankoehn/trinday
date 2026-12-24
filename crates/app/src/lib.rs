@@ -5,6 +5,7 @@ pub mod booking;
 pub mod mirror;
 pub mod post;
 pub mod sync;
+pub mod team;
 mod travel;
 mod words;
 
@@ -207,13 +208,14 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + team::TeamStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
     /// Fails with `Erased` for a login from before a deletion, and while the sign-in still has to go. Also when the
     /// client `known` a workspace of the deleted account: its login is renewed by itself and is no new sign-up.
     fn open_session(&self, login: &Login, known: Option<Uuid>) -> impl Future<Output = Result<Session, Error>> + Send;
+    /// Only true for a workspace of their own, never for a team.
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
@@ -259,6 +261,7 @@ pub struct Service<I, S, P> {
     attempts: attempts::Attempts<Uuid>,
     counter: booking::Counter,
     letters: post::Limits,
+    inviting: team::Limits,
     /// Calls when someone may have to hear about a booking.
     posting: Notify,
     mails: bool,
@@ -274,7 +277,7 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), posting: Notify::new(), mails: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
