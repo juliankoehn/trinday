@@ -6,7 +6,7 @@ import { Icon } from "../parts/icons"
 import { ZonePicker } from "../parts/ZonePicker"
 import { offsetOf } from "../zones"
 import { PublicError, type Range, type Trouble } from "./api"
-import { troubleText } from "./Book"
+import { troubleText } from "./Picker"
 
 const later = (month: string, n: number) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + n, 1)).toISOString().slice(0, 7)
 /** The weeks at both ends show up to six days of other months, and every zone is within a day of UTC. The server gives 45 days at most. */

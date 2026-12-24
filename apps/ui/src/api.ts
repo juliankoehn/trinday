@@ -1,4 +1,5 @@
-import type { BookingCommand, Setup } from "./booking/api"
+import type { Free, Range } from "./book/api"
+import type { BookingCommand, Offer, Setup } from "./booking/api"
 import type { CalendarEvent } from "./core"
 import { tauri, webAccount } from "./shell"
 
@@ -65,6 +66,8 @@ export type Api = {
   mirror(workspace: string, target: string, sources: string[]): Promise<unknown>
   /** Without a command it only reads. */
   booking(workspace: string, command?: BookingCommand): Promise<Setup>
+  /** The free times of a booking type that is not saved yet. */
+  preview(workspace: string, offer: Offer, range: Range & { minutes?: number }): Promise<Free>
   /** Deletes the account with everything in it. Fails with `left` when copies stay at a provider, unless `anyway`. */
   erase(workspace: string, anyway: boolean): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
@@ -161,6 +164,7 @@ export const api: Api = {
   disconnect: (workspace, connection, anyway) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}${anyway ? "?anyway=true" : ""}`),
   mirror: (workspace, target, sources) => call("POST", `/api/workspaces/${workspace}/mirrors/${target}`, { sources }),
   booking: (workspace, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/booking`, command),
+  preview: (workspace, offer, range) => call("POST", `/api/workspaces/${workspace}/booking/preview`, { offer, range }),
   erase: (workspace, anyway) => call("DELETE", `/api/workspaces/${workspace}/account${anyway ? "?anyway=true" : ""}`),
   watch,
 }

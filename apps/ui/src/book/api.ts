@@ -1,10 +1,11 @@
-import type { Shown, Ticket, Visitor } from "../booking/api"
+import type { Choices, Shown, Ticket, Visitor } from "../booking/api"
 
 export type Range = { from: string; to: string }
+export type Free = { name: string; offer: Shown; slots: string[] }
 export type PublicApi = {
   page(handle: string): Promise<{ name: string; offers: Shown[] }>
-  free(handle: string, slug: string, range: Range): Promise<{ name: string; offer: Shown; slots: string[] }>
-  book(handle: string, slug: string, start: string, visitor: Visitor, /** Made up here, so that asking twice books once. */ key: string): Promise<{ key: string; ticket: Ticket }>
+  free(handle: string, slug: string, range: Range, /** Another length than the usual one. */ minutes?: number): Promise<Free>
+  book(handle: string, slug: string, start: string, visitor: Visitor, choices: Choices, /** Made up here, so that asking twice books once. */ key: string): Promise<{ key: string; ticket: Ticket }>
   show(key: string): Promise<Ticket>
   slots(key: string, range: Range): Promise<string[]>
   move(key: string, start: string): Promise<Ticket>
@@ -28,8 +29,8 @@ const at = (handle: string, slug = "") => `/api/pages/${encodeURIComponent(handl
 
 export const publicApi: PublicApi = {
   page: (handle) => call(at(handle)),
-  free: (handle, slug, range) => call(`${at(handle, slug)}?${new URLSearchParams(range)}`),
-  book: (handle, slug, start, visitor, key) => call(at(handle, slug), { start, visitor, key }),
+  free: (handle, slug, range, minutes) => call(`${at(handle, slug)}?${new URLSearchParams({ ...range, ...(minutes && { minutes: String(minutes) }) })}`),
+  book: (handle, slug, start, visitor, choices, key) => call(at(handle, slug), { start, visitor, choices, key }),
   show: (key) => wish(key, { action: "show" }),
   slots: async (key, range) => (await wish<{ slots: string[] }>(key, { action: "slots", ...range })).slots,
   move: (key, start) => wish(key, { action: "move", start }),

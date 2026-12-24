@@ -974,7 +974,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       {route.area === "bookings" && (
         <Bookings
           key={state.owner} state={state} store={store} route={route} name={user?.name ?? undefined}
-          onRoute={(tab, item, done) => navigate({ area: "bookings", tab, item }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
+          onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
         />
       )}
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {

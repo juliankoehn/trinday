@@ -4,20 +4,22 @@ import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
 import { formatTime, locale } from "../i18n"
 import { Icon, type IconName } from "../parts/icons"
-import { type BookingRoute, BOOKING_TABS, type BookingTab } from "../route"
+import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection } from "../route"
 import type { State, Store } from "../store"
 import type { Booking, BookingCommand, Setup } from "./api"
 import { isSlug, slugOf } from "./hours"
+import { OfferEditor } from "./OfferEditor"
 import { Offers } from "./Offers"
 import { PageForm } from "./PageForm"
 import { Schedules } from "./Schedules"
 import { inTz, longDay, w } from "./words"
 
+type Where = { tab: BookingTab; item?: string; section?: OfferSection }
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
-export type Part = { setup: Setup; state: State; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
+export type Part = { setup: Setup; state: State; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
-type Props = { state: State; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (tab: BookingTab, item?: string, done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
+type Props = { state: State; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
 
 const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone" }
 
@@ -54,15 +56,17 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
     },
     [store],
   )
+  const preview = useCallback<Store["preview"]>((offer, range) => store.preview(offer, range), [store])
   // One that is gone, or from an old link, shows the list.
   const item = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
-  const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute(tab, id, done), onMessage, confirm }
+  const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
+  if (part?.setup.page && tab === "offers" && item) return <OfferEditor key={item} {...part} online={online} section={route.section ?? "setup"} />
   return (
     <>
       <nav aria-label={w.area} className={`${setup?.page ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>
         <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{w.area}</h1>
         {setup?.page && BOOKING_TABS.map((name) => (
-          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => onRoute(name)} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
+          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => onRoute({ tab: name })} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
             <Icon name={ICONS[name]} /><span className="flex-1">{w.tabs[name]}</span>
             {name === "list" && state.requests > 0 && <span aria-label={w.waitingCount(state.requests)} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-paper">{state.requests}</span>}
           </button>
@@ -75,7 +79,7 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
           {!setup && online && !failed && <p className="text-mute">{w.loading}</p>}
           {part && (
             <fieldset disabled={!online} className="contents">
-              {!part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute("offers", part.setup.offers.length ? undefined : "new")} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
+              {!part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
             </fieldset>
           )}
         </div>
@@ -160,6 +164,8 @@ function List({ setup, run, onMessage }: Part) {
                 <div className="min-w-0 flex-1 select-text phone:w-full">
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
+                  {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Icon name={/^https?:/.test(one.place) ? "video" : "pin"} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
+                  {one.answers.length > 0 && <dl className="mt-1.5 flex flex-col gap-1">{one.answers.map(({ question, answer }, i) => <div key={i}><dt className="text-mute wrap-anywhere">{question}</dt><dd className="whitespace-pre-wrap wrap-anywhere">{answer}</dd></div>)}</dl>}
                   {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
                   {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{[w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
                   {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-1 text-mute">{w.answers[one.answer]}</p>}

@@ -98,6 +98,15 @@ export class FakeApi implements Api {
 
   setup: Setup = { site: "https://app.example.com", page: null, schedules: [], offers: [], bookings: [], mail: true, email: "ada@example.org" }
   bookingCommands: BookingCommand[] = []
+  previews: Parameters<Api["preview"]>[] = []
+  async preview(...all: Parameters<Api["preview"]>) {
+    this.previews.push(all)
+    const [, offer, { from, to }] = all
+    const at = new Date(Date.now() + 2 * 86_400_000)
+    at.setUTCHours(10, 0, 0, 0)
+    const slot = at.toISOString()
+    return { name: "Ada", offer: { ...offer, places: [] }, slots: slot >= from && slot < to ? [slot] : [] }
+  }
   async booking(_: string, command?: BookingCommand) {
     this.#check()
     const { setup } = this

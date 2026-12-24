@@ -1,7 +1,7 @@
 import { TimeInput } from "@ui-sdk/react/time-input"
 import { useState } from "react"
 import { clock, dayOf, now, viewTz } from "../dates"
-import { firstDay, format, locale } from "../i18n"
+import { firstDay, format, formatTime, locale } from "../i18n"
 import { DateField } from "../parts/DateField"
 import { Icon } from "../parts/icons"
 import { Toggle } from "../parts/Toggle"
@@ -17,7 +17,9 @@ import { longDay, w } from "./words"
 const WORK: Hours = [9 * 60, 17 * 60]
 /** The 5th of January 2026 was a Monday. */
 export const dayName = (index: number, weekday: "long" | "short" = "long") => format(`2026-01-${String(5 + index).padStart(2, "0")}`, { weekday })
-const order = Array.from({ length: 7 }, (_, i) => (i + firstDay - 1) % 7)
+/** The days of the week as the user counts them, with 0 for Monday. */
+export const week = Array.from({ length: 7 }, (_, i) => (i + firstDay - 1) % 7)
+export const hoursText = (hours: Hours[]) => hours.map(([from, until]) => `${formatTime(`T${clock(from)}`)}–${formatTime(`T${clock(until % 1440)}`)}`).join(", ") || w.off
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
 
 export function Schedules(part: Part) {
@@ -35,7 +37,7 @@ export function Schedules(part: Part) {
           <li key={one.id} className="border-t border-line py-2">
             <button type="button" onClick={() => onItem(one.id)} className="-mx-2 block w-full rounded-[7px] px-2 py-1 text-left hover:bg-hover">
               <span className="block truncate font-medium">{one.name}</span>
-              <span className="block truncate text-mute">{[order.filter((day) => one.weekly[day].length).map((day) => dayName(day, "short")).join(", ") || w.off, cityOf(one.tz)].join(" · ")}</span>
+              <span className="block truncate text-mute">{[week.filter((day) => one.weekly[day].length).map((day) => dayName(day, "short")).join(", ") || w.off, cityOf(one.tz)].join(" · ")}</span>
             </button>
           </li>
         ))}
@@ -45,7 +47,7 @@ export function Schedules(part: Part) {
 }
 
 function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part & { schedule?: Schedule }) {
-  const [initial] = useState<Schedule>(() => schedule ?? { id: crypto.randomUUID(), name: "", tz: viewTz(), weekly: order.map((_, day) => (day < 5 ? [WORK] : [])), days: {} })
+  const [initial] = useState<Schedule>(() => schedule ?? { id: crypto.randomUUID(), name: "", tz: viewTz(), weekly: week.map((_, day) => (day < 5 ? [WORK] : [])), days: {} })
   const [edit, setEdit] = useState(initial)
   useGuard(edit !== initial && JSON.stringify(edit) !== JSON.stringify(initial), () => confirm(w.discardTitle, w.discardText, w.discard))
   const [error, setError] = useState<string>()
@@ -82,7 +84,7 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
       <Head title={schedule ? schedule.name : w.newSchedule} onBack={() => onItem()} />
       <Field label={w.scheduleName}><input value={edit.name} maxLength={100} onChange={(event) => set({ name: event.target.value })} className="field max-w-72" /></Field>
       <div className="mb-5"><div className="mb-1 font-medium">{w.zone}</div><div className="max-w-72"><ZonePicker label={w.zone} value={edit.tz} onChange={(tz) => set({ tz })} /></div></div>
-      {order.map((index) => (
+      {week.map((index) => (
         <div key={index} role="group" aria-label={dayName(index)} className="flex items-start gap-3 border-t border-line py-2 phone:flex-wrap phone:gap-y-1.5">
           <span className="flex h-7.5 phone:h-10 w-36 items-center gap-3"><Toggle label={dayName(index)} checked={edit.weekly[index].length > 0} onChange={(on) => setWeekly(index, on ? [WORK] : [])} />{dayName(index)}</span>
           <Times name={dayName(index)} hours={edit.weekly[index]} onChange={(hours) => setWeekly(index, hours)} />

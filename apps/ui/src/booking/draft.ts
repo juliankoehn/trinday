@@ -1,0 +1,58 @@
+import type { OfferSection } from "../route"
+import type { Offer, Place, Question, Setup, Shown } from "./api"
+import { isSlug, slugOf } from "./hours"
+import { w } from "./words"
+
+export const newOffer = (setup: Setup, calendarId: string | null): Offer => {
+  const title = setup.offers.length ? "" : w.firstOffer
+  return {
+    id: crypto.randomUUID(), slug: slugOf(title), title, description: "", places: [], minutes: 30, lengths: [], step: 30, before: 0, after: 0, notice: 240, ahead: 60, firstDay: null, lastDay: null,
+    perDay: null, perWeek: null, perGuest: null, notes: "optional", questions: [], eventTitle: "", thanks: "", redirect: "", confirm: false, active: true, scheduleId: setup.schedules[0]?.id ?? "", calendarId,
+  }
+}
+export const hasOwnText = ({ kind }: Pick<Place, "kind">) => kind === "address" || kind === "online"
+export const hasOptions = ({ kind }: Pick<Question, "kind">) => kind === "one" || kind === "many"
+
+/** Without what is left over from writing it. */
+export const cleaned = (offer: Offer): Offer => ({
+  ...offer,
+  title: offer.title.trim(), eventTitle: offer.eventTitle.trim(), thanks: offer.thanks.trim(), redirect: offer.redirect.trim(),
+  lengths: offer.lengths.length > 1 ? offer.lengths : [],
+  places: offer.places.map((place) => ({ ...place, text: hasOwnText(place) ? place.text.trim() : "" })),
+  questions: offer.questions.map((question) => ({
+    ...question, label: question.label.trim(), hint: question.hint.trim(),
+    options: hasOptions(question) ? [...new Set(question.options.map((option) => option.trim()).filter(Boolean))] : [],
+  })),
+})
+
+/** What keeps a cleaned one from being saved, and where that is. */
+export function problemOf(offer: Offer, setup: Setup, writable: (calendar: string | null) => boolean): { section: OfferSection; text: string } | undefined {
+  const at = (section: OfferSection, text: string) => ({ section, text })
+  if (!offer.title) return at("setup", w.titleMissing)
+  if (!isSlug(offer.slug)) return at("setup", w.slugWrong)
+  if (setup.offers.some((one) => one.id !== offer.id && one.slug === offer.slug)) return at("setup", w.slugTaken)
+  if (offer.places.some((place) => hasOwnText(place) && !place.text)) return at("setup", w.placeEmpty)
+  if (offer.active && !writable(offer.calendarId)) return at("setup", w.needsCalendar)
+  for (const { label, options, ...question } of offer.questions) {
+    if (!label) return at("form", w.questionEmpty)
+    if (hasOptions(question) && !options.length) return at("form", w.optionsEmpty(label))
+    if (options.length > 50 || options.some((option) => option.length > 200)) return at("form", w.optionsWrong(label))
+  }
+  if (offer.redirect && !/^https:\/\/[^\s/]\S*$/.test(offer.redirect)) return at("after", w.redirectWrong)
+  if (offer.firstDay && offer.lastDay && offer.firstDay > offer.lastDay) return at("limits", w.periodWrong)
+}
+
+const isLink = (text: string) => text.split(/\s+/).some((word) => word.includes("://") || /^[^/]+\.[a-z]{2,}\//i.test(word))
+/** What visitors would see of it, as the server does it. */
+export function shownOf(draft: Offer): Shown {
+  const { slug, title, description, places, minutes, lengths, confirm, notes, questions } = cleaned(draft)
+  return {
+    slug, title: title || w.newOffer, description, minutes, lengths, confirm, notes,
+    places: places.filter((place) => !hasOwnText(place) || place.text).map((place) => (place.kind === "online" || isLink(place.text) ? { ...place, kind: "online", text: "" } : place)),
+    questions: questions.filter(({ label }) => label),
+  }
+}
+/** Only what the free times depend on, so that a half-written text does not matter. */
+export const timesOf = (offer: Offer): Offer => ({
+  ...cleaned(offer), title: "x", slug: "x", description: "", places: [], questions: [], eventTitle: "", thanks: "", redirect: "", notes: "no", confirm: false, active: true, calendarId: null,
+})

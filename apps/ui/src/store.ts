@@ -1,6 +1,7 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
-import type { BookingCommand } from "./booking/api"
+import type { Range } from "./book/api"
+import type { BookingCommand, Offer } from "./booking/api"
 import type { Disk } from "./disk"
 import { invited } from "./guests"
 
@@ -301,6 +302,9 @@ export class Store {
   }
 
   /** Everything about being booked. It stays on the server. */
+  preview(offer: Offer, range: Range & { minutes?: number }) {
+    return this.#api.preview(this.#workspace!, offer, range)
+  }
   async booking(command?: BookingCommand) {
     const setup = await this.#api.booking(this.#workspace!, command)
     if (command) void this.refresh()

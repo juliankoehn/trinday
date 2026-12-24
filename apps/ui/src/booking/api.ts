@@ -1,14 +1,30 @@
 /** From and until, in minutes since midnight. A day ends at 1440. */
 export type Hours = [number, number]
 export type Schedule = { id: string; name: string; tz: string; /** Starts with Monday. */ weekly: Hours[][]; /** Replaces the hours of single days. Without any the day is off. */ days: Record<string, Hours[]> }
+/** `phone` and `guest` are filled in by the visitor, so they have no text here. */
+export type PlaceKind = "address" | "online" | "phone" | "guest"
+export type Place = { id: string; kind: PlaceKind; text: string }
+export type QuestionKind = "short" | "long" | "number" | "phone" | "date" | "one" | "many" | "check"
+export type Question = { id: string; label: string; hint: string; kind: QuestionKind; required: boolean; options: string[] }
+export type Ask = "no" | "optional" | "required"
 export type Offer = {
-  id: string; slug: string; title: string; description: string; location: string
-  minutes: number; step: number; before: number; after: number
+  id: string; slug: string; title: string; description: string; places: Place[]
+  /** The usual length. */
+  minutes: number
+  /** All there are to pick from. Empty when there is only one. */
+  lengths: number[]
+  step: number; before: number; after: number
   /** Minutes that have to be left until it starts. */
   notice: number
   /** Days. */
   ahead: number
-  perDay: number | null
+  /** Days of the schedule, both included. */
+  firstDay: string | null; lastDay: string | null
+  perDay: number | null; perWeek: number | null; perGuest: number | null
+  notes: Ask; questions: Question[]
+  /** Can have {offer} and {name} in it. Empty for the usual one. */
+  eventTitle: string
+  thanks: string; redirect: string
   confirm: boolean; active: boolean
   scheduleId: string; calendarId: string | null
 }
@@ -16,7 +32,7 @@ export type Page = { handle: string; name: string; ignored: string[]; /** Mail a
 export type Visitor = { name: string; email: string; notes: string; tz: string; lang?: string }
 export type Status = "pending" | "accepted" | "declined" | "cancelled"
 /** Times are UTC. */
-export type Booking = { id: string; offerId: string | null; title: string; visitor: Visitor; status: Status; reason: string; start: string; end: string; eventId: string | null; /** Our mail does not arrive. */ undelivered: boolean; /** From their calendar. */ answer: "open" | "accepted" | "tentative" | "declined" | null; /** What they last wrote back. */ said: string }
+export type Booking = { id: string; offerId: string | null; title: string; visitor: Visitor; status: Status; reason: string; start: string; end: string; eventId: string | null; /** Our mail does not arrive. */ undelivered: boolean; /** From their calendar. */ answer: "open" | "accepted" | "tentative" | "declined" | null; /** What they last wrote back. */ said: string; place: string; placeByGuest: boolean; answers: { question: string; answer: string }[] }
 export type Setup = { /** Where the public pages are, without a slash at the end. Empty during development. */ site: string; page: Page | null; schedules: Schedule[]; offers: Offer[]; bookings: Booking[]; /** Whether mail is sent, and where the user gets it. */ mail: boolean; email: string | null }
 
 export type BookingCommand =
@@ -27,5 +43,7 @@ export type BookingCommand =
   | { action: "decline" | "cancel"; id: string; reason: string }
 
 /** What visitors get to see. */
-export type Shown = { slug: string; title: string; description: string; location: string; online: boolean; minutes: number; confirm: boolean }
-export type Ticket = { id: string; host: string; title: string; location: string; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean }
+export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[] }
+/** What a visitor picked and filled in. A question that is agreed to has the answer "✓". */
+export type Choices = { minutes?: number; place?: string; detail?: string; answers: Record<string, string[]> }
+export type Ticket = { id: string; host: string; title: string; location: string; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }
