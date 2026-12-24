@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Shown, Ticket } from "../booking/api"
 import { copyLink, inTz, longDay, w } from "../booking/words"
-import { formatTime, t } from "../i18n"
+import { formatTime, locale, t } from "../i18n"
 import { Icon, type IconName } from "../parts/icons"
 import { cityOf } from "../zones"
 import { type PublicApi, PublicError, type Range, type Trouble } from "./api"
@@ -9,7 +9,7 @@ import { icsOf } from "./ics"
 import { Slots } from "./Slots"
 
 const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
-export const troubleText = (kind: Trouble) => ({ notFound: w.notFoundText, taken: w.taken, tooMany: w.tooMany, invalid: w.failed, unreachable: w.unreachable })[kind]
+export const troubleText = (kind: Trouble) => ({ notFound: w.notFoundText, taken: w.taken, refused: w.failed, tooMany: w.tooMany, invalid: w.failed, unreachable: w.unreachable })[kind]
 const kindOf = (error: unknown): Trouble => (error instanceof PublicError ? error.kind : "unreachable")
 
 const subscribe = (listener: () => void) => {
@@ -49,6 +49,9 @@ function Failed({ kind, onRetry }: { kind: Trouble; onRetry: () => void }) {
   if (kind === "notFound" || kind === "invalid") return <NotFound />
   return <Frame><p role="alert">{troubleText(kind)}</p><button type="button" onClick={onRetry} className="button mt-4 bg-side">{w.retry}</button></Frame>
 }
+
+/** The secret of a booking, which the server only keeps as a hash. */
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("")
 
 /** Reads once, and again on demand. */
 function useLoaded<T>(load: () => Promise<T>) {
@@ -98,7 +101,10 @@ function Pick({ api, handle, slug }: { api: PublicApi; handle: string; slug: str
   const [about, setAbout] = useState<{ name: string; offer: Shown }>()
   const [missing, setMissing] = useState(false)
   const [tz, setTz] = useState(ownZone)
-  const [start, setStart] = useState<string>()
+  // In the history, so that going back leads to the times and not away.
+  const [start, setStart] = useState<string | undefined>(() => history.state?.start)
+  const [secret] = useState(newKey)
+  const [wrong, setWrong] = useState<"name" | "email">()
   const [round, setRound] = useState(0)
   const [notice, setNotice] = useState<string>()
   // Outlives the form, so nothing has to be typed twice when a time is taken.
@@ -119,22 +125,31 @@ function Pick({ api, handle, slug }: { api: PublicApi; handle: string; slug: str
     [api, handle, slug],
   )
   useEffect(() => form.current?.focus(), [start])
+  useEffect(() => {
+    const back = () => setStart(history.state?.start)
+    addEventListener("popstate", back)
+    return () => removeEventListener("popstate", back)
+  }, [])
   if (missing) return <NotFound />
 
   async function book() {
-    if (!visitor.name.trim()) return setNotice(w.nameMissing)
-    if (!/^\S+@\S+\.\S+$/.test(visitor.email.trim())) return setNotice(w.emailWrong)
+    const missing = !visitor.name.trim() ? "name" : !/^\S+@\S+\.\S+$/.test(visitor.email.trim()) ? "email" : undefined
+    setWrong(missing)
+    if (missing) {
+      setNotice(missing === "name" ? w.nameMissing : w.emailWrong)
+      return document.querySelector<HTMLInputElement>(`input[name=${missing}]`)?.focus()
+    }
     setBusy(true)
     setNotice(undefined)
     try {
-      const { key } = await api.book(handle, slug, start!, { name: visitor.name.trim(), email: visitor.email.trim(), notes: visitor.notes.trim(), tz })
+      const { key } = await api.book(handle, slug, start!, { name: visitor.name.trim(), email: visitor.email.trim(), notes: visitor.notes.trim(), tz, lang: locale }, secret)
       // Going back must not lead to a form that books once more.
       go(`/b#${key}`, true)
     } catch (error) {
       const kind = kindOf(error)
-      setNotice(kind === "invalid" ? w.emailWrong : troubleText(kind))
+      setNotice(kind === "invalid" ? w.checkInput : kind === "unreachable" ? w.noAnswer : troubleText(kind))
       if (kind === "taken") {
-        setStart(undefined)
+        history.back()
         setRound(round + 1)
       }
       setBusy(false)
@@ -174,6 +189,7 @@ function Pick({ api, handle, slug }: { api: PublicApi; handle: string; slug: str
               tz={tz} onTz={setTz} load={load} round={round}
               onPick={(slot) => {
                 setNotice(undefined)
+                history.pushState({ start: slot }, "")
                 setStart(slot)
               }}
             />
@@ -187,13 +203,13 @@ function Pick({ api, handle, slug }: { api: PublicApi; handle: string; slug: str
               }}
             >
               <h2 ref={form} tabIndex={-1} className="sr-only">{`${longDay(inTz(start, tz))}, ${formatTime(inTz(start, tz))}`}</h2>
-              <label className="mb-4 block"><span className="mb-1 block font-medium">{w.yourName}</span><input autoComplete="name" value={visitor.name} maxLength={200} onChange={(event) => setVisitor({ ...visitor, name: event.target.value })} className={field} /></label>
-              <label className="mb-4 block"><span className="mb-1 block font-medium">{w.yourEmail}</span><input type="email" autoComplete="email" value={visitor.email} maxLength={254} onChange={(event) => setVisitor({ ...visitor, email: event.target.value })} className={field} /></label>
+              <label className="mb-4 block"><span className="mb-1 block font-medium">{w.yourName}</span><input name="name" autoComplete="name" required aria-invalid={wrong === "name"} value={visitor.name} maxLength={100} onChange={(event) => setVisitor({ ...visitor, name: event.target.value })} className={field} /></label>
+              <label className="mb-4 block"><span className="mb-1 block font-medium">{w.yourEmail}</span><input name="email" type="email" autoComplete="email" required aria-invalid={wrong === "email"} value={visitor.email} maxLength={254} onChange={(event) => setVisitor({ ...visitor, email: event.target.value })} className={field} /></label>
               <label className="block"><span className="mb-1 block font-medium">{w.message}</span><textarea rows={4} value={visitor.notes} maxLength={2000} onChange={(event) => setVisitor({ ...visitor, notes: event.target.value })} className={`${field} h-auto resize-none py-2`} /></label>
               <p className="mt-2 text-mute">{w.privacy(about.name)}</p>
               {notice && <p role="alert" className="mt-3 text-danger">{notice}</p>}
               <div className="mt-5 flex gap-2">
-                <button type="button" onClick={() => setStart(undefined)} className="button h-10">{w.back}</button>
+                <button type="button" onClick={() => history.back()} className="button h-10">{w.back}</button>
                 <button type="submit" disabled={busy} className="button primary h-10 px-5">{busy ? w.booking : about.offer.confirm ? w.ask : w.book}</button>
               </div>
             </form>
@@ -207,6 +223,8 @@ function Pick({ api, handle, slug }: { api: PublicApi; handle: string; slug: str
 function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   const { value: ticket, trouble, set, retry } = useLoaded(() => api.show(secret))
   const [mode, setMode] = useState<"move" | "cancel">()
+  const [slot, setSlot] = useState<string>()
+  const head = useRef<HTMLHeadingElement>(null)
   const [tz, setTz] = useState<string>()
   const [reason, setReason] = useState("")
   const [notice, setNotice] = useState<string>()
@@ -214,11 +232,13 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   const [round, setRound] = useState(0)
   const [copied, setCopied] = useState<string>()
   const load = useCallback((range: Range) => api.slots(secret, range), [api, secret])
+  useEffect(() => head.current?.focus(), [mode, slot])
   if (trouble) return <Failed kind={trouble} onRetry={retry} />
   if (!ticket) return <Frame><p className="text-mute">{w.loading}</p></Frame>
   const zone = tz ?? ticket.visitor.tz
   const [start, end] = [inTz(ticket.start, zone), inTz(ticket.end, zone)]
-  const over = Date.parse(ticket.start) <= Date.now()
+  const over = Date.parse(ticket.end) <= Date.now()
+  const isOpen = ({ status, start }: Ticket) => (status === "accepted" || status === "pending") && Date.parse(start) > Date.now()
   const counts = ticket.status === "accepted" || ticket.status === "pending"
   const title = { accepted: over ? w.over : w.done, pending: over ? w.over : w.asked, declined: w.wasDeclined, cancelled: w.wasCancelled }[ticket.status]
   async function change(what: () => Promise<Ticket>) {
@@ -229,11 +249,17 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
       set(await what())
       setMode(undefined)
     } catch (error) {
-      setNotice(troubleText(kindOf(error)))
+      const kind = kindOf(error)
+      setNotice(kind === "refused" ? w.askHost(ticket!.host) : kind === "taken" && mode === "cancel" ? w.changedMeanwhile : troubleText(kind))
       setRound(round + 1)
+      if (kind === "refused" || mode === "cancel") setMode(undefined)
       // Perhaps the other side changed it at the same time.
-      await api.show(secret).then(set, () => {})
+      await api.show(secret).then((fresh) => {
+        set(fresh)
+        if (!isOpen(fresh)) setMode(undefined)
+      }, () => {})
     } finally {
+      setSlot(undefined)
       setBusy(false)
     }
   }
@@ -246,7 +272,7 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   return (
     <Frame wide={mode === "move"} title={title}>
       <div role="status"><Heading>{title}</Heading></div>
-      {ticket.status === "pending" && !over && <p className="mt-1.5 text-mute">{w.askedText(ticket.host)}</p>}
+      {ticket.status === "pending" && !over && <p className="mt-1.5 text-mute">{ticket.mail ? w.askedMail(ticket.host) : w.askedText(ticket.host)}</p>}
       {ticket.reason && !counts && <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere">{ticket.reason}</p>}
       <ul className={`my-6 flex flex-col gap-2.5 rounded-xl bg-side p-4 ${counts ? "" : "text-mute line-through"}`}>
         <Fact icon="calendar"><strong className="font-semibold">{longDay(start)}</strong></Fact>
@@ -255,10 +281,17 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
         {ticket.location && <Fact icon={link ? "video" : "pin"}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{ticket.location}</a> : ticket.location}</Fact>}
       </ul>
       {notice && <p role="alert" className="mb-4 text-danger">{notice}</p>}
-      {mode === "move" ? (
+      {mode === "move" && slot ? (
         <>
-          <div className="mb-4 flex items-center gap-3"><h2 className="flex-1 text-[15px] font-semibold">{w.moveTitle}</h2><button type="button" onClick={() => setMode(undefined)} className="button bg-side">{w.keepTime}</button></div>
-          <Slots tz={zone} onTz={setTz} load={load} round={round} onPick={(slot) => void change(() => api.move(secret, slot))} />
+          <h2 ref={head} tabIndex={-1} className="text-[15px] font-semibold outline-0">{w.moveQuestion}</h2>
+          <p className="mt-1">{longDay(inTz(slot, zone))}, {formatTime(inTz(slot, zone))} <span className="text-mute">({cityOf(zone)})</span></p>
+          {ticket.confirm && <p className="mt-1 text-mute">{w.moveNeedsYes(ticket.host)}</p>}
+          <div className="mt-4 flex gap-2"><button type="button" onClick={() => setSlot(undefined)} className="button h-10">{w.back}</button><button type="button" disabled={busy} onClick={() => void change(() => api.move(secret, slot))} className="button primary h-10 px-5">{w.moveHere}</button></div>
+        </>
+      ) : mode === "move" ? (
+        <>
+          <div className="mb-4 flex items-center gap-3"><h2 ref={head} tabIndex={-1} className="flex-1 text-[15px] font-semibold outline-0">{w.moveTitle}</h2><button type="button" onClick={() => setMode(undefined)} className="button bg-side">{w.keepTime}</button></div>
+          <Slots tz={zone} onTz={setTz} load={load} round={round} onPick={setSlot} />
         </>
       ) : mode === "cancel" ? (
         <form
@@ -267,12 +300,12 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
             void change(() => api.cancel(secret, reason))
           }}
         >
-          <h2 className="text-[15px] font-semibold">{w.cancelTitle}</h2>
+          <h2 ref={head} tabIndex={-1} className="text-[15px] font-semibold outline-0">{w.cancelTitle}</h2>
           <p className="mb-3 text-mute">{w.cancelText}</p>
           <label className="block"><span className="mb-1 block font-medium">{w.message}</span><textarea rows={3} value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} className="field h-auto resize-none py-2" /></label>
           <div className="mt-4 flex gap-2"><button type="button" onClick={() => setMode(undefined)} className="button h-10">{w.back}</button><button type="submit" disabled={busy} className="button primary h-10 px-5">{w.cancelBooking}</button></div>
         </form>
-      ) : counts && !over ? (
+      ) : isOpen(ticket) ? (
         <>
           <div className="flex flex-wrap gap-2">
             {ticket.status === "accepted" && <button type="button" onClick={download} className="button primary h-10">{w.file}</button>}
@@ -280,12 +313,12 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
             <button type="button" onClick={() => setMode("cancel")} className="button h-10 bg-side">{w.cancelBooking}</button>
           </div>
           <div className="mt-6 border-t border-line pt-4">
-            <p className="leading-relaxed">{w.keep}</p>
+            <p className="leading-relaxed">{ticket.mail ? w.keepMail(ticket.visitor.email) : w.keep}</p>
             <button type="button" onClick={() => void copyLink(location.href, setCopied)} className="button mt-2 -ml-3"><Icon name="copy" />{w.copyLink}</button>
             <span role="status" className="ml-2 text-mute">{copied}</span>
           </div>
         </>
-      ) : ticket.slug && <a href={`/b/${ticket.handle}/${ticket.slug}`} className="button primary inline-flex h-10">{w.again}</a>}
+      ) : (!counts || over) && ticket.slug && <a href={`/b/${ticket.handle}/${ticket.slug}`} className="button primary inline-flex h-10">{w.again}</a>}
     </Frame>
   )
 }

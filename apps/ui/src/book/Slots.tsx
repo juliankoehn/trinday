@@ -4,6 +4,7 @@ import { inTz, longDay, w } from "../booking/words"
 import { firstDay, formatTime, locale, t } from "../i18n"
 import { Icon } from "../parts/icons"
 import { ZonePicker } from "../parts/ZonePicker"
+import { offsetOf } from "../zones"
 import { PublicError, type Range, type Trouble } from "./api"
 import { troubleText } from "./Book"
 
@@ -54,6 +55,11 @@ export function Slots({ tz, onTz, load, round, onPick }: Props) {
     return days
   }, [slots, tz])
   const chosen = day && byDay.get(day)
+  /** When the clocks go back, an hour comes twice. */
+  const nameOf = (slot: string) => {
+    const name = formatTime(inTz(slot, tz))
+    return (chosen || []).some((other) => other !== slot && formatTime(inTz(other, tz)) === name) ? `${name} (${offsetOf(tz, slot)})` : name
+  }
   const empty = slots && ![...byDay.keys()].some((key) => key.startsWith(month))
   return (
     <div className="grid gap-x-8 gap-y-6 @xl:grid-cols-[17.5rem_minmax(0,1fr)]">
@@ -89,7 +95,7 @@ export function Slots({ tz, onTz, load, round, onPick }: Props) {
             </CalendarWeeks>
           </CalendarGrid>
         </Calendar>
-        <div className="mt-3 flex items-center gap-1.5"><ZonePicker label={t.zone} value={tz} onChange={onTz} /></div>
+        <div className="mt-3 flex items-center gap-1.5"><ZonePicker label={t.zone} value={tz} at={chosen?.[0] ?? `${month}-15T12:00:00Z`} onChange={onTz} /></div>
       </div>
       <div className="min-w-0">
         {trouble ? (
@@ -99,7 +105,7 @@ export function Slots({ tz, onTz, load, round, onPick }: Props) {
             <h2 ref={times} className="mb-3 flex min-h-9 items-center text-[15px] font-semibold">{longDay(day)}</h2>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2">
               {chosen.map((slot) => (
-                <li key={slot}><button type="button" onClick={() => onPick(slot)} className="h-10 w-full rounded-[9px] border border-edge/60 font-semibold hover:border-ink hover:bg-hover">{formatTime(inTz(slot, tz))}</button></li>
+                <li key={slot}><button type="button" onClick={() => onPick(slot)} className="h-10 w-full rounded-[9px] border border-edge/60 font-semibold hover:border-ink hover:bg-hover">{nameOf(slot)}</button></li>
               ))}
             </ul>
           </>

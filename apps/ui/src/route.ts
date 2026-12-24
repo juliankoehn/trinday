@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import { CATALOG } from "./catalog"
 import type { View } from "./dates"
 
@@ -50,21 +50,47 @@ export function pathOf(route: Route): string {
 }
 
 const listeners = new Set<() => void>()
+const tell = () => listeners.forEach((listener) => listener())
+/** Set while leaving would lose something. */
+let guard: { path: string; ask: () => Promise<boolean> } | undefined
+
+/** The browser has already gone, so it is brought back until the user has answered. */
+function popped() {
+  if (!guard || location.pathname === guard.path) return tell()
+  const target = location.pathname
+  history.pushState(null, "", guard.path)
+  void guard.ask().then((leave) => leave && navigate(parse(target), true, true))
+}
 function subscribe(listener: () => void) {
+  if (!listeners.size) addEventListener("popstate", popped)
   listeners.add(listener)
-  addEventListener("popstate", listener)
   return () => {
     listeners.delete(listener)
-    removeEventListener("popstate", listener)
+    if (!listeners.size) removeEventListener("popstate", popped)
   }
+}
+
+/** Asks before the page is left while something is unsaved. */
+export function useGuard(unsaved: boolean, ask: () => Promise<boolean>) {
+  useEffect(() => {
+    if (!unsaved) return
+    const own = (guard = { path: location.pathname, ask })
+    const closing = (event: Event) => event.preventDefault()
+    addEventListener("beforeunload", closing)
+    return () => {
+      if (guard === own) guard = undefined
+      removeEventListener("beforeunload", closing)
+    }
+  }, [unsaved])
 }
 
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
 
-/** `replace` for a step that the back button should skip. */
-export function navigate(route: Route, replace = false) {
+/** `replace` for a step that the back button should skip, `sure` when nothing unsaved is left. */
+export function navigate(route: Route, replace = false, sure = false) {
   const path = pathOf(route)
   if (path === location.pathname) return
+  if (guard && !sure) return void guard.ask().then((leave) => leave && navigate(route, replace, true))
   history[replace ? "replaceState" : "pushState"](null, "", path)
-  for (const listener of listeners) listener()
+  tell()
 }

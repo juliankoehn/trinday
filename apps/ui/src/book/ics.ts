@@ -22,7 +22,7 @@ function fold(line: string) {
 export const icsOf = (ticket: Ticket, now = Date.now()) =>
   [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Trinday//Booking//EN", "BEGIN:VEVENT",
-    `UID:${ticket.id}@trinday.com`, `DTSTAMP:${stamp(now)}`, `DTSTART:${stamp(ticket.start)}`, `DTEND:${stamp(ticket.end)}`,
-    `SUMMARY:${escaped(`${ticket.title}: ${ticket.host}`)}`, ...(ticket.location ? [`LOCATION:${escaped(ticket.location)}`] : []),
+    `UID:${ticket.id}@trinday`, `DTSTAMP:${stamp(now)}`, `DTSTART:${stamp(ticket.start)}`, `DTEND:${stamp(ticket.end)}`,
+    `SUMMARY:${escaped(`${ticket.title} · ${ticket.host}`)}`, ...(ticket.location ? [`LOCATION:${escaped(ticket.location)}`] : []),
     "END:VEVENT", "END:VCALENDAR", "",
   ].map(fold).join("\r\n")

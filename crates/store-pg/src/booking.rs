@@ -46,7 +46,7 @@ impl BookingStore for PgStore {
             Command::SaveOffer { offer } => {
                 if let Some(calendar) = offer.calendar_id {
                     let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(calendar);
-                    if known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get(0) {
+                    if known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get::<bool, _>(0) && offer.active {
                         return Err(Error::Invalid);
                     }
                 }

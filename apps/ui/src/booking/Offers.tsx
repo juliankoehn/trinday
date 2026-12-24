@@ -5,6 +5,7 @@ import { Choice, Swatch } from "../parts/Choice"
 import { Icon } from "../parts/icons"
 import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
+import { useGuard } from "../route"
 import type { Offer } from "./api"
 import { AddressInput, type Part, siteOf } from "./Bookings"
 import { isSlug, slugOf } from "./hours"
@@ -37,7 +38,7 @@ export function Offers(part: Part) {
               {!writable(offer.calendarId) && <span className="block text-danger">{w.needsCalendar}</span>}
             </button>
             <button type="button" aria-label={`${w.copyLink}: ${offer.title}`} title={w.copyLink} onClick={() => void copyLink(link(offer), onMessage)} className="icon-button"><Icon name="copy" /></button>
-            <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => void ((await run({ action: "saveOffer", offer: { ...offer, active } })) && onMessage(w.failed))} />
+            <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => active && !writable(offer.calendarId) ? onMessage(w.needsCalendar) : void ((await run({ action: "saveOffer", offer: { ...offer, active } })) && onMessage(w.failed))} />
           </li>
         ))}
       </ul>
@@ -48,12 +49,14 @@ export function Offers(part: Part) {
 function OfferForm({ setup, state, run, onItem, onMessage, confirm, offer }: Part & { offer?: Offer }) {
   const calendars = [...state.calendars.values()].filter((one) => !one.readOnly)
   const first = setup.offers.length === 0
-  const [edit, setEdit] = useState<Offer>(
+  const [initial] = useState<Offer>(
     () => offer ?? {
       id: crypto.randomUUID(), slug: first ? slugOf(w.firstOffer) : "", title: first ? w.firstOffer : "", description: "", location: "", minutes: 30, step: 30, before: 0, after: 0, notice: 240, ahead: 60, perDay: null,
       confirm: false, active: true, scheduleId: setup.schedules[0]?.id ?? "", calendarId: calendars[0]?.id ?? null,
     },
   )
+  const [edit, setEdit] = useState(initial)
+  useGuard(edit !== initial && JSON.stringify(edit) !== JSON.stringify(initial), () => confirm(w.discardTitle, w.discardText, w.discard))
   // The link follows the title until someone types one.
   const [ownSlug, setOwnSlug] = useState(offer !== undefined)
   const [error, setError] = useState<string>()
@@ -70,17 +73,18 @@ function OfferForm({ setup, state, run, onItem, onMessage, confirm, offer }: Par
     if (!edit.title.trim()) return setError(w.titleMissing)
     if (!isSlug(edit.slug)) return setError(w.slugWrong)
     if (setup.offers.some((one) => one.id !== edit.id && one.slug === edit.slug)) return setError(w.slugTaken)
+    if (edit.active && !calendars.some(({ id }) => id === edit.calendarId)) return setError(w.needsCalendar)
     setBusy(true)
     const failure = await run({ action: "saveOffer", offer: { ...edit, title: edit.title.trim() } })
     setBusy(false)
     if (failure) return setError(failure === "stale" ? w.slugTaken : w.failed)
     onMessage(w.saved)
-    onItem()
+    onItem(undefined, true)
   }
   async function remove() {
     if (!(await confirm(w.deleteOffer, w.deleteOfferText(edit.title)))) return
     if (await run({ action: "deleteOffer", id: edit.id })) return setError(w.failed)
-    onItem()
+    onItem(undefined, true)
   }
   return (
     <form
@@ -134,7 +138,7 @@ function OfferForm({ setup, state, run, onItem, onMessage, confirm, offer }: Par
       <Row title={w.perDay}>
         <span className="w-48"><Choice label={w.perDay} value={String(edit.perDay ?? "none")} items={[{ value: "none", label: w.noLimit }, ...numbers(PER_DAY, edit.perDay ?? 1, String)]} onChange={(next) => set({ perDay: next === "none" ? null : Number(next) })} /></span>
       </Row>
-      <Foot error={error} busy={busy} onCancel={() => onItem()} onDelete={offer && (() => void remove())} />
+      <Foot error={error} busy={busy} onCancel={() => onItem(undefined, true)} onDelete={offer && (() => void remove())} />
     </form>
   )
 }

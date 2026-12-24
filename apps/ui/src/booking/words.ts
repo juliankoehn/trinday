@@ -27,7 +27,7 @@ const de = {
   exceptions: "Ausnahmen", exceptionsText: "Andere Zeiten für einzelne Tage, zum Beispiel an Urlaubstagen.", exceptionDay: "Tag", addException: "Ausnahme hinzufügen", removeException: (day: string) => `Ausnahme entfernen: ${day}`,
   requests: "Anfragen", upcoming: "Kommende", past: "Vergangene und abgesagte", nothing: "Noch keine Buchungen. Teile den Link zu deiner Seite, dann erscheinen sie hier.",
   accept: "Zusagen", decline: "Ablehnen", cancelBooking: "Absagen",
-  declineTitle: "Anfrage ablehnen?", cancelTitle: "Termin absagen?", tellText: (email: string) => `Trinday verschickt noch keine E-Mails. Der Gast sieht es nur auf der Seite der Buchung. Schreib am besten auch an ${email}.`, reason: "Grund (sichtbar für den Gast)",
+  declineTitle: "Anfrage ablehnen?", cancelTitle: "Termin absagen?", tellText: (email: string) => `Dieser Server verschickt keine E-Mails. Der Gast sieht es nur auf der Seite der Buchung. Schreib am besten auch an ${email}.`, tellByMail: (email: string) => `${email} bekommt eine E-Mail.`, reason: "Grund (sichtbar für den Gast)",
   status: { pending: "Wartet auf Bestätigung", accepted: "Bestätigt", declined: "Abgelehnt", cancelled: "Abgesagt" },
   outdated: "Die Buchung hat sich inzwischen geändert.", lockedEvent: "Der Termin lässt sich hier nicht ändern.", waitingCount: (n: number) => many(n, "offene Anfrage", "offene Anfragen"),
   // For visitors
@@ -35,8 +35,13 @@ const de = {
   online: "Online, der Link folgt nach der Buchung", needsYes: (name: string) => `${name} bestätigt jede Anfrage`, pickDay: "Tag wählen", noneInMonth: "In diesem Monat ist nichts mehr frei.", nextMonth: "Nächster Monat", pickHint: "Wähl einen Tag mit freien Zeiten.",
   yourName: "Name", yourEmail: "E-Mail", message: "Nachricht (optional)", book: "Buchen", ask: "Anfragen", booking: "Wird gebucht …", emailWrong: "Bitte prüfe die E-Mail-Adresse.",
   taken: "Diese Zeit ist inzwischen vergeben. Bitte wähl eine andere.", tooMany: "Zu viele Versuche. Bitte warte ein paar Minuten.", unreachable: "Der Server ist gerade nicht erreichbar.", retry: "Erneut versuchen",
-  done: "Dein Termin ist gebucht", asked: "Deine Anfrage ist gesendet", askedText: (name: string) => `${name} muss noch zusagen. Den Stand siehst du auf dieser Seite.`, wasDeclined: "Die Anfrage wurde abgelehnt", wasCancelled: "Der Termin ist abgesagt", over: "Der Termin ist vorbei",
-  keep: "Speichere diese Seite. Wir verschicken keine E-Mail, und nur hier kannst du verschieben oder absagen.", linkTitle: "Dein Link zur Buchung", file: "In den Kalender", move: "Verschieben", moveHere: "Hierher verschieben", moveTitle: "Neue Zeit wählen", keepTime: "Zeit behalten", again: "Neuen Termin buchen", cancelText: "Die Zeit wird wieder frei.", privacy: (name: string) => `Name, E-Mail und Nachricht gehen an ${name}.`,
+  done: "Dein Termin ist gebucht", asked: "Deine Anfrage ist gesendet", askedText: (name: string) => `${name} muss noch zusagen. Den Stand siehst du auf dieser Seite.`, askedMail: (name: string) => `${name} muss noch zusagen. Du bekommst dann eine E-Mail.`, wasDeclined: "Die Anfrage wurde abgelehnt", wasCancelled: "Der Termin ist abgesagt", over: "Der Termin ist vorbei",
+  keep: "Speichere diese Seite. Nur hier kannst du verschieben oder absagen.", keepMail: (email: string) => `Eine E-Mail an ${email} ist unterwegs. Darin steht auch der Link zu dieser Seite, auf der du verschieben oder absagen kannst.`,
+  noAnswer: "Der Server hat nicht geantwortet. Versuch es noch einmal, gebucht wird trotzdem nur einmal.", checkInput: "Bitte prüfe deine Angaben.", changedMeanwhile: "Die Buchung hat sich inzwischen geändert.", askHost: (name: string) => `Das geht hier nicht mehr. Bitte wende dich direkt an ${name}.`,
+  moveQuestion: "Termin verschieben?", moveNeedsYes: (name: string) => `${name} muss der neuen Zeit zustimmen.`,
+  discardTitle: "Änderungen verwerfen?", discardText: "Deine Änderungen sind noch nicht gespeichert.", discard: "Verwerfen",
+  undelivered: "E-Mails an diese Adresse kommen nicht an.", answers: { accepted: "Der Gast hat zugesagt", tentative: "Der Gast hat mit Vielleicht geantwortet" }, wrote: "Antwort vom Gast",
+  notify: "E-Mail, wenn Gäste etwas tun", notifyText: (email: string) => `Bei Buchungen, Anfragen, Absagen und Antworten, an ${email}.`, notifyUnknown: "Dafür fehlt uns deine Adresse. Melde dich einmal im Browser an, dann kennen wir sie.", linkTitle: "Dein Link zur Buchung", file: "In den Kalender", move: "Verschieben", moveHere: "Hierher verschieben", moveTitle: "Neue Zeit wählen", keepTime: "Zeit behalten", again: "Neuen Termin buchen", cancelText: "Die Zeit wird wieder frei.", privacy: (name: string) => `Name, E-Mail und Nachricht gehen an ${name}.`,
 }
 const en: typeof de = {
   area: "Bookings",
@@ -63,15 +68,20 @@ const en: typeof de = {
   exceptions: "Exceptions", exceptionsText: "Other times for single days, such as holidays.", exceptionDay: "Day", addException: "Add exception", removeException: (day) => `Remove exception: ${day}`,
   requests: "Requests", upcoming: "Upcoming", past: "Past and cancelled", nothing: "No bookings yet. Share the link to your page and they will show up here.",
   accept: "Accept", decline: "Decline", cancelBooking: "Cancel booking",
-  declineTitle: "Decline this request?", cancelTitle: "Cancel this booking?", tellText: (email) => `Trinday does not send emails yet. The guest only sees this on the page of the booking, so please also write to ${email}.`, reason: "Reason (the guest sees it)",
+  declineTitle: "Decline this request?", cancelTitle: "Cancel this booking?", tellText: (email) => `This server does not send emails. The guest only sees this on the page of the booking, so please also write to ${email}.`, tellByMail: (email) => `${email} gets an email.`, reason: "Reason (the guest sees it)",
   status: { pending: "Waits for confirmation", accepted: "Confirmed", declined: "Declined", cancelled: "Cancelled" },
   outdated: "The booking has changed meanwhile.", lockedEvent: "The event cannot be changed here.", waitingCount: (n) => many(n, "open request", "open requests"),
   bookWith: (name) => `Meet ${name}`, choose: "What would you like to book?", notFound: "This page does not exist", notFoundText: "The link may be outdated or incomplete.", nobody: "Nothing can be booked here right now.",
   online: "Online, you get the link after booking", needsYes: (name) => `${name} confirms every request`, pickDay: "Choose a day", noneInMonth: "Nothing is free this month any more.", nextMonth: "Next month", pickHint: "Choose a day with free times.",
   yourName: "Name", yourEmail: "Email", message: "Message (optional)", book: "Book", ask: "Send request", booking: "Booking …", emailWrong: "Please check the email address.",
   taken: "This time has just been taken. Please choose another one.", tooMany: "Too many attempts. Please wait a few minutes.", unreachable: "The server cannot be reached right now.", retry: "Try again",
-  done: "You are booked", asked: "Your request is sent", askedText: (name) => `${name} still has to accept. This page shows the current state.`, wasDeclined: "The request was declined", wasCancelled: "The booking is cancelled", over: "The booking is over",
-  keep: "Save this page. We do not send an email, and only here you can move or cancel the booking.", linkTitle: "Your link to the booking", file: "Add to calendar", move: "Reschedule", moveHere: "Move to this time", moveTitle: "Choose a new time", keepTime: "Keep the time", again: "Book again", cancelText: "The time becomes free again.", privacy: (name) => `Your name, email and message go to ${name}.`,
+  done: "You are booked", asked: "Your request is sent", askedText: (name) => `${name} still has to accept. This page shows the current state.`, askedMail: (name) => `${name} still has to accept. You will get an email then.`, wasDeclined: "The request was declined", wasCancelled: "The booking is cancelled", over: "The booking is over",
+  keep: "Save this page. It is the only place where you can move or cancel the booking.", keepMail: (email) => `An email to ${email} is on its way. It also has the link to this page, where you can move or cancel the booking.`,
+  noAnswer: "The server did not answer. Try again, you will still be booked only once.", checkInput: "Please check what you entered.", changedMeanwhile: "The booking has changed meanwhile.", askHost: (name) => `This is no longer possible here. Please contact ${name} directly.`,
+  moveQuestion: "Move the booking?", moveNeedsYes: (name) => `${name} has to agree to the new time.`,
+  discardTitle: "Discard changes?", discardText: "Your changes are not saved yet.", discard: "Discard",
+  undelivered: "Emails to this address do not arrive.", answers: { accepted: "The guest accepted", tentative: "The guest answered with maybe" }, wrote: "Answer from the guest",
+  notify: "Email when guests do something", notifyText: (email) => `About bookings, requests, cancellations and answers, to ${email}.`, notifyUnknown: "We do not know your address yet. Sign in once in the browser and we will.", linkTitle: "Your link to the booking", file: "Add to calendar", move: "Reschedule", moveHere: "Move to this time", moveTitle: "Choose a new time", keepTime: "Keep the time", again: "Book again", cancelText: "The time becomes free again.", privacy: (name) => `Your name, email and message go to ${name}.`,
 }
 export const w = lang === "de" ? de : en
 

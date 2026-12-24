@@ -161,6 +161,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
   /** Where the calendar stays while another area is open. */
   const place = useRef<CalendarRoute>({ area: "calendar" })
   if (route.area === "calendar") place.current = route
+  // Named from the start, so that going back finds the view that was there.
+  useEffect(() => {
+    if (route.area === "calendar" && !route.view) navigate({ area: "calendar", view: lastView, count: Number(lastCount) }, true)
+  }, [route])
   const view = place.current.view ?? lastView
   const day = place.current.day ?? today
   const count = String(place.current.count ?? lastCount)
@@ -370,7 +374,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         },
       }),
     )
-  const askDeletion = async (title: string, text: string) => (await ask({ title, text, choices: [{ value: "delete", label: t.delete, primary: true }] })) === "delete"
+  const askDeletion = async (title: string, text: string, label = t.delete) => (await ask({ title, text, choices: [{ value: "delete", label, primary: true }] })) === "delete"
   /** Others lose it too, which is easy to forget. */
   const sharedNote = (event: CalendarEvent) => (state.calendars.get(event.calendarId)?.shared ? ` ${t.deleteShared}` : "")
   const askScope = (title: string, scopes: Scope[], more = "") => ask({ title, text: `${t.whichDates}${more}`, choices: scopes.map((value) => ({ value, label: t.scope[value] })) })
@@ -688,7 +692,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (!editedDay || editedDay < "1900" || (editedDay >= from && editedDay < addDays(from, days))) return
     const timer = setTimeout(() => goTo(editedDay, true), 500)
     return () => clearTimeout(timer)
-  }, [editedDay, from, days])
+  }, [editedDay])
 
   const joinRunning = () => (running?.meeting ? joinMeeting(running.meeting.url) : void toaster(t.noMeeting))
   const quit = () => (state.atRisk ? void toaster(t.notQuit) : shell?.quit?.())
@@ -741,13 +745,14 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (event.shiftKey && area === "calendar" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return shift(event.key === "ArrowLeft" ? -1 : 1)
     if (focused && (event.key === "Delete" || event.key === "Backspace")) return void remove(focused)
     if (area === "calendar" && /^[0-9]$/.test(event.key)) return showSet(Number(event.key))
+    if (route.area === "bookings" && route.item) return
     const actions: Record<string, () => void> = {
       n: inCalendar(createNow), j: joinRunning, u: toggleTasks, g: () => go("calendar"),
       "?": () => configure("keys"),
       b: () => go("bookings"),
       ...(area === "calendar"
         ? { h: () => look({ day: today }), t: () => look({ view: "day" }), w: () => look({ view: "week" }), m: () => look({ view: "month" }), a: () => look({ view: "agenda" }), x: () => look({ view: "two" }), "+": () => setSettings({ hour: zoom(settings.hour, 1) }), "-": () => setSettings({ hour: zoom(settings.hour, -1) }), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }
-        : route.area === "bookings" && route.item ? {} : { Escape: () => go("calendar") }),
+        : { Escape: () => go("calendar") }),
     }
     const action = actions[event.key]
     if (!action) return
@@ -911,7 +916,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       {route.area === "bookings" && (
         <Bookings
           key={state.owner} state={state} store={store} route={route} name={user?.name ?? undefined}
-          onRoute={(tab, item) => navigate({ area: "bookings", tab, item })} onMessage={(text) => void toaster(text)} confirm={askDeletion}
+          onRoute={(tab, item, done) => navigate({ area: "bookings", tab, item }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
         />
       )}
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {

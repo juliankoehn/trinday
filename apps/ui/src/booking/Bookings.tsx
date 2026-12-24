@@ -2,7 +2,7 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { useCallback, useEffect, useState } from "react"
 import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
-import { formatTime } from "../i18n"
+import { formatTime, locale } from "../i18n"
 import { Icon, type IconName } from "../parts/icons"
 import { type BookingRoute, BOOKING_TABS, type BookingTab } from "../route"
 import type { State, Store } from "../store"
@@ -15,15 +15,16 @@ import { inTz, longDay, w } from "./words"
 
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
-export type Part = { setup: Setup; state: State; run: Run; item?: string; onItem: (id?: string) => void; onMessage: (text: string) => void; confirm: (title: string, text: string) => Promise<boolean> }
+export type Part = { setup: Setup; state: State; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
-type Props = { state: State; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (tab: BookingTab, item?: string) => void } & Pick<Part, "onMessage" | "confirm">
+type Props = { state: State; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (tab: BookingTab, item?: string, done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
 
 const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone" }
 
 export function Bookings({ state, store, route, name, onRoute, onMessage, confirm }: Props) {
   const [setup, setSetup] = useState<Setup>()
   const [failed, setFailed] = useState(false)
+  const [again, setAgain] = useState(0)
   const online = state.status === "ready"
   const { tab } = route
   // The events change with every booking, also with those someone else just made.
@@ -40,19 +41,22 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
       )
     }
     return () => void (current = false)
-  }, [store, online, state.events, state.requests])
+  }, [store, online, state.events, state.requests, again])
 
   const run = useCallback<Run>(
     async (command) => {
       try {
         setSetup(await store.booking(command))
+        setFailed(false)
       } catch (error) {
         return error instanceof ApiError ? error.kind : "unavailable"
       }
     },
     [store],
   )
-  const part: Part | undefined = setup && { setup, state, run, item: route.item, onItem: (id) => onRoute(tab, id), onMessage, confirm }
+  // One that is gone, or from an old link, shows the list.
+  const item = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
+  const part: Part | undefined = setup && { setup, state, run, item, onItem: (id, done) => onRoute(tab, id, done), onMessage, confirm }
   return (
     <>
       <nav aria-label={w.area} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3">
@@ -66,8 +70,8 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
       </nav>
       <main className="min-w-0 flex-1 overflow-y-auto px-10 py-4">
         <div className="max-w-160">
-          {setup?.page && !route.item && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
-          {(!online || failed) && <p role="status" className="mb-3 text-mute">{failed ? w.failed : w.offline}</p>}
+          {setup?.page && !item && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
+          {(!online || failed) && <div role="status" className="mb-3 text-mute">{online ? <>{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></> : w.offline}</div>}
           {!setup && online && !failed && <p className="text-mute">{w.loading}</p>}
           {part && (
             <fieldset disabled={!online} className="contents">
@@ -91,7 +95,7 @@ function Start({ setup, state, run, name: known, onStarted }: Part & { name?: st
   async function create() {
     if (!name.trim() || !isSlug(handle) || handle.length < 3) return setError(name.trim() ? w.handleWrong : w.nameMissing)
     setBusy(true)
-    const failure = await run({ action: "savePage", page: { handle, name: name.trim(), ignored: [] }, tz: viewTz(), hours: w.workHours })
+    const failure = await run({ action: "savePage", page: { handle, name: name.trim(), ignored: [], notify: true, lang: locale }, tz: viewTz(), hours: w.workHours })
     setBusy(false)
     if (failure) setError(failure === "stale" ? w.handleTaken : w.failed)
     else onStarted()
@@ -127,13 +131,16 @@ export function AddressInput({ label, prefix, value, onChange }: { label: string
 function List({ setup, run, onMessage }: Part) {
   const [asking, setAsking] = useState<{ booking: Booking; action: "decline" | "cancel" }>()
   const [reason, setReason] = useState("")
+  const [busy, setBusy] = useState(false)
   const now = new Date().toISOString()
   const ahead = (booking: Booking) => Date.parse(booking.end) > Date.parse(now)
   const requests = setup.bookings.filter((one) => one.status === "pending" && ahead(one))
   const upcoming = setup.bookings.filter((one) => one.status === "accepted" && ahead(one))
   const past = setup.bookings.filter((one) => !requests.includes(one) && !upcoming.includes(one)).reverse()
   const act = async (command: BookingCommand) => {
+    setBusy(true)
     const failure = await run(command)
+    setBusy(false)
     if (failure) onMessage(failure === "stale" ? w.outdated : failure === "refused" ? w.lockedEvent : w.failed)
   }
   const ask = (booking: Booking, action: "decline" | "cancel") => {
@@ -155,11 +162,14 @@ function List({ setup, run, onMessage }: Part) {
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
                   {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
                   {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{[w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
+                  {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-1 text-mute">{w.answers[one.answer]}</p>}
+                  {one.said && <p className="mt-1 whitespace-pre-wrap wrap-anywhere"><span className="text-mute">{w.wrote}: </span>{one.said}</p>}
+                  {one.undelivered && <p className="mt-1 text-danger">{w.undelivered}</p>}
                 </div>
                 {one.status === "pending" && ahead(one) && (
                   <div className="flex shrink-0 gap-1.5">
                     <button type="button" onClick={() => ask(one, "decline")} className="button bg-side">{w.decline}</button>
-                    <button type="button" onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
+                    <button type="button" disabled={busy} onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
                   </div>
                 )}
                 {one.status === "accepted" && ahead(one) && <button type="button" onClick={() => ask(one, "cancel")} className="button shrink-0 bg-side">{w.cancelBooking}</button>}
@@ -179,7 +189,7 @@ function List({ setup, run, onMessage }: Part) {
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-96 p-5">
           <AlertDialogTitle className="text-[15px] font-semibold">{asking?.action === "cancel" ? w.cancelTitle : w.declineTitle}</AlertDialogTitle>
-          <AlertDialogDescription className="mt-1 mb-3 wrap-anywhere text-mute">{asking && w.tellText(asking.booking.visitor.email)}</AlertDialogDescription>
+          <AlertDialogDescription className="mt-1 mb-3 wrap-anywhere text-mute">{asking && (setup.mail && !asking.booking.undelivered ? w.tellByMail : w.tellText)(asking.booking.visitor.email)}</AlertDialogDescription>
           <label className="block"><span className="mb-1 block">{w.reason}</span><textarea value={reason} rows={3} maxLength={1000} onChange={(event) => setReason(event.target.value)} className="field h-auto resize-none py-1.5" /></label>
           <div className="mt-4 flex justify-end gap-1.5">
             <AlertDialogClose className="button">{w.back}</AlertDialogClose>

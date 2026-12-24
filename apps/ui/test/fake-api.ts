@@ -96,7 +96,7 @@ export class FakeApi implements Api {
     return { signIn: this.signInLeft }
   }
 
-  setup: Setup = { site: "https://app.example.com", page: null, schedules: [], offers: [], bookings: [] }
+  setup: Setup = { site: "https://app.example.com", page: null, schedules: [], offers: [], bookings: [], mail: true, email: "ada@example.org" }
   bookingCommands: BookingCommand[] = []
   async booking(_: string, command?: BookingCommand) {
     this.#check()

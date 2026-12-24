@@ -3,6 +3,9 @@ import { useState } from "react"
 import { viewTz } from "../dates"
 import { Swatch } from "../parts/Choice"
 import { Icon } from "../parts/icons"
+import { locale } from "../i18n"
+import { Row } from "../parts/Preferences"
+import { Toggle } from "../parts/Toggle"
 import { tauri } from "../shell"
 import type { Page } from "./api"
 import { AddressInput, type Part, siteOf } from "./Bookings"
@@ -20,7 +23,7 @@ export function PageForm({ setup, state, run, onMessage, page }: Part & { page: 
     if (!isSlug(edit.handle) || edit.handle.length < 3) return setError(w.handleWrong)
     setBusy(true)
     // Calendars that are gone would only pile up.
-    const failure = await run({ action: "savePage", page: { ...edit, name: edit.name.trim(), ignored: edit.ignored.filter((id) => state.calendars.has(id)) }, tz: viewTz(), hours: w.workHours })
+    const failure = await run({ action: "savePage", page: { ...edit, lang: locale, name: edit.name.trim(), ignored: edit.ignored.filter((id) => state.calendars.has(id)) }, tz: viewTz(), hours: w.workHours })
     setBusy(false)
     setError(failure && (failure === "stale" ? w.handleTaken : w.failed))
     if (!failure) onMessage(w.saved)
@@ -55,6 +58,7 @@ export function PageForm({ setup, state, run, onMessage, page }: Part & { page: 
           )
         })}
       </fieldset>
+      {setup.mail && <div className="mt-6"><Row title={w.notify} text={setup.email ? w.notifyText(setup.email) : w.notifyUnknown}><Toggle label={w.notify} checked={edit.notify} onChange={(notify) => setEdit({ ...edit, notify })} /></Row></div>}
       {error && <p role="alert" className="mt-3 text-danger">{error}</p>}
       <button type="submit" disabled={busy} className="button primary mt-5">{w.save}</button>
     </form>

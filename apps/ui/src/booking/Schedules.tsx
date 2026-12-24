@@ -6,6 +6,7 @@ import { DateField } from "../parts/DateField"
 import { Icon } from "../parts/icons"
 import { Toggle } from "../parts/Toggle"
 import { ZonePicker } from "../parts/ZonePicker"
+import { useGuard } from "../route"
 import { cityOf } from "../zones"
 import type { Hours, Schedule } from "./api"
 import type { Part } from "./Bookings"
@@ -44,7 +45,9 @@ export function Schedules(part: Part) {
 }
 
 function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part & { schedule?: Schedule }) {
-  const [edit, setEdit] = useState<Schedule>(() => schedule ?? { id: crypto.randomUUID(), name: "", tz: viewTz(), weekly: order.map((_, day) => (day < 5 ? [WORK] : [])), days: {} })
+  const [initial] = useState<Schedule>(() => schedule ?? { id: crypto.randomUUID(), name: "", tz: viewTz(), weekly: order.map((_, day) => (day < 5 ? [WORK] : [])), days: {} })
+  const [edit, setEdit] = useState(initial)
+  useGuard(edit !== initial && JSON.stringify(edit) !== JSON.stringify(initial), () => confirm(w.discardTitle, w.discardText, w.discard))
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [day, setDay] = useState(() => dayOf(now()))
@@ -60,13 +63,13 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
     setBusy(false)
     if (failure) return setError(w.failed)
     onMessage(w.saved)
-    onItem()
+    onItem(undefined, true)
   }
   async function remove() {
     if (setup.offers.some((offer) => offer.scheduleId === edit.id)) return setError(w.scheduleUsed)
     if (!(await confirm(w.deleteSchedule, w.deleteScheduleText(edit.name)))) return
     if (await run({ action: "deleteSchedule", id: edit.id })) return setError(w.failed)
-    onItem()
+    onItem(undefined, true)
   }
   return (
     <form
@@ -98,7 +101,7 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
         <DateField label={w.exceptionDay} value={day} onChange={setDay} />
         <button type="button" disabled={day in edit.days} onClick={() => set({ days: { ...edit.days, [day]: [] } })} className="button bg-side">{w.addException}</button>
       </div>
-      <Foot error={error} busy={busy} onCancel={() => onItem()} onDelete={schedule && setup.schedules.length > 1 ? () => void remove() : undefined} />
+      <Foot error={error} busy={busy} onCancel={() => onItem(undefined, true)} onDelete={schedule && setup.schedules.length > 1 ? () => void remove() : undefined} />
     </form>
   )
 }
