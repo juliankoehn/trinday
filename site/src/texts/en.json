@@ -1,0 +1,1144 @@
+{
+  "name": "English",
+  "languages": "Language",
+  "menuNames": {
+    "sync": "Calendar sync",
+    "booking": "Booking pages",
+    "teams": "Teams",
+    "open": "Open source",
+    "prices": "Pricing",
+    "imprint": "Legal notice",
+    "privacy": "Privacy",
+    "family": "Family calendar app",
+    "outlook": "Google with Outlook",
+    "calendly": "Calendly alternative",
+    "security": "Security",
+    "processors": "Subprocessors"
+  },
+  "menu": "Main menu",
+  "burger": "Menu",
+  "signIn": "Sign in",
+  "start": "Start for free",
+  "linux": "Get it for Linux",
+  "noCard": "No credit card needed.",
+  "about": "The calendar that has your back. Made and hosted in Germany.",
+  "product": "Product",
+  "openly": "Open",
+  "news": "Releases",
+  "bugs": "Report a bug",
+  "legally": "Legal",
+  "busy": "Busy",
+  "days": [
+    "Mon",
+    "Tue",
+    "Wed",
+    "Thu",
+    "Fri"
+  ],
+  "calendars": "Calendars",
+  "planes": [
+    "Family",
+    "Work",
+    "Client"
+  ],
+  "move": "move the start",
+  "hint": "Drag one of the coloured events. The blocks in the other calendars move with it.",
+  "google": "Google Calendar",
+  "end": [
+    "Family’s set.",
+    "Work’s set.",
+    "So are you."
+  ],
+  "code": "Code on GitHub",
+  "seePrices": "See pricing",
+  "yes": "Yes",
+  "any": "any",
+  "accounts": [
+    "Personal",
+    "Company",
+    "Client"
+  ],
+  "jobs": [
+    "Accountant",
+    "Proposal",
+    "Sprint planning"
+  ],
+  "events": [
+    "Pick up the kids",
+    "Presentation",
+    "Sprint planning",
+    "Stand-up",
+    "Swimming class",
+    "Review",
+    "Stand-up",
+    "One-on-one",
+    "Football",
+    "Workshop",
+    "Planning",
+    "Groceries",
+    "Catch-up",
+    "Interview"
+  ],
+  "proof": {
+    "title": "All they ever see is “Busy”.",
+    "text": "Trinday never passes on places, notes or guests, and titles only if you want it to. You don’t have to take our word for it: the code is open, and these lines are in it.",
+    "event": "Doctor with Mia",
+    "rows": [
+      [
+        "Time",
+        "Tue, 15:00–16:00"
+      ],
+      [
+        "Place",
+        "Market Street"
+      ],
+      [
+        "Note",
+        "Bring her vaccination card"
+      ],
+      [
+        "Guests",
+        "Family"
+      ]
+    ],
+    "range": "Your view on the left, your colleagues’ view on the right",
+    "read": "Read {recur} and {words} on GitHub"
+  },
+  "booking": {
+    "when": "30 minutes, Tuesday, 12 January",
+    "pick": "Pick a time, just as your guest would.",
+    "day": "Your Tuesday",
+    "travel": "Travel",
+    "team": "Stand-up",
+    "visit": "Client visit",
+    "kids": "Pick up the kids"
+  },
+  "prices": {
+    "term": "Payment",
+    "monthly": "Monthly",
+    "yearly": "Yearly, two months free",
+    "perMonth": "per month",
+    "perPerson": "per person and month",
+    "forever": "no time limit",
+    "free": "no credit card",
+    "plans": [
+      [
+        "Personal",
+        "For you and your family.",
+        "Start for free",
+        [
+          "All your calendars in one view",
+          "Two calendars block each other",
+          "A booking page with one event type",
+          "Browser and Linux"
+        ]
+      ],
+      [
+        "Pro",
+        "For freelancers and anyone with several accounts.",
+        "Try Pro",
+        [
+          "Any number of calendars block each other",
+          "Any number of event types",
+          "Travel times and buffers",
+          "Your own questions for guests"
+        ]
+      ],
+      [
+        "Team",
+        "For practices, agencies and consultancies.",
+        "Create a team",
+        [
+          "Everything in Pro for each person",
+          "A shared booking page",
+          "Bookings shared out in turn",
+          "Roles and handovers"
+        ]
+      ]
+    ],
+    "own": "On your own server",
+    "ownText": "Every feature, free, under the AGPL-3.0.",
+    "guide": "Read the guide",
+    "net": "All prices exclude VAT. Paid plans are only for businesses and the self-employed."
+  },
+  "script": {
+    "to": "to",
+    "kinds": [
+      "Intro call",
+      "Consultation",
+      "Follow-up"
+    ],
+    "money": "€{n}",
+    "year": "when paid yearly",
+    "month": "cancel any month",
+    "booked": "Booked: {from} to {to}. It is in the right calendar straight away, and the confirmation goes out by email."
+  },
+  "pages": {
+    "home": {
+      "path": "/en/",
+      "meta": "Trinday: Your family and work calendar in one",
+      "description": "Family blocks work, work blocks family. Trinday keeps iCloud, Google, Microsoft 365 and CalDAV in step, in both directions. Open source, from Germany.",
+      "hero": {
+        "title": "The calendar that has your back.",
+        "lead": "What’s on at home blocks work. What’s on at work blocks home. So nobody plans over your day any more.",
+        "more": "See how it works",
+        "fine": "Open source. Hosted in Germany."
+      },
+      "captions": [
+        [
+          "Someone at home adds an event.",
+          "Pick up the kids, Tuesday at three. The moment Trinday sees it, that time is taken at work and at your client’s too."
+        ],
+        [
+          "And the other way round.",
+          "Your presentation on Thursday shows up as busy in the family calendar. Nobody books the doctor on top of it."
+        ],
+        [
+          "For every account you have.",
+          "Your business, your client, your club. Each calendar knows when you’re busy. None of them knows why."
+        ],
+        [
+          "You see it all. In one place."
+        ]
+      ],
+      "story": "At the office, nobody knows you pick up the kids at three. At home, nobody knows you present at ten. So everyone plans right over you. Trinday tells both sides. And your day finally has a shape.",
+      "freelance": {
+        "title": "Three accounts. One freelancer. Zero back and forth.",
+        "text": "Your calendar, your company’s and your client’s know just one thing about each other: when you can’t. Who you’re working for is your business."
+      },
+      "booking": {
+        "title": "Send one link, not five emails.",
+        "text": "Guests can only book what is really free across all your calendars. Even the drive there is planned in."
+      },
+      "everyDay": "Built for every day.",
+      "bits": [
+        [
+          "Add it the way you say it",
+          "One sentence is enough. Trinday picks out the day and the time."
+        ],
+        [
+          "The call is already set up",
+          "Google Meet and Microsoft Teams go straight into the event."
+        ],
+        [
+          "Works without a signal",
+          "The Linux app carries on offline and catches up later."
+        ],
+        [
+          "Other cities, same column",
+          "More time zones sit right next to your own."
+        ]
+      ],
+      "quick": [
+        [
+          "Dentist tomorrow 3pm",
+          "Dentist",
+          "Tomorrow, 15:00–16:00"
+        ],
+        [
+          "School play Thursday 7pm",
+          "School play",
+          "Thursday, 19:00–20:00"
+        ],
+        [
+          "Client call Friday 10-11:30",
+          "Client call",
+          "Friday, 10:00–11:30"
+        ]
+      ],
+      "offline": [
+        [
+          "Event moved",
+          "saved offline"
+        ],
+        [
+          "Back online",
+          "up to date"
+        ]
+      ],
+      "cities": [
+        "Berlin",
+        "New York",
+        "Mumbai"
+      ],
+      "open": {
+        "title": "Your calendar is yours. So is the code.",
+        "text": "Trinday is open source. Read what happens to your events, help build it, or run all of it on your own server.",
+        "more": "Find out more"
+      },
+      "prices": {
+        "title": "Start for free.",
+        "text": "For you and your family, Trinday costs nothing. You only pay once you earn money with it."
+      },
+      "questions": {
+        "title": "Quick answers",
+        "list": [
+          [
+            "Does my family have to switch to Trinday too?",
+            "No. Everyone keeps adding events where they always have, such as the calendar on their iPhone. Only you connect your calendars to Trinday."
+          ],
+          [
+            "Can colleagues see what I do in my private life?",
+            "No. They see “Busy” and the time. If you like, you can share titles too, calendar by calendar."
+          ],
+          [
+            "What if an event shouldn’t block anything?",
+            "Mark it as “free”. Free and declined events are never copied."
+          ],
+          [
+            "Which calendars can I connect?",
+            "iCloud, Google Calendar, Microsoft 365, Nextcloud and other calendars that speak CalDAV."
+          ],
+          [
+            "Can I take my data with me?",
+            "Yes. You can export everything and delete your account yourself at any time."
+          ]
+        ]
+      }
+    },
+    "sync": {
+      "path": "/en/calendar-sync/",
+      "meta": "Sync Google, Outlook and iCloud calendars both ways | Trinday",
+      "description": "Sync Google Calendar with Outlook and iCloud, in both directions. An event in the family calendar blocks the time at work, and others only see “Busy”.",
+      "title": "Add it once. Blocked everywhere.",
+      "lead": "With calendar sync, an event in one calendar takes up the time in the others. In both directions, between iCloud, Google, Microsoft 365 and CalDAV.",
+      "events": [
+        "Doctor",
+        "Presentation",
+        "Review"
+      ],
+      "how": {
+        "title": "Set it up once, then forget it.",
+        "steps": [
+          [
+            "Connect your calendars",
+            "Sign in with Google or Microsoft, or enter an app-specific password for iCloud."
+          ],
+          [
+            "Choose the direction",
+            "Family blocks work, work blocks family, or both. For each calendar on its own."
+          ],
+          [
+            "Carry on as before",
+            "If someone moves the event, the block moves too. If it’s cancelled, the time is free again."
+          ]
+        ]
+      },
+      "questions": {
+        "title": "Good to know",
+        "list": [
+          [
+            "Will I see every event twice?",
+            "No. In Trinday you see each event exactly once. The blocks are only in the other calendars."
+          ],
+          [
+            "How far ahead does it block?",
+            "Events in a series are blocked for the next six months, and that window moves along every day."
+          ],
+          [
+            "What happens when I turn sync off?",
+            "Trinday removes its blocks from the other calendars."
+          ],
+          [
+            "Can I share the title?",
+            "Yes, for each calendar. The event is then marked as private for others. Anyone who may edit the calendar can read the title."
+          ]
+        ]
+      },
+      "end": [
+        "Add it once.",
+        "Everyone knows.",
+        "Done."
+      ]
+    },
+    "booking": {
+      "path": "/en/booking-pages/",
+      "meta": "Booking pages that know all your calendars | Trinday",
+      "description": "Guests only book what is really free, with travel times, your own questions and Google Meet or Microsoft Teams.",
+      "title": "Bookable when you really can.",
+      "lead": "Your booking page knows all your calendars. Guests only see the times that are free, and never why one is missing.",
+      "forTeams": "For teams",
+      "travel": {
+        "title": "The drive counts too.",
+        "text": "Trinday estimates from the postcodes how long you need to get there, and only offers times you can make. In Germany, Austria and Switzerland."
+      },
+      "how": {
+        "title": "Everything a booking needs.",
+        "steps": [
+          [
+            "Your rules",
+            "Available hours, buffers before and after, notice, and a daily limit."
+          ],
+          [
+            "Your questions",
+            "Ask what you need to know beforehand. The answers are in the event."
+          ],
+          [
+            "Email that works both ways",
+            "Guests get an invitation. If they decline in their mail app, the time is free again."
+          ]
+        ]
+      },
+      "questions": {
+        "title": "Quick answers",
+        "list": [
+          [
+            "Does my guest need an account?",
+            "No. A name and an email address are enough."
+          ],
+          [
+            "Can guests reschedule themselves?",
+            "Yes, with the link in their email. They can cancel there too."
+          ],
+          [
+            "Is a video call set up?",
+            "Yes, with Google Meet or Microsoft Teams, to match the calendar the event goes into."
+          ]
+        ]
+      },
+      "end": [
+        "Link sent.",
+        "Event booked.",
+        "Done."
+      ]
+    },
+    "teams": {
+      "path": "/en/round-robin-scheduling/",
+      "meta": "Round robin scheduling for teams | Trinday",
+      "description": "One booking page for the whole team. Trinday shares out bookings round robin and respects every calendar.",
+      "title": "One page. Your whole team.",
+      "lead": "Customers book with your team, not with one person. Trinday shares out the bookings and respects what’s in everyone’s calendar, private events included.",
+      "act": "Make a booking",
+      "how": {
+        "title": "Shared out fairly, your way.",
+        "steps": [
+          [
+            "In turn",
+            "Whoever has had the fewest goes next. With a priority and a share for each person."
+          ],
+          [
+            "Together",
+            "Everyone has to be there. Only times that suit all of you are offered."
+          ],
+          [
+            "Within limits",
+            "Decide how many bookings one person gets in a day and in a week."
+          ]
+        ]
+      },
+      "why": {
+        "title": "The team sees when. Not why.",
+        "text": "Everyone keeps their own calendar. If someone has a private commitment, the team only sees that the time is gone."
+      },
+      "end": [
+        "One page.",
+        "Everyone’s on it.",
+        "Fair."
+      ]
+    },
+    "open": {
+      "path": "/en/open-source/",
+      "meta": "Open source calendar you can self-host | Trinday",
+      "description": "Every line of code is public. Use Trinday with us in Germany or on your own server.",
+      "title": "Don’t trust us. Read the code.",
+      "lead": "A calendar knows where you are, who with and why. That’s why every line of Trinday’s code is public.",
+      "host": "Host it yourself",
+      "how": {
+        "title": "You can leave at any time.",
+        "steps": [
+          [
+            "With us",
+            "We run Trinday on servers in Germany. The credentials for your calendars are encrypted there."
+          ],
+          [
+            "With you",
+            "The server is a single image with database and sign-in. It fetches new versions itself and checks their signature first."
+          ],
+          [
+            "Somewhere else",
+            "Export and deletion are built in. Your calendars at Apple, Google and Microsoft stay where they are."
+          ]
+        ]
+      },
+      "license": {
+        "title": "AGPL-3.0, no small print.",
+        "text": "You may use, change and share Trinday. Anyone who offers a changed version as a service has to publish their changes as well."
+      },
+      "end": [
+        "Open.",
+        "Made in Germany.",
+        "Yours."
+      ]
+    },
+    "prices": {
+      "path": "/en/pricing/",
+      "meta": "Pricing | Trinday",
+      "description": "Free for you and your family, Pro for freelancers, Team for everyone who takes bookings together.",
+      "title": "Free for the family.",
+      "lead": "You only pay once Trinday helps you at work. Cancel any month, and start without a credit card.",
+      "compare": {
+        "title": "Compare the plans",
+        "rows": [
+          "All calendars in one view",
+          "Calendars that block each other",
+          "Event types to book",
+          "Google Meet and Microsoft Teams",
+          "Travel times and buffers",
+          "Your own questions for guests",
+          "Shared booking page",
+          "Bookings shared out in turn",
+          "Export and deletion"
+        ]
+      },
+      "questions": {
+        "title": "About the prices",
+        "list": [
+          [
+            "Is Team priced per person?",
+            "Yes. Everyone in the team then has all of Pro as well."
+          ],
+          [
+            "Can I switch at any time?",
+            "Yes, up straight away and down at the end of the period you’ve paid for."
+          ],
+          [
+            "What does my own server cost?",
+            "Trinday itself costs nothing. You only pay for your server."
+          ],
+          [
+            "Who can buy a paid plan?",
+            "Companies, freelancers and other self-employed people. For your family and everything private, Trinday is free."
+          ],
+          [
+            "Who is my contract with?",
+            "Julian Köhn in Neumünster, Germany, who provides Trinday. Kopexa GmbH in Kiel handles the payments."
+          ],
+          [
+            "How do I pay?",
+            "On Stripe’s page. Trinday never sees your card or account details."
+          ],
+          [
+            "Is VAT included?",
+            "No. All prices are net, and VAT is added where it applies."
+          ]
+        ]
+      }
+    },
+    "imprint": {
+      "path": "/en/legal-notice/",
+      "meta": "Legal notice | Trinday",
+      "description": "Legal notice of Trinday.",
+      "title": "Legal notice",
+      "parts": [
+        [
+          "Information under § 5 DDG",
+          "Julian Köhn<br>Unterjörn 19a<br>24536 Neumünster<br>Germany"
+        ],
+        [
+          "Contact",
+          "Email: <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>"
+        ],
+        [
+          "Responsible for the content",
+          "Julian Köhn, address as above"
+        ],
+        [
+          "Consumer dispute resolution",
+          "We are neither willing nor obliged to take part in dispute resolution proceedings before a consumer arbitration board."
+        ]
+      ]
+    },
+    "privacy": {
+      "path": "/en/privacy/",
+      "meta": "Privacy | Trinday",
+      "description": "How Trinday handles your data.",
+      "title": "Privacy",
+      "parts": [
+        [
+          "Who is responsible",
+          "Julian Köhn, Unterjörn 19a, 24536 Neumünster, Germany, email: <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>, is responsible for this website and the app. In this text, “we” means Julian Köhn as the provider of Trinday.",
+          "You can reach our data protection officer at Kopexa GmbH, Schauenburgerstraße 116, 24118 Kiel, Germany, and by email at <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a>."
+        ],
+        [
+          "This website",
+          "These pages set no cookies, measure no visits and load nothing from other providers. Font and images come from the same server.",
+          "The pages are hosted by Hetzner Online GmbH in Germany. When you open one, the server logs the time, the address of the page, the amount of data, your browser and your IP address. Hetzner anonymises the IP address in the logs it keeps and deletes logs that are not anonymised after seven days. The basis is our legitimate interest in running the site securely (Art. 6(1)(f) GDPR)."
+        ],
+        [
+          "Account and sign-in",
+          "You sign in with your Google account. Google gives us your name, your email address and the ID of your account, but no access to your calendars. You allow that separately when you connect an account.",
+          "For each sign-in we store the IP address to detect misuse. This data stays until you delete your account. The basis is our contract with you (Art. 6(1)(b) GDPR) and, for the IP address, our legitimate interest in security (Art. 6(1)(f) GDPR).",
+          "In the browser, the app only sets cookies that are needed to sign in and to connect accounts. The sign-in cookie lasts 30 days or until you sign out. Settings and a copy of your events are also kept on your device, so that the app works offline. This does not require consent (§ 25(2) no. 2 TDDDG)."
+        ],
+        [
+          "Calendars and events",
+          "If you connect a calendar at Google, Microsoft, Apple or a CalDAV server, we store its events with title, time, place, notes and guests. We show them to you, sync changes in both directions and, if you want, add blocks to other calendars. A block contains the time, and the title only if you choose to share it.",
+          "The credentials for your calendars are encrypted on our server. If you disconnect an account, we delete its credentials and events. The basis is our contract with you (Art. 6(1)(b) GDPR). For details about other people in your events, it is our legitimate interest in providing your calendar (Art. 6(1)(f) GDPR)."
+        ],
+        [
+          "Data from Google",
+          "Trinday uses data from Google Calendar only to show and change your events and, if you want, to block time in other calendars. We do not sell it, do not use it for advertising and do not train AI with it.",
+          "The use of information received from Google Workspace scopes will adhere to the <a href=\"https://developers.google.com/terms/api-services-user-data-policy\">Google User Data Policy</a>, including the Limited Use requirements. You can disconnect access in Trinday or withdraw it in your Google account at any time."
+        ],
+        [
+          "Booking pages",
+          "Anyone who books an appointment gives their name, their email address and answers to the host’s questions, and an address for appointments in person. The person or team they book with receives these details, and they are part of the event in the host’s calendar.",
+          "We send confirmations and changes by email through a mailbox at Hetzner. Hetzner keeps logs of sent mail for seven days at most. Our server reads replies from guests and then deletes them from the mailbox. It estimates travel times itself from postcodes and asks no other service.",
+          "The details stay until the host deletes their account. The basis is the arrangement of the appointment (Art. 6(1)(b) GDPR). If a company uses the booking page, it is responsible for this data itself and we process it on its behalf."
+        ],
+        [
+          "Payment",
+          "Using Trinday is free until you choose a paid plan. Paid plans cannot be booked yet. Once they can, the following applies.",
+          "Kopexa GmbH handles the payments for paid plans for us. It uses Stripe for this, namely the Irish company Stripe Payments Europe, Limited. You pay on Stripe’s page. You only enter card and account details there, and we never see them. Kopexa and Stripe receive what they need for the payment and the invoice, such as name, email address, billing address, plan and amount. Stripe tells us whether the payment went through.",
+          "Stripe processes the payments on behalf of Kopexa GmbH. For some purposes, such as preventing fraud, it is itself the controller. Data can reach the USA in the process. Stripe, LLC states that it takes part in the EU-US Data Privacy Framework. <a href=\"https://stripe.com/privacy\">Stripe’s privacy policy</a> says more.",
+          "The basis is our contract with you (Art. 6(1)(b) GDPR). Commercial and tax law require us to keep invoices, even if you delete your account (Art. 6(1)(c) GDPR)."
+        ],
+        [
+          "Who receives data",
+          "Hetzner Online GmbH, Gunzenhausen, runs servers, backups and the mailbox on our behalf in Germany.",
+          "Kopexa GmbH and Stripe process payments once there are paid plans, and only those of people who pay. Kopexa also handles data protection requests.",
+          "Google, Microsoft, Apple or your own CalDAV server only receive data if you sign in there or connect a calendar. Data can reach the USA in the process. Google and Microsoft are certified under the EU-US Data Privacy Framework. The privacy notices of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and Apple also apply.",
+          "The desktop app asks GitHub (USA) for new versions. GitHub sees your IP address and the version of the app, but neither your account nor your events. If you click “Show on map”, OpenStreetMap opens with the place of the event.",
+          "The <a href=\"/en/subprocessors/\">list of subprocessors</a> names every service. The <a href=\"/en/security/\">security page</a> explains how we protect data."
+        ],
+        [
+          "How long we keep data",
+          "We keep your data for as long as your account exists. If you delete it in the app, it is removed from the database at once. So that an old backup cannot bring your account back, we remember its ID for another 30 days.",
+          "We delete encrypted backups after 30 days at the latest. Logs of access to stored credentials are kept for 90 days at most."
+        ],
+        [
+          "Your rights",
+          "You can ask for access to your data and for its correction, deletion, restriction and transfer (Art. 15 to 20 GDPR). Export and deletion are right there in the app. For everything else, write to <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a>.",
+          "<strong>Objection:</strong> Where we process data on the basis of our legitimate interest, you can object at any time on grounds relating to your particular situation (Art. 21 GDPR).",
+          "You can complain to any data protection authority. The one responsible for us is the Unabhängiges Landeszentrum für Datenschutz Schleswig-Holstein, Holstenstraße 98, 24103 Kiel, Germany. We make no automated decisions with legal effect and do no profiling."
+        ],
+        [
+          "Last updated",
+          "December 2026"
+        ]
+      ]
+    },
+    "family": {
+      "path": "/en/family-calendar-app/",
+      "meta": "Family calendar app that knows about work too | Trinday",
+      "description": "School run, football, dentist: events in the family calendar block your work calendar by themselves, and the other way round. Free and open source.",
+      "title": "The family calendar your job knows about.",
+      "lead": "Someone at home adds “Pick up the kids”, and the time is taken at work as well. Your presentation shows up as “Busy” in the family calendar. So nobody plans over anybody else.",
+      "columns": [
+        "Family",
+        "Work",
+        "Club"
+      ],
+      "events": [
+        "Pick up the kids",
+        "Presentation",
+        "Training"
+      ],
+      "why": {
+        "title": "Your family changes nothing.",
+        "text": "The family calendar stays where it is: in iCloud, at Google or on your Nextcloud. Everyone keeps adding events in the app they already have on their phone. Only you connect the calendar to Trinday."
+      },
+      "how": {
+        "title": "Three steps to a shared plan.",
+        "steps": [
+          [
+            "Create a shared calendar",
+            "If you don’t have one yet, create a calendar in iCloud or Google and share it with the family."
+          ],
+          [
+            "Connect it to Trinday",
+            "You connect the family calendar and your work calendar. It all happens in the browser."
+          ],
+          [
+            "Let it block",
+            "You choose what blocks what. At home and at the office, people only see when you can’t."
+          ]
+        ]
+      },
+      "questions": {
+        "title": "What families ask",
+        "list": [
+          [
+            "What does it cost?",
+            "Nothing for you and your family. On the free plan, two calendars block each other, such as family and work."
+          ],
+          [
+            "Does everyone in the family need an account?",
+            "No. It’s enough if you connect the family calendar. Everyone else keeps using it as before."
+          ],
+          [
+            "Will colleagues see what we’re up to?",
+            "No. The work calendar only says “Busy”, unless you choose to share the title."
+          ],
+          [
+            "Is there a phone app?",
+            "Not yet. Trinday runs in the browser, on your phone too, and as an app for Linux. You still see your events in Apple’s or Google’s calendar alongside it."
+          ],
+          [
+            "Does every family event block my time?",
+            "Yes, unless it’s marked as free or you declined it. Mark events that don’t concern you as free, or keep them in a calendar of their own."
+          ]
+        ]
+      },
+      "end": [
+        "Football’s in.",
+        "Meeting’s in.",
+        "Everyone knows."
+      ]
+    },
+    "outlook": {
+      "path": "/en/sync-google-calendar-with-outlook/",
+      "meta": "How to sync Google Calendar with Outlook: 3 ways | Trinday",
+      "description": "Bring Google Calendar and Outlook together by subscribing, importing or syncing both ways. With steps and the limits of each.",
+      "title": "How to sync Google Calendar with Outlook.",
+      "lead": "There are three ways. Two are built into Google and Outlook, but they only show you events. If both calendars should know about each other, you need the third.",
+      "guide": "Go to the steps",
+      "compare": {
+        "title": "The three ways compared",
+        "head": [
+          "Subscribe by link",
+          "Import a file",
+          "Trinday"
+        ],
+        "rows": [
+          [
+            "Direction",
+            "one",
+            "one",
+            "both"
+          ],
+          [
+            "Picks up changes",
+            "yes, sometimes after more than 24 hours",
+            "no",
+            "yes, usually within minutes"
+          ],
+          [
+            "Blocks time in the other calendar",
+            "no, view only",
+            "yes, but never updated",
+            "yes"
+          ],
+          [
+            "What others see",
+            "depends on sharing",
+            "everything you import",
+            "only “Busy”"
+          ],
+          [
+            "Good for",
+            "a quick overview",
+            "moving once",
+            "two calendars that both count"
+          ]
+        ]
+      },
+      "source": "Source for subscribing and importing: help pages of Google and Microsoft, as of December 2026.",
+      "first": {
+        "title": "Show Google in Outlook",
+        "steps": [
+          [
+            "Copy the link in Google",
+            "On a computer, open the settings of the calendar in Google Calendar and go to “Integrate calendar”. Copy the “Secret address in iCal format”."
+          ],
+          [
+            "Subscribe in Outlook",
+            "In new Outlook or on the web, choose “Add calendar”, then “Subscribe from web”."
+          ],
+          [
+            "Paste the link",
+            "Paste the link, give it a name and import it. The calendar is read-only in Outlook."
+          ]
+        ]
+      },
+      "second": {
+        "title": "Show Outlook in Google",
+        "steps": [
+          [
+            "Publish in Outlook",
+            "Open “Shared calendars” in the calendar settings. Under “Publish a calendar”, choose the calendar and how much detail to show, then publish it."
+          ],
+          [
+            "Copy the ICS link",
+            "Outlook shows an HTML and an ICS link. Google needs the ICS link."
+          ],
+          [
+            "Add it in Google",
+            "On a computer, click the plus next to “Other calendars”, choose “From URL” and paste the link."
+          ]
+        ]
+      },
+      "care": {
+        "title": "Treat the link like a password.",
+        "text": "Anyone who has the secret address can read your calendar without signing in. Don’t pass it on, and reset it in Google if you did. In company accounts, publishing may be turned off."
+      },
+      "third": {
+        "title": "Both ways, with Trinday.",
+        "text": "You sign in to both accounts and choose which one blocks which. An event in Google takes the time in Outlook, and the other way round. Drag an event to see it."
+      },
+      "columns": [
+        "Private",
+        "Work",
+        "Family"
+      ],
+      "events": [
+        "Dentist",
+        "Presentation",
+        "Pick up the kids"
+      ],
+      "questions": {
+        "title": "Common questions",
+        "list": [
+          [
+            "Why doesn’t Outlook show my Google events right away?",
+            "Outlook fetches subscribed calendars on its own schedule. Microsoft says this can take more than 24 hours."
+          ],
+          [
+            "Does Trinday copy my events in full?",
+            "No, and that’s on purpose. The other calendar gets the time and, if you want, the title. Place, notes and guests stay where they are. You see everything in full in Trinday."
+          ],
+          [
+            "Does my computer have to be on?",
+            "No. The sync runs on our server in Germany, or on your own."
+          ],
+          [
+            "Does it work with iCloud?",
+            "Yes. Trinday also connects iCloud, Nextcloud and other CalDAV calendars. On the free plan two calendars block each other, from Pro on any number."
+          ],
+          [
+            "Will my company allow it?",
+            "That’s up to your company. With Microsoft 365, IT often has to approve new apps first. Ask before you connect a work calendar."
+          ]
+        ]
+      },
+      "end": [
+        "Google knows.",
+        "Outlook knows.",
+        "Done."
+      ]
+    },
+    "calendly": {
+      "path": "/en/calendly-alternative/",
+      "meta": "Open source Calendly alternative, hosted in Germany | Trinday",
+      "description": "Trinday is a booking page and a calendar in one: open source and hosted in Germany. An honest comparison with Calendly, including prices and limits.",
+      "title": "The Calendly alternative that is a calendar.",
+      "lead": "Calendly is very good at sending booking links. Trinday does that too, and it’s also the calendar where your family, your company and your clients come together. Open code, run in Germany.",
+      "compare": {
+        "title": "Side by side",
+        "head": [
+          "Trinday",
+          "Calendly"
+        ],
+        "rows": [
+          [
+            "Free",
+            "one event type, two calendars block each other",
+            "one event type, one connected calendar"
+          ],
+          [
+            "For individuals, paid yearly",
+            "€5 a month plus VAT",
+            "$10 a month"
+          ],
+          [
+            "For teams, paid yearly",
+            "€10 per person a month plus VAT",
+            "$16 per person a month"
+          ],
+          [
+            "Where the data is",
+            "calendars and bookings in Germany",
+            "USA and other countries"
+          ],
+          [
+            "Code",
+            "public, AGPL-3.0",
+            "not public"
+          ],
+          [
+            "On your own server",
+            "yes, free",
+            "no"
+          ],
+          [
+            "Comes with a calendar",
+            "yes",
+            "no, connects yours"
+          ],
+          [
+            "Payment when booking",
+            "no",
+            "Stripe and PayPal"
+          ],
+          [
+            "CRM",
+            "no",
+            "HubSpot, Salesforce and more"
+          ]
+        ]
+      },
+      "source": "Details about Calendly come from the pricing page and the data processing addendum on calendly.com, viewed on 24 December 2026. Calendly is a trademark of Calendly LLC.",
+      "law": {
+        "title": "What about the GDPR?",
+        "text": "Calendly processes data in the USA and is certified for that under the EU-US Data Privacy Framework. So it isn’t forbidden, but you have to explain the transfer in your privacy notice. With Trinday, bookings are stored in Germany or on your own server. If you connect a Google or Microsoft calendar, the appointment is there as well."
+      },
+      "show": {
+        "title": "How your guests book.",
+        "text": "No sign-up, no detours. Pick a time on the left and watch your day on the right."
+      },
+      "how": {
+        "title": "Which one suits you?",
+        "steps": [
+          [
+            "Choose Trinday",
+            "if you have several calendars that should know about each other, and if hosting in Germany or open code matters to you."
+          ],
+          [
+            "Choose Calendly",
+            "if guests should pay when they book, or if appointments have to land in HubSpot or Salesforce by themselves."
+          ],
+          [
+            "Use both",
+            "if you want to try it first. Connect your calendar to Trinday and keep your old booking link running for now."
+          ]
+        ]
+      },
+      "questions": {
+        "title": "About switching",
+        "list": [
+          [
+            "How do I move?",
+            "Connect your calendar, set up your event types and hours again, and send out the new link. There is no automatic import from Calendly."
+          ],
+          [
+            "What happens to existing bookings?",
+            "They are in your calendar and stay there. Trinday respects them as soon as the calendar is connected."
+          ],
+          [
+            "Can Trinday share out bookings in a team?",
+            "Yes, on the Team plan: in turn or together, with limits per day and week."
+          ],
+          [
+            "Does Trinday create video calls?",
+            "Yes, with Google Meet or Microsoft Teams. Zoom isn’t included."
+          ]
+        ]
+      },
+      "end": [
+        "Link sent.",
+        "Calendar full.",
+        "All clear."
+      ]
+    },
+    "security": {
+      "path": "/en/security/",
+      "meta": "Security: what Trinday protects and what’s missing | Trinday",
+      "description": "How Trinday protects calendars and credentials, where the data is, and what we don’t have yet. You can check every statement in the code.",
+      "title": "What we protect. And what’s still missing.",
+      "lead": "Your calendar holds your life. So here is exactly how Trinday handles it, including where we aren’t finished yet.",
+      "report": "Report a vulnerability",
+      "data": {
+        "title": "Your data",
+        "steps": [
+          [
+            "Encrypted credentials",
+            "Passwords and tokens for your calendars are stored in the database encrypted with AES-256-GCM, with a separate key for each person. <a href=\"https://github.com/juliankoehn/trinday/blob/main/crates/store-pg/src/vault.rs\">See the code</a>"
+          ],
+          [
+            "Strictly separated",
+            "For calendars, events and bookings, the database itself also checks who they belong to. A mistake in the app alone doesn’t open anyone else’s calendar. <a href=\"https://github.com/juliankoehn/trinday/blob/main/crates/store-pg/migrations/0001_init.sql\">See the code</a>"
+          ],
+          [
+            "Nothing in the logs",
+            "We log the kind of request, its result and how long it took. Titles, addresses and contents of events never appear there. <a href=\"https://github.com/juliankoehn/trinday/blob/main/crates/server/src/lib.rs\">See the code</a>"
+          ]
+        ]
+      },
+      "server": {
+        "title": "The server",
+        "steps": [
+          [
+            "In Germany",
+            "Trinday runs at Hetzner in Germany. Connections from outside are encrypted with TLS, and browsers may only connect that way."
+          ],
+          [
+            "Little to attack",
+            "The system is a fixed image with no package manager and no shell to log in to. For operation it only knows a few fixed commands. <a href=\"https://github.com/juliankoehn/trinday/blob/main/deploy/image/trinday.yml\">See the code</a>"
+          ],
+          [
+            "Signed updates",
+            "The server only installs versions with a valid signature, and never an older one. If a new version doesn’t answer, it goes back to the one before. <a href=\"https://github.com/juliankoehn/trinday/blob/main/deploy/image/ops/update\">See the code</a>"
+          ]
+        ]
+      },
+      "access": {
+        "title": "Access and backups",
+        "steps": [
+          [
+            "Only the rights we need",
+            "At Google we only ask for events and the list of your calendars, at Microsoft only for calendars. No access to mail, contacts or files."
+          ],
+          [
+            "Encrypted backups",
+            "A backup is made every night and deleted after 30 days at the latest. The key that opens it isn’t on the server. <a href=\"https://github.com/juliankoehn/trinday/blob/main/deploy/image/ops/backup\">See the code</a>"
+          ],
+          [
+            "Deleted means deleted",
+            "If you delete your account, your data leaves the database at once, and the backups after 30 days at the latest."
+          ]
+        ]
+      },
+      "gaps": {
+        "title": "What we don’t have yet",
+        "list": [
+          [
+            "Are my events end-to-end encrypted?",
+            "No. The server has to read events to sync them and to work out free times. Unlike credentials, they have no extra encryption in the database. Whoever runs the server could technically see them."
+          ],
+          [
+            "Are there certificates or an audit report?",
+            "No. Trinday has neither a certificate such as ISO 27001 nor a security audit by a third party. The code is open, but that doesn’t replace an audit."
+          ],
+          [
+            "What happens if the server goes down?",
+            "Then Trinday can’t be reached, as there is no second server. Your calendars at Apple, Google and Microsoft keep working. Trinday is also away for about a minute during updates."
+          ],
+          [
+            "Are the backups kept somewhere else?",
+            "At first they are on the same server. We copy them to another place by hand, not automatically yet."
+          ],
+          [
+            "Can I sign in without Google?",
+            "Not yet. Your sign-in is as safe as your Google account. Turn on 2-Step Verification there."
+          ],
+          [
+            "How many people are behind this?",
+            "Trinday is small. There is nobody on call around the clock."
+          ]
+        ]
+      },
+      "found": {
+        "title": "Found a vulnerability?",
+        "text": "Write to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>, ideally with steps to reproduce it. Please don’t report it publicly on GitHub before it’s fixed, and don’t access other people’s data. If an incident affects your data, we will tell you."
+      },
+      "end": [
+        "Said openly.",
+        "Open code.",
+        "Sleep well."
+      ]
+    },
+    "processors": {
+      "path": "/en/subprocessors/",
+      "meta": "Subprocessors and connected services | Trinday",
+      "description": "Every service that processes data for Trinday or that you connect yourself, with purpose, data and location.",
+      "title": "Who sees your data.",
+      "lead": "Hetzner processes data on our behalf. Kopexa takes care of data protection requests. Once there are paid plans, payments through Kopexa and Stripe join them. To sign in, you currently need a Google account. All other services only come in when you use them yourself.",
+      "ours": {
+        "title": "On our behalf",
+        "head": [
+          "Purpose",
+          "Data",
+          "Location"
+        ],
+        "rows": [
+          [
+            "Hetzner Online GmbH, cloud",
+            "server, database and backups",
+            "all data, credentials encrypted",
+            "Germany"
+          ],
+          [
+            "Hetzner Online GmbH, web hosting",
+            "this website, email about bookings",
+            "access logs; name, email, title, time, place and message of a booking",
+            "Germany"
+          ],
+          [
+            "Kopexa GmbH",
+            "data protection requests; planned: handling payments",
+            "content of the request; later name, email, billing address, plan and amount",
+            "Germany"
+          ],
+          [
+            "Stripe Payments Europe (planned)",
+            "payments for paid plans",
+            "name, email, billing address, plan, amount and payment details",
+            "Ireland, USA as well"
+          ]
+        ]
+      },
+      "oursNote": "The open source software FerrisKey manages sign-in on our own server. For now, it is always Google that confirms who you are.",
+      "yours": {
+        "title": "Only if you use them",
+        "head": [
+          "Purpose",
+          "Data",
+          "Location"
+        ],
+        "rows": [
+          [
+            "Google sign-in",
+            "signing in",
+            "name, email and ID of your account",
+            "USA as well"
+          ],
+          [
+            "Google Calendar",
+            "syncing calendars",
+            "events and the list of your calendars",
+            "USA as well"
+          ],
+          [
+            "Microsoft 365",
+            "syncing calendars",
+            "events and the list of your calendars",
+            "USA as well, depending on the account"
+          ],
+          [
+            "Apple iCloud",
+            "syncing calendars",
+            "events of the connected calendars",
+            "USA as well"
+          ],
+          [
+            "Nextcloud and other CalDAV servers",
+            "syncing calendars",
+            "events of the connected calendars",
+            "wherever your server is"
+          ],
+          [
+            "GitHub",
+            "updates of the Linux app",
+            "IP address and version of the app",
+            "USA"
+          ],
+          [
+            "OpenStreetMap",
+            "map, only after you click",
+            "place of the event and IP address",
+            "United Kingdom and EU"
+          ]
+        ]
+      },
+      "yoursNote": "The Linux app loads your profile picture directly from the provider you sign in with, which is Google.",
+      "other": {
+        "title": "What about the contact address?",
+        "text": "Hetzner forwards mail to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> to the operator’s mailbox. It is on a server of their own, also at Hetzner. Requests to <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> go to the data protection mailbox of Kopexa GmbH."
+      },
+      "changes": {
+        "title": "When something changes",
+        "text": "If we add a service, it’s listed here before it receives any data. Every change to the list can be traced in the <a href=\"https://github.com/juliankoehn/trinday/blob/main/docs/subprocessors.md\">public history on GitHub</a>. As of 24 December 2026."
+      },
+      "end": [
+        "A short list.",
+        "The rest for you.",
+        "All in the open."
+      ],
+      "stripe": {
+        "title": "Planned: Stripe for payments",
+        "text": "Stripe isn’t in use yet and only concerns people who pay. You enter card and account details on Stripe’s page, and Trinday never sees them. Stripe works on behalf of Kopexa GmbH, which handles the payments for us, but is itself the controller for some purposes, such as protection against fraud. <a href=\"https://stripe.com/privacy\">Privacy at Stripe</a>"
+      }
+    }
+  },
+  "uses": "Use cases"
+}
