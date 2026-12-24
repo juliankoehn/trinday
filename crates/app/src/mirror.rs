@@ -161,5 +161,5 @@ fn copy_at(target: Uuid, when: When) -> Event {
         answer: None,
         when,
     };
-    Event { id: Uuid::new_v4(), calendar_id: target, details, rule: None, exceptions: vec![], task: None, locked: Some(Lock::Copy), organizer: None, version: 0 }
+    Event { id: Uuid::new_v4(), calendar_id: target, details, rule: None, exceptions: vec![], task: None, locked: Some(Lock::Copy), organizer: None, call: None, version: 0 }
 }

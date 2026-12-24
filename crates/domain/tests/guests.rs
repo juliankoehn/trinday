@@ -28,7 +28,7 @@ fn save(event: &Event, raw: &str) -> String {
     unfold(&write(event, Some(raw), None, &owner(), now()).unwrap())
 }
 fn edit(event: &Event, details: Details) -> Edit {
-    Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id, task: None, own_zone: true }
+    Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id, task: None, call: None, own_zone: true }
 }
 
 const INVITED: &str = "ORGANIZER;CN=\"Kim; Chefin\":MAILTO:Kim@Example.com\nATTENDEE;PARTSTAT=ACCEPTED;ROLE=CHAIR:mailto:kim@example.com\nATTENDEE;CN=Ich;RSVP=TRUE;PARTSTAT=NEEDS-ACTION;X-KEEP=1:MAILTO:Alias@example.com\nATTENDEE;CN=Lou;ROLE=OPT-PARTICIPANT;PARTSTAT=DECLINED:mailto:lou@example.com\n";

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::event::Text;
 
@@ -11,6 +11,25 @@ pub enum Service {
     Teams,
     Zoom,
     Jitsi,
+}
+
+/// A video call that the provider of the calendar still has to make. Its link becomes the place of the event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Call {
+    Meet,
+    Teams,
+}
+impl Call {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Meet => "meet",
+            Self::Teams => "teams",
+        }
+    }
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Meet, Self::Teams].into_iter().find(|call| call.name() == name)
+    }
 }
 
 /// A video call named in an event. The address lets anyone in, so `Debug` hides it.

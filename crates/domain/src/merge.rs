@@ -73,6 +73,7 @@ fn fields(base: &Event, mine: &Event, theirs: &Event) -> Merged {
         let series = |e: &Event| (schedule(e), e.exceptions.clone());
         ((event.details.when, event.rule), event.exceptions) = pick(&series(base), &series(mine), &series(theirs), &mut conflict);
     }
+    event.call = pick(&base.call, &mine.call, &theirs.call, &mut conflict).filter(|_| event.details.location.expose().is_empty());
     if schedule(&event) != schedule(theirs) {
         guests::ask_again(&mut event);
     }

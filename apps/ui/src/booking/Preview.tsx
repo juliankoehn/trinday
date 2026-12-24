@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { Picker } from "../book/Picker"
 import type { Range, Where } from "../book/api"
 import { Summary } from "../book/Summary"
+import { CALLS } from "../calls"
 import { viewTz } from "../dates"
 import { locale } from "../i18n"
 import type { OfferSection } from "../route"
@@ -33,7 +34,7 @@ export function Preview({ draft, page, section, preview, home }: { draft: Offer;
   if (section === "after") {
     const { title, thanks, redirect, confirm, minutes, places } = cleaned(draft)
     const ticket: Ticket = {
-      id: draft.id, host: page.name, title: title || w.newOffer, location: places[0]?.text ?? "", placeByGuest: false, start: sample, end: new Date(Date.parse(sample) + minutes * 60_000).toISOString(), status: confirm ? "pending" : "accepted", reason: "",
+      id: draft.id, host: page.name, title: title || w.newOffer, location: places[0]?.text ?? "", placeByGuest: false, call: CALLS.find((call) => call === places[0]?.kind), start: sample, end: new Date(Date.parse(sample) + minutes * 60_000).toISOString(), status: confirm ? "pending" : "accepted", reason: "",
       visitor: { name: w.previewGuest, email: "kim@example.com", notes: "", tz: viewTz(), lang: locale }, handle: page.handle, slug: draft.slug, confirm, mail: true, thanks, redirect,
     }
     return <div inert><Summary ticket={ticket} zone={viewTz()} title={confirm ? w.asked : w.done} over={false} /></div>

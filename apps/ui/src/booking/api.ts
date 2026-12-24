@@ -1,8 +1,10 @@
+import type { Call } from "../calls"
+
 /** From and until, in minutes since midnight. A day ends at 1440. */
 export type Hours = [number, number]
 export type Schedule = { id: string; name: string; tz: string; /** The address the user sets out from. */ home: string; /** Starts with Monday. */ weekly: Hours[][]; /** Replaces the hours of single days. Without any the day is off. */ days: Record<string, Hours[]> }
-/** `phone` and `guest` are filled in by the visitor, so they have no text here. */
-export type PlaceKind = "address" | "online" | "phone" | "guest"
+/** `phone` and `guest` are filled in by the visitor, and calls get their link later, so they have no text here. */
+export type PlaceKind = "address" | "online" | Call | "phone" | "guest"
 export type Place = { id: string; kind: PlaceKind; text: string }
 export type QuestionKind = "short" | "long" | "number" | "phone" | "date" | "one" | "many" | "check"
 export type Question = { id: string; label: string; hint: string; kind: QuestionKind; required: boolean; options: string[] }
@@ -48,4 +50,4 @@ export type BookingCommand =
 export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[]; /** The times depend on the place, so it is asked for first. */ travel?: boolean }
 /** What a visitor picked and filled in. A question that is agreed to has the answer "✓". */
 export type Choices = { minutes?: number; place?: string; detail?: string; answers: Record<string, string[]> }
-export type Ticket = { id: string; host: string; title: string; location: string; placeByGuest: boolean; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }
+export type Ticket = { id: string; host: string; title: string; location: string; placeByGuest: boolean; /** Its link is still to come. */ call?: Call | null; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }

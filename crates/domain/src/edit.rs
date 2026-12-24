@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::event::{Details, Error, Event, Exception, Task, When, validate};
 use crate::guests::{ask_again, carry_over, reopen};
+use crate::meeting::Call;
 use crate::recur::{Series, Until, span, to_local, to_utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +27,8 @@ pub struct Edit {
     pub calendar_id: Uuid,
     #[serde(default)]
     pub task: Option<Task>,
+    #[serde(default)]
+    pub call: Option<Call>,
     /// The user chose the zone of `when`. Otherwise it is only the one they look from, and the event keeps its own.
     #[serde(default)]
     pub own_zone: bool,
@@ -39,14 +42,17 @@ pub struct Changes {
 }
 
 impl Changes {
-    fn write(upsert: Vec<Event>) -> Result<Self, Error> {
+    fn write(mut upsert: Vec<Event>) -> Result<Self, Error> {
+        for event in upsert.iter_mut().filter(|event| !event.details.location.expose().is_empty()) {
+            event.call = None;
+        }
         upsert.iter().try_for_each(validate)?;
         Ok(Self { upsert, delete: vec![] })
     }
 }
 
 pub fn create(edit: Edit, id: Uuid) -> Result<Changes, Error> {
-    let mut event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, locked: None, organizer: None, version: 0 };
+    let mut event = Event { id, calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, exceptions: vec![], task: edit.task, locked: None, organizer: None, call: edit.call, version: 0 };
     event.details.answer = None;
     ask_again(&mut event);
     Changes::write(vec![from_first_date(event)?])
@@ -59,7 +65,7 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
         edit.details.when = edit.details.when.in_zone_of(&event.details.when)?;
     }
     let Some(rule) = &event.rule else {
-        let mut next = Event { calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, task: edit.task, ..event.clone() };
+        let mut next = Event { calendar_id: edit.calendar_id, details: edit.details, rule: edit.rule, task: edit.task, call: edit.call, ..event.clone() };
         if next.details.when != event.details.when || next.rule.is_some() {
             ask_again(&mut next);
         }
@@ -91,6 +97,7 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
                 task: None,
                 locked: None,
                 organizer: None,
+                call: edit.call,
                 version: 0,
             };
             Changes::write(vec![with_exception(event, date, None), single])
@@ -212,6 +219,7 @@ fn change_all(event: &Event, date: NaiveDateTime, mut edit: Edit, roll: i64) -> 
 
     let mut next = event.clone();
     next.calendar_id = edit.calendar_id;
+    next.call = edit.call;
     let update = |details: &mut Details| {
         let new = &edit.details;
         replace(&shown.title, &new.title, &mut details.title);

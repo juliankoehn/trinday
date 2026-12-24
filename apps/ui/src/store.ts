@@ -56,7 +56,7 @@ const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((item) 
 const result = <T>({ mine, merged }: ItemEdit<T>) => (merged === undefined ? mine : merged)
 
 /** Events kept by an older version lack the later fields. */
-const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, guests: [], answer: null, task: null, locked: null, organizer: null, ...(event as Partial<CalendarEvent>), version: 0 })
+const plainEvent = (event: CalendarEvent) => JSON.stringify({ color: null, free: false, private: false, guests: [], answer: null, task: null, locked: null, organizer: null, call: null, ...(event as Partial<CalendarEvent>), version: 0 })
 export function sameEvent(a?: CalendarEvent | null, b?: CalendarEvent | null) {
   return a && b ? plainEvent(a) === plainEvent(b) : !a && !b
 }

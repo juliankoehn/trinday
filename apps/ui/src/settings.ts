@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import type { Call } from "./calls"
 import { setViewTz } from "./dates"
 import { guessPlace, type Place } from "./holidays"
 
@@ -12,6 +13,8 @@ export type Settings = {
   remind: number | null
   /** The same for a whole day. */
   remindAllDay: number | null
+  /** Where a new event with a time takes place. `text` only counts for `text`. */
+  usualPlace: { kind: "none" | "text" | Call; text: string }
   /** Shown beside the own time. */
   zones: string[]
   weekends: boolean
@@ -28,7 +31,7 @@ export type Settings = {
   /** `null` follows the system. Read by `i18n` before anything is drawn. */
   language: string | null
 }
-const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null, language: null }
+const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, usualPlace: { kind: "none", text: "" }, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null, language: null }
 
 /** A zone this system does not know would break every time on screen. */
 function known(tz: string | null) {

@@ -3,7 +3,9 @@ import type { ReactNode } from "react"
 import { languages, t } from "../i18n"
 import { ALL_DAY, describeMinutes, TIMED } from "../reminders"
 import type { Section } from "../route"
+import { type Call, CALLS } from "../calls"
 import type { Settings } from "../settings"
+import { Sign, signOfService } from "./brands"
 import { Choice } from "./Choice"
 import { Icon, type IconName } from "./icons"
 import { cityOf, offsetOf } from "../zones"
@@ -12,7 +14,7 @@ import { Toggle } from "./Toggle"
 import { type UpdateState, VersionRow } from "./Updates"
 import { ZonePicker } from "./ZonePicker"
 
-type Props = { settings: Settings; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
+type Props = { settings: Settings; /** Those a connected account can make. */ calls: Call[]; hasShell: boolean; updates?: UpdateState; /** The section about the account, when there is one. */ account?: ReactNode; /** The section about integrations, with its own headings. */ integrations: ReactNode; /** The section about busy copies. */ mirrors: ReactNode; section: Section; onSection: (section: Section) => void; onChange: (part: Partial<Settings>) => void }
 
 export const Row = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => (
   <div className="flex min-h-14 items-center gap-6 border-t border-line py-2.5 first:border-t-0 phone:flex-wrap phone:gap-y-2">
@@ -31,7 +33,8 @@ const nameOf = (tag: string) => {
 }
 const ICONS: Record<Section, IconName> = { general: "settings", place: "pin", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
 
-export function Preferences({ settings, hasShell, updates, account, integrations, mirrors, section, onSection, onChange }: Props) {
+export function Preferences({ settings, calls, hasShell, updates, account, integrations, mirrors, section, onSection, onChange }: Props) {
+  const usual = settings.usualPlace
   const toggle = (name: "preview" | "notify" | "background" | "weekends", title: string, text: string) => (
     <Row title={title} text={text}>
       <Toggle label={title} checked={settings[name]} onChange={(on) => onChange({ [name]: on })} />
@@ -82,6 +85,21 @@ export function Preferences({ settings, hasShell, updates, account, integrations
           {section === "place" && <PlaceSettings settings={settings} onChange={onChange} />}
           {section === "events" && (
             <>
+              <Row title={t.usualPlace} text={calls.length ? t.usualPlaceText : t.usualPlaceConnect}>
+                <span className="flex w-48 flex-col gap-1.5">
+                  <Choice
+                    label={t.usualPlace}
+                    value={usual.kind}
+                    items={[
+                      { value: "none", label: t.noPlace },
+                      ...CALLS.filter((call) => calls.includes(call) || usual.kind === call).map((call) => ({ value: call, label: t.services[call], mark: <Sign name={signOfService(call)} /> })),
+                      { value: "text", label: t.ownPlace, mark: <Icon name="pin" /> },
+                    ]}
+                    onChange={(kind) => onChange({ usualPlace: { ...usual, kind: kind as typeof usual.kind } })}
+                  />
+                  {usual.kind === "text" && <input aria-label={t.ownPlace} value={usual.text} maxLength={1000} onChange={(event) => onChange({ usualPlace: { ...usual, text: event.target.value } })} className="field" />}
+                </span>
+              </Row>
               <Row title={t.defaultReminder} text={t.defaultReminderText}>
                 <span className="w-48">
                   <Choice

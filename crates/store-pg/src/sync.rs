@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::vault::{Key, new_key, open, seal};
 use crate::{PgStore, Tx, delete_event, hide, text, to_event, write_event};
 
-pub(crate) const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.version";
+pub(crate) const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.notes, e.time, e.rule, e.exceptions, e.reminders, e.color, e.free, e.private, e.task, e.locked, e.guests, e.answer, e.organizer, e.call, e.version";
 
 impl PgStore {
     /// The key of the user, made when it is needed first.

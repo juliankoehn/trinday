@@ -45,7 +45,7 @@ export function mergeGuests(base: Guest[], mine: Guest[], theirs: Guest[]): Gues
 }
 
 /** What guests hear about when it changes. */
-export const publicPart = ({ title, location, notes, when, rule, guests }: Edit) => JSON.stringify([title, location, notes, when, rule, guests.map(({ email, optional }) => [email, optional]).sort()])
+export const publicPart = ({ title, location, call, notes, when, rule, guests }: Edit) => JSON.stringify([title, location, call ?? null, notes, when, rule, guests.map(({ email, optional }) => [email, optional]).sort()])
 
 export const ANSWERS = ["accepted", "tentative", "declined", "open"] as const satisfies Answer[]
 export const countAnswers = (guests: Guest[]) => ANSWERS.map((answer) => [answer, guests.filter((guest) => guest.answer === answer).length] as const).filter(([, n]) => n > 0)

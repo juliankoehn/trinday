@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use domain::{Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
+use domain::{Call, Details, Event, Lock, Owner, Reading, Text, has_guests, merge, read, same_content, with_local, without_answers, write};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -876,6 +876,30 @@ fn discard(known: Known, calendar: Uuid, owner: &Owner) -> Settled {
     }
 }
 
+/// What the provider has, without what it added when it made the call that `wished` asks for.
+fn before_call(mut theirs: Event, wished: &Event) -> Event {
+    if wished.call.is_none() {
+        return theirs;
+    }
+    let plain = |text: &Text| text.expose().split_whitespace().collect::<Vec<_>>().join(" ");
+    let undo = |theirs: &mut Details, wished: &Details| {
+        theirs.location.clone_from(&wished.location);
+        // Microsoft writes the way into the call below the notes.
+        if plain(&theirs.notes).starts_with(&plain(&wished.notes)) {
+            theirs.notes.clone_from(&wished.notes);
+        }
+    };
+    theirs.call = wished.call;
+    undo(&mut theirs.details, &wished.details);
+    for exception in &mut theirs.exceptions {
+        let known = wished.exceptions.iter().find(|known| known.original == exception.original).and_then(|known| known.details.as_ref());
+        if let (Some(theirs), Some(wished)) = (&mut exception.details, known) {
+            undo(theirs, wished);
+        }
+    }
+    theirs
+}
+
 /// Brings together what the provider has now and what the app has.
 /// Where both changed the same, the app's side counts, and a change counts more than a deletion.
 fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uuid, owner: &Owner) -> Option<Settled> {
@@ -924,7 +948,7 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
     let Some(mine) = mine else {
         // Deleted here, and nothing new there: it still has to go.
         let base = sent.or(base.as_ref());
-        if unconfirmed || base.is_some_and(|base| base.locked == Some(Lock::Copy)) || base.is_some_and(|base| same_content(&without_answers(base), &without_answers(&theirs)) && base.locked == theirs.locked) {
+        if unconfirmed || base.is_some_and(|base| base.locked == Some(Lock::Copy)) || base.is_some_and(|base| same_content(&without_answers(base), &without_answers(&before_call(theirs.clone(), base))) && base.locked == theirs.locked) {
             return Some(settled(Write::Nothing, Some(id), None));
         }
         let id = if moved { Uuid::new_v4() } else { id };
@@ -933,13 +957,21 @@ fn decide(news: &News, known: Option<Known>, sent: Option<&Event>, calendar: Uui
 
     let theirs = Event { version: mine.version, ..with_local(theirs, &mine) };
     // An unfinished creation: what is there came from here.
-    let base = with_local(sent.cloned().or(base).unwrap_or_else(|| theirs.clone()), &mine);
+    let base = with_local(sent.cloned().or(base).unwrap_or_else(|| before_call(theirs.clone(), &mine)), &mine);
     // Nobody could change such an event here, so any difference only comes from reading it anew.
     let merged = if matches!(mine.locked, Some(Lock::Guests | Lock::Format | Lock::Foreign)) { theirs.clone() } else { merge(Some(&base), Some(&mine), Some(&theirs)).event.unwrap_or_else(|| theirs.clone()) };
     let merged = Event { locked: theirs.locked, organizer: theirs.organizer.clone(), version: mine.version, ..merged };
     let synced = same_content(&merged, &theirs).then_some(mine.version);
     let write = if merged == mine { Write::Nothing } else { Write::Save(Box::new(merged)) };
     Some(settled(write, Some(id), synced))
+}
+
+/// Whose calendars such a video call comes with.
+pub fn maker_of(call: Call) -> &'static str {
+    match call {
+        Call::Meet => "googleCalendar",
+        Call::Teams => "microsoft365",
+    }
 }
 
 /// The colour of the app that comes closest to one of a provider.
@@ -965,5 +997,62 @@ pub fn nearest_color(hex: &str) -> &'static str {
         hue if hue < 295.0 => "purple",
         hue if hue < 345.0 => "pink",
         _ => "red",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::When;
+
+    use super::*;
+
+    const ID: Uuid = Uuid::from_u128(1);
+    const CALENDAR: Uuid = Uuid::from_u128(9);
+    const LINK: &str = "https://teams.microsoft.com/l/meetup-join/x";
+
+    fn owner() -> Owner {
+        Owner { tz: "Europe/Berlin".into(), addresses: vec!["kim@example.com".into()], mark: "m".into(), calendars: vec![] }
+    }
+    fn asking() -> Event {
+        let when = When::timed("2027-01-15T10:00", "2027-01-15T11:00", "Europe/Berlin").unwrap();
+        let details = Details { title: "Runde".into(), location: "".into(), notes: "Bitte\nvorbereiten".into(), reminders: vec![], color: None, free: false, private: false, guests: vec![], answer: None, when };
+        Event { id: ID, calendar_id: CALENDAR, details, rule: None, exceptions: vec![], task: None, locked: None, organizer: None, call: Some(Call::Teams), version: 3 }
+    }
+    fn made() -> Event {
+        let event = asking();
+        Event { call: None, details: Details { location: LINK.into(), notes: "Bitte vorbereiten\n____\nJoin".into(), ..event.details.clone() }, ..event }
+    }
+    fn raw(event: &Event) -> Text {
+        write(event, None, None, &owner(), chrono::DateTime::UNIX_EPOCH).unwrap().as_str().into()
+    }
+    /// The provider now has `theirs`. Without `base` nobody heard yet whether it has the event at all.
+    fn settle(base: Option<&Event>, mine: Option<Event>, theirs: &Event) -> Settled {
+        let remote = Remote { path: "p".into(), etag: base.map(|_| "1".into()), raw: base.map(raw), event_id: Some(ID), copy: false };
+        let news = News::Is(Resource { path: "p".into(), etag: "2".into(), raw: raw(theirs) });
+        decide(&news, Some(Known { remote, event: mine }), None, CALENDAR, &owner()).unwrap()
+    }
+
+    #[test]
+    fn a_deleted_event_does_not_come_back_with_its_link() {
+        let settled = settle(Some(&asking()), None, &made());
+        assert!(matches!(settled.write, Write::Nothing) && settled.synced.is_none(), "it still has to go");
+        let moved = Event { calendar_id: Uuid::from_u128(8), ..asking() };
+        assert!(matches!(settle(Some(&asking()), Some(moved), &made()).write, Write::Nothing));
+        // What someone changed there still counts.
+        let theirs = Event { details: Details { title: "Neu".into(), ..made().details }, ..made() };
+        assert!(matches!(settle(Some(&asking()), None, &theirs).write, Write::Save(_)));
+    }
+
+    #[test]
+    fn the_link_arrives_after_an_interrupted_creation() {
+        let settled = settle(None, Some(asking()), &made());
+        assert_eq!(settled.synced, Some(3));
+        let Write::Save(event) = settled.write else { panic!("nothing was saved") };
+        assert_eq!((event.call, event.details.location.expose(), event.details.notes.expose()), (None, LINK, made().details.notes.expose()));
+        // What was changed here meanwhile is kept.
+        let mine = Event { details: Details { title: "Neu".into(), ..asking().details }, ..asking() };
+        let settled = settle(None, Some(mine), &made());
+        let Write::Save(event) = settled.write else { panic!("nothing was saved") };
+        assert_eq!((settled.synced, event.details.title.expose(), event.details.location.expose()), (None, "Neu", LINK));
     }
 }

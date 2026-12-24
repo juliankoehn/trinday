@@ -1,13 +1,13 @@
 import type { ReactNode } from "react"
 import type { Ticket } from "../booking/api"
 import { inTz, longDay, w } from "../booking/words"
-import { formatTime } from "../i18n"
-import { Icon, type IconName } from "../parts/icons"
+import { formatTime, t } from "../i18n"
+import { Sign, type SignName, signOfPlace, signOfService } from "../parts/brands"
 import { cityOf } from "../zones"
 import { icsOf } from "./ics"
 import { calendarLinks, isSafe } from "./links"
 
-export const Fact = ({ icon, children }: { icon: IconName; children: ReactNode }) => <li className="flex items-start gap-2.5"><span className="mt-0.5 text-mute"><Icon name={icon} /></span><span className="min-w-0 wrap-anywhere">{children}</span></li>
+export const Fact = ({ icon, children }: { icon: SignName; children: ReactNode }) => <li className="flex items-start gap-2.5"><span className="mt-0.5 text-mute"><Sign name={icon} /></span><span className="min-w-0 wrap-anywhere">{children}</span></li>
 export const Heading = ({ children }: { children: ReactNode }) => <h1 className="text-2xl font-semibold tracking-tight text-balance wrap-anywhere">{children}</h1>
 
 function download(ticket: Ticket) {
@@ -32,7 +32,8 @@ export function Summary({ ticket, zone, title, over }: { ticket: Ticket; zone: s
         <Fact icon="calendar"><strong className="font-semibold">{longDay(start)}</strong></Fact>
         <Fact icon="clock">{formatTime(start)}–{formatTime(end)} <span className="text-mute">({cityOf(zone)})</span></Fact>
         <Fact icon="user">{ticket.title}, {ticket.host}</Fact>
-        {ticket.location && <Fact icon={link ? "video" : "pin"}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{ticket.location}</a> : ticket.location}</Fact>}
+        {ticket.call && <Fact icon={signOfService(ticket.call)}>{w.callSoon(t.services[ticket.call])}</Fact>}
+        {ticket.location && <Fact icon={signOfPlace(ticket.location)}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{ticket.location}</a> : ticket.location}</Fact>}
       </ul>
       {ticket.status === "accepted" && !over && (
         <section aria-label={w.addToCalendar} className="mb-6">

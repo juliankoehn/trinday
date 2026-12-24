@@ -1,5 +1,7 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog"
 import { useEffect, useState } from "react"
+import type { Calendar } from "../api"
+import { type Call, MAKERS } from "../calls"
 import { Icon, type IconName } from "../parts/icons"
 import { Toggle } from "../parts/Toggle"
 import { OFFER_SECTIONS, type OfferSection, pathOf, useGuard } from "../route"
@@ -21,6 +23,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
   const { setup, state, run, item, section, onItem, onGo, onMessage, confirm, onCreated } = part
   const page = setup.page!
   const calendars = [...state.calendars.values()].filter((one) => !one.readOnly)
+  const makes = (call: Call, calendar?: Calendar) => state.connections.some((one) => one.id === calendar?.connection && one.provider === MAKERS[call])
   const [saved, setSaved] = useState<Offer>(() => setup.offers.find((one) => one.id === item) ?? newOffer(setup, calendars[0]?.id ?? null))
   const [draft, setDraft] = useState(saved)
   const known = setup.offers.find((one) => one.id === saved.id)
@@ -42,7 +45,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
 
   async function save() {
     const offer = cleaned(draft)
-    const problem = problemOf(offer, setup, (id) => calendars.some((one) => one.id === id))
+    const problem = problemOf(offer, setup, (id) => calendars.some((one) => one.id === id), (call, id) => makes(call, calendars.find((one) => one.id === id)))
     if (problem) {
       go(problem.section)
       return setError(problem.text)
@@ -121,7 +124,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
         >
           <div className="max-w-170 px-8 py-5 phone:px-4">
             <h3 className="mb-3 text-[15px] font-semibold phone:sr-only">{w.sections[section]}</h3>
-            <Section {...part} draft={draft} known={known !== undefined} calendars={calendars} set={(change) => setDraft((now) => ({ ...now, ...change }))} />
+            <Section {...part} draft={draft} known={known !== undefined} calendars={calendars} makes={makes} set={(change) => setDraft((now) => ({ ...now, ...change }))} />
           </div>
         </form>
       </main>

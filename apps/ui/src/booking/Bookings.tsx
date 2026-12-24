@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
 import { formatTime, locale } from "../i18n"
+import { Sign, signOfPlace } from "../parts/brands"
 import { Icon, type IconName } from "../parts/icons"
 import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection } from "../route"
 import type { State, Store } from "../store"
@@ -181,7 +182,7 @@ function List({ setup, run, onMessage }: Part) {
                   <div>
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
-                  {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Icon name={/^https?:/.test(one.place) ? "video" : "pin"} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
+                  {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Sign name={signOfPlace(one.place)} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
                   </div>
                   <div className="max-w-160">
                   {one.answers.length > 0 && <dl className="mt-1.5 flex flex-col gap-1">{one.answers.map(({ question, answer }, i) => <div key={i} className={answer === AGREED ? "flex flex-row-reverse justify-end gap-1.5" : ""}><dt className="text-mute wrap-anywhere">{question}</dt><dd className="whitespace-pre-wrap wrap-anywhere">{answer}</dd></div>)}</dl>}
