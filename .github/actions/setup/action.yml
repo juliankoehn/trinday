@@ -3,7 +3,8 @@ description: Everything the builds need
 runs:
   using: composite
   steps:
-    - shell: bash
+    - if: runner.os == 'Linux'
+      shell: bash
       run: |
         sudo apt-get update -q
         sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
@@ -16,12 +17,15 @@ runs:
       run: |
         rustup toolchain install 1.100.0 --profile minimal --component clippy --target wasm32-unknown-unknown
         rustup default 1.100.0
+        # The Mac app is one for both kinds of processors.
+        [ "$RUNNER_OS" != macOS ] || rustup target add aarch64-apple-darwin x86_64-apple-darwin
         pnpm install --frozen-lockfile
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     # Has to be exactly the version of the library.
     - shell: bash
       run: |
-        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
-        name=wasm-bindgen-$version-x86_64-unknown-linux-musl
+        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p;}' Cargo.lock)
+        case $RUNNER_OS in macOS) system=aarch64-apple-darwin ;; *) system=x86_64-unknown-linux-musl ;; esac
+        name=wasm-bindgen-$version-$system
         mkdir -p .tools/bin
         curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz" | tar -xz -C .tools/bin --strip-components 1 "$name/wasm-bindgen"

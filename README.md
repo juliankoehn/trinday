@@ -24,7 +24,7 @@ scripts/dev
 
 ## Releases
 
-[Release Please](https://github.com/googleapis/release-please) collects the changes on `main` in a pull request. Merging it tags the version, and `.github/workflows/main.yml` builds, signs and publishes the package and the image of the server, which installs it by itself. Commits therefore follow [Conventional Commits](https://www.conventionalcommits.org): `feat:` and `fix:` show up in the changelog. If a release stays a draft, start the workflow by hand with its tag.
+[Release Please](https://github.com/googleapis/release-please) collects the changes on `main` in a pull request. Merging it tags the version, and `.github/workflows/main.yml` builds, signs and publishes the packages for Linux and macOS and the image of the server, which installs it by itself. Commits therefore follow [Conventional Commits](https://www.conventionalcommits.org): `feat:` and `fix:` show up in the changelog. If a release stays a draft, start the workflow by hand with its tag. The Mac app is not signed with a certificate from Apple yet; `scripts/sign-mac` lists the secrets that the environment `release` needs for that.
 
 ## Your own server
 

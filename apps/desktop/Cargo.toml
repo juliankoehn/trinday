@@ -11,7 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 domain = { path = "../../crates/domain" }
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 base64 = "0.22"
 notify-rust = "4.19"
 oauth = { path = "../../crates/oauth" }
@@ -20,8 +19,14 @@ serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
-tempfile = "3"
 serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }

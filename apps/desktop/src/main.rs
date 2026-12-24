@@ -171,7 +171,8 @@ fn map_of(place: &str) -> String {
 }
 
 fn browse(url: &str) -> Result<(), String> {
-    let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|_| "no browser")?;
+    let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+    let mut child = std::process::Command::new(opener).arg(url).spawn().map_err(|_| "no browser")?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -211,8 +212,11 @@ fn reveal(app: &AppHandle) {
     }
 }
 
-/// The notification server reads the text as markup.
+/// The notification server of Linux reads the text as markup.
 fn plain(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return text.into();
+    }
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
@@ -221,7 +225,11 @@ fn notify(app: &AppHandle, reminder: Reminder) {
     // Waiting for a click blocks until the notification is gone.
     std::thread::spawn(move || {
         let mut notification = notify_rust::Notification::new();
-        notification.appname("Trinday").icon(settings::ICON).summary(&reminder.title).body(&plain(&reminder.body)).action("default", "");
+        notification.appname("Trinday").icon(settings::ICON).summary(&reminder.title).body(&plain(&reminder.body));
+        // macOS reports a click by itself and would show this as a button without a word.
+        if cfg!(not(target_os = "macos")) {
+            notification.action("default", "");
+        }
         if let Some(call) = &reminder.join {
             notification.action("join", &call.label);
         }
@@ -271,6 +279,9 @@ fn main() {
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
         .setup(|app| {
+            // Otherwise macOS shows our notifications as those of the Finder.
+            #[cfg(target_os = "macos")]
+            let _ = notify_rust::set_application(&app.config().identifier);
             let schedule = Arc::new(Schedule::new(app.path().app_data_dir()?.join("reminded")));
             app.manage(schedule.clone());
             let app = app.handle().clone();
@@ -290,10 +301,12 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("failed to start")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                app.state::<Arc<Schedule>>().close();
-            }
+        .run(|app, event| match event {
+            RunEvent::Exit => app.state::<Arc<Schedule>>().close(),
+            // A click on the icon in the Dock.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { has_visible_windows: false, .. } => reveal(app),
+            _ => {}
         });
 }
 
