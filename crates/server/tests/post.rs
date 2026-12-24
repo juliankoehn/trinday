@@ -85,7 +85,7 @@ impl World {
         sqlx::query_scalar("select count(*) from booking_job").fetch_one(self.store.pool()).await.unwrap()
     }
     async fn receive(&self, mail: Incoming) -> bool {
-        self.service.receive(&self.out, mail).await.unwrap()
+        self.service.receive(mail).await.unwrap()
     }
 }
 fn subjects(letters: &[Letter]) -> Vec<&str> {
@@ -102,7 +102,7 @@ fn reply(booking: Uuid, answer: &str, from: &str) -> String {
     format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:{booking}@trinday\r\nSEQUENCE:1\r\nATTENDEE;PARTSTAT={answer}:mailto:{from}\r\nCOMMENT:Leider krank\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
 }
 fn answer(booking: Uuid) -> Incoming {
-    Incoming { from: GUEST.into(), about: vec![booking], automatic: false, bounce: false, calendar: None, text: String::new() }
+    Incoming { id: None, from: GUEST.into(), about: vec![booking], automatic: false, bounce: false, calendar: None, text: String::new() }
 }
 
 #[tokio::test]
@@ -155,7 +155,7 @@ async fn pressing_no_in_the_mail_program_cancels() {
         reply(booking, "DECLINED", "GAST@example.com")
     );
     let (port, said) = mailbox(vec![mail, "From: spam@example.com\r\nSubject: Hi\r\n\r\nKauf das\r\n".into()]).await;
-    collect(&world.service, &world.out, &Inbox::local(port, "termine".into(), "geheim \"x\"".into())).await.unwrap();
+    collect(&world.service, &Inbox::local(port, "termine".into(), "geheim \"x\"".into())).await.unwrap();
     let said = said.await.unwrap();
     assert!(said.contains("UID STORE 1 +FLAGS.SILENT (\\Seen \\Deleted)") && said.contains("UID STORE 2 +FLAGS.SILENT (\\Seen)") && said.contains("EXPUNGE"), "{said}");
 
@@ -330,4 +330,88 @@ async fn trouble_with_the_mail_service_loses_nothing() {
     world.sent().await;
     assert_eq!(world.waiting().await, 0);
     assert_eq!(host.wish(&booked["key"], json!({ "action": "show" })).await.1["mail"], false);
+}
+
+#[tokio::test]
+async fn words_wait_for_the_mail_service_and_come_once() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    let booking = id(&host.bookings().await[0]);
+    world.sent().await;
+    let mail = |id: &str, text: &str| Incoming { id: Some(id.into()), text: text.into(), ..answer(booking) };
+    world.out.fault.store(1, Ordering::Relaxed);
+    assert!(world.receive(mail("a@x", "Erstens")).await);
+    assert_eq!((world.sent().await.1.len(), world.waiting().await), (0, 1));
+    // The mailbox shows the same mail again when its mark got lost.
+    assert!(world.receive(mail("a@x", "Erstens")).await);
+    assert!(world.receive(mail("b@x", "Zweitens")).await);
+    world.out.fault.store(0, Ordering::Relaxed);
+    world.hurry().await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((guest.len(), own.len()), (0, 1));
+    assert!(own[0].text.contains("Erstens\n\nZweitens") && own[0].text.matches("Erstens").count() == 1, "{}", own[0].text);
+    assert!(world.receive(mail("b@x", "Zweitens")).await);
+    assert_eq!(world.sent().await.1.len(), 0);
+}
+
+#[tokio::test]
+async fn a_no_to_an_older_time_does_not_count() {
+    let world = World::new().await;
+    let host = world.open().await;
+    let (_, booked) = host.book("10:00").await;
+    let booking = id(&host.bookings().await[0]);
+    world.sent().await;
+    host.wish(&booked["key"], json!({ "action": "move", "start": text(wednesday("14:00")) })).await;
+    world.sent().await;
+    let no = |sequence: &str| Incoming { calendar: Some(reply(booking, "DECLINED", GUEST).replace("SEQUENCE:1", sequence)), ..answer(booking) };
+    assert!(world.receive(no("SEQUENCE:1")).await);
+    assert_eq!(host.bookings().await[0]["status"], "accepted");
+    assert!(world.receive(no("SEQUENCE:0")).await);
+    assert_eq!(host.bookings().await[0]["status"], "cancelled");
+}
+
+#[tokio::test]
+async fn too_many_mails_wait_instead_of_getting_lost() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    // Mail that does not get out uses nothing up.
+    world.out.fault.store(1, Ordering::Relaxed);
+    for _ in 0..5 {
+        world.hurry().await;
+        world.sent().await;
+    }
+    world.out.fault.store(0, Ordering::Relaxed);
+    world.hurry().await;
+    let mut sent = world.sent().await.0.len();
+    let mut event = host.events().await.remove(0);
+    for n in 0..30 {
+        event["location"] = json!(format!("Raum {n}"));
+        event = host.user.change(json!({ "events": { "upsert": [event] } })).await.1["events"][0].clone();
+        world.hurry().await;
+        sent += world.sent().await.0.len();
+    }
+    assert_eq!((sent, world.waiting().await), (30, 1));
+    assert_eq!(host.bookings().await[0]["undelivered"], false);
+}
+
+#[tokio::test]
+async fn a_lost_mail_to_the_host_says_nothing_about_the_guest() {
+    let world = World::new().await;
+    let host = world.open().await;
+    for (time, told, undelivered) in [("10:00", true, false), ("12:00", false, true)] {
+        host.book(time).await;
+        if told {
+            world.sent().await;
+            let booking = id(&host.bookings().await[0]);
+            assert!(world.receive(Incoming { text: "Hallo".into(), ..answer(booking) }).await);
+        }
+        world.out.fault.store(1, Ordering::Relaxed);
+        sqlx::query("update booking_job set failures = 12").execute(world.store.pool()).await.unwrap();
+        world.sent().await;
+        world.out.fault.store(0, Ordering::Relaxed);
+        assert_eq!(world.waiting().await, 0);
+        assert_eq!(host.bookings().await.iter().any(|booking| booking["undelivered"] == true), undelivered);
+    }
 }

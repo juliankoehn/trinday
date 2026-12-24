@@ -282,6 +282,19 @@ describe("the page for visitors", () => {
     expect(new Set(keys).size).toBe(1)
   })
 
+  it("says so when an earlier try had worked with another time", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.ticket = { ...api.ticket, start: api.slotsLeft[1] }
+    visit(api, "/b/ada/talk")
+    await pickDay(user, api.slotsLeft[0])
+    await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))
+    await user.type(screen.getByLabelText(w.yourName), "Gast")
+    await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+    await user.click(screen.getByRole("button", { name: w.book }))
+    expect(await screen.findByText(w.bookedBefore)).toBeTruthy()
+  })
+
   it("goes back from the form to the times", async () => {
     const user = userEvent.setup()
     const api = new FakePublic()

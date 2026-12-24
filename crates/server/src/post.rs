@@ -35,14 +35,14 @@ impl Post for Postman {
 fn incoming(mail: Received) -> Incoming {
     // Ours begin with the id of the booking.
     let about = mail.answers.iter().filter_map(|id| id.get(..36)?.parse().ok()).collect();
-    Incoming { from: mail.from, about, automatic: mail.automatic, bounce: mail.bounce, calendar: mail.calendar, text: mail.text }
+    Incoming { id: mail.id, from: mail.from, about, automatic: mail.automatic, bounce: mail.bounce, calendar: mail.calendar, text: mail.text }
 }
 
 /// Looks into the mailbox once.
-pub async fn collect<I: Identity, S: Store, P: Provider>(service: &Service<I, S, P>, post: &impl Post, inbox: &Inbox) -> Result<(), Fault> {
+pub async fn collect<I: Identity, S: Store, P: Provider>(service: &Service<I, S, P>, inbox: &Inbox) -> Result<(), Fault> {
     inbox
         .read(|mail| async move {
-            match service.receive(post, incoming(mail)).await {
+            match service.receive(incoming(mail)).await {
             Ok(true) => Verdict::Delete,
             Ok(false) => Verdict::Keep,
             Err(error) => {
@@ -55,10 +55,10 @@ pub async fn collect<I: Identity, S: Store, P: Provider>(service: &Service<I, S,
 }
 
 /// Runs as long as the server does.
-pub async fn collect_forever<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>, post: Arc<impl Post>, inbox: Inbox) {
+pub async fn collect_forever<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>, inbox: Inbox) {
     let mut wrong = 0;
     loop {
-        let pause = match collect(&service, &*post, &inbox).await {
+        let pause = match collect(&service, &inbox).await {
             Ok(()) => {
                 wrong = 0;
                 20

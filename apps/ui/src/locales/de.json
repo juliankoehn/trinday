@@ -745,6 +745,7 @@
     "keep": "Speichere diese Seite. Nur hier kannst du verschieben oder absagen.",
     "keepMail": "Eine E-Mail an {email} ist unterwegs. Darin steht auch der Link zu dieser Seite, auf der du verschieben oder absagen kannst.",
     "noAnswer": "Der Server hat nicht geantwortet. Versuch es noch einmal, gebucht wird trotzdem nur einmal.",
+    "bookedBefore": "Dein erster Versuch hatte doch geklappt, deshalb gilt diese Zeit. Du kannst den Termin hier verschieben.",
     "checkInput": "Bitte prüfe deine Angaben.",
     "changedMeanwhile": "Die Buchung hat sich inzwischen geändert.",
     "askHost": "Das geht hier nicht mehr. Bitte wende dich direkt an {name}.",

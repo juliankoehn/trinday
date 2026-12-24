@@ -16,8 +16,8 @@ const subscribe = (listener: () => void) => {
   for (const name of ["popstate", "hashchange", "moved"]) addEventListener(name, listener)
   return () => ["popstate", "hashchange", "moved"].forEach((name) => removeEventListener(name, listener))
 }
-function go(to: string, replace = false) {
-  history[replace ? "replaceState" : "pushState"](null, "", to)
+function go(to: string, replace = false, state: { other?: boolean } | null = null) {
+  history[replace ? "replaceState" : "pushState"](state, "", to)
   dispatchEvent(new Event("moved"))
 }
 
@@ -142,9 +142,10 @@ function Pick({ api, handle, slug }: { api: PublicApi; handle: string; slug: str
     setBusy(true)
     setNotice(undefined)
     try {
-      const { key } = await api.book(handle, slug, start!, { name: visitor.name.trim(), email: visitor.email.trim(), notes: visitor.notes.trim(), tz, lang: locale }, secret)
+      const { key, ticket } = await api.book(handle, slug, start!, { name: visitor.name.trim(), email: visitor.email.trim(), notes: visitor.notes.trim(), tz, lang: locale }, secret)
       // Going back must not lead to a form that books once more.
-      go(`/b#${key}`, true)
+      // After a lost answer the first try may have worked, with another time.
+      go(`/b#${key}`, true, { other: Date.parse(ticket.start) !== Date.parse(start!) })
     } catch (error) {
       const kind = kindOf(error)
       setNotice(kind === "invalid" ? w.checkInput : kind === "unreachable" ? w.noAnswer : troubleText(kind))
@@ -227,7 +228,7 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   const head = useRef<HTMLHeadingElement>(null)
   const [tz, setTz] = useState<string>()
   const [reason, setReason] = useState("")
-  const [notice, setNotice] = useState<string>()
+  const [notice, setNotice] = useState<string | undefined>(() => (history.state?.other ? w.bookedBefore : undefined))
   const [busy, setBusy] = useState(false)
   const [round, setRound] = useState(0)
   const [copied, setCopied] = useState<string>()

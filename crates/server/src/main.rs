@@ -52,7 +52,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
         Some((postman, inbox)) => {
             let postman = Arc::new(postman);
             tokio::spawn(service.clone().post_forever(postman.clone(), site.trim_end_matches('/').to_owned()));
-            tokio::spawn(collect_forever(service.clone(), postman, inbox));
+            tokio::spawn(collect_forever(service.clone(), inbox));
         }
         None => tracing::warn!("no mailbox is set, nobody gets mail about bookings"),
     }

@@ -74,7 +74,7 @@ impl Mailer {
         let message = self.message(mail).ok_or(Fault::Refused)?;
         match self.transport.send(message).await {
             Ok(_) => Ok(()),
-            Err(error) if error.is_permanent() => Err(Fault::Refused),
+            Err(error) if concerns_receiver(&error) => Err(Fault::Refused),
             Err(_) => Err(Fault::Later),
         }
     }
@@ -97,6 +97,13 @@ impl Mailer {
         let file = Attachment::new("invite.ics".into()).body(ics, ContentType::parse("application/ics").ok()?);
         message.multipart(MultiPart::mixed().multipart(same).singlepart(file)).ok()
     }
+}
+
+/// Other refusals, such as a wrong password or too many mails, are ours, and the same mail can go out later.
+fn concerns_receiver(error: &lettre::transport::smtp::Error) -> bool {
+    let code = error.status().map(|code| code.to_string());
+    // 5.7 is about who sends (RFC 3463).
+    matches!(code.as_deref(), Some("550" | "551" | "553")) && !error.to_string().contains(" 5.7.")
 }
 
 /// Keeps notes of absence away.

@@ -472,7 +472,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 }
             }
         }
-        Err(Error::Stale)
+        // Not `Stale`: that would say the booking itself no longer allows it.
+        Err(Error::Storage("a booking kept changing"))
     }
 
     /// After an event was written for someone from outside.

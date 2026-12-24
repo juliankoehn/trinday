@@ -30,6 +30,12 @@ impl<K: Eq + Hash> Attempts<K> {
         self.take_at(who, Instant::now())
     }
 
+    /// Without counting.
+    pub fn has_room(&self, who: &K) -> bool {
+        let guard = self.all.lock().unwrap();
+        guard.0.get(who).is_none_or(|(since, count)| *count < self.most || since.elapsed() >= self.span)
+    }
+
     fn take_at(&self, who: K, now: Instant) -> Result<(), Error> {
         let mut guard = self.all.lock().unwrap();
         let (all, swept) = &mut *guard;
@@ -63,6 +69,7 @@ mod tests {
         let (attempts, start) = (Attempts::new(10), Instant::now());
         assert!((0..10).all(|_| attempts.take_at("one", start).is_ok()));
         assert_eq!(attempts.take_at("one", start + TEN_MINUTES / 2), Err(Error::TooMany));
+        assert!(!attempts.has_room(&"one") && attempts.has_room(&"other"));
         assert_eq!(attempts.take_at("other", start), Ok(()));
         assert_eq!(attempts.take_at("one", start + TEN_MINUTES), Ok(()));
     }

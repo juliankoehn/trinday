@@ -7,6 +7,7 @@ use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use uuid::Uuid;
 
+use crate::post::plan;
 use crate::vault::seal;
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
 
@@ -134,8 +135,7 @@ impl BookingStore for PgStore {
         }
         sync::touch(&mut tx, ws, &events, &calendars).await?;
         // Last, so it does not wait like changes in the calendar.
-        let post = sqlx::query("insert into booking_job (workspace_id, booking_id, user_id) values ($1, $2, $3) on conflict (workspace_id, booking_id) do update set due_at = now(), failures = 0");
-        post.bind(ws).bind(booking.id).bind(visit.user_id()).execute(&mut *tx).await.map_err(hide)?;
+        plan(&mut tx, visit, booking.id).await?;
         tx.commit().await.map_err(hide)
     }
 }

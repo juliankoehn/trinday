@@ -36,6 +36,7 @@ fn reads_what_programs_answer() {
     let reply = read_reply(text).unwrap();
     assert_eq!((reply.uid.as_str(), reply.email.expose(), reply.answer, reply.comment.expose()), ("abc", "gast@example.com", Answer::Declined, "Leider krank, sorry"));
     assert_eq!(read_reply(&text.replace("DECLINED", "ACCEPTED")).unwrap().answer, Answer::Accepted);
+    assert_eq!((reply.sequence, read_reply(&text.replace("SEQUENCE:0", "SEQUENCE:4")).unwrap().sequence), (None, Some(4)));
     for wrong in [text.replace("REPLY", "REQUEST"), text.replace("UID:abc\r\n", ""), text.replace("UID:abc", "ATTENDEE:mailto:b@example.com\r\nUID:abc"), "kaputt".into()] {
         assert_eq!(read_reply(&wrong), None);
     }

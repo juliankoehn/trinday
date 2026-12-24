@@ -24,6 +24,8 @@ const AT_ONCE: usize = 50;
 /// What matters of a mail that came in.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Received {
+    /// Its own id, when it has one.
+    pub id: Option<String>,
     /// In lower case.
     pub from: String,
     /// The ids of the mails it answers or could not deliver, the newest first, without what follows the `@`.
@@ -135,5 +137,6 @@ pub fn read(raw: &[u8]) -> Received {
     }
     let calendar = mail.parts().filter(|part| part.is_content_type("text", "calendar") || part.is_content_type("application", "ics")).find_map(|part| String::from_utf8(part.decoded().into_owned()).ok());
     let automatic = report || header("Auto-Submitted").is_some_and(|value| !value.starts_with("no")) || header("X-Autoreply").is_some() || header("Precedence").is_some_and(|value| ["bulk", "junk", "auto_reply", "list"].contains(&value.as_str()));
-    Received { from, answers, automatic, bounce, calendar, text: mail.body_text(0).map(|text| text.into_owned()).unwrap_or_default() }
+    let id = mail.message_id().filter(|id| id.len() <= 250 && !id.contains('\0')).map(str::to_owned);
+    Received { id, from, answers, automatic, bounce, calendar, text: mail.body_text(0).map(|text| text.into_owned()).unwrap_or_default() }
 }

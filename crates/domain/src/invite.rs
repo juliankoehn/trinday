@@ -65,6 +65,8 @@ pub struct Reply {
     pub email: Text,
     pub answer: Answer,
     pub comment: Text,
+    /// Of the invitation they answered. Some programs leave it out or always write 0.
+    pub sequence: Option<i32>,
 }
 
 /// `None` for anything that is no answer of exactly one person.
@@ -81,6 +83,7 @@ pub fn read_reply(text: &str) -> Option<Reply> {
         uid: event.value("UID")?.trim().to_owned(),
         email: guest.mail().filter(|email| valid_email(email))?.as_str().into(),
         answer: guest.answer(),
+        sequence: event.value("SEQUENCE").and_then(|sequence| sequence.trim().parse().ok()).filter(|sequence| *sequence > 0),
         comment: comment.chars().take(1000).collect::<String>().trim().into(),
     })
 }

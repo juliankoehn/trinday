@@ -52,6 +52,7 @@ pub trait Post: Send + Sync + 'static {
 
 /// A mail that came in.
 pub struct Incoming {
+    pub id: Option<String>,
     /// In lower case.
     pub from: String,
     /// The bookings that the mails it answers were about.
@@ -92,6 +93,8 @@ pub struct Draft {
     pub told: Option<Told>,
     pub host_told: Option<Told>,
     pub sequence: i32,
+    /// What they wrote and the user was not mailed yet.
+    pub unsaid: Text,
     pub by_guest: bool,
     pub host: Text,
     pub host_tz: String,
@@ -113,17 +116,28 @@ pub trait PostStore: Send + Sync + 'static {
     fn visit_about(&self, booking: Uuid) -> impl Future<Output = Result<Option<Visit>, Error>> + Send;
     fn undelivered(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     fn answered(&self, visit: Visit, booking: Uuid, answer: Answer) -> impl Future<Output = Result<(), Error>> + Send;
-    fn said(&self, visit: Visit, booking: Uuid, words: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Keeps what they wrote and plans the mail about it, unless `mail` was the last one that did so.
+    fn said(&self, visit: Visit, booking: Uuid, mail: Option<&str>, words: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Unless they wrote more meanwhile.
+    fn passed_on(&self, visit: Visit, booking: Uuid, words: &str) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-/// Strangers can enter any address, so nobody gets more than this.
+#[derive(PartialEq, Eq)]
+enum Waiting {
+    Guest,
+    Host,
+}
+
+/// Per day. Strangers can enter any address, and a mailbox that sends too much gets closed.
 pub(crate) struct Limits {
     guests: Attempts<String>,
     hosts: Attempts<String>,
+    pages: Attempts<Uuid>,
+    all: Attempts<()>,
 }
 impl Default for Limits {
     fn default() -> Self {
-        Self { guests: Attempts::within(DAY, 30), hosts: Attempts::within(DAY, 200) }
+        Self { guests: Attempts::within(DAY, 30), hosts: Attempts::within(DAY, 200), pages: Attempts::within(DAY, 300), all: Attempts::within(DAY, 2000) }
     }
 }
 
@@ -150,10 +164,13 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             for job in jobs {
                 match self.deliver(post, site, &job).await {
-                    Ok(true) => self.store.letter_done(&job).await?,
-                    Ok(false) if job.failures >= MOST_FAILURES => {
+                    Ok(None) => self.store.letter_done(&job).await?,
+                    Ok(Some(waiting)) if job.failures >= MOST_FAILURES => {
                         tracing::warn!("a mail about a booking was given up");
-                        self.store.undelivered(job.visit, job.booking).await?;
+                        if waiting == Waiting::Guest {
+                            self.store.undelivered(job.visit, job.booking).await?;
+                            self.tell(job.visit.workspace_id());
+                        }
                         self.store.letter_done(&job).await?;
                     }
                     other => {
@@ -167,45 +184,66 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
     }
 
-    /// Whether nothing is left to say.
-    async fn deliver(&self, post: &impl Post, site: &str, job: &Job) -> Result<bool, Error> {
-        let Some(draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(true) };
-        let booking = &draft.booking;
-        if booking.end < Utc::now() {
-            return Ok(true);
+    /// Only what reached the mail service counts, and what is too much for today waits.
+    async fn hand_over(&self, post: &impl Post, visit: Visit, letter: Letter, most: &Attempts<String>) -> Result<(), Unsent> {
+        let (Limits { pages, all, .. }, page, to) = (&self.letters, visit.workspace_id(), letter.to.clone());
+        if !(most.has_room(&to) && pages.has_room(&page) && all.has_room(&())) {
+            tracing::warn!("too many mails for one day");
+            return Err(Unsent::Later);
         }
-        let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
-        let now = Told { status: booking.status, start: booking.start, end: booking.end, location };
-        if draft.told.as_ref() != Some(&now) {
-            let sequence = draft.sequence + 1;
-            let mut arrived = true;
-            if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
-                arrived = self.letters.guests.take(letter.to.clone()).is_ok()
-                    && match post.send(letter).await {
+        let sent = post.send(letter).await;
+        if sent != Err(Unsent::Later) {
+            let _ = (most.take(to), pages.take(page), all.take(()));
+        }
+        sent
+    }
+
+    /// Whose mail still has to go out, if any.
+    async fn deliver(&self, post: &impl Post, site: &str, job: &Job) -> Result<Option<Waiting>, Error> {
+        let Some(draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(None) };
+        let booking = &draft.booking;
+        if booking.end >= Utc::now() {
+            let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
+            let now = Told { status: booking.status, start: booking.start, end: booking.end, location };
+            if draft.told.as_ref() != Some(&now) {
+                let sequence = draft.sequence + 1;
+                let mut arrived = true;
+                if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
+                    arrived = match self.hand_over(post, job.visit, letter, &self.letters.guests).await {
                         Ok(()) => true,
                         Err(Unsent::Refused) => false,
-                        Err(Unsent::Later) => return Ok(false),
+                        Err(Unsent::Later) => return Ok(Some(Waiting::Guest)),
                     };
-            }
-            self.store.told_guest(job.visit, booking.id, &now, sequence, arrived).await?;
-            if !arrived {
-                self.tell(job.visit.workspace_id());
-            }
-        }
-        let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start));
-        if !same {
-            if let Some(letter) = to_host(&draft, &now, site).filter(|letter| self.letters.hosts.take(letter.to.clone()).is_ok()) {
-                if post.send(letter).await == Err(Unsent::Later) {
-                    return Ok(false);
+                }
+                self.store.told_guest(job.visit, booking.id, &now, sequence, arrived).await?;
+                if !arrived {
+                    self.tell(job.visit.workspace_id());
                 }
             }
-            self.store.told_host(job.visit, booking.id, &now).await?;
+            let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start));
+            if !same {
+                if let Some(letter) = to_host(&draft, &now, site) {
+                    if self.hand_over(post, job.visit, letter, &self.letters.hosts).await == Err(Unsent::Later) {
+                        return Ok(Some(Waiting::Host));
+                    }
+                }
+                self.store.told_host(job.visit, booking.id, &now).await?;
+            }
         }
-        Ok(true)
+        let words = draft.unsaid.expose();
+        if !words.is_empty() {
+            if let Some(letter) = said_to_host(&draft, words) {
+                if self.hand_over(post, job.visit, letter, &self.letters.hosts).await == Err(Unsent::Later) {
+                    return Ok(Some(Waiting::Host));
+                }
+            }
+            self.store.passed_on(job.visit, booking.id, words).await?;
+        }
+        Ok(None)
     }
 
     /// Whether the mail was about a booking, so nobody has to look at it.
-    pub async fn receive(&self, post: &impl Post, mail: Incoming) -> Result<bool, Error> {
+    pub async fn receive(&self, mail: Incoming) -> Result<bool, Error> {
         let reply = mail.calendar.as_deref().and_then(read_reply);
         let named = reply.as_ref().and_then(|reply| reply.uid.get(..36)?.parse().ok());
         let mut found = None;
@@ -228,6 +266,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Ok(false);
         }
         if let Some(reply) = reply.filter(|_| named == Some(id)) {
+            // About a time that no longer holds. The newer invitation asks them again.
+            if reply.sequence.is_some_and(|sequence| sequence < draft.sequence) {
+                return Ok(true);
+            }
             if reply.answer != Answer::Declined {
                 self.store.answered(visit, id, reply.answer).await?;
                 self.tell(visit.workspace_id());
@@ -239,7 +281,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 // Only the user can take that event apart.
                 Err(Error::Refused) => {
                     let kept = [words(&draft.host_lang).declined_but_kept.as_str(), reply.comment.expose()].join("\n");
-                    self.pass_on(post, visit, &draft, kept.trim()).await.map(|()| true)
+                    self.pass_on(visit, id, mail.id.as_deref(), kept.trim()).await.map(|()| true)
                 }
                 Err(error) => Err(error),
             };
@@ -247,20 +289,17 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if !mail.automatic {
             let words = own_words(&mail.text);
             if !words.is_empty() {
-                self.pass_on(post, visit, &draft, &words).await?;
+                self.pass_on(visit, id, mail.id.as_deref(), &words).await?;
             }
         }
         Ok(true)
     }
 
-    async fn pass_on(&self, post: &impl Post, visit: Visit, draft: &Draft, words: &str) -> Result<(), Error> {
-        if let Some(letter) = said_to_host(draft, words).filter(|letter| self.letters.hosts.take(letter.to.clone()).is_ok()) {
-            if post.send(letter).await == Err(Unsent::Later) {
-                return Err(Error::Provider);
-            }
-        }
-        self.store.said(visit, draft.booking.id, words).await?;
+    /// The words go out with the other mail, so nothing is lost or said twice when that fails.
+    async fn pass_on(&self, visit: Visit, booking: Uuid, mail: Option<&str>, words: &str) -> Result<(), Error> {
+        self.store.said(visit, booking, mail, words).await?;
         self.tell(visit.workspace_id());
+        self.posting.notify_one();
         Ok(())
     }
 }

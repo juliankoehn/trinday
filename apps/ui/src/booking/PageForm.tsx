@@ -6,6 +6,7 @@ import { Icon } from "../parts/icons"
 import { locale } from "../i18n"
 import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
+import { useGuard } from "../route"
 import { tauri } from "../shell"
 import type { Page } from "./api"
 import { AddressInput, type Part, siteOf } from "./Bookings"
@@ -13,8 +14,10 @@ import { isSlug } from "./hours"
 import { Field } from "./Offers"
 import { copyLink, w } from "./words"
 
-export function PageForm({ setup, state, run, onMessage, page }: Part & { page: Page }) {
+export function PageForm({ setup, state, run, onMessage, confirm, page }: Part & { page: Page }) {
   const [edit, setEdit] = useState(page)
+  const [initial, setInitial] = useState(page)
+  useGuard(edit !== initial && JSON.stringify(edit) !== JSON.stringify(initial), () => confirm(w.discardTitle, w.discardText, w.discard))
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const link = `${siteOf(setup)}/b/${page.handle}`
@@ -26,7 +29,9 @@ export function PageForm({ setup, state, run, onMessage, page }: Part & { page: 
     const failure = await run({ action: "savePage", page: { ...edit, lang: locale, name: edit.name.trim(), ignored: edit.ignored.filter((id) => state.calendars.has(id)) }, tz: viewTz(), hours: w.workHours })
     setBusy(false)
     setError(failure && (failure === "stale" ? w.handleTaken : w.failed))
-    if (!failure) onMessage(w.saved)
+    if (failure) return
+    setInitial(edit)
+    onMessage(w.saved)
   }
   return (
     <form

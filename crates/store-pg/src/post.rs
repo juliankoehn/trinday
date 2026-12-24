@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, to_booking};
 use crate::vault::open;
-use crate::{PgStore, hide, text};
+use crate::{PgStore, Tx, hide, text};
 
 impl PostStore for PgStore {
     async fn letters_due(&self, lease: Duration, most: i64) -> Result<Vec<Job>, Error> {
@@ -27,7 +27,7 @@ impl PostStore for PgStore {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let find = format!(
-            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.by_guest, coalesce(e.location, '') as location, p.name as host, p.notify, p.lang, u.email,
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, coalesce(e.location, '') as location, p.name as host, p.notify, p.lang, u.email,
                coalesce(s.tz, (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
              from booking b join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = p.user_id
                left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
@@ -48,6 +48,7 @@ impl PostStore for PgStore {
             told: told("told"),
             host_told: told("host_told"),
             sequence: row.get("sequence"),
+            unsaid: text(&row, "unsaid").map_err(hide)?,
             by_guest: row.get("by_guest"),
             host: text(&row, "host").map_err(hide)?,
             host_tz: row.get("host_tz"),
@@ -111,10 +112,29 @@ impl PostStore for PgStore {
         tx.commit().await.map_err(hide)
     }
 
-    async fn said(&self, visit: Visit, booking: Uuid, words: &str) -> Result<(), Error> {
+    async fn said(&self, visit: Visit, booking: Uuid, mail: Option<&str>, words: &str) -> Result<(), Error> {
         let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
-        let note = sqlx::query("update booking set said = $3 where workspace_id = $1 and id = $2");
+        let note = sqlx::query(
+            "update booking set said = $3, last_mail = $4, unsaid = left(case when unsaid = '' then $3 else unsaid || E'\\n\\n' || $3 end, 8000)
+             where workspace_id = $1 and id = $2 and ($4 is null or last_mail is distinct from $4)",
+        );
+        let noted = note.bind(visit.workspace_id()).bind(booking).bind(words).bind(mail).execute(&mut *tx).await.map_err(hide)?;
+        if noted.rows_affected() > 0 {
+            plan(&mut tx, visit, booking).await?;
+        }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn passed_on(&self, visit: Visit, booking: Uuid, words: &str) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let note = sqlx::query("update booking set unsaid = '' where workspace_id = $1 and id = $2 and unsaid = $3");
         note.bind(visit.workspace_id()).bind(booking).bind(words).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
     }
+}
+
+/// Mail about this booking goes out as soon as possible.
+pub(crate) async fn plan(tx: &mut Tx, visit: Visit, booking: Uuid) -> Result<(), Error> {
+    let plan = sqlx::query("insert into booking_job (workspace_id, booking_id, user_id) values ($1, $2, $3) on conflict (workspace_id, booking_id) do update set due_at = now(), failures = 0");
+    plan.bind(visit.workspace_id()).bind(booking).bind(visit.user_id()).execute(&mut **tx).await.map(drop).map_err(hide)
 }

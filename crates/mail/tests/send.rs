@@ -64,7 +64,7 @@ async fn sends_text_page_and_invitation() {
 
 #[tokio::test]
 async fn tells_a_wrong_address_from_a_busy_service() {
-    for (answer, fault) in [("550 no such user", Fault::Refused), ("451 later", Fault::Later)] {
+    for (answer, fault) in [("550 no such user", Fault::Refused), ("550 5.1.1 unknown", Fault::Refused), ("451 later", Fault::Later), ("535 5.7.8 wrong password", Fault::Later), ("550 5.7.1 too many mails", Fault::Later), ("554 not now", Fault::Later)] {
         let (port, _said) = server(answer).await;
         assert_eq!(Mailer::local(port, "termine@example.org").unwrap().send(mail()).await, Err(fault));
     }
