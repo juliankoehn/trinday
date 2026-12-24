@@ -4,6 +4,7 @@
   "bump-patch-for-minor-pre-major": true,
   "draft": true,
   "force-tag-creation": true,
+  "separate-pull-requests": true,
   "packages": {
     ".": {
       "release-type": "simple",
@@ -17,7 +18,17 @@
           "path": "apps/desktop/tauri.package.json",
           "jsonpath": "$.version"
         }
+      ],
+      "exclude-paths": [
+        "site"
       ]
+    },
+    "site": {
+      "release-type": "simple",
+      "package-name": "site",
+      "changelog-path": "CHANGELOG.md",
+      "include-component-in-tag": true,
+      "initial-version": "0.1.0"
     }
   }
 }
