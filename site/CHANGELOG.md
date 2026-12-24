@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/juliankoehn/trinday/compare/site-v0.1.1...site-v0.1.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* list only real subprocessors ([cba2c8d](https://github.com/juliankoehn/trinday/commit/cba2c8d51d373173e8ddba93e04195779c61c550))
+* name recipients only in the list of subprocessors ([241fae5](https://github.com/juliankoehn/trinday/commit/241fae5d68b4fea1b13bbbca35a08d7b32f75985))
+
 ## [0.1.1](https://github.com/juliankoehn/trinday/compare/site-v0.1.0...site-v0.1.1) (2026-12-24)
 
 
