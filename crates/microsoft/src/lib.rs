@@ -284,7 +284,8 @@ impl Provider for Microsoft {
                 color: color(item),
                 writable: item["canEdit"] == true,
                 shared: !extra.main,
-                wanted: extra.main,
+                // Birthdays and holidays are the own ones of everyone too, but nobody can change them.
+                wanted: extra.main && item["canEdit"] == true,
                 // Microsoft does not say here whether anything changed, so every sync asks.
                 marker: None,
             }

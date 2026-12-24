@@ -81,7 +81,7 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
     data.version += 1;
     let version = json!(format!("v{}", data.version));
     match path[..] {
-        [] => Json(json!({ "value": [main, { "id": "team", "name": "Team", "canEdit": false, "hexColor": "#A6D1F5", "owner": { "address": "lee@example.com" } }] })).into_response(),
+        [] => Json(json!({ "value": [main, { "id": "team", "name": "Team", "canEdit": false, "hexColor": "#A6D1F5", "owner": { "address": "lee@example.com" } }, { "id": "days", "name": "Birthdays", "canEdit": false, "hexColor": "", "color": "auto", "owner": { "address": "kim@example.com" } }] })).into_response(),
         [_] => Json(main).into_response(),
         [_, "events"] if method == Method::POST => {
             let mut event = sent;
@@ -165,7 +165,7 @@ async fn finds_the_calendars_and_whose_they_are() {
     let found = Fake::default().start().await.find(&credential(), None).await.unwrap();
     assert_eq!((found.home.as_str(), found.addresses, found.complete), ("microsoft:kim@example.com", Some(vec!["kim@example.com".into()]), true));
     let all: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.color.as_deref(), one.writable, one.shared, one.wanted)).collect();
-    assert_eq!(all, [("main/", Some("#87d28e"), true, false, true), ("team/", Some("#a6d1f5"), false, true, false)]);
+    assert_eq!(all, [("main/", Some("#87d28e"), true, false, true), ("team/", Some("#a6d1f5"), false, true, false), ("days/", None, false, false, false)]);
 }
 
 #[tokio::test]
