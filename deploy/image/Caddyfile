@@ -20,6 +20,8 @@
 {$DOMAIN} {
 	import every
 	redir / https://{$APP}/ 302
+	# The desktop app knows only this address and opens pages of the website with it.
+	redir /settings/* https://{$APP}{uri} 302
 	import server
 }
 # The app in a browser. The API is on the same address, so its cookie never leaves this site.

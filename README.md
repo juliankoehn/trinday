@@ -1,6 +1,6 @@
 # Trinday
 
-A calendar for Linux and the browser that connects iCloud, Nextcloud and other CalDAV servers, works offline and keeps your data on a server you choose. In early development.
+A calendar for Linux and the browser that connects iCloud, Google Calendar, Nextcloud and other CalDAV servers, works offline and keeps your data on a server you choose. In early development.
 
 - `apps/ui`: the interface (React)
 - `apps/desktop`: the desktop app (Tauri)

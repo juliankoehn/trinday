@@ -288,6 +288,11 @@ export class Store {
     await this.#api.connect(this.#workspace!, { ...login, tz: viewTz() })
     await this.refresh()
   }
+  /** Runs a step of connecting an account at its provider. */
+  async grant(step: (workspace: string, tz: string) => Promise<unknown>) {
+    await step(this.#workspace!, viewTz())
+    await this.refresh()
+  }
   async command(connection: string, command: ConnectionCommand) {
     await this.#api.command(this.#workspace!, connection, command)
     await this.refresh()

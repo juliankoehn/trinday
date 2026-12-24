@@ -34,6 +34,10 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
    ```bash
    scripts/deploy secret mail
    ```
+7. For Google calendars, fill in `TRINDAY_CALENDAR_CLIENT_ID` before the image is built, and enter the secret that belongs to it.
+   ```bash
+   scripts/deploy secret calendar
+   ```
 
 ## New versions
 

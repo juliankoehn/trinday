@@ -115,6 +115,7 @@ case ${1:-} in
     load
     case ${2:-google} in
       google) secret=GOOGLE_CLIENT_SECRET prompt="Client secret" ;;
+      calendar) secret=CALENDAR_GOOGLE_CLIENT_SECRET prompt="Client secret for Google calendars" ;;
       mail) secret=CALENDAR_MAIL_PASSWORD prompt="Password of ${TRINDAY_MAIL_ADDRESS:?is not set in $settings}" ;;
       *) usage ;;
     esac

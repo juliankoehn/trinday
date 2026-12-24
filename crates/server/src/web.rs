@@ -22,6 +22,7 @@ const KEPT: u32 = 30 * 24 * 3600;
 
 pub struct Web {
     website: Website,
+    pub(crate) google: Option<google::Keys>,
     pub(crate) site: String,
 }
 
@@ -31,7 +32,12 @@ impl Web {
         if !oauth::is_safe(site) || site.ends_with('/') {
             return Err("CALENDAR_WEB_URL needs https and no slash at the end");
         }
-        Ok(Self { website: Website::new(issuer, client_id, audience, format!("{site}/auth/callback")), site: site.to_owned() })
+        Ok(Self { website: Website::new(issuer, client_id, audience, format!("{site}/auth/callback")), google: None, site: site.to_owned() })
+    }
+
+    /// People can connect their Google calendars.
+    pub fn with_google(self, keys: google::Keys) -> Self {
+        Self { google: Some(keys), ..self }
     }
 }
 
@@ -41,10 +47,11 @@ pub(crate) fn router<I: Identity, S: Store, P: Provider>(web: Web) -> Router<Arc
         .route("/auth/callback", get(callback::<I, S, P>))
         .route("/auth/account", get(account::<I, S, P>))
         .route("/auth/sign-out", post(sign_out::<I, S, P>))
+        .merge(crate::grant::router())
         .layer(Extension(Arc::new(web)))
 }
 
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let pairs = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(';'));
     pairs.filter_map(|pair| pair.trim().split_once('=')).find(|(found, _)| *found == name).map(|(_, value)| value)
 }
@@ -63,7 +70,7 @@ fn session(value: &str, seconds: u32) -> String {
     format!("{SESSION}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Strict")
 }
 
-fn go(to: &str, cookies: Vec<String>) -> Response {
+pub(crate) fn go(to: &str, cookies: Vec<String>) -> Response {
     let Ok(to) = HeaderValue::from_str(to) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
     let headers = [(header::LOCATION, to), (header::CACHE_CONTROL, HeaderValue::from_static("no-store")), (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"))];
     (StatusCode::SEE_OTHER, headers, AppendHeaders(cookies.into_iter().map(|cookie| (header::SET_COOKIE, cookie)))).into_response()

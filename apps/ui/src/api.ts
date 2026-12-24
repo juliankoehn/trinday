@@ -77,18 +77,18 @@ export type Api = {
 type Method = "GET" | "POST" | "DELETE"
 type Reply = { status: number; body: string }
 
-async function send(method: Method, path: string, body?: string): Promise<Reply> {
+async function send(method: Method, path: string, body?: string, patience = 15_000): Promise<Reply> {
   if (tauri) return tauri.core.invoke("api", { method, path, body })
-  const response = await fetch(path, { method, body, headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000) })
+  const response = await fetch(path, { method, body, headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(patience) })
   return { status: response.status, body: await response.text() }
 }
 
 const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 423: "left", 429: "tooMany", 502: "provider" }
 
-async function call<T>(method: Method, path: string, body?: object): Promise<T> {
+async function call<T>(method: Method, path: string, body?: object, patience?: number): Promise<T> {
   let reply: Reply
   try {
-    reply = await send(method, path, body && JSON.stringify(body))
+    reply = await send(method, path, body && JSON.stringify(body), patience)
   } catch {
     throw new ApiError("unavailable")
   }
@@ -98,6 +98,8 @@ async function call<T>(method: Method, path: string, body?: object): Promise<T> 
   if (reply.status === 410 && reply.body.includes('"erased"')) throw new ApiError("erased")
   throw new ApiError(FAILURES[reply.status] ?? "unavailable")
 }
+
+export const post = <T>(path: string, body: object, patience?: number) => call<T>("POST", path, body, patience)
 
 /** The server sends a sign of life every 20 seconds. */
 const SILENCE_MS = 50_000

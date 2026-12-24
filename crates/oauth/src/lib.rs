@@ -5,5 +5,5 @@ mod sign_in;
 mod website;
 
 pub use session::{Account, Provider, Session, TokenError, Vault, VaultError, is_safe};
-pub use sign_in::{Pages, ProviderConfig, Secret, SignInError, Start, Tokens, random, refresh, sign_in};
+pub use sign_in::{Pages, ProviderConfig, Secret, SignInError, Start, Tokens, address, random, redeem, refresh, sign_in};
 pub use website::{SignedIn, Website};

@@ -320,14 +320,15 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub async fn erase(&self, token: &str, workspace_id: Uuid, anyway: bool) -> Result<SignIn, Error> {
         let access = self.authorize(token, workspace_id).await?;
         let subject = self.login(token).await?.subject;
+        let connections = self.store.snapshot(access).await?.connections;
         // Nobody could remove the copies later.
         if !anyway {
-            let connections = self.store.snapshot(access).await?.connections;
             let gone = join_all(connections.iter().map(|connection| self.withdraw(access, connection.id, sync::CONNECTING))).await;
             if gone.into_iter().any(|gone| gone != Ok(true)) {
                 return Err(Error::Left);
             }
         }
+        let credentials = join_all(connections.iter().map(|connection| self.store.credential(access, connection.id, "disconnect"))).await;
         let deletes = self.identity.deletes();
         let mut done = self.store.erase(access, &subject, deletes).await;
         for _ in 0..3 {
@@ -340,6 +341,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         done?;
         // Other windows ask again and learn that the account is gone.
         let _ = self.changes.send((workspace_id, Uuid::nil()));
+        join_all(credentials.into_iter().map(|credential| self.leave(credential.ok()))).await;
         if !deletes {
             return Ok(SignIn::Kept);
         }

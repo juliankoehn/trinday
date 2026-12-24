@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, test, vi } from "vitest"
 import { App } from "../src/App"
-import type { Connection } from "../src/api"
+import { ApiError, type Connection } from "../src/api"
 import { dayOf, now } from "../src/dates"
 import { exportFiles } from "../src/export"
+import { type Grants, returnedGrant, takeGrant } from "../src/shell"
 import { A, B, CLOUD, event, FakeApi, FakeDisk, HOME, SPORT } from "./fake-api"
 
 const FAMILY = "00000000-0000-4000-8000-0000000000f1"
@@ -18,8 +19,9 @@ beforeEach(() => {
   // They would turn up on some days only.
   localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   api = new FakeApi()
+  takeGrant()
 })
-const show = () => render(<App api={api} disk={new FakeDisk()} retryMs={20} />)
+const show = (grants?: Grants) => render(<App api={api} disk={new FakeDisk()} retryMs={20} shell={grants && { grants }} />)
 const button = (name: string | RegExp) => screen.findByRole("button", { name })
 const card = (title: string) => button(new RegExp(`^${title},`))
 function link(readOnly = false) {
@@ -55,13 +57,13 @@ test("an account is connected with an app password, which is not kept", async ()
 test("integrations have a page each, and planned ones offer nothing to connect", async () => {
   show()
   await accounts()
-  await user.click(await button(/^Google Calendar Planned/))
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Google Calendar" }))
-  expect(screen.getByText(/^Google Calendar is not available yet/)).toBeTruthy()
+  await user.click(await button(/^Microsoft 365 Planned/))
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Microsoft 365" }))
+  expect(screen.getByText(/^Microsoft 365 is not available yet/)).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull()
   const main = within(screen.getByRole("main"))
   await user.click(main.getByRole("button", { name: "Integrations" }))
-  expect(document.activeElement).toBe(await button(/^Google Calendar/))
+  expect(document.activeElement).toBe(await button(/^Microsoft 365/))
   await user.click(await button(/^iCloud/))
   expect(screen.getByText(/account\.apple\.com/)).toBeTruthy()
   expect(await button("Connect")).toBeTruthy()
@@ -261,4 +263,56 @@ test("copies that could not be deleted are named after the end", async () => {
   const family = await screen.findByRole("region", { name: "Busy times in Familie" })
   within(family).getByText(/2 copies cannot be deleted/)
   expect(within(family).queryByRole("button", { name: /^Stop/ })).toBeNull()
+})
+
+const GOOGLE = { provider: "googleCalendar", account: "ada@example.com" }
+const comeBack = (reason: string) => {
+  history.replaceState(null, "", `/settings/integrations/googleCalendar?connect=${reason}`)
+  returnedGrant()
+}
+
+test("a Google account is connected at Google, without a password here", async () => {
+  const begin = vi.fn<Grants["begin"]>(async () => {})
+  show({ outside: true, begin })
+  await accounts()
+  await user.click(await button(/^Google Calendar/))
+  expect(document.querySelector("input[type=password]")).toBeNull()
+  await user.click(await button("Connect with Google Calendar"))
+  expect(begin).toHaveBeenCalledWith("googleCalendar", "ws")
+  await screen.findByText(/^It goes on in the browser/)
+})
+
+test("coming back from Google finishes once and forgets the address", async () => {
+  comeBack("finish")
+  expect(location.search).toBe("")
+  api.connections = [cloud({ ...GOOGLE, account: "other@example.com" })]
+  const finish = vi.fn(async () => void api.connections.push(cloud({ ...GOOGLE, id: SPORT, state: "new" })))
+  show({ begin: async () => {}, finish })
+  await screen.findByRole("heading", { name: "ada@example.com" })
+  expect(finish).toHaveBeenCalledTimes(1)
+  expect(finish).toHaveBeenCalledWith("googleCalendar", "ws", expect.any(String))
+  await button("Connect another account")
+})
+
+test.each([
+  ["denied", /^You did not allow access/],
+  ["anything", /leave both boxes for the calendar ticked at Google Calendar/],
+])("coming back with %s says why nothing is connected", async (reason, text) => {
+  comeBack(reason)
+  const finish = vi.fn()
+  show({ begin: async () => {}, finish })
+  await screen.findByText(text)
+  expect(finish).not.toHaveBeenCalled()
+})
+
+test("a server without access to Google says so, and ended access is renewed there", async () => {
+  api.connections = [cloud({ ...GOOGLE, state: "signIn" })]
+  const begin = vi.fn<Grants["begin"]>(async () => {
+    throw new ApiError("notFound")
+  })
+  history.replaceState(null, "", "/settings/integrations/googleCalendar")
+  show({ begin })
+  await screen.findByText(/^Access has ended/)
+  await user.click(await button("Sign in"))
+  await screen.findByText(/is not set up on this server/)
 })

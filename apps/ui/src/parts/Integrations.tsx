@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react"
 import type { Connection } from "../api"
 import { CATALOG, type Integration } from "../catalog"
 import { t } from "../i18n"
+import type { Grants } from "../shell"
 import type { State, Store } from "../store"
 import { Brand } from "./brands"
 import { Connections } from "./Connections"
@@ -86,9 +87,9 @@ const Steps = ({ items }: { items: string[] }) => (
   </ol>
 )
 
-type Props = { state: State; store: Store; /** The integration whose page is open. */ open?: string; onOpen: (id?: string) => void; onMessage: (text: string) => void }
+type Props = { state: State; store: Store; grants?: Grants; /** The integration whose page is open. */ open?: string; onOpen: (id?: string) => void; onMessage: (text: string) => void }
 
-export function Integrations({ state, store, open, onOpen, onMessage }: Props) {
+export function Integrations({ state, store, grants, open, onOpen, onMessage }: Props) {
   const last = useRef<string>(undefined)
   const integration = CATALOG.find((one) => one.id === open)
   useEffect(() => {
@@ -97,7 +98,7 @@ export function Integrations({ state, store, open, onOpen, onMessage }: Props) {
   if (!integration) return <Overview connections={state.connections} last={last.current} onOpen={onOpen} />
   return (
     <Detail key={integration.id} integration={integration} connections={state.connections} onBack={() => onOpen(undefined)}>
-      {integration.available ? <Connections provider={integration.id} state={state} store={store} guide={<Steps items={integration.steps} />} onMessage={onMessage} /> : undefined}
+      {integration.available ? <Connections provider={integration.id} state={state} store={store} grants={grants} guide={<Steps items={integration.steps} />} onMessage={onMessage} /> : undefined}
     </Detail>
   )
 }

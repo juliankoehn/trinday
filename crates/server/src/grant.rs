@@ -1,0 +1,128 @@
+//! Access to calendars that people give by signing in at the provider, which is not a sign-in to this app.
+//!
+//! The browser comes back from another site, so it does not send who is signed in here. The answer waits in a cookie
+//! that no script can read, until our own page asks to finish.
+
+use std::sync::Arc;
+
+use app::sync::Provider;
+use app::{Error, Identity, Service, Store};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use google::{GOOGLE, SCOPES};
+use oauth::{SignInError, Start, address, redeem};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::web::{Web, cookie, go, key};
+use crate::{Failure, token};
+
+const GRANT: &str = "__Host-grant";
+const PAGE: &str = "/settings/integrations/googleCalendar";
+
+pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service<I, S, P>>> {
+    Router::new()
+        .route("/auth/calendar/google", post(start::<I, S, P>))
+        .route("/auth/calendar/google/callback", get(callback))
+        .route("/auth/calendar/google/finish", post(finish::<I, S, P>))
+}
+
+fn redirect(web: &Web) -> String {
+    format!("{}/auth/calendar/google/callback", web.site)
+}
+
+/// Lax, because the browser comes back from another site.
+fn kept(value: &str, seconds: u32) -> String {
+    format!("{GRANT}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
+}
+
+#[derive(Deserialize)]
+struct Begin {
+    workspace: Uuid,
+}
+
+async fn start<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Extension(web): Extension<Arc<Web>>,
+    headers: HeaderMap,
+    body: Result<Json<Begin>, JsonRejection>,
+) -> Result<Response, Failure> {
+    service.signed_in(key(&headers).ok_or(Error::Unauthenticated)?).await?;
+    let Json(Begin { workspace }) = body.map_err(|_| Error::Invalid)?;
+    let keys = web.google.as_ref().ok_or(Error::NotFound)?;
+    let start = Start::new();
+    let url = address(&keys.config(), &redirect(&web), &start).map_err(|_| Error::Provider)?;
+    let cookie = kept(&format!("{}.{}.{workspace}", start.state, start.verifier), 900);
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "url": url }))).into_response())
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+async fn callback(Query(answer): Query<Answer>, headers: HeaderMap) -> Response {
+    // Only the browser that started may go on, or someone could slip their own calendars to others.
+    let begun = cookie(&headers, GRANT).filter(|value| value.split('.').count() == 3);
+    let same = begun.and_then(|value| value.split('.').next()).is_some_and(|state| !state.is_empty() && answer.state.as_deref() == Some(state));
+    // The code goes into a cookie, so it must not be able to end one.
+    let code = answer.code.filter(|code| code.len() <= 2048 && code.bytes().all(|b| b.is_ascii_graphic() && !b"\",;\\".contains(&b)));
+    match (begun, code) {
+        (Some(begun), Some(code)) if same => go(&format!("{PAGE}?connect=finish"), vec![kept(&format!("{begun}.{code}"), 300)]),
+        _ if same && answer.error.as_deref() == Some("access_denied") => go(&format!("{PAGE}?connect=denied"), vec![kept("", 0)]),
+        _ => go(&format!("{PAGE}?connect=failed"), vec![kept("", 0)]),
+    }
+}
+
+#[derive(Deserialize)]
+struct Finish {
+    workspace: Uuid,
+    /// The zone for events that name none.
+    tz: String,
+}
+
+async fn finish<I: Identity, S: Store, P: Provider>(
+    State(service): State<Arc<Service<I, S, P>>>,
+    Extension(web): Extension<Arc<Web>>,
+    headers: HeaderMap,
+    body: Result<Json<Finish>, JsonRejection>,
+) -> Response {
+    let work = async {
+        key(&headers).ok_or(Error::Unauthenticated)?;
+        let Json(Finish { workspace, tz }) = body.map_err(|_| Error::Invalid)?;
+        let keys = web.google.as_ref().ok_or(Error::NotFound)?;
+        let mut parts = cookie(&headers, GRANT).ok_or(Error::Refused)?.splitn(4, '.').skip(1);
+        let (Some(verifier), Some(started), Some(code)) = (parts.next(), parts.next(), parts.next()) else { return Err(Error::Refused) };
+        // Someone else may have signed in here meanwhile.
+        if started != workspace.to_string() {
+            return Err(Error::Refused);
+        }
+        let tokens = redeem(&keys.config(), &redirect(&web), code, verifier).await.map_err(|error| match error {
+            SignInError::InvalidGrant => Error::Refused,
+            SignInError::Token(status) => {
+                tracing::warn!(status, "Google refused the code");
+                Error::Provider
+            }
+            _ => Error::Provider,
+        })?;
+        // People can leave out parts of what they are asked for.
+        if tokens.scope.is_some_and(|given| SCOPES.iter().any(|scope| !given.split(' ').any(|one| one == *scope))) {
+            return Err(Error::Refused);
+        }
+        let grant = tokens.refresh.ok_or(Error::Refused)?;
+        service.connect_granted(&token(&headers)?, workspace, GOOGLE, grant.expose(), &tz).await
+    };
+    // The code works only once.
+    let done = [(header::SET_COOKIE, kept("", 0))];
+    match work.await {
+        Ok(id) => (done, Json(json!({ "id": id }))).into_response(),
+        Err(error) => (done, Failure(error)).into_response(),
+    }
+}

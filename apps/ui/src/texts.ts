@@ -8,7 +8,7 @@ const VALUES = {
   updateReady: ["version"], version: ["version"], signOutUnsent: ["n"], exportFolder: ["day"], exported: ["failed"], deleteAccountWarning: ["calendars", "events"], account: ["name"],
   otherAccountText: ["n"], waiting: ["n"], issues: ["n"], changedDates: ["n"], unreadable: ["n"], remindAfter: ["n"], remindBefore: ["n", "unit"], remindDay: ["days", "time"],
   joinWith: ["service"], joinNamed: ["title"], days: ["n"], untilDate: ["day"], holidaysIn: ["country"], holidaySource: ["first", "last"], removeZone: ["city"], elsewhere: ["time", "city"],
-  set: ["n"], emptySet: ["n"], doneTasks: ["n"], dueOn: ["day"], duration: ["hours", "minutes"], markDone: ["title"], connectTo: ["name"], connected: ["name"], madeBy: ["maker"],
+  set: ["n"], emptySet: ["n"], doneTasks: ["n"], dueOn: ["day"], duration: ["hours", "minutes"], markDone: ["title"], connectTo: ["name"], connected: ["name"], grantStart: ["name"], grantRefused: ["name"], grantAway: ["name"], grantMissing: ["name"], madeBy: ["maker"],
   plannedText: ["name"], synced: ["time"], mirrorInto: ["name"], mirrorRefused: ["n"], mirrorLeft: ["n"], disconnectNamed: ["account"], refusedByProvider: ["n"], removeGuest: ["name"],
   attendance: ["name", "optional"], switchAttendance: ["optional"], noAddress: ["text"], guestCount: ["n"], answerCount: { accepted: ["n"], tentative: ["n"], declined: ["n"], open: ["n"] },
   invitedBy: ["name"], tellGuests: { invite: ["n"], change: ["n"], cancel: ["n"] },

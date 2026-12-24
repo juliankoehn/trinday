@@ -16,6 +16,9 @@ TRINDAY_SIGNIN=auth.example.com
 # A web client from https://console.cloud.google.com/auth/clients with
 # https://<TRINDAY_SIGNIN>/realms/trinday/broker/google/endpoint as its only redirect. Its secret goes in with "scripts/deploy secret".
 TRINDAY_GOOGLE_CLIENT_ID=
+# Another web client there, with https://<TRINDAY_APP>/auth/calendar/google/callback as its only redirect and the Google Calendar API enabled.
+# Its secret goes in with "scripts/deploy secret calendar". Without it nobody can connect a Google calendar.
+TRINDAY_CALENDAR_CLIENT_ID=
 # The mailbox that writes to guests and gets their answers. Nobody else should use it. Without an address no mail is sent.
 # Its password goes in with "scripts/deploy secret mail". Mail is sent through port 587 and read through port 993.
 TRINDAY_MAIL_ADDRESS=

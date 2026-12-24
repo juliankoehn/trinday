@@ -168,7 +168,7 @@ impl CalDav {
             return Err(Fault::Refused);
         }
         let items = answers.into_iter().filter(|answer| !answer.path.ends_with('/')).map(|answer| (answer.path, answer.etag));
-        Ok(Listing { items: items.collect(), gone: vec![], marker: None, complete: true })
+        Ok(Listing { items: items.collect(), gone: vec![], marker: None, complete: true, known: vec![] })
     }
 
     async fn send(&self, credential: &Credential, mut url: Url, request: &Request<'_>) -> Result<(Url, StatusCode, HeaderMap, String), Fault> {
@@ -304,7 +304,7 @@ impl Provider for CalDav {
 
     async fn list(&self, place: &Place, calendar: &str, since: Option<&str>) -> Result<Listing, Fault> {
         let url = self.url(place, calendar)?;
-        let mut listing = Listing { items: vec![], gone: vec![], marker: since.map(Into::into), complete: since.is_none() };
+        let mut listing = Listing { items: vec![], gone: vec![], marker: since.map(Into::into), complete: since.is_none(), known: vec![] };
         let mut size = 0;
         // Long lists come in parts.
         for _ in 0..1000 {

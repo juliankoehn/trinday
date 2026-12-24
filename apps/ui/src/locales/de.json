@@ -488,6 +488,13 @@
   "providerAway": "iCloud ist gerade nicht erreichbar. Versuch es später noch einmal.",
   "tooManyTries": "Zu viele Versuche. Warte zehn Minuten und versuch es dann noch einmal.",
   "connectFailed": "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.",
+  "grantStart": "Mit {name} verbinden",
+  "grantOutside": "Im Browser geht es weiter. Sobald du dort fertig bist, erscheint das Konto hier.",
+  "grantDenied": "Du hast den Zugriff nicht erlaubt. Es wurde nichts verbunden.",
+  "grantRefused": "Das hat nicht geklappt. Versuch es noch einmal und lass bei {name} beide Häkchen für den Kalender gesetzt.",
+  "grantAway": "{name} ist gerade nicht erreichbar. Versuch es später noch einmal.",
+  "grantMissing": "{name} ist auf diesem Server nicht eingerichtet.",
+  "grantEnded": "Der Zugriff gilt nicht mehr. Bitte melde dich dort noch einmal an.",
   "connectionStates": {
     "new": "Termine werden geladen …",
     "signIn": "Das gespeicherte Passwort gilt nicht mehr. Bitte gib ein neues ein.",
@@ -941,10 +948,19 @@
     "googleCalendar": {
       "summary": "Private Konten und Google Workspace.",
       "description": "Bringt deine Google-Kalender hierher und gleicht Änderungen in beide Richtungen ab.",
+      "steps": [
+        "Klick auf „Mit Google Calendar verbinden“ und wähl dein Google-Konto.",
+        "Erlaub den Zugriff auf deine Termine und die Liste deiner Kalender.",
+        "Danach kommst du hierher zurück, und deine Termine werden geladen."
+      ],
       "features": [
         "Termine anlegen, ändern und löschen",
-        "Anmeldung direkt bei Google, ohne Passwort in der App",
-        "Meet-Link beim Anlegen eines Termins"
+        "Anmeldung direkt bei Google, ohne Passwort in der App"
+      ],
+      "access": [
+        "Die App liest und ändert Termine und liest die Liste deiner Kalender. Mails, Kontakte und Dateien sieht sie nicht.",
+        "Dein Google-Passwort sieht die App nie. Der Zugriff liegt verschlüsselt auf dem Server, und du kannst ihn bei Google jederzeit beenden.",
+        "Trennst du das Konto, verschwinden Zugriff und Termine hier. Bei Google bleiben deine Termine erhalten."
       ]
     },
     "microsoft365": {
