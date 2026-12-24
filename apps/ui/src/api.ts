@@ -28,12 +28,14 @@ export type Connection = {
   refused: string[]
   /** How many events the app cannot show. */
   unreadable: number
+  /** All that the account has, also those the user does not want here. Missing from an older server. */
+  calendars?: { id: string; name: string; shared: boolean; chosen: boolean }[]
 }
 /** How to reach an account. Only providers that everyone can run have a `server`. */
 export type Login = { provider: string; server?: string; account: string; password: string }
 /** The events of `sources` show up as busy in `target`, and nothing else about them. */
 export type Mirror = { target: string; sources: string[]; /** How many copies the provider did not accept. */ refused: number }
-export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string }
+export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string } | { action: "choose"; calendar: string; chosen: boolean }
 /** The last three only come with the whole snapshot. */
 export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[]; mirrors?: Mirror[]; /** Bookings that wait for the user. */ requests?: number }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }

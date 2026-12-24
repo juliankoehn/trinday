@@ -14,8 +14,12 @@ impl MirrorStore for PgStore {
         let mut tx = self.begin(access.user_id(), ws).await?;
         let known = sqlx::query("select read_only from calendar where workspace_id = $1 and id = $2").bind(ws).bind(target);
         let read_only: bool = known.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?.get(0);
-        if read_only && !sources.is_empty() {
-            return Err(Error::Invalid);
+        if read_only {
+            // Nothing new, but the user can take away what is there.
+            let new = sqlx::query("select 1 from unnest($3::uuid[]) s(id) where not exists (select 1 from mirror_source where workspace_id = $1 and target_id = $2 and source_id = s.id)");
+            if new.bind(ws).bind(target).bind(sources).fetch_optional(&mut *tx).await.map_err(hide)?.is_some() {
+                return Err(Error::Invalid);
+            }
         }
         sqlx::query("delete from mirror_source where workspace_id = $1 and target_id = $2").bind(ws).bind(target).execute(&mut *tx).await.map_err(hide)?;
         let add = sqlx::query("insert into mirror_source (workspace_id, target_id, source_id) select $1, $2, unnest($3::uuid[])").bind(ws).bind(target).bind(sources);

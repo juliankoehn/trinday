@@ -76,6 +76,8 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
         return Json(json!({ "items": [
             { "id": "Kim@example.com", "summary": "Kim", "primary": true, "accessRole": "owner", "backgroundColor": "#9FE1E7", "defaultReminders": [{ "method": "popup", "minutes": 10 }] },
             { "id": "team@group.calendar.google.com", "summary": "Team", "summaryOverride": "Wir", "accessRole": "reader" },
+            { "id": "colleague@example.com", "summary": "Ben", "accessRole": "owner" },
+            { "id": "sport@group.calendar.google.com", "summary": "Sport", "accessRole": "owner" },
             { "id": "busy@example.com", "summary": "Nur belegt", "accessRole": "freeBusyReader" }
         ] })).into_response();
     }
@@ -166,9 +168,9 @@ async fn calendars_are_found() {
     let found = google.find(&credential(), None).await.unwrap();
     assert_eq!(found.addresses.unwrap(), ["kim@example.com"]);
     assert_eq!(found.home, "google:kim@example.com");
-    let calendars: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.name.expose(), one.writable, one.shared)).collect();
+    let calendars: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.name.expose(), one.writable, one.shared, one.wanted)).collect();
     // Where only busy times are visible there is nothing to show.
-    assert_eq!(calendars, [("Kim@example.com/", "Kim", true, false), ("team@group.calendar.google.com/", "Wir", false, true)]);
+    assert_eq!(calendars, [("Kim@example.com/", "Kim", true, false, true), ("team@group.calendar.google.com/", "Wir", false, true, false), ("colleague@example.com/", "Ben", true, false, false), ("sport@group.calendar.google.com/", "Sport", true, false, true)]);
     assert_eq!(found.calendars[0].color.as_deref(), Some("#9fe1e7"));
     assert!(found.complete);
 }
