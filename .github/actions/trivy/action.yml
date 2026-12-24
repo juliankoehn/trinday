@@ -1,0 +1,13 @@
+name: Trivy
+description: Puts the scanner into .tools/bin
+runs:
+  using: composite
+  steps:
+    # Not with trivy-action: its tags were once replaced with code that steals secrets (GHSA-69fq-xp46-6x23).
+    # Never use this in a job that holds a secret.
+    - shell: bash
+      run: |
+        mkdir -p .tools/bin
+        curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+        echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c
+        tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C .tools/bin trivy

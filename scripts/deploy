@@ -3,15 +3,18 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 root=$PWD
+PATH=$root/.tools/bin:$PATH
 settings=${TRINDAY_SETTINGS:-deploy/production.local}
 key=${TRINDAY_BACKUP_KEY:-$HOME/.config/trinday/backup.key}
+# The key before, after "key new". It still opens what was sealed until then.
+old=$key.old
 copies=${TRINDAY_BACKUPS:-$HOME/.local/share/trinday-backups}
 known=${TRINDAY_KNOWN_HOSTS:-$HOME/.config/trinday/known_hosts}
 name=trinday
 
 usage() { cat >&2 <<'EOF'
 usage: scripts/deploy <command>
-  key              create the key that opens the backups, once, on this computer
+  key [new]        create the key that opens the backups, once, on this computer; "new" replaces it and keeps the one before
   create           rent the server and its volume, and point the domain to it
   update           have the server look for a new release now, not within ten minutes
   release          build a new image here and put it on the server
@@ -26,10 +29,18 @@ exit 2; }
 load() {
   [ -f "$settings" ] || { echo "$settings is missing, copy deploy/production.example" >&2; exit 1; }
   [ -f "$key" ] || { echo "run scripts/deploy key first" >&2; exit 1; }
+  age-keygen -y "$key" > /dev/null 2>&1 || { echo "age cannot read $key; $needs" >&2; exit 1; }
   # shellcheck disable=SC1090
   . "$settings"
   : "${TRINDAY_DOMAIN:?}" "${TRINDAY_APP:?}" "${TRINDAY_SIGNIN:?}" "${CALENDAR_AUDIENCE:?}" "${TRINDAY_SSH_KEY:?}"
   TRINDAY_SSH_KEY=${TRINDAY_SSH_KEY/#\~/$HOME}
+}
+needs="post-quantum keys need age 1.3 or newer, see deploy/README.md"
+# With the key, or the one before it.
+unseal() {
+  local keys=(-i "$key")
+  [ ! -e "$old" ] || keys+=(-i "$old")
+  age -d "${keys[@]}" "$@"
 }
 cloud() { "$root/.tools/bin/hcloud" --context "$name" "$@"; }
 address() { echo "${TRINDAY_ADDRESS:-$(cloud server ip $name)}"; }
@@ -73,9 +84,22 @@ fresh() {
 
 case ${1:-} in
   key)
-    [ ! -e "$key" ] || { echo "$key exists already" >&2; exit 1; }
-    (umask 077; mkdir -p "$(dirname "$key")"; age-keygen -o "$key" 2>/dev/null)
+    case ${2:-} in
+      '') [ ! -e "$key" ] || { echo "$key exists already; \"key new\" replaces it" >&2; exit 1; } ;;
+      new)
+        [ -e "$key" ] || { echo "there is no $key yet" >&2; exit 1; }
+        [ ! -e "$old" ] || { echo "$old is still there from the last change, see deploy/README.md" >&2; exit 1; }
+        ;;
+      *) usage ;;
+    esac
+    rm -f "$key.partial"
+    (umask 077; mkdir -p "$(dirname "$key")"; age-keygen -pq -o "$key.partial" 2>/dev/null) || { echo "$needs" >&2; exit 1; }
+    [ ! -e "$key" ] || mv "$key" "$old"
+    mv "$key.partial" "$key"
     echo "created $key"
+    [ ! -e "$old" ] || echo "The one before is now $old. Keep it until \"fetch\" says that nothing needs it."
+    echo "An image takes the public key that belongs to it, which is no secret:"
+    age-keygen -y "$key"
     echo "Keep a second copy outside this computer, for example in your password manager. Without it no backup can be opened."
     ;;
   create)
@@ -132,10 +156,12 @@ case ${1:-} in
   fetch)
     load
     (umask 077; mkdir -p "$copies")
-    line=$(remote master-key | age -d -i "$key")
+    line=$(remote master-key | unseal)
     [ -n "$line" ] || { echo "the server has no master key" >&2; exit 1; }
     # Never replaced: a new server makes a new key, and the one before still belongs to the older backups.
     saved=$copies/master-key-$(sha256sum <<< "$line" | cut -c1-12).age
+    # After a change of the key that opens it, it is saved again beside the copy from before.
+    [ ! -e "$saved" ] || age -d -i "$key" "$saved" > /dev/null 2>&1 || saved=${saved%.age}-$(age-keygen -y "$key" | sha256sum | cut -c1-12).age
     if [ ! -e "$saved" ]; then
       age -r "$(age-keygen -y "$key")" <<< "$line" > "$saved.partial"
       mv "$saved.partial" "$saved"
@@ -145,6 +171,10 @@ case ${1:-} in
     done
     find "$copies" -name '*trinday-*.dump.age' -mtime +28 -delete
     echo "backups are in $copies"
+    if [ -e "$old" ]; then
+      needed=$(find "$copies" -name '*.age' | sort | while read -r file; do age -d -i "$key" "$file" > /dev/null 2>&1 || basename "$file"; done)
+      if [ -n "$needed" ]; then printf 'only %s opens:\n%s\n' "$old" "$needed"; else echo "nothing here needs $old any more"; fi
+    fi
     fresh "$(find "$copies" -name 'trinday-*.dump.age' -printf '%f\n' | sort | tail -1)"
     ;;
   restore)
@@ -152,14 +182,14 @@ case ${1:-} in
     file=${2:?usage: scripts/deploy restore <file>}
     # Older ones could bring back accounts whose deletion the server has forgotten.
     [ "$(age_of "$(basename "$file")")" -lt 720 ] || { echo "$file is older than 30 days" >&2; exit 1; }
-    age -d -i "$key" "$file" > /dev/null || { echo "this key does not open $file" >&2; exit 1; }
+    unseal "$file" > /dev/null || { echo "no key here opens $file" >&2; exit 1; }
     # The two are made together but restored one at a time.
     case $(basename "$file") in *signin-*) what=sign-ins command=restore-signin ;; *) what=data command=restore ;; esac
     if [ "${3:-}" != --yes ]; then
       read -rp "Replace the $what of $TRINDAY_DOMAIN with $(basename "$file")? Type yes: " answer
       [ "$answer" = yes ] || exit 1
     fi
-    age -d -i "$key" "$file" | remote "$command"
+    unseal "$file" | remote "$command"
     ;;
   status)
     load

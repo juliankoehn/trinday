@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Put the signed packages and the signed image of the server on their draft release on GitHub and publish it. Usage: publish <tag> <deb> <mac archive> <image>
+# Put the signed packages and the signed image of the server on their draft release on GitHub and publish it. Usage: publish <tag> <deb> <mac archive> <image> <bill of materials>
 set -euo pipefail
-tag=$1 deb=$2 mac=$3 image=$4
+tag=$1 deb=$2 mac=$3 image=$4 sbom=$5
 repo=${GITHUB_REPOSITORY:-juliankoehn/trinday}
 notes=$(gh release view "$tag" --repo "$repo" --json body --jq .body)
 info=$(mktemp -d)/latest.json
@@ -11,7 +11,7 @@ jq -n --arg version "${tag#v}" --arg notes "$notes" --arg date "$(date -u +%Y-%m
   --arg deb "$(basename "$deb")" --rawfile deb_signature "$deb.sig" --arg mac "$(basename "$mac")" --rawfile mac_signature "$mac.sig" \
   '{signature: $mac_signature, url: ($from + $mac)} as $both
   | {version: $version, notes: $notes, pub_date: $date, platforms: {"linux-x86_64-deb": {signature: $deb_signature, url: ($from + $deb)}, "darwin-aarch64": $both, "darwin-x86_64": $both}}' > "$info"
-files=("$deb" "$deb.sig" "$mac" "$mac.sig" "$info" "$image" "$image.sig")
+files=("$deb" "$deb.sig" "$mac" "$mac.sig" "$info" "$image" "$image.sig" "$sbom")
 installer=$(dirname "$mac")/install-mac.txt
 [ ! -f "$installer" ] || files+=("$installer" "$installer.sig")
 gh release upload "$tag" "${files[@]}" --repo "$repo" --clobber

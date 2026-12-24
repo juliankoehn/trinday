@@ -1,0 +1,40 @@
+name: Check
+
+# Apart from main.yml, so that a pull request, also one made by a bot, never asks for more than reading.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Interface
+        run: |
+          scripts/build-ui
+          pnpm exec tsc --noEmit -p apps/ui
+          pnpm exec vitest run --config apps/ui/vite.config.ts
+      - name: Controls
+        run: scripts/check-controls
+      - name: Website
+        run: |
+          node site/build.mjs
+          scripts/install.test.sh
+      - name: Rust
+        run: |
+          scripts/dev-setup
+          cargo test --workspace --exclude server
+          # The settings of the package bring in code that no test sees.
+          TAURI_CONFIG=$(cat apps/desktop/tauri.package.json) TRINDAY_UPDATES=1 cargo check -p desktop
+          scripts/test-server
