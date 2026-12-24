@@ -44,11 +44,12 @@ impl MirrorStore for PgStore {
         // A calendar that takes no changes at the moment keeps what it has.
         let rows = sqlx::query(
             "select c.id, array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id) as sources,
-               array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id and m.titled) as titled from calendar c
+               array(select m.source_id from mirror_source m where m.workspace_id = $1 and m.target_id = c.id and m.titled order by m.source_id) as titled,
+               array(select s.name from mirror_source m join calendar s on s.workspace_id = $1 and s.id = m.source_id where m.workspace_id = $1 and m.target_id = c.id and m.titled order by m.source_id) as names from calendar c
              where c.workspace_id = $1 and not c.read_only and (exists (select 1 from mirror_source m where m.workspace_id = $1 and m.target_id = c.id)
                or exists (select 1 from event e where e.workspace_id = $1 and e.calendar_id = c.id and e.locked = 'copy'))",
         );
-        let targets: Vec<(Uuid, Vec<Uuid>, Vec<Uuid>)> = rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1), row.get(2))).collect();
+        let targets: Vec<(Uuid, Vec<Uuid>, HashMap<Uuid, String>)> = rows.bind(ws).fetch_all(&mut *tx).await.map_err(hide)?.iter().map(|row| (row.get(0), row.get(1), row.get::<Vec<Uuid>, _>(2).into_iter().zip(row.get::<Vec<String>, _>(3)).collect())).collect();
         let mut out = vec![];
         for (target, sources, titled) in targets {
             let copies = events(&mut tx, "e.calendar_id = any($2) and e.locked = 'copy'", ws, &[target]).await?;
