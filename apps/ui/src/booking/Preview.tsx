@@ -16,7 +16,7 @@ const WAIT = 400
 export function Preview({ draft, page, section, preview }: { draft: Offer; page: Page; section: OfferSection } & Pick<Part, "preview">) {
   const [sample] = useState(() => {
     const at = new Date(Date.now() + 86_400_000)
-    at.setMinutes(0, 0, 0)
+    at.setHours(10, 0, 0, 0)
     return at.toISOString()
   })
   const [start, setStart] = useState<string>()

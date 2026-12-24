@@ -10,6 +10,7 @@ import * as i18n from "../src/i18n"
 import { dayName } from "../src/booking/Schedules"
 import { Book } from "../src/book/Book"
 import { icsOf } from "../src/book/ics"
+import { time } from "../src/grid/label"
 import { calendarLinks } from "../src/book/links"
 import { rangeOf } from "../src/book/Slots"
 import { formatTime, t } from "../src/i18n"
@@ -139,6 +140,17 @@ describe("the area for bookings", () => {
     expect(within(preview).getByRole("alert").textContent).toBe(w.previewBook)
     await user.click(screen.getByRole("button", { name: w.save }))
     await waitFor(() => expect(api.setup.offers[0].questions).toMatchObject([{ label: "Betriebsstätte", kind: "short", required: true, options: [] }]))
+  })
+
+  it("shows the times of the schedule and leads to them", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    open(api, "/bookings/offers/o1/times")
+    const { weekly, id } = api.setup.schedules[0]
+    const [from, until] = weekly[0][0]
+    expect((await screen.findAllByText(`${time(from)}–${time(until)}`)).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole("button", { name: w.editSchedule }))
+    expect(location.pathname).toBe(`/bookings/hours/${id}`)
   })
 
   it("leads to the page with the problem", async () => {

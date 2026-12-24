@@ -1,7 +1,8 @@
 import { TimeInput } from "@ui-sdk/react/time-input"
 import { useState } from "react"
 import { clock, dayOf, now, viewTz } from "../dates"
-import { firstDay, format, formatTime, locale } from "../i18n"
+import { time } from "../grid/label"
+import { firstDay, format, locale } from "../i18n"
 import { DateField } from "../parts/DateField"
 import { Icon } from "../parts/icons"
 import { Toggle } from "../parts/Toggle"
@@ -19,7 +20,7 @@ const WORK: Hours = [9 * 60, 17 * 60]
 export const dayName = (index: number, weekday: "long" | "short" = "long") => format(`2026-01-${String(5 + index).padStart(2, "0")}`, { weekday })
 /** The days of the week as the user counts them, with 0 for Monday. */
 export const week = Array.from({ length: 7 }, (_, i) => (i + firstDay - 1) % 7)
-export const hoursText = (hours: Hours[]) => hours.map(([from, until]) => `${formatTime(`T${clock(from)}`)}–${formatTime(`T${clock(until % 1440)}`)}`).join(", ") || w.off
+export const hoursText = (hours: Hours[]) => hours.map(([from, until]) => `${time(from)}–${time(until)}`).join(", ") || w.off
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
 
 export function Schedules(part: Part) {

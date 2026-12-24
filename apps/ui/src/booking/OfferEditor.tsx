@@ -13,6 +13,9 @@ import { copyLink, w } from "./words"
 const ICONS: Record<OfferSection, IconName> = { setup: "settings", times: "clock", form: "notes", after: "check", limits: "lock" }
 const PAGES: Record<OfferSection, (props: SectionProps) => React.ReactNode> = { setup: SetUp, times: Times, form: Form, after: After, limits: Limits }
 
+/** On a phone the pages stand in a row that is wider than the screen. */
+const reveal = (tab: HTMLElement | null) => tab?.scrollIntoView?.({ block: "nearest", inline: "center" })
+
 /** One booking type on several pages, which are saved together, next to what guests see. */
 export function OfferEditor(part: Part & { section: OfferSection; online: boolean }) {
   const { setup, state, run, item, section, online, onItem, onGo, onMessage, confirm } = part
@@ -65,7 +68,7 @@ export function OfferEditor(part: Part & { section: OfferSection; online: boolea
       <nav aria-label={w.offerNav} className="flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]">
         <button type="button" onClick={() => onItem()} className="mb-2 flex h-8.5 items-center gap-1.5 rounded-[7px] px-1 text-left text-mute hover:bg-hover hover:text-ink phone:mb-0 phone:size-10 phone:shrink-0 phone:justify-center" aria-label={w.back}><Icon name="left" /><span className="phone:hidden">{w.tabs.offers}</span></button>
         {OFFER_SECTIONS.map((name) => (
-          <button key={name} type="button" aria-label={w.sections[name]} aria-current={section === name ? "page" : undefined} onClick={() => go(name)} className="flex min-h-11 items-center gap-2.5 rounded-[7px] px-2 text-left hover:bg-hover aria-[current=page]:bg-hover phone:min-h-10 phone:shrink-0 phone:px-3">
+          <button key={name} ref={section === name ? reveal : undefined} type="button" aria-label={w.sections[name]} aria-current={section === name ? "page" : undefined} onClick={() => go(name)} className="flex min-h-11 items-center gap-2.5 rounded-[7px] px-2 text-left hover:bg-hover aria-[current=page]:bg-hover phone:min-h-10 phone:shrink-0 phone:px-3">
             <Icon name={ICONS[name]} />
             <span className="min-w-0 flex-1"><span className={`block ${section === name ? "font-semibold" : ""}`}>{w.sections[name]}</span><span className="block truncate text-xs text-mute phone:hidden">{about[name]}</span></span>
           </button>
@@ -82,20 +85,22 @@ export function OfferEditor(part: Part & { section: OfferSection; online: boolea
           >
             <header className="sticky top-0 z-10 border-b border-line bg-paper px-8 py-2.5 phone:px-4">
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight phone:basis-full">{draft.title || w.newOffer}</h2>
-                <Toggle label={w.activeName(draft.title || w.newOffer)} checked={draft.active} onChange={(active) => setDraft({ ...draft, active })} />
-                <span className="hidden flex-1 phone:block" />
-                {link && <button type="button" aria-label={w.copyLink} title={w.copyLink} onClick={() => void copyLink(link, onMessage)} className="icon-button ml-1.5"><Icon name="copy" /></button>}
-                {link && <a href={link} target="_blank" rel="noopener noreferrer" aria-label={w.openOffer} title={w.openOffer} className="icon-button"><Icon name="link" /></a>}
-                {known && <button type="button" aria-label={w.remove} title={w.remove} onClick={() => void remove()} className="icon-button"><Icon name="trash" /></button>}
-                <Dialog>
-                  <DialogTrigger type="button" className="button bg-side wide:hidden">{w.preview}</DialogTrigger>
-                  <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
-                  <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[calc(100dvh-2rem)] w-240 max-w-[calc(100vw-2rem)] flex-col">
-                    <div className="flex items-center border-b border-line py-2 pr-2 pl-5"><DialogTitle className="flex-1 text-[15px] font-semibold">{w.preview}</DialogTitle><DialogClose aria-label={w.closePreview} className="icon-button"><Icon name="close" /></DialogClose></div>
-                    <div className="@container overflow-y-auto p-5 text-[14px]">{shown}</div>
-                  </DialogContent>
-                </Dialog>
+                <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight">{draft.title || w.newOffer}</h2>
+                <div className="contents phone:order-1 phone:flex phone:w-full phone:items-center phone:gap-1.5">
+                  <Toggle label={w.activeName(draft.title || w.newOffer)} checked={draft.active} onChange={(active) => setDraft({ ...draft, active })} />
+                  <span className="hidden flex-1 phone:block" />
+                  {link && <button type="button" aria-label={w.copyLink} title={w.copyLink} onClick={() => void copyLink(link, onMessage)} className="icon-button ml-1.5"><Icon name="copy" /></button>}
+                  {link && <a href={link} target="_blank" rel="noopener noreferrer" aria-label={w.openOffer} title={w.openOffer} className="icon-button"><Icon name="link" /></a>}
+                  {known && <button type="button" aria-label={w.remove} title={w.remove} onClick={() => void remove()} className="icon-button"><Icon name="trash" /></button>}
+                  <Dialog>
+                    <DialogTrigger type="button" className="button bg-side wide:hidden">{w.preview}</DialogTrigger>
+                    <DialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
+                    <DialogContent className="popup fixed inset-0 z-40 m-auto flex h-fit max-h-[calc(100dvh-2rem)] w-240 max-w-[calc(100vw-2rem)] flex-col">
+                      <div className="flex items-center border-b border-line py-2 pr-2 pl-5"><DialogTitle className="flex-1 text-[15px] font-semibold">{w.preview}</DialogTitle><DialogClose aria-label={w.closePreview} className="icon-button"><Icon name="close" /></DialogClose></div>
+                      <div className="@container overflow-y-auto p-5 text-[14px]">{shown}</div>
+                    </DialogContent>
+                  </Dialog>
+                </div>
                 <button type="submit" disabled={busy} className="button primary ml-1.5">{w.save}</button>
               </div>
               {!online && <p role="status" className="mt-1 text-mute">{w.offline}</p>}
