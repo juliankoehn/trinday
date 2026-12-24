@@ -2,6 +2,7 @@ import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection,
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Range, Where } from "./book/api"
 import type { BookingCommand, Offer } from "./booking/api"
+import type { Shared, TeamBookingCommand, TeamCommand } from "./booking/team"
 import type { Disk } from "./disk"
 import { invited } from "./guests"
 
@@ -318,6 +319,30 @@ export class Store {
     const setup = await this.#api.booking(this.#workspace!, command)
     if (command) void this.refresh()
     return setup
+  }
+
+  teams() {
+    return this.#api.teams(this.#workspace!)
+  }
+  foundTeam(name: string, own: string) {
+    return this.#api.foundTeam(this.#workspace!, name, own)
+  }
+  team(team: string, command?: TeamCommand) {
+    return this.#api.team(this.#workspace!, team, command)
+  }
+  invitation(key: string) {
+    return this.#api.invitation(this.#workspace!, key)
+  }
+  join(key: string, name: string) {
+    return this.#api.join(this.#workspace!, key, name)
+  }
+  async teamBooking(team: string, command?: TeamBookingCommand) {
+    const setup = await this.#api.teamBooking(this.#workspace!, team, command)
+    if (command) void this.refresh()
+    return setup
+  }
+  teamPreview(team: string, shared: Shared, range: Range & Where & { minutes?: number }) {
+    return this.#api.teamPreview(this.#workspace!, team, shared, range)
   }
 
   /** Deletes the account on the server. If that fails, everything goes on as before. */

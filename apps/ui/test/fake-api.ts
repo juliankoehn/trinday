@@ -1,6 +1,7 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
+import type { Shared, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -137,6 +138,73 @@ export class FakeApi implements Api {
       setup.bookings = setup.bookings.map((one) => (one.id === id ? { ...one, status: status[action], reason } : one))
     }
     return structuredClone(setup)
+  }
+
+  /** The only team there can be, with what everyone in it sees. */
+  view?: TeamView
+  shared?: TeamSetup
+  teamCommands: (TeamCommand | TeamBookingCommand)[] = []
+  teamPreviews: Shared[] = []
+  #inTeam(team: string) {
+    this.#check()
+    if (!this.view || !this.shared || this.view.id !== team) throw new ApiError("notFound")
+    return { view: this.view, shared: this.shared }
+  }
+  async teams() {
+    this.#check()
+    return this.view ? [{ id: this.view.id, name: this.view.name, role: this.view.role }] : []
+  }
+  async foundTeam(_: string, name: string, own: string) {
+    this.#check()
+    const team = { id: "t1", name, role: "admin" as const }
+    this.view = { ...team, members: [{ id: "u1", name: own, email: "ada@example.org", role: "admin", you: true }], invitations: [] }
+    this.shared = { site: "https://app.example.com", mail: true, team, page: null, schedules: [], offers: [], people: [{ id: "u1", name: own, you: true, problems: ["hours", "calendar"], calls: [] }], seat: { scheduleId: null, calendarId: null }, bookings: [] }
+    return structuredClone(this.view)
+  }
+  async team(_: string, team: string, command?: TeamCommand) {
+    const { view, shared } = this.#inTeam(team)
+    if (command) this.teamCommands.push(command)
+    if (command?.action === "rename") view.name = shared.team.name = command.name
+    if (command?.action === "invite") view.invitations.push({ id: "i1", email: command.email, role: command.role, expires: "2027-01-01T00:00:00Z", undelivered: false })
+    if (command?.action === "withdraw") view.invitations = view.invitations.filter(({ id }) => id !== command.id)
+    if (command?.action === "remove") {
+      view.members = view.members.filter(({ id }) => id !== command.id)
+      shared.people = shared.people.filter(({ id }) => id !== command.id)
+    }
+    if (command?.action === "setRole") {
+      if (command.role === "member" && !view.members.some(({ id, role }) => id !== command.id && role === "admin")) throw new ApiError("invalid")
+      view.members = view.members.map((one) => (one.id === command.id ? { ...one, role: command.role } : one))
+    }
+    return structuredClone({ ...view, ...(command?.action === "invite" && { key: "geheim" }) })
+  }
+  async invitation(_: string, key: string) {
+    this.#check()
+    if (key !== "geheim") throw new ApiError("notFound")
+    return { team: "Studio Nord" }
+  }
+  async join(workspace: string, key: string, name: string) {
+    const { team } = await this.invitation(workspace, key)
+    return this.foundTeam(workspace, team, name)
+  }
+  async teamBooking(_: string, team: string, command?: TeamBookingCommand) {
+    const { shared } = this.#inTeam(team)
+    if (command) this.teamCommands.push(command)
+    if (command?.action === "savePage") shared.page = command.page
+    if (command?.action === "sit") shared.seat = { scheduleId: command.scheduleId, calendarId: command.calendarId }
+    if (command?.action === "saveOffer") {
+      const { offer } = command.shared
+      if (command.was && !same(shared.offers.find((one) => one.offer.id === offer.id), command.was)) throw new ApiError("refused")
+      shared.offers = [...shared.offers.filter((one) => one.offer.id !== offer.id), command.shared]
+    }
+    if (command?.action === "deleteOffer") shared.offers = shared.offers.filter(({ offer }) => offer.id !== command.id)
+    if (command?.action === "saveSchedule") shared.schedules = [...shared.schedules.filter(({ id }) => id !== command.schedule.id), command.schedule]
+    if (command?.action === "accept") shared.bookings = shared.bookings.map((one) => (one.id === command.id ? { ...one, status: "accepted" } : one))
+    return structuredClone(shared)
+  }
+  async teamPreview(workspace: string, team: string, shared: Shared, range: Parameters<Api["preview"]>[2]) {
+    this.#inTeam(team)
+    this.teamPreviews.push(structuredClone(shared))
+    return this.preview(workspace, shared.offer, range)
   }
 
   /** What the device said it knows. */

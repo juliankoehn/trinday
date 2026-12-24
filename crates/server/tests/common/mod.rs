@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod crew;
 pub mod fake;
 pub mod host;
 pub mod provider;
@@ -40,7 +41,15 @@ pub async fn api() -> (Router, String, String) {
     let (a, b) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let identity = DevIdentity::new([(a.clone(), a.clone()), (b.clone(), b.clone())]);
-    (router(Arc::new(Service::new(identity, store, nowhere()))), a, b)
+    (router(Arc::new(Service::new(identity, store, nowhere()).with_teams())), a, b)
+}
+
+/// More people than the usual two.
+pub async fn api_for(people: usize) -> (Router, Vec<String>) {
+    let tokens: Vec<_> = (0..people).map(|_| Uuid::new_v4().to_string()).collect();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let identity = DevIdentity::new(tokens.iter().map(|token| (token.clone(), token.clone())));
+    (router(Arc::new(Service::new(identity, store, nowhere()).with_teams())), tokens)
 }
 
 /// As on our own service, where people pay.

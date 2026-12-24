@@ -71,6 +71,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   /** What the times are for, once the place decides about them. */
   const [where, setWhere] = useState<Where>()
   const [reach, setReach] = useState<Free["reach"]>()
+  const [nobody, setNobody] = useState(false)
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [busy, setBusy] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
@@ -83,7 +84,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const slots = useCallback(
     async (range: Range) => {
       const turn = ++latest.current
-      const { slots, reach, ...rest } = await load(range, minutes, asked).catch((error) => {
+      const { slots, reach, nobody, ...rest } = await load(range, minutes, asked).catch((error) => {
         // The host may have taken this length or place away.
         if (kindOf(error) === "invalid" && turn === latest.current) {
           setPicked(undefined)
@@ -96,6 +97,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
       if (turn === latest.current) {
         setLoaded(rest)
         setReach(reach)
+        setNobody(Boolean(nobody))
       }
       return slots
     },
@@ -244,6 +246,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
           </form>
         ) : <div hidden={start !== undefined}>
           {(reach === "far" || reach === "unknown") && <p role="status" className="mb-4">{reach === "far" ? w.tooFar(about?.name ?? "") : w.addressUnknown}</p>}
+          {nobody && <p role="status" className="mb-4">{w.nobody}</p>}
           <Slots
             tz={tz} onTz={setTz} load={slots} round={round}
             onPick={(slot) => {

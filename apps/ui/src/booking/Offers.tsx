@@ -9,24 +9,27 @@ import { copyLink, w } from "./words"
 export function Offers(part: Part) {
   const { setup, state, run, onItem, onMessage } = part
   const link = (offer: Offer) => `${siteOf(setup)}/b/${setup.page!.handle}/${offer.slug}`
+  /** A member only looks at them. */
+  const fixed = setup.team?.team.role === "member"
+  const usable = (offer: Offer) => offer.who !== undefined || writable(offer.calendarId)
   const writable = (id: string | null) => id !== null && state.calendars.has(id) && !state.calendars.get(id)!.readOnly
   return (
     <>
-      <Top title={w.tabs.offers} text={setup.offers.length ? w.offersText : w.noOffers} add={w.newOffer} onAdd={() => onItem("new")} />
+      <Top title={w.tabs.offers} text={setup.offers.length ? w.offersText : w.noOffers} add={w.newOffer} onAdd={fixed ? undefined : () => onItem("new")} />
       <ul className={TILES}>
         {setup.offers.map((offer) => (
           <li key={offer.id} className={`${TILE} flex items-center gap-1.5 pr-4`}>
-            <button type="button" onClick={() => onItem(offer.id)} className="min-w-0 flex-1 self-stretch rounded-xl py-3.5 pl-4 text-left">
+            <button type="button" disabled={fixed} onClick={() => onItem(offer.id)} className="min-w-0 flex-1 self-stretch rounded-xl py-3.5 pl-4 text-left">
               <span className="block truncate font-medium">{offer.title}</span>
               <span className="block truncate text-mute">{(offer.lengths.length ? offer.lengths : [offer.minutes]).map((n) => w.minutes(n)).join(", ")} · /{offer.slug}</span>
-              {!writable(offer.calendarId) && <span className="block text-danger">{w.needsCalendar}</span>}
+              {!usable(offer) && <span className="block text-danger">{w.needsCalendar}</span>}
             </button>
             <button type="button" aria-label={`${w.copyLink}: ${offer.title}`} title={w.copyLink} onClick={() => void copyLink(link(offer), onMessage)} className="icon-button"><Icon name="copy" /></button>
-            <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => {
-              if (active && !writable(offer.calendarId)) return onMessage(w.needsCalendar)
+            {fixed ? !offer.active && <span className="text-mute">{w.hidden}</span> : <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => {
+              if (active && !usable(offer)) return onMessage(w.needsCalendar)
               const failure = await run({ action: "saveOffer", offer: { ...offer, active }, was: offer })
               if (failure) onMessage(failure === "plan" ? w.planLimit : w.failed)
-            }} />
+            }} />}
           </li>
         ))}
       </ul>
@@ -50,10 +53,10 @@ export function Amount({ label, value, min, max, step, onChange }: { label: stri
 export const TILES = "grid gap-3 @2xl:grid-cols-[repeat(auto-fill,minmax(20rem,1fr))]"
 export const TILE = "rounded-xl border border-line hover:border-edge"
 
-export const Top = ({ title, text, add, onAdd }: { title: string; text: string; add: string; onAdd: () => void }) => (
+export const Top = ({ title, text, add, onAdd }: { title: string; text: string; add: string; onAdd?: () => void }) => (
   <div className="mb-5 flex items-start gap-6 phone:flex-col phone:gap-3">
     <div className="min-w-0 flex-1"><h2 className="mb-1 text-xl font-semibold tracking-tight">{title}</h2><p className="max-w-160 leading-relaxed text-mute">{text}</p></div>
-    <button type="button" onClick={onAdd} className="button primary"><Icon name="plus" />{add}</button>
+    {onAdd && <button type="button" onClick={onAdd} className="button primary"><Icon name="plus" />{add}</button>}
   </div>
 )
 
