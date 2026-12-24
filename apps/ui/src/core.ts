@@ -45,7 +45,8 @@ export type CalendarEvent = Omit<Edit, "ownZone"> & {
   version: number
 }
 /** `url` leads into a video call. */
-export type Meeting = { service: "meet" | "teams" | "zoom" | "jitsi"; url: string }
+export type Service = "meet" | "teams" | "zoom" | "jitsi"
+export type Meeting = { service: Service; url: string }
 export type Occurrence = Omit<Details, "when"> & {
   eventId: string
   calendarId: string

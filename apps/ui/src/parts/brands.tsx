@@ -1,3 +1,6 @@
+import type { Service } from "../core"
+import { Icon, type IconName } from "./icons"
+
 /** Marks from Simple Icons 11 (CC0). They belong to their owners and only name the services here. */
 const MARKS = {
   icloud: ["#3693F3", "M13.762 4.29a6.51 6.51 0 0 0-5.669 3.332 3.571 3.571 0 0 0-1.558-.36 3.571 3.571 0 0 0-3.516 3A4.918 4.918 0 0 0 0 14.796a4.918 4.918 0 0 0 4.92 4.914 4.93 4.93 0 0 0 .617-.045h14.42c2.305-.272 4.041-2.258 4.043-4.589v-.009a4.594 4.594 0 0 0-3.727-4.508 6.51 6.51 0 0 0-6.511-6.27z"],
@@ -22,4 +25,27 @@ export function Brand({ name, large = false }: { name: BrandName; large?: boolea
       <svg viewBox="0 0 24 24" fill={color} className={large ? "size-9" : "size-6"}><path d={path} /></svg>
     </span>
   )
+}
+
+/** As small as an icon. Dark marks need the white behind them in the dark theme. */
+export function Mark({ name }: { name: BrandName }) {
+  const [color, path] = MARKS[name]
+  return (
+    <svg viewBox="0 0 24 24" fill={color} data-brand={name} aria-hidden="true" className="size-4 shrink-0 in-data-[theme=dark]:rounded-[4px] in-data-[theme=dark]:bg-white in-data-[theme=dark]:p-0.5"><path d={path} /></svg>
+  )
+}
+
+export type SignName = IconName | BrandName
+const isBrand = (name: string): name is BrandName => Object.hasOwn(MARKS, name)
+export const Sign = ({ name }: { name: SignName }) => (isBrand(name) ? <Mark name={name} /> : <Icon name={name} />)
+
+export const signOfProvider = (provider: string): SignName => (isBrand(provider) ? provider : "cloud")
+export const signOfService = (service: Service): SignName => (service === "meet" ? "googleMeet" : service)
+
+const HOSTS: [RegExp, BrandName][] = [[/^meet\.google\.com$/, "googleMeet"], [/^teams\.(microsoft|live|cloud\.microsoft)(\.com)?$/, "teams"], [/(^|\.)zoom\.us$/, "zoom"], [/^meet\.jit\.si$/, "jitsi"]]
+/** For places as guests and hosts see them. */
+export function signOfPlace(place: string): SignName {
+  if (!/^https?:\/\/\S+$/.test(place) || !URL.canParse(place)) return "pin"
+  const { hostname } = new URL(place)
+  return HOSTS.find(([host]) => host.test(hostname))?.[1] ?? "video"
 }

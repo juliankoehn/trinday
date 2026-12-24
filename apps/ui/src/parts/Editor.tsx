@@ -15,6 +15,7 @@ import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { DateField } from "./DateField"
 import { GuestField } from "./Guests"
+import { Sign, signOfService } from "./brands"
 import { Icon } from "./icons"
 import { RepeatDialog } from "./RepeatDialog"
 import { DueField } from "./Tasks"
@@ -160,7 +161,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
       />
       {meeting && (
         <button type="button" onClick={() => joinMeeting(meeting.url)} className="button justify-center bg-side">
-          <Icon name="video" /> {t.join} <span className="font-normal text-mute">{t.services[meeting.service]}</span>
+          <Sign name={signOfService(meeting.service)} /> {t.join} <span className="font-normal text-mute">{t.services[meeting.service]}</span>
         </button>
       )}
       <div role="group" aria-label={t.from} className={row}>
@@ -245,7 +246,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
         <div role="group" aria-label={t.location} className={row}>
           <span className={label}>{t.location}</span>
           <span className="flex items-center gap-1.5">
-            <span className="field flex h-auto min-h-8 items-center gap-2 py-1"><Icon name="video" /><span className="min-w-0">{t.services[edit.call]} <span className="text-mute">{t.callComes}</span></span></span>
+            <span className="field flex h-auto min-h-8 items-center gap-2 py-1"><Sign name={signOfService(edit.call)} /><span className="min-w-0">{t.services[edit.call]} <span className="text-mute">{t.callComes}</span></span></span>
             {!original && <button type="button" aria-label={t.removeCall} title={t.removeCall} onClick={() => set({ call: null })} className="icon-button"><Icon name="close" /></button>}
           </span>
         </div>
@@ -255,7 +256,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           <input id={locationId} value={edit.location} maxLength={1000} onChange={(event) => set({ location: event.target.value })} className="field" />
           {place && <button type="button" aria-label={t.showOnMap} title={t.showOnMap} onClick={() => showOnMap(place)} className="icon-button"><Icon name="pin" /></button>}
           {calls.map((call) => (
-            <button key={call} type="button" aria-label={t.addCall(t.services[call])} onClick={() => set({ ...moveTo(homeOf(call)!.id), call })} className="button bg-side px-2"><Icon name="video" /> {t.services[call]}</button>
+            <button key={call} type="button" aria-label={t.addCall(t.services[call])} onClick={() => set({ ...moveTo(homeOf(call)!.id), call })} className="button bg-side px-2"><Sign name={signOfService(call)} /> {t.services[call]}</button>
           ))}
         </span>
       </div>}

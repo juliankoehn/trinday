@@ -4,7 +4,9 @@ import { type Call, CALLS } from "../calls"
 import { now } from "../dates"
 import { Choice, Swatch } from "../parts/Choice"
 import { DateField } from "../parts/DateField"
+import { Sign } from "../parts/brands"
 import { Icon } from "../parts/icons"
+import { PLACE_SIGNS } from "./places"
 import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
 import type { Ask, Offer, Place, PlaceKind, Schedule } from "./api"
@@ -61,7 +63,7 @@ export function SetUp({ draft, known, calendars, makes, set, setup }: SectionPro
         <ul className="flex flex-col gap-2">
           {draft.places.map((one, i) => (
             <li key={one.id} className="flex items-center gap-1.5 phone:flex-wrap">
-              <span className="w-38 shrink-0 phone:flex-1"><Choice label={w.placeKind(i + 1)} value={one.kind} items={kinds.map((kind) => ({ value: kind, label: w.placeKinds[kind] }))} onChange={(kind) => pick(one.id, kind as PlaceKind)} /></span>
+              <span className="w-38 shrink-0 phone:flex-1"><Choice label={w.placeKind(i + 1)} value={one.kind} items={kinds.map((kind) => ({ value: kind, label: w.placeKinds[kind], mark: <Sign name={PLACE_SIGNS[kind]} /> }))} onChange={(kind) => pick(one.id, kind as PlaceKind)} /></span>
               <span className="min-w-0 flex-1 phone:order-last phone:basis-full">
                 {hasOwnText(one) ? <input aria-label={w.placeInput(i + 1)} value={one.text} maxLength={500} placeholder={w.placeInputs[one.kind]} onChange={(event) => place(one.id, { text: event.target.value })} className="field" /> : <span className="px-2 text-mute">{w.placeInputs[one.kind]}</span>}
               </span>

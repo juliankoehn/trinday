@@ -1,3 +1,5 @@
+import { PLACE_SIGNS } from "../booking/places"
+import { Sign, type SignName } from "../parts/brands"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Choices, Place, Question, Shown, Visitor } from "../booking/api"
 import { hasPostcode } from "../booking/draft"
@@ -34,7 +36,6 @@ const numbered = (place: Place, places: Place[]) => {
 const inLine = (text: string) => text.trim().replace(/\s+/g, " ")
 /** The server takes no more in one booking. */
 const MOST_ANSWERS = 10_000
-const PLACE_ICON = { address: "pin", online: "video", meet: "video", teams: "video", phone: "phone", guest: "pin" } as const
 
 type Props = {
   /** Must stay the same between renders. */
@@ -175,7 +176,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
     <fieldset className="mb-4">
       <legend className="mb-1 font-medium">{w.whichPlace}</legend>
       {places.map((one) => (
-        <Pickable key={one.id} type="radio" name="place" checked={place?.id === one.id} label={numbered(one, places)} onChange={() => {
+        <Pickable key={one.id} type="radio" name="place" checked={place?.id === one.id} sign={PLACE_SIGNS[one.kind]} label={numbered(one, places)} onChange={() => {
           setPlaceId(one.id)
           setDetail("")
         }} />
@@ -214,11 +215,11 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
                 ) : w.minutes(minutes ?? offer.minutes)}
               </Fact>
               {settled ? (
-                <Fact icon={PLACE_ICON[place!.kind]}>
+                <Fact icon={PLACE_SIGNS[place!.kind]}>
                   {asked.detail ?? numbered(place!, places)}
                   {!start && <button type="button" onClick={() => setWhere(undefined)} className="mt-0.5 block text-mute underline hover:text-ink">{w.otherPlace}</button>}
                 </Fact>
-              ) : places.length > 1 ? <Fact icon="pin">{w.placeChoice(places.length)}</Fact> : place && <Fact icon={PLACE_ICON[place.kind]}>{placeName(place)}</Fact>}
+              ) : places.length > 1 ? <Fact icon="pin">{w.placeChoice(places.length)}</Fact> : place && <Fact icon={PLACE_SIGNS[place.kind]}>{placeName(place)}</Fact>}
               {offer.confirm && <Fact icon="check">{w.needsYes(about.name)}</Fact>}
               {start && <Fact icon="calendar"><strong className="font-semibold">{longDay(inTz(start, tz))}<br />{formatTime(inTz(start, tz))} <span className="font-normal text-mute">({cityOf(tz)})</span></strong></Fact>}
             </ul>
@@ -279,8 +280,8 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   )
 }
 
-const Pickable = ({ label, ...input }: { type: "radio" | "checkbox"; name: string; label: string; checked: boolean; required?: boolean; "aria-invalid"?: boolean; onChange: () => void }) => (
-  <label className="flex min-h-9 cursor-pointer items-center gap-2.5 py-1 wrap-anywhere phone:min-h-11"><input {...input} className="size-4 shrink-0 accent-ink" />{label}</label>
+const Pickable = ({ label, sign, ...input }: { sign?: SignName; type: "radio" | "checkbox"; name: string; label: string; checked: boolean; required?: boolean; "aria-invalid"?: boolean; onChange: () => void }) => (
+  <label className="flex min-h-9 cursor-pointer items-center gap-2.5 py-1 wrap-anywhere phone:min-h-11"><input {...input} className="size-4 shrink-0 accent-ink" />{sign && <Sign name={sign} />}{label}</label>
 )
 
 /** More than these are a list to open. */

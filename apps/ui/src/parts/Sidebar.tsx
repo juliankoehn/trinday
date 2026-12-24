@@ -8,6 +8,7 @@ import { describeTime } from "../grid/label"
 import { t } from "../i18n"
 import { usePhone } from "../phone"
 import { ALL_DAY, describeMinutes, tidy, TIMED } from "../reminders"
+import { Sign, signOfProvider } from "./brands"
 import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { Icon } from "./icons"
@@ -192,7 +193,7 @@ export function Sidebar({ day, days, calendars, connections, empty, invitations,
       {connections.map((connection) => (
         <section key={connection.id} aria-label={`${nameOf(connection.provider)}, ${connection.account}`} className="-mt-3">
           <div className="mb-1 flex items-center">
-            <h2 title={connection.account} className="flex-1 truncate pl-1.5 font-semibold">{nameOf(connection.provider)}</h2>
+            <h2 title={connection.account} className="flex min-w-0 flex-1 items-center gap-2 pl-1.5 font-semibold"><Sign name={signOfProvider(connection.provider)} /><span className="truncate">{nameOf(connection.provider)}</span></h2>
             {(connection.state === "signIn" || connection.refused.length > 0) && <button type="button" onClick={() => onConnections(connection.provider)} className="button px-1.5 text-danger">{connection.state === "signIn" ? t.signInNeeded : t.issues(connection.refused.length)}</button>}
           </div>
           {connection.state === "new" && <p className="px-1.5 text-mute">{t.connectionStates.new}</p>}

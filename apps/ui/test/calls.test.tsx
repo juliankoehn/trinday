@@ -76,3 +76,48 @@ test("notes that hold the way into a Teams meeting stay", async () => {
   expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Notes" })).readOnly).toBe(true)
   await screen.findByText(/only be changed in Outlook/)
 })
+
+const usually = (kind: string, text = "") => localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"], usualPlace: { kind, text } }))
+
+test("new events start at the usual place", async () => {
+  usually("meet")
+  await open()
+  await user.keyboard("n")
+  await user.type(await screen.findByRole("textbox", { name: "Title" }), "Abstimmung")
+  const at = await place()
+  expect(at.textContent).toContain("Google Meet")
+  expect(at.querySelector("[data-brand=googleMeet]")).toBeTruthy()
+  await user.click(await button("Create"))
+  await waitFor(() => expect([...api.events.values()][0]).toMatchObject({ title: "Abstimmung", calendarId: GOOGLE, call: "meet", location: "" }))
+})
+
+test("the usual call can be taken away, and needs an account that makes it", async () => {
+  usually("teams")
+  api.connections = api.connections.filter(({ provider }) => provider !== "microsoft365")
+  api.calendars.delete(OUTLOOK)
+  await open()
+  await user.keyboard("n")
+  await user.type(await screen.findByRole("textbox", { name: "Title" }), "Allein")
+  await user.click(await button("Create"))
+  await waitFor(() => expect([...api.events.values()][0]).toMatchObject({ title: "Allein", calendarId: HOME }))
+  expect([...api.events.values()][0].call ?? null).toBeNull()
+})
+
+test("the usual place can be any text, chosen in the settings", async () => {
+  await open()
+  await user.keyboard("{Control>},{/Control}")
+  await user.click(await button("Events"))
+  await user.click(await screen.findByRole("combobox", { name: "Location for new events" }))
+  await screen.findByRole("option", { name: "Microsoft Teams" })
+  await user.click(await screen.findByRole("option", { name: "Own location" }))
+  await user.type(await screen.findByRole("textbox", { name: "Own location" }), "Büro")
+  await user.click(await button("Calendar"))
+  await user.keyboard("n")
+  expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "Location" })).value).toBe("Büro")
+})
+
+test("accounts in the sidebar carry their logo", async () => {
+  await open()
+  const section = await screen.findByRole("region", { name: /^Google Calendar/ })
+  expect(section.querySelector("[data-brand=googleCalendar]")).toBeTruthy()
+})
