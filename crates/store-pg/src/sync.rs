@@ -386,6 +386,20 @@ impl SyncStore for PgStore {
         Ok((calendar, known))
     }
 
+    async fn found(&self, access: Access, connection: Uuid, event: Uuid) -> Result<(Event, String), Error> {
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        let row = sqlx::query(
+            "select c.id, r.path from remote r join event e on e.workspace_id = r.workspace_id and e.id = r.event_id and e.calendar_id = r.calendar_id
+             join calendar c on c.workspace_id = r.workspace_id and c.id = r.calendar_id
+             where r.workspace_id = $1 and c.connection_id = $2 and e.id = $3 and r.etag is not null and not r.copy and not r.deleted",
+        );
+        let row = row.bind(ws).bind(connection).bind(event).fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
+        let (calendar, path): (Uuid, String) = (row.get(0), row.get(1));
+        let known = find_known(&mut tx, ws, calendar, &[path.clone()]).await?.pop().ok_or(Error::NotFound)?;
+        Ok((known.event.ok_or(Error::NotFound)?, path))
+    }
+
     async fn take(&self, access: Access, connection: Uuid, lease: Duration) -> Result<Option<Job>, Error> {
         let (workspace, user) = (access.workspace_id(), access.user_id());
         let row = sqlx::query(

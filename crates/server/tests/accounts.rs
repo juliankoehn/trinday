@@ -624,6 +624,21 @@ async fn invited() -> World {
 }
 
 #[tokio::test]
+async fn asking_for_another_time_needs_a_provider_that_can() {
+    let world = invited().await;
+    let id = world.event("Einladung").await["id"].clone();
+    let ask = |event: &Value, start: &str, end: &str| json!({ "action": "propose", "event": event, "original": null, "start": start, "end": end });
+    let (start, end) = ("2099-01-20T13:30:00Z", "2099-01-20T14:00:00Z");
+    assert_eq!(world.command(ask(&id, start, end)).await, 403);
+    assert_eq!(world.command(ask(&id, end, start)).await, 422);
+    assert_eq!(world.command(ask(&id, "2020-01-20T13:30:00Z", "2020-01-20T14:00:00Z")).await, 422);
+    assert_eq!(world.command(ask(&json!(uuid::Uuid::new_v4()), start, end)).await, 404);
+    let mut date = ask(&id, start, end);
+    date["original"] = json!("2027-01-18T10:00");
+    assert_eq!(world.command(date).await, 422, "no series");
+}
+
+#[tokio::test]
 async fn an_invitation_is_answered() {
     let world = invited().await;
     let mut event = world.event("Einladung").await;

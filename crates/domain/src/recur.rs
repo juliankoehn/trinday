@@ -38,6 +38,12 @@ pub struct Occurrence {
     pub all_day: bool,
 }
 
+/// The moment that names one date of a series.
+pub fn original_at(event: &Event, key: &str) -> Result<DateTime<Utc>, Error> {
+    let when = &event.details.when;
+    Ok(to_utc(when.parse_key(key)?, when.zone()?.unwrap_or(Tz::UTC)))
+}
+
 pub(crate) fn to_utc(local: NaiveDateTime, tz: Tz) -> DateTime<Utc> {
     if let Some(found) = tz.from_local_datetime(&local).earliest() {
         return found.to_utc();

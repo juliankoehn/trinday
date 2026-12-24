@@ -22,4 +22,4 @@ pub use ical::{CALL, COPY, Ical, ical};
 pub use meeting::{Call, Meeting, Service, meeting};
 pub use merge::{Merged, merge};
 pub use resource::{Component, Property, Reading, parse, read, same_content, windows_name, with_local, write, zone_named};
-pub use recur::{Occurrence, busy, busy_with_title, convert, Reminder, expand, reminders};
+pub use recur::{Occurrence, busy, original_at, busy_with_title, convert, Reminder, expand, reminders};

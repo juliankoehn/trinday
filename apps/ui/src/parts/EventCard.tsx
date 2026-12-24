@@ -11,7 +11,7 @@ import { Icon, type IconName } from "./icons"
 import { JoinButton } from "./JoinButton"
 import { AnswerButtons, GuestList, summaryOf } from "./Guests"
 
-type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; organizer?: CalendarEvent["organizer"]; /** Why it cannot be changed. */ fixed?: Fixed; onAnswer?: (answer: Answer) => void; onEdit: () => void; onDelete: () => void }
+type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; organizer?: CalendarEvent["organizer"]; /** Why it cannot be changed. */ fixed?: Fixed; onAnswer?: (answer: Answer) => void; /** Missing where the provider knows no such thing. */ onPropose?: () => void; onEdit: () => void; onDelete: () => void }
 
 const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   <div className="grid grid-cols-[1rem_1fr] gap-x-4">
@@ -20,7 +20,7 @@ const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   </div>
 )
 
-export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixed, onAnswer, onEdit, onDelete }: Props) {
+export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixed, onAnswer, onPropose, onEdit, onDelete }: Props) {
   const { meeting, location, notes, reminders, guests, answer } = event
   const invitation = fixed === "invitation"
   const place = placeOf(location)
@@ -67,6 +67,7 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
           <div className="-mx-5 -mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
             <p className="font-medium">{answer === "open" ? t.willYouCome : t.invitationIs[answer]}</p>
             <AnswerButtons value={answer} onAnswer={onAnswer} />
+            {onPropose && <button type="button" onClick={onPropose} className="button -ml-3"><Icon name="clock" />{t.propose.button}</button>}
           </div>
         )}
         {fixed && !invitation && <p className="border-t border-line pt-3 text-mute">{t.fixed[fixed]}</p>}

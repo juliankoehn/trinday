@@ -31,6 +31,7 @@ import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
 import { EventSheet, PhoneHeader, PhoneNav, SideDrawer, useSwipe } from "./parts/Phone"
+import { ProposeDialog, type Proposed } from "./parts/ProposeDialog"
 import { Preferences } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { UpdateNotice, useUpdates } from "./parts/Updates"
@@ -468,6 +469,23 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     if (!scope) return
     if (!sameEvent(event, store.get().events.get(event.id))) return void toaster(t.stale)
     actEvents(() => ({ upsert: [respondEvent(event, scope === "this" ? o.original : null, answer)], delete: [] }), t.answered[answer], true)
+  }
+
+  const [proposing, setProposing] = useState<Occurrence>()
+  /** Only Microsoft passes such a wish on, and only in the calendar of the one who was invited. */
+  function canPropose(o: Occurrence) {
+    const calendar = state.calendars.get(o.calendarId)
+    const provider = state.connections.find((one) => one.id === calendar?.connection)?.provider
+    return provider === "microsoft365" && !calendar?.shared && !o.allDay && o.end > now && state.status === "ready"
+  }
+  async function propose({ eventId, calendarId, original }: Occurrence, time: Proposed) {
+    try {
+      await store.command(state.calendars.get(calendarId)!.connection!, { action: "propose", event: eventId, original, ...time })
+      setProposing(undefined)
+      toaster(t.propose.sent)
+    } catch (error) {
+      toaster(error instanceof ApiError && error.kind === "refused" ? t.propose.refused : t.propose.failed)
+    }
   }
 
   const known = (key?: string) => {
@@ -1134,6 +1152,10 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
             <EventCard
               {...cardOf(card)}
               onAnswer={(answer) => void respond(cardKey, answer)}
+              onPropose={canPropose(card) ? () => {
+                calm()
+                setProposing(card)
+              } : undefined}
               onEdit={() => open(cardKey)}
               onDelete={() => {
                 calm()
@@ -1148,13 +1170,18 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
         <EventSheet open={sheetEvent !== undefined} onClose={() => setSheet(undefined)}>
           {shownSheet.current && (
             <div className={fixedOf(eventOf(shownSheet.current.eventId)) && fixedOf(eventOf(shownSheet.current.eventId)) !== "invitation" ? "pt-9" : ""}>
-              <EventCard {...cardOf(shownSheet.current)} onAnswer={(answer) => void respond(idOf(shownSheet.current!), answer)} onEdit={() => leaveSheet(open)} onDelete={() => leaveSheet((key) => void remove(key))} />
+              <EventCard {...cardOf(shownSheet.current)} onAnswer={(answer) => void respond(idOf(shownSheet.current!), answer)} onPropose={canPropose(shownSheet.current) ? () => {
+                const asked = shownSheet.current
+                leaveSheet(() => setProposing(asked))
+              } : undefined} onEdit={() => leaveSheet(open)} onDelete={() => leaveSheet((key) => void remove(key))} />
             </div>
           )}
         </EventSheet>
       )}
 
       <Palette open={dialog === "palette"} actions={actions} events={visible} calendars={state.calendars} now={now} onClose={() => setDialog(undefined)} onShow={(o) => reveal(keyOf(o))} onAdd={addQuick} onAddTask={addTask} onShowTask={showTask} />
+
+      <ProposeDialog asked={proposing && { event: proposing, organizer: state.events.get(proposing.eventId)?.organizer ?? null }} onClose={() => setProposing(undefined)} onSend={(time) => propose(proposing!, time)} />
 
       <Issues
         open={deciding}

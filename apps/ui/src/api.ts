@@ -35,7 +35,7 @@ export type Connection = {
 export type Login = { provider: string; server?: string; account: string; password: string }
 /** The events of `sources` show up as busy in `target`, and nothing else about them. */
 export type Mirror = { target: string; sources: string[]; /** Those whose titles come along. Missing in what an older version kept. */ titled?: string[]; /** How many copies the provider did not accept. */ refused: number }
-export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string } | { action: "choose"; calendar: string; chosen: boolean }
+export type ConnectionCommand = { action: "sync" } | { action: "discard"; event: string } | { action: "choose"; calendar: string; chosen: boolean } | { action: "propose"; event: string; original: string | null; start: string; end: string }
 /** The last three only come with the whole snapshot. */
 export type Snapshot = { calendars: Calendar[]; events: CalendarEvent[]; connections?: Connection[]; mirrors?: Mirror[]; /** Bookings that wait for the user. */ requests?: number }
 type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }

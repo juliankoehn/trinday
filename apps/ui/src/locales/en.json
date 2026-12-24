@@ -589,6 +589,15 @@
     "tentative": "Maybe",
     "declined": "Decline"
   },
+  "propose": {
+    "button": "Propose another time",
+    "text": "{name} gets your proposal by email. Until then your answer is “Maybe”.",
+    "send": "Send proposal",
+    "sent": "Proposal sent",
+    "past": "The new time has to be in the future.",
+    "refused": "This event does not allow proposals.",
+    "failed": "The proposal did not arrive. Try again later."
+  },
   "answered": {
     "accepted": "Accepted",
     "tentative": "Answered with maybe",
