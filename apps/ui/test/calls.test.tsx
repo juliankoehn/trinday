@@ -91,6 +91,22 @@ test("new events start at the usual place", async () => {
   await waitFor(() => expect([...api.events.values()][0]).toMatchObject({ title: "Abstimmung", calendarId: GOOGLE, call: "meet", location: "" }))
 })
 
+test("a call goes to the own calendar, not to that of a colleague", async () => {
+  const own = api.calendars.get(GOOGLE)!
+  const colleague = "00000000-0000-4000-8000-0000000000e0"
+  api.calendars.clear()
+  api.calendars.set(colleague, { ...own, id: colleague, name: "sam@example.com", shared: true })
+  api.calendars.set(GOOGLE, own)
+  usually("meet")
+  render(<App api={api} retryMs={20} />)
+  await button("Kopexa")
+  await user.keyboard("n")
+  expect((await screen.findByRole("combobox", { name: "Calendar" })).textContent).toContain("Kopexa")
+  await user.click(within(await place()).getByRole("button", { name: "Remove video call" }))
+  await user.click(await button("Google Meet as the location"))
+  expect(screen.getByRole("combobox", { name: "Calendar" }).textContent).toContain("Kopexa")
+})
+
 test("the usual call can be taken away, and needs an account that makes it", async () => {
   usually("teams")
   api.connections = api.connections.filter(({ provider }) => provider !== "microsoft365")

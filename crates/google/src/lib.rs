@@ -265,17 +265,18 @@ impl Provider for Google {
         let shown = items.iter().filter(|item| item["deleted"] != true && ["owner", "writer", "reader"].contains(&string(item, "accessRole")));
         // A slash would end the id in a path.
         let calendars = shown.filter(|item| !string(item, "id").contains('/')).take(MOST_CALENDARS).map(|item| {
-            let (id, own) = (string(item, "id"), item["accessRole"] == "owner");
+            let (id, owner) = (string(item, "id"), item["accessRole"] == "owner");
+            // Administrators own the calendars of others too. Those have an address as their id.
+            let own = item["primary"] == true || owner && id.ends_with("@group.calendar.google.com");
             self.remember(&credential, id, extra_of(&credential, id, item));
             let name = if string(item, "summaryOverride").is_empty() { string(item, "summary") } else { string(item, "summaryOverride") };
             Offered {
                 path: format!("{id}/"),
                 name: name.into(),
                 color: Some(string(item, "backgroundColor")).filter(|color| color.len() == 7 && color.starts_with('#')).map(str::to_lowercase),
-                writable: own || item["accessRole"] == "writer",
+                writable: owner || item["accessRole"] == "writer",
                 shared: !own,
-                // Administrators own the calendars of others too. Those have an address as their id.
-                wanted: item["primary"] == true || own && id.ends_with("@group.calendar.google.com"),
+                wanted: own,
                 // Google does not say here whether anything changed, so every sync asks.
                 marker: None,
             }

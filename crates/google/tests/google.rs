@@ -177,7 +177,7 @@ async fn calendars_are_found() {
     assert_eq!(found.home, "google:kim@example.com");
     let calendars: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.name.expose(), one.writable, one.shared, one.wanted)).collect();
     // Where only busy times are visible there is nothing to show.
-    assert_eq!(calendars, [("Kim@example.com/", "Kim", true, false, true), ("team@group.calendar.google.com/", "Wir", false, true, false), ("colleague@example.com/", "Ben", true, false, false), ("sport@group.calendar.google.com/", "Sport", true, false, true)]);
+    assert_eq!(calendars, [("Kim@example.com/", "Kim", true, false, true), ("team@group.calendar.google.com/", "Wir", false, true, false), ("colleague@example.com/", "Ben", true, true, false), ("sport@group.calendar.google.com/", "Sport", true, false, true)]);
     assert_eq!(found.calendars[0].color.as_deref(), Some("#9fe1e7"));
     assert!(found.complete);
 }

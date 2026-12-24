@@ -93,6 +93,9 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
             event["changeKey"] = version;
             if event["isOnlineMeeting"] == true {
                 event["onlineMeeting"] = json!({ "joinUrl": "https://teams.microsoft.com/l/meetup-join/x" });
+                if event["location"]["displayName"].as_str().unwrap_or_default().is_empty() {
+                    event["location"] = json!({ "displayName": "Microsoft Teams-Besprechung" });
+                }
             }
             data.events.push(event.clone());
             (StatusCode::CREATED, Json(event)).into_response()
@@ -382,6 +385,34 @@ async fn an_online_meeting_keeps_its_way_in() {
     assert!(raw.contains("LOCATION:https://teams.microsoft.com/l/x"));
     assert_eq!(microsoft.put(&place(), &path("o"), &raw.replace("Join here", "Gone"), Some(&etag)).await, Err(Fault::Refused));
     assert_eq!(fake.writes(), []);
+}
+
+#[tokio::test]
+async fn the_name_microsoft_gives_a_meeting_is_no_place() {
+    let link = "https://teams.microsoft.com/l/x";
+    let fake = Fake::default();
+    for (id, name, link) in [("made", "Réunion Microsoft Teams", link), ("waits", "Microsoft Teams Meeting", ""), ("room", "Microsoft Teams Meeting; Raum Elbe", link)] {
+        let mut online = event(id);
+        online["isOnlineMeeting"] = json!(true);
+        online["onlineMeetingProvider"] = json!("teamsForBusiness");
+        online["location"] = json!({ "displayName": name });
+        online["onlineMeeting"] = json!({ "joinUrl": link });
+        fake.add(online);
+    }
+    let mut plain = event("plain");
+    plain["location"] = json!({ "displayName": "Microsoft Teams Meeting" });
+    fake.add(plain);
+    let microsoft = fake.start().await;
+    let (made, etag) = fetched(&microsoft, "made").await;
+    assert!(made.contains(&format!("LOCATION:{link}")) && !made.contains("X-JK-CALL"));
+    let (waits, _) = fetched(&microsoft, "waits").await;
+    assert!(waits.contains("X-JK-CALL:teams") && !waits.contains("LOCATION"));
+    assert!(fetched(&microsoft, "room").await.0.contains("Raum Elbe"));
+    assert!(fetched(&microsoft, "plain").await.0.contains("LOCATION:Microsoft Teams Meeting"));
+    // Events read by an older version still have the name.
+    let old = made.replace(link, "Réunion Microsoft Teams").replace("Plan", "Neu");
+    microsoft.put(&place(), &path("made"), &old, Some(&etag)).await.unwrap();
+    assert_eq!(fake.writes(), [("PATCH events/made".to_owned(), json!({ "subject": "Neu; B" }))]);
 }
 
 #[tokio::test]

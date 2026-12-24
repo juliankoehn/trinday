@@ -10,7 +10,7 @@ import { type Fixed, fixedBy, isOwn } from "./connections"
 import { BookingArea } from "./booking/Area"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
-import { CALLS, MAKERS } from "./calls"
+import { callHome, CALLS, MAKERS } from "./calls"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
 import { Agenda } from "./grid/Agenda"
@@ -649,8 +649,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const usual = when.kind === "timed" ? kind : "none"
     const call = CALLS.find((one) => one === usual)
     const able = writable.filter((calendar) => call && state.connections.some((one) => one.id === calendar.connection && one.provider === MAKERS[call]))
-    // The first choice stays when it can make the call.
-    const home = able.find((calendar) => calendar.id === homeOf()?.id) ?? able.find((calendar) => calendar.visible) ?? able[0]
+    const home = callHome(able)
     const plain = blank(when, home)
     if (!plain) return
     const edit = { ...plain, ...(home && { call }), ...(usual === "text" && { location: text.trim() }) }
