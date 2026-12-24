@@ -168,6 +168,10 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      - name: Sign for install.sh
+        run: scripts/sign-installer "${TAG#v}" mac/*.app.tar.gz
+        env:
+          INSTALLER_KEY: ${{ secrets.INSTALLER_KEY }}
       # The release is a draft until everything is there, so neither the app nor the server finds half of it.
       - name: Publish
         run: scripts/publish "$TAG" package/*.deb mac/*.app.tar.gz image/*.img.zst

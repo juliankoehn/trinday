@@ -11,5 +11,8 @@ jq -n --arg version "${tag#v}" --arg notes "$notes" --arg date "$(date -u +%Y-%m
   --arg deb "$(basename "$deb")" --rawfile deb_signature "$deb.sig" --arg mac "$(basename "$mac")" --rawfile mac_signature "$mac.sig" \
   '{signature: $mac_signature, url: ($from + $mac)} as $both
   | {version: $version, notes: $notes, pub_date: $date, platforms: {"linux-x86_64-deb": {signature: $deb_signature, url: ($from + $deb)}, "darwin-aarch64": $both, "darwin-x86_64": $both}}' > "$info"
-gh release upload "$tag" "$deb" "$deb.sig" "$mac" "$mac.sig" "$info" "$image" "$image.sig" --repo "$repo" --clobber
+files=("$deb" "$deb.sig" "$mac" "$mac.sig" "$info" "$image" "$image.sig")
+installer=$(dirname "$mac")/install-mac.txt
+[ ! -f "$installer" ] || files+=("$installer" "$installer.sig")
+gh release upload "$tag" "${files[@]}" --repo "$repo" --clobber
 gh release edit "$tag" --repo "$repo" --draft=false --latest

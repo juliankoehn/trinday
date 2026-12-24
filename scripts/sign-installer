@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Write what install.sh on a Mac checks: version, hash and name of the archive, signed with INSTALLER_KEY.
+# The openssl of macOS cannot check the signature that the app uses. Usage: sign-installer <version> <mac archive>
+# Result: install-mac.txt and install-mac.txt.sig beside the archive. Without a key there is none, and install.sh offers no Mac app.
+set -euo pipefail
+version=$1 archive=$2
+[ -n "${INSTALLER_KEY:-}" ] || { echo "No INSTALLER_KEY, install.sh will not find a Mac app"; exit; }
+list=$(dirname "$archive")/install-mac.txt
+key=$(mktemp)
+trap 'rm -f "$key"' EXIT
+printf '%s\n' "$INSTALLER_KEY" > "$key"
+hash=$(openssl dgst -sha256 -r "$archive" | cut -d ' ' -f 1)
+printf '%s %s %s\n' "$version" "$hash" "$(basename "$archive")" > "$list"
+openssl dgst -sha256 -sign "$key" -out "$list.sig" "$list"
