@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3](https://github.com/juliankoehn/trinday/compare/site-v0.1.2...site-v0.1.3) (2026-12-24)
+
+
+### Features
+
+* install the Linux app with one line in the terminal ([#51](https://github.com/juliankoehn/trinday/issues/51)) ([68d69d3](https://github.com/juliankoehn/trinday/commit/68d69d3a606cefca7e3a1df9a07ef69a63985401))
+* show the calendar app itself on the start page ([f728bb5](https://github.com/juliankoehn/trinday/commit/f728bb5e4d31dfdb739d754e4802107c1c8053e3))
+
 ## [0.1.2](https://github.com/juliankoehn/trinday/compare/site-v0.1.1...site-v0.1.2) (2026-12-24)
 
 
