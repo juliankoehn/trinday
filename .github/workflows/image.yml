@@ -61,3 +61,20 @@ jobs:
           path: image/*.img.zst
           if-no-files-found: error
           compression-level: 0
+      # After the image is handed over, so that the scanner cannot change it.
+      - uses: ./.github/actions/trivy
+        if: inputs.tag
+      - name: Bill of materials
+        if: inputs.tag
+        run: |
+          mkdir sbom
+          scripts/scan sbom build "$RUNNER_TEMP/sbom"
+          tar -czf "sbom/trinday-sbom-${TAG#v}.tar.gz" -C "$RUNNER_TEMP/sbom" .
+        env:
+          TAG: ${{ inputs.tag }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.tag
+        with:
+          name: sbom
+          path: sbom/*.tar.gz
+          if-no-files-found: error
