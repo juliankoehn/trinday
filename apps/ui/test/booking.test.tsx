@@ -47,7 +47,7 @@ describe("hours", () => {
   })
   it("names every day from a date Safari can read, which 2026-01-010 is not", () => {
     const format = vi.spyOn(i18n, "format")
-    expect(new Set([0, 1, 2, 3, 4, 5, 6].map(dayName)).size).toBe(7)
+    expect(new Set([0, 1, 2, 3, 4, 5, 6].map((day) => dayName(day))).size).toBe(7)
     for (const [day] of format.mock.calls) expect(day).toMatch(/^\d{4}-\d\d-\d\d$/)
     format.mockRestore()
   })
