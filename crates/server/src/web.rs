@@ -93,7 +93,15 @@ async fn callback<I: Identity, S: Store, P: Provider>(
         if state.is_empty() || answer.state.as_deref() != Some(state) {
             return Err("failed");
         }
-        let code = answer.code.as_deref().ok_or(if answer.error.is_some() { "denied" } else { "failed" })?;
+        if let Some(error) = &answer.error {
+            if error == "access_denied" {
+                return Err("denied");
+            }
+            // Anything else is a mistake in the setup. Anyone can write into this address, so only plain codes reach the log.
+            let code = if error.len() <= 40 && error.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { error } else { "unknown" };
+            tracing::warn!(code, "the sign-in service refused");
+        }
+        let code = answer.code.as_deref().ok_or("failed")?;
         let found = web.0.finish(code, verifier).await.map_err(|error| if matches!(error, SignInError::Network) { "unavailable" } else { "failed" })?;
         let key = random();
         let profile = Profile { name: found.name, email: found.email };

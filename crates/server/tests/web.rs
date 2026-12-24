@@ -141,6 +141,7 @@ async fn an_answer_counts_only_in_the_browser_that_asked() {
         // The challenge now belongs to the other attempt.
         (attempt.as_str(), format!("code=one&state={state}"), "failed"),
         (attempt.as_str(), format!("error=access_denied&state={state}"), "denied"),
+        (attempt.as_str(), format!("error=invalid_request&state={state}"), "failed"),
     ];
     for (cookie, query, why) in tries {
         let (status, headers, _) = ask(&api, "GET", &format!("/auth/callback?{query}"), cookie, Some("cross-site")).await;

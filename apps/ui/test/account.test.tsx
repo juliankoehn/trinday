@@ -95,6 +95,23 @@ test("opening the browser again leaves the first attempt behind", async () => {
   expect(screen.getByText("Continue in your browser.")).toBeTruthy()
 })
 
+test("on the website the page leaves for the sign-in without a word about another browser", async () => {
+  api.fail = "unauthenticated"
+  shell = { ...shell, account: { ...shell.account!, leaves: true } }
+  show()
+  await user.click(await button("Sign in"))
+  expect(accounts.signIn).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText("Continue in your browser.")).toBeNull()
+  expect(await button("Sign in")).toBeTruthy()
+})
+
+test("no empty calendar shows before it is known who is signed in", async () => {
+  api.fail = "unauthenticated"
+  show()
+  expect(screen.queryByRole("button", { name: "Today" })).toBeNull()
+  await button("Sign in")
+})
+
 test("an ended session keeps the calendar and sends what waited after signing in", async () => {
   api.events.set(A, event(A, { title: "Known", when, version: 1 }))
   show()

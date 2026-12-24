@@ -23,7 +23,8 @@ export function useSignIn(accounts: Accounts | undefined, onDone: (account: Acco
     cancel: accounts.cancel,
     start: () => {
       const mine = ++turn.current
-      setWaiting(true)
+      // This page is about to go, so there is nothing to wait for here.
+      setWaiting(!accounts.leaves)
       setError(undefined)
       accounts.signIn().then(
         (account) => {
