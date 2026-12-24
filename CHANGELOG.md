@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5](https://github.com/juliankoehn/trinday/compare/v0.1.4...v0.1.5) (2026-12-24)
+
+
+### Features
+
+* travel times for bookings, set up only while online ([#13](https://github.com/juliankoehn/trinday/issues/13)) ([03fc0b6](https://github.com/juliankoehn/trinday/commit/03fc0b61251dd33e3a755754f1c0f44fc4b413e4))
+* use the whole width of large screens for bookings ([#14](https://github.com/juliankoehn/trinday/issues/14)) ([b49aa0a](https://github.com/juliankoehn/trinday/commit/b49aa0a484bfa79141093ae9b24d6c8c2d36eabb))
+
 ## [0.1.4](https://github.com/juliankoehn/trinday/compare/v0.1.3...v0.1.4) (2026-12-24)
 
 
