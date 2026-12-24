@@ -3,18 +3,23 @@ import { t } from "../i18n"
 import type { OfferSection } from "../route"
 import type { Offer, Place, Question, Setup, Shown } from "./api"
 import { isSlug, slugOf } from "./hours"
+import { newWho, NOBODYS } from "./team"
 import { w } from "./words"
 
 export const newOffer = (setup: Setup, calendarId: string | null): Offer => {
   const title = setup.offers.length ? "" : w.firstOffer
   return {
     id: crypto.randomUUID(), slug: slugOf(title), title, description: "", places: [], minutes: 30, lengths: [], step: 30, before: 0, after: 0, notice: 240, ahead: 60, firstDay: null, lastDay: null,
-    perDay: null, perWeek: null, perGuest: null, notes: "optional", questions: [], eventTitle: "", thanks: "", redirect: "", confirm: false, active: true, scheduleId: setup.schedules[0]?.id ?? "", calendarId,
+    perDay: null, perWeek: null, perGuest: null, notes: "optional", questions: [], eventTitle: "", thanks: "", redirect: "", confirm: false, active: true,
+    ...(setup.team ? { scheduleId: NOBODYS, calendarId: null, who: newWho(setup.team.people) } : { scheduleId: setup.schedules[0]?.id ?? "", calendarId }),
   }
 }
 export const hasOwnText = ({ kind }: Pick<Place, "kind">) => kind === "address" || kind === "online"
 export const callsOf = ({ places }: Pick<Offer, "places">) => places.flatMap(({ kind }) => CALLS.filter((call) => call === kind))
 export const hasOptions = ({ kind }: Pick<Question, "kind">) => kind === "one" || kind === "many"
+
+/** The hours it goes by. With a team there may be none that everyone shares. */
+export const scheduleOf = (offer: Offer, setup: Setup) => setup.schedules.find(({ id }) => id === (offer.who ? offer.who.scheduleId : offer.scheduleId))
 
 /** Whatever order the server and this app put the fields in. */
 export const same = (a: unknown, b: unknown) => ordered(a) === ordered(b)
@@ -41,8 +46,9 @@ export function problemOf(offer: Offer, setup: Setup, writable: (calendar: strin
   if (offer.places.some((place) => hasOwnText(place) && !place.text)) return at("setup", w.placeEmpty)
   if (offer.places.some(({ kind, text }) => kind === "online" && !isLink(text))) return at("setup", w.linkMissing)
   if (offer.travel && offer.places.some(({ kind, text }) => kind === "address" && !hasPostcode(text))) return at("setup", w.placeCode)
-  if (offer.active && !writable(offer.calendarId)) return at("setup", w.needsCalendar)
-  const call = callsOf(offer).find((one) => !makes(one, offer.calendarId))
+  if (offer.who && offer.active && !offer.who.everyone && !offer.who.hosts.some(({ id }) => setup.team?.people.some((one) => one.id === id))) return at("times", w.team.nobodyPicked)
+  if (!offer.who && offer.active && !writable(offer.calendarId)) return at("setup", w.needsCalendar)
+  const call = !offer.who && callsOf(offer).find((one) => !makes(one, offer.calendarId))
   if (offer.active && call) return at("setup", w.callCalendar(t.services[call]))
   for (const { label, options, ...question } of offer.questions) {
     if (!label) return at("form", w.questionEmpty)
@@ -51,7 +57,8 @@ export function problemOf(offer: Offer, setup: Setup, writable: (calendar: strin
   }
   if (offer.questions.reduce((sum, { label }) => sum + label.length, 0) > 7000) return at("form", w.questionsLong)
   if (offer.redirect && !/^https:\/\/[^\s/]\S*$/.test(offer.redirect)) return at("after", w.redirectWrong)
-  if (offer.travel && !hasPostcode(setup.schedules.find(({ id }) => id === offer.scheduleId)?.home ?? "")) return at("limits", w.homeNeeded)
+  const hours = scheduleOf(offer, setup)
+  if (offer.travel && (hours || !offer.who) && !hasPostcode(hours?.home ?? "")) return at("limits", w.homeNeeded)
   if (offer.firstDay && offer.lastDay && offer.firstDay > offer.lastDay) return at("limits", w.periodWrong)
 }
 

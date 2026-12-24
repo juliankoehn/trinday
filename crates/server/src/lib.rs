@@ -76,11 +76,13 @@ pub enum Endpoint {
     Plan,
     Teams,
     Team,
+    TeamBooking,
+    TeamPreview,
     Invitation,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 14] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Teams, Self::Team, Self::Invitation];
+    pub const ALL: [Self; 16] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::Invitation];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -97,6 +99,8 @@ impl Endpoint {
             Self::Plan => "/api/workspaces/{workspace}/plan",
             Self::Teams => "/api/workspaces/{workspace}/teams",
             Self::Team => "/api/workspaces/{workspace}/teams/{team}",
+            Self::TeamBooking => "/api/workspaces/{workspace}/teams/{team}/booking",
+            Self::TeamPreview => "/api/workspaces/{workspace}/teams/{team}/booking/preview",
             Self::Invitation => "/api/workspaces/{workspace}/invitation",
         }
     }
@@ -116,6 +120,8 @@ impl Endpoint {
             Self::Plan => get(plan::<I, S, P>),
             Self::Teams => get(team::list::<I, S, P>).post(team::found::<I, S, P>),
             Self::Team => get(team::show::<I, S, P>).post(team::manage::<I, S, P>),
+            Self::TeamBooking => get(team::setup::<I, S, P>).post(team::set_up::<I, S, P>),
+            Self::TeamPreview => post(team::preview::<I, S, P>),
             Self::Invitation => post(team::invitation::<I, S, P>),
         }
     }

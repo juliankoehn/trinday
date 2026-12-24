@@ -34,6 +34,81 @@ pub struct Taken {
     pub at: DateTime<Utc>,
 }
 
+/// What someone who takes turns is meant to get.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Turn {
+    pub id: Uuid,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default = "full")]
+    pub share: u16,
+}
+fn full() -> u16 {
+    100
+}
+
+/// Which bookings make someone wait for their next turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Counted {
+    #[default]
+    Offer,
+    Team,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Period {
+    /// The last 30 days and everything ahead.
+    #[default]
+    Recent,
+    /// The month the booking is in.
+    Month,
+    All,
+}
+/// Who has a booking after the visitor moved it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Moving {
+    /// The same person while they can, then someone else.
+    #[default]
+    Keep,
+    Always,
+    Anew,
+}
+
+/// Who of a team takes the bookings of an offer, and by what rules.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Who {
+    /// Also those who join later. Then `hosts` only says who differs from the usual.
+    #[serde(default)]
+    pub everyone: bool,
+    #[serde(default)]
+    pub hosts: Vec<Turn>,
+    #[serde(default)]
+    pub counted: Counted,
+    #[serde(default)]
+    pub period: Period,
+    #[serde(default)]
+    pub moving: Moving,
+    /// Hours of the team that replace those of each person.
+    #[serde(default)]
+    pub schedule_id: Option<Uuid>,
+}
+/// Free times are worked out for each of them.
+pub const MOST_HOSTS: usize = 20;
+impl Who {
+    pub fn is_valid(&self) -> bool {
+        let ids: std::collections::BTreeSet<_> = self.hosts.iter().map(|turn| turn.id).collect();
+        ids.len() == self.hosts.len() && (self.everyone || ids.len() <= MOST_HOSTS) && self.hosts.iter().all(|turn| valid_share(turn.share))
+    }
+    /// Nothing for someone who does not take part.
+    pub fn turn(&self, id: Uuid) -> Option<Turn> {
+        self.hosts.iter().find(|turn| turn.id == id).copied().or(self.everyone.then_some(Turn { id, priority: Priority::Normal, share: full() }))
+    }
+}
+
 pub fn valid_share(share: u16) -> bool {
     (10..=500).contains(&share)
 }
@@ -161,6 +236,20 @@ mod tests {
         assert_eq!(below(Some(5), &[A, B], count), [B]);
         assert_eq!(below(None, &[A, B], count), [A, B]);
         assert!(below(Some(0), &[A, B], count).is_empty());
+    }
+
+    #[test]
+    fn everyone_takes_part_unless_only_some_do() {
+        let half = Turn { id: A, priority: Priority::High, share: 50 };
+        let some = Who { hosts: vec![half], ..Who::default() };
+        assert_eq!((some.turn(A), some.turn(B)), (Some(half), None));
+        let all = Who { everyone: true, ..some.clone() };
+        assert_eq!((all.turn(A), all.turn(B)), (Some(half), Some(Turn { id: B, priority: Priority::Normal, share: 100 })));
+        assert!(some.is_valid() && all.is_valid());
+        assert!(!Who { hosts: vec![half, half], ..Who::default() }.is_valid(), "nobody twice");
+        assert!(!Who { hosts: vec![Turn { share: 5, ..half }], ..Who::default() }.is_valid());
+        let many = |count| Who { hosts: (0..count).map(|n| Turn { id: Uuid::from_u128(n), ..half }).collect(), ..Who::default() };
+        assert!(many(MOST_HOSTS as u128).is_valid() && !many(MOST_HOSTS as u128 + 1).is_valid());
     }
 
     #[test]

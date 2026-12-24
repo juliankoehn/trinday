@@ -181,6 +181,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     pub async fn found_team(&self, token: &str, workspace_id: Uuid, founding: Founding) -> Result<View, Error> {
         let access = self.authorize(token, workspace_id).await?;
+        if !self.teams {
+            return Err(Error::NotFound);
+        }
         if !valid_name(&founding.name) || !valid_name(&founding.own) {
             return Err(Error::Invalid);
         }
@@ -247,7 +250,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         self.store.team(self.seat(access, joined?).await?).await
     }
 
-    async fn seat(&self, access: Access, team_id: Uuid) -> Result<Seat, Error> {
+    pub(crate) async fn seat(&self, access: Access, team_id: Uuid) -> Result<Seat, Error> {
         let role = self.store.role(access, team_id).await?.ok_or(Error::NotFound)?;
         Ok(Seat { user_id: access.user_id, team_id, role })
     }

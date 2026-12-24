@@ -8,6 +8,7 @@ use app::Service;
 use app::post::{Incoming, Letter, Post, Unsent};
 use axum::Router;
 use caldav::CalDav;
+use common::crew::Crew;
 use common::host::{Host, text, wednesday};
 use common::{database, master, nowhere};
 use mail::Inbox;
@@ -57,12 +58,16 @@ struct World {
 }
 impl World {
     async fn new() -> Self {
+        Self::with(&[]).await
+    }
+    /// Others can sign in too.
+    async fn with(others: &[String]) -> Self {
         let alone = ALONE.lock().await;
         let store = PgStore::connect(&database(), master()).await.unwrap();
         sqlx::query("delete from booking_job").execute(store.pool()).await.unwrap();
         sqlx::query("delete from invitation_job").execute(store.pool()).await.unwrap();
         let token = Uuid::new_v4().to_string();
-        let service = Arc::new(Service::new(DevIdentity::new([(token.clone(), token.clone())]), PgStore::connect(&database(), master()).await.unwrap(), nowhere()).with_mail());
+        let service = Arc::new(Service::new(DevIdentity::new([&token].into_iter().chain(others).map(|token| (token.clone(), token.clone()))), PgStore::connect(&database(), master()).await.unwrap(), nowhere()).with_mail().with_teams());
         Self { api: router(service.clone()), service, store, host: format!("{token}@example.org"), token, out: Outbox::default(), _alone: alone }
     }
     async fn open(&self) -> Host<'_> {
@@ -140,6 +145,48 @@ async fn everyone_hears_about_every_change() {
     assert_eq!((subjects(&guest), subjects(&own)), (vec!["Cancelled: Gespräch"], vec!["Abgesagt: Gespräch · Gast"]));
     assert_eq!(ics(&guest[0]).0, "CANCEL");
     assert!(own[0].text.contains("Krank") && !guest[0].text.contains("Krank"));
+}
+
+#[tokio::test]
+async fn both_hosts_hear_when_a_booking_of_a_team_changes_hands() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    for token in &tokens {
+        sqlx::query("update app_user set email = $1 where subject = $2").bind(format!("{token}@example.org")).bind(token).execute(world.store.pool()).await.unwrap();
+    }
+    world.sent().await;
+    let ben = format!("{other}@example.org");
+    let (_, booked) = crew.book_as("09:00", &common::host::key(), GUEST).await;
+    let (rest, own) = world.sent().await;
+    let [guest] = &rest[..] else { panic!("{:?}", subjects(&rest)) };
+    assert_eq!((guest.to.as_str(), subjects(&own)), (GUEST, vec!["Neue Buchung: Beratung · Gast"]));
+    let (_, first) = ics(guest);
+    assert!(guest.text.contains("Studio Nord") && guest.text.contains("Ada") && first.contains("CN=\"Studio Nord\""), "{}", guest.text);
+    assert!(own[0].text.contains("Studio Nord"));
+
+    crew.save(json!({}), json!({ "moving": "anew" })).await;
+    crew.people[0].busy("14:00", "15:00").await;
+    assert_eq!(crew.to(&booked["key"], "14:00").await.1["with"], "Ben");
+    let (rest, own) = world.sent().await;
+    let (guest, new): (Vec<_>, Vec<_>) = rest.into_iter().partition(|letter| letter.to != ben);
+    // To the guest it is the same appointment at another time.
+    let (method, second) = ics(&guest[0]);
+    let line = |text: &str, name: &str| text.lines().find(|line| line.starts_with(name)).unwrap().to_owned();
+    assert_eq!((guest.len(), method, line(&second, "UID")), (1, "REQUEST", line(&first, "UID")));
+    assert!(second.contains("SEQUENCE:2\r\n") && second.contains("T140000Z") && guest[0].text.contains("Ben") && !guest[0].text.contains("Ada"), "{}", guest[0].text);
+    assert_eq!(subjects(&new), ["Neue Buchung: Beratung · Gast"]);
+    assert_eq!(own.len(), 1);
+    assert!(own[0].text.contains("Ben") && own[0].text.contains("Gast") && !own[0].text.contains('{'), "{}", own[0].text);
+    assert_eq!(world.waiting().await, 0);
+
+    // Their answer reaches whoever has it now.
+    let id = id(&booked["ticket"]);
+    let declined = reply(id, "DECLINED", GUEST).replace("SEQUENCE:1", "SEQUENCE:2");
+    assert!(world.receive(Incoming { calendar: Some(declined), ..answer(id) }).await);
+    assert_eq!(crew.setup(0).await["bookings"][0]["status"], "cancelled");
+    assert!(crew.people[1].titles().await.is_empty());
 }
 
 #[tokio::test]

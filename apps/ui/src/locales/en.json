@@ -686,7 +686,8 @@
       "offers": "Booking types",
       "list": "Bookings",
       "hours": "Availability",
-      "page": "Booking page"
+      "page": "Booking page",
+      "people": "Members"
     },
     "offline": "Bookings can only be edited while the server can be reached.",
     "failed": "That did not work. Please try again.",
@@ -999,7 +1000,104 @@
     "changedNow": "This booking type was just changed on another device. Nothing is saved yet.",
     "addressLink": "Please write the address as text, not as a link.",
     "answersLong": "Your answers are too long together.",
-    "enough": "This email address already has as many bookings as possible."
+    "enough": "This email address already has as many bookings as possible.",
+    "team": {
+      "personal": "Personal",
+      "which": "Area",
+      "create": "Create a team",
+      "createText": "A team has a booking page together. Each booking goes to whoever is free and next in turn. Nobody sees the calendars of the others.",
+      "createButton": "Create",
+      "name": "Name of the team",
+      "nameText": "What the team is called on the booking page and in emails.",
+      "ownNameText": "What the team and its guests call you.",
+      "nameWrong": "This name does not work. Please use at most 60 characters and no links.",
+      "gone": "You no longer belong to this team.",
+      "pageText": "Choose an address for the booking page of the team. After that you can add booking types.",
+      "noPage": "The team has no booking page yet. Whoever manages the team can create it.",
+      "who": "Who",
+      "whoText": "Each booking goes to exactly one person. Guests see every time at which at least one of them is free.",
+      "everyone": "All members",
+      "everyoneText": "Also those who join later.",
+      "nobodyPicked": "Please choose at least one person.",
+      "noCall": "The calendar cannot make a link for {service}.",
+      "ownHours": "Each person's own",
+      "ownHoursText": "Each person can be booked at their own times.",
+      "commonHoursText": "These times count for everyone instead of their own.",
+      "rules": "How bookings are shared out",
+      "rulesText": "Unless you change something, everyone gets the same number.",
+      "priority": "Priority: {name}",
+      "priorities": {
+        "high": "Priority: high",
+        "normal": "Priority: normal",
+        "low": "Priority: low"
+      },
+      "share": "Share in percent: {name}",
+      "orderText": "Priority comes first, then the number of bookings in relation to the share. If that is equal, it goes to whoever has waited longest.",
+      "counted": "What counts",
+      "countedOf": {
+        "offer": "Only this booking type",
+        "team": "All bookings of the team"
+      },
+      "period": "Period",
+      "periods": {
+        "recent": "30 days and upcoming",
+        "month": "Month of the booking",
+        "all": "No limit"
+      },
+      "moving": "When a guest reschedules",
+      "movings": {
+        "keep": "Same person if free",
+        "always": "Always the same person",
+        "anew": "Share out again"
+      },
+      "perDay": "At most per day and person",
+      "perWeek": "At most per week and person",
+      "travelText": "For each person it is worked out from the starting point of their availability. Without one, travel does not count for them.",
+      "hoursText": "Hours of the whole team. A booking type can use them instead of each person's own.",
+      "noHours": "No hours of the team yet. Without them, each person's own count.",
+      "people": "Members",
+      "you": "you",
+      "yours": "What this team uses of yours",
+      "yoursText": "The team only sees whether you can be booked, never your events.",
+      "choose": "Please choose",
+      "bookable": "Can be booked",
+      "problems": {
+        "hours": "Availability is missing.",
+        "calendar": "Calendar is missing.",
+        "signIn": "An account has to be connected again."
+      },
+      "role": "Role",
+      "roleOf": "Role: {name}",
+      "roles": {
+        "admin": "Administrator",
+        "member": "Member"
+      },
+      "roleTexts": {
+        "admin": "Sets up the team, invites people and sees all bookings of the team.",
+        "member": "Can be booked and only sees their own bookings of the team."
+      },
+      "lastAdmin": "Someone has to manage the team.",
+      "invite": "Invite",
+      "inviteTitle": "Invite to the team",
+      "inviteText": "The invitation is valid for seven days and for one person.",
+      "invitedMail": "An email to {email} is on its way. You can also send the link yourself.",
+      "invitedLink": "This server does not send emails. Please send the link to {email} yourself.",
+      "invitedUntil": "Invited until {day}",
+      "withdraw": "Withdraw",
+      "close": "Done",
+      "remove": "Remove",
+      "removeNamed": "Remove {name}",
+      "removeTitle": "Remove from the team?",
+      "removeText": "{name} can then no longer be booked through the team.",
+      "joinTitle": "Invitation to the team “{name}”",
+      "joinText": "The team can then let people book you. It never sees what is in your calendars.",
+      "join": "Join",
+      "notNow": "Do not join",
+      "joined": "Welcome to the team. Now choose your availability and a calendar.",
+      "invitationGone": "This invitation is no longer valid. Please ask for a new one.",
+      "with": "With {name}",
+      "passedTo": "Taken over by {name}"
+    }
   },
   "catalog": {
     "icloud": {

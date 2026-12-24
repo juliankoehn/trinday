@@ -7,7 +7,8 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEff
 import { flushSync } from "react-dom"
 import { type Api, ApiError, type Calendar } from "./api"
 import { type Fixed, fixedBy, isOwn } from "./connections"
-import { BookingArea } from "./booking/Area"
+import { BookingArea, JoinTeam } from "./booking/Area"
+import { keptInvitation } from "./booking/team"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
 import { firstHome, CALLS, MAKERS } from "./calls"
@@ -1006,6 +1007,10 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
         open={askDelete} copiesLeft={copiesLeft} calendars={state.calendars.size} events={state.events.size} connected={state.connections.length > 0} onOpenChange={setAskDelete}
         onExport={shell?.exports && (async () => (await saveExport()).text)} onDelete={() => void deleteAccount()}
       />
+      {state.status === "ready" && keptInvitation() && <JoinTeam store={store} name={user?.name ?? undefined} onMessage={(text) => void toaster(text)} onJoined={(id) => {
+        navigate({ area: "bookings", team: id, tab: "people" })
+        toaster(w.team.joined)
+      }} />}
       {route.area === "bookings" && (
         <BookingArea
           key={state.owner} state={state} home={homeOf()?.id} store={store} route={route} name={user?.name ?? undefined}

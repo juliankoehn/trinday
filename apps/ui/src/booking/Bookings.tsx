@@ -1,11 +1,12 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
 import { formatTime, locale } from "../i18n"
 import { Sign, signOfPlace } from "../parts/brands"
 import { Icon, type IconName } from "../parts/icons"
-import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection } from "../route"
+import { Choice } from "../parts/Choice"
+import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection, TEAM_TABS } from "../route"
 import type { State, Store } from "../store"
 import type { Booking, BookingCommand, Setup } from "./api"
 import { isSlug, slugOf } from "./hours"
@@ -13,21 +14,28 @@ import { OfferEditor } from "./OfferEditor"
 import { Offers } from "./Offers"
 import { PageForm } from "./PageForm"
 import { Schedules } from "./Schedules"
+import { NewTeam, People, TeamPage } from "./TeamPages"
+import { setupOf, sharedOf, type Team, type TeamBookingCommand, teamCommand, type TeamSetup } from "./team"
 import { inTz, longDay, w } from "./words"
 
 /** What an agreement is answered with. */
 const AGREED = "✓"
-type Where = { tab: BookingTab; item?: string; section?: OfferSection }
+type Where = { team?: string; tab: BookingTab; item?: string; section?: OfferSection }
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
 export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
 type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
 
-const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone" }
+const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone", people: "people" }
 
 export function Bookings({ state, home, store, route, name, onRoute, onMessage, confirm }: Props) {
-  const [setup, setSetup] = useState<Setup>()
+  const [own, setOwn] = useState<Setup>()
+  const [teams, setTeams] = useState<Team[]>([])
+  const [shared, setShared] = useState<TeamSetup>()
+  const { team } = route
+  /** What is on screen: the one of the team, or the user's own. */
+  const setup = useMemo(() => (!team ? own : shared?.team.id === team ? setupOf(shared) : undefined), [own, shared, team])
   const [failed, setFailed] = useState(false)
   const [again, setAgain] = useState(0)
   const online = state.status === "ready"
@@ -36,22 +44,36 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
   useEffect(() => {
     let current = true
     if (online) {
-      store.booking().then(
-        (next) => {
+      void Promise.all([store.booking(), team && team !== "new" ? store.teamBooking(team) : undefined]).then(
+        ([next, of]) => {
           if (!current) return
-          setSetup(next)
+          setOwn(next)
           setFailed(false)
+          if (of) setShared(of)
+          if (next.teams) store.teams().then((all) => current && setTeams(all), () => {})
         },
-        () => current && setFailed(true),
+        (error) => {
+          if (!current) return
+          if (!team || !(error instanceof ApiError) || error.kind !== "notFound") return setFailed(true)
+          onMessage(w.team.gone)
+          onRoute({ tab: "offers" }, true)
+        },
       )
     }
     return () => void (current = false)
-  }, [store, online, state.events, state.requests, again])
+  }, [store, online, state.events, state.requests, again, team])
+  // The others of a team change it too, and nothing here tells us.
+  useEffect(() => {
+    if (!team) return
+    const look = () => setAgain((again) => again + 1)
+    addEventListener("focus", look)
+    return () => removeEventListener("focus", look)
+  }, [team])
 
-  const run = useCallback<Run>(
-    async (command) => {
+  const attempt = useCallback(
+    async (work: () => Promise<unknown>) => {
       try {
-        setSetup(await store.booking(command))
+        await work()
         setFailed(false)
       } catch (error) {
         // Someone else changed it, so what is shown here is old.
@@ -59,43 +81,64 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
         return error instanceof ApiError ? error.kind : "unavailable"
       }
     },
-    [store],
+    [],
   )
-  const preview = useCallback<Store["preview"]>((offer, range) => store.preview(offer, range), [store])
+  const command = (command: TeamBookingCommand) => attempt(async () => setShared(await store.teamBooking(team!, command)))
+  const run: Run = (next) => (shared && team ? command(teamCommand(next, shared)) : attempt(async () => setOwn(await store.booking(next))))
+  const preview = useCallback<Store["preview"]>((offer, range) => (team ? store.teamPreview(team, sharedOf(offer), range) : store.preview(offer, range)), [store, team])
+  const go: Part["onGo"] = (to, done) => onRoute({ ...(team && { team }), ...to }, done)
+  const manage: Parameters<typeof TeamPage>[0]["manage"] = async (next) => {
+    const view = await store.team(team!, next)
+    setAgain((again) => again + 1)
+    return view
+  }
+  const fixed = setup?.team?.team.role === "member"
+  const tabs: readonly BookingTab[] = team ? (!setup ? [] : TEAM_TABS.filter((name) => (setup.page || name === "people" || name === "page") && !(fixed && (name === "hours" || name === "page")))) : setup?.page ? BOOKING_TABS : own?.teams ? ["offers", "hours"] : []
   // One that is gone, or from an old link, shows the list.
   const found = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
   // An open editor stays when its booking type is deleted elsewhere, and when a new one gets its address.
   const editor = useRef<{ item: string; key: number }>(undefined)
   const count = useRef(0)
+  const place = `${team ?? ""}/${found}`
   if (tab !== "offers" || !route.item) editor.current = undefined
-  else if (found && editor.current?.item !== found) editor.current = { item: found, key: ++count.current }
-  const item = found ?? (route.item === editor.current?.item ? route.item : undefined)
-  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => onRoute({ tab, item: id }, done), onGo: onRoute, preview, onMessage, confirm }
-  const editing = part?.setup.page && tab === "offers" && item
+  else if (found && editor.current?.item !== place) editor.current = { item: place, key: ++count.current }
+  const item = found ?? (route.item && `${team ?? ""}/${route.item}` === editor.current?.item ? route.item : undefined)
+  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => go({ tab, item: id }, done), onGo: go, preview, onMessage, confirm }
+  const editing = part?.setup.page && !fixed && tab === "offers" && item
   return (
     <>
       {/* Hidden instead of gone, so that what was typed is still there once the server is back. */}
-      {editing && <div hidden={!online} className="contents"><OfferEditor key={editor.current?.key} {...part} onCreated={(id) => void (editor.current = { item: id, key: count.current })} section={route.section ?? "setup"} /></div>}
+      {editing && <div hidden={!online} className="contents"><OfferEditor key={editor.current?.key} {...part} onCreated={(id) => void (editor.current = { item: `${team ?? ""}/${id}`, key: count.current })} section={route.section ?? "setup"} /></div>}
       {!(editing && online) && <>
-      <nav aria-label={w.area} className={`${setup?.page ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>
+      <nav aria-label={w.area} className={`${setup?.page || own?.teams || team ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>
         <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{w.area}</h1>
-        {setup?.page && BOOKING_TABS.map((name) => (
-          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => onRoute({ tab: name })} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
+        {(own?.teams || team) && (
+          <div className="mb-2 w-full phone:mb-0 phone:w-44 phone:shrink-0">
+            <Choice
+              label={w.team.which} value={team ?? "own"}
+              items={[{ value: "own", label: w.team.personal }, ...(shared && team === shared.team.id && !teams.some(({ id }) => id === team) ? [shared.team] : []).concat(teams).map(({ id, name }) => ({ value: id, label: name })), { value: "new", label: w.team.create, mark: <Icon name="plus" /> }]}
+              onChange={(next) => next !== (team ?? "own") && onRoute({ ...(next !== "own" && { team: next }), tab: "offers" })}
+            />
+          </div>
+        )}
+        {tabs.map((name) => (
+          <button key={name} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => go({ tab: name })} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
             <Icon name={ICONS[name]} /><span className="flex-1">{w.tabs[name]}</span>
-            {name === "list" && state.requests > 0 && <span aria-label={w.waitingCount(state.requests)} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-paper">{state.requests}</span>}
+            {!team && name === "list" && state.requests > 0 && <span aria-label={w.waitingCount(state.requests)} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-paper">{state.requests}</span>}
           </button>
         ))}
       </nav>
       <main className="@container min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
         <div>
-          {setup?.page && !item && (!online || tab === "list" || tab === "page") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
+          {setup?.page && !item && (!online || tab === "list" || tab === "page" || tab === "people") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
           {!online && state.status !== "loading" && <p role="status" className="mb-3 text-mute">{w.offline}</p>}
           {online && failed && <div role="status" className="mb-3 text-mute">{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></div>}
-          {!setup && (online ? !failed : state.status === "loading") && <p className="text-mute">{w.loading}</p>}
+          {!setup && team !== "new" && (online ? !failed : state.status === "loading") && <p className="text-mute">{w.loading}</p>}
+          {team === "new" && online && own?.teams && <NewTeam store={store} name={own.page?.name ?? name} onFounded={(id) => onRoute({ team: id, tab: "page" }, true)} />}
           {part && !editing && (
             // The bookings themselves can still be read.
             <fieldset disabled={!online} hidden={!online && !(part.setup.page && tab === "list")} className="contents">
-              {!part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
+              {team ? <OfTeam {...part} tab={tab} fixed={fixed} people={own && <People {...part} store={store} own={own} manage={manage} onSit={(seat) => command({ action: "sit", ...seat })} onHours={() => onRoute({ tab: "hours", item: "new" })} />} page={<TeamPage key={team} {...part} manage={manage} />} /> : tab === "hours" && own?.teams && !part.setup.page ? <Schedules {...part} /> : !part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
             </fieldset>
           )}
         </div>
@@ -103,6 +146,14 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
       </>}
     </>
   )
+}
+
+/** The pages of a team. Its members only look at what they do not decide. */
+function OfTeam({ tab, fixed, people, page, ...part }: Part & { tab: BookingTab; fixed: boolean; people: React.ReactNode; page: React.ReactNode }) {
+  if (tab === "people") return people
+  if (!part.setup.page) return fixed ? <p className="text-mute">{w.team.noPage}</p> : page
+  if (tab === "offers" || (fixed && tab !== "list")) return <Offers {...part} />
+  return tab === "hours" ? <Schedules {...part} /> : tab === "page" ? page : <List {...part} />
 }
 
 export const siteOf = ({ site }: Setup) => site || location.origin
@@ -182,12 +233,13 @@ function List({ setup, run, onMessage }: Part) {
                   <div>
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
+                  {one.host && <div className="text-mute">{w.team.with(one.host)}</div>}
                   {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Sign name={signOfPlace(one.place)} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
                   </div>
                   <div className="max-w-160">
                   {one.answers.length > 0 && <dl className="mt-1.5 flex flex-col gap-1">{one.answers.map(({ question, answer }, i) => <div key={i} className={answer === AGREED ? "flex flex-row-reverse justify-end gap-1.5" : ""}><dt className="text-mute wrap-anywhere">{question}</dt><dd className="whitespace-pre-wrap wrap-anywhere">{answer}</dd></div>)}</dl>}
                   {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
-                  {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{[w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
+                  {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{one.passedTo ? w.team.passedTo(one.passedTo) : [w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
                   {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-1 text-mute">{w.answers[one.answer]}</p>}
                   {one.said && <p className="mt-1 whitespace-pre-wrap wrap-anywhere"><span className="text-mute">{w.wrote}: </span>{one.said}</p>}
                   {one.undelivered && <p className="mt-1 text-danger">{w.undelivered}</p>}

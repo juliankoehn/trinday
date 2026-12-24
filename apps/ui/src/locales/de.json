@@ -686,7 +686,8 @@
       "offers": "Buchungsarten",
       "list": "Termine",
       "hours": "Verfügbarkeit",
-      "page": "Buchungsseite"
+      "page": "Buchungsseite",
+      "people": "Mitglieder"
     },
     "offline": "Buchungen lassen sich nur mit Verbindung zum Server bearbeiten.",
     "failed": "Das hat nicht geklappt. Bitte versuch es noch einmal.",
@@ -999,7 +1000,104 @@
     "changedNow": "Diese Buchungsart wurde gerade auf einem anderen Gerät geändert. Gespeichert ist noch nichts.",
     "addressLink": "Bitte schreib die Adresse als Text, nicht als Link.",
     "answersLong": "Deine Antworten sind zusammen zu lang.",
-    "enough": "Mit dieser E-Mail-Adresse sind schon so viele Termine gebucht, wie möglich sind."
+    "enough": "Mit dieser E-Mail-Adresse sind schon so viele Termine gebucht, wie möglich sind.",
+    "team": {
+      "personal": "Persönlich",
+      "which": "Bereich",
+      "create": "Team anlegen",
+      "createText": "Ein Team hat eine gemeinsame Buchungsseite. Jede Buchung bekommt, wer frei und an der Reihe ist. Die Kalender der anderen sieht niemand.",
+      "createButton": "Anlegen",
+      "name": "Name des Teams",
+      "nameText": "So heißt das Team auf der Buchungsseite und in E-Mails.",
+      "ownNameText": "So sehen dich das Team und seine Gäste.",
+      "nameWrong": "Dieser Name geht nicht. Bitte höchstens 60 Zeichen und keine Links.",
+      "gone": "Zu diesem Team gehörst du nicht mehr.",
+      "pageText": "Such eine Adresse für die gemeinsame Buchungsseite aus. Danach kannst du Buchungsarten anlegen.",
+      "noPage": "Das Team hat noch keine Buchungsseite. Anlegen kann sie, wer das Team verwaltet.",
+      "who": "Wer",
+      "whoText": "Eine Buchung bekommt immer genau eine Person. Gäste sehen alle Zeiten, zu denen mindestens eine frei ist.",
+      "everyone": "Alle Mitglieder",
+      "everyoneText": "Auch wer später dazukommt.",
+      "nobodyPicked": "Bitte wähl mindestens eine Person aus.",
+      "noCall": "Der Kalender kann keinen Link für {service} erstellen.",
+      "ownHours": "Eigene jeder Person",
+      "ownHoursText": "Jede Person ist zu ihren eigenen Zeiten buchbar.",
+      "commonHoursText": "Diese Zeiten gelten für alle, statt der eigenen.",
+      "rules": "Regeln der Verteilung",
+      "rulesText": "Ohne Änderung bekommen alle gleich viele Buchungen.",
+      "priority": "Vorrang: {name}",
+      "priorities": {
+        "high": "Vorrang: hoch",
+        "normal": "Vorrang: normal",
+        "low": "Vorrang: niedrig"
+      },
+      "share": "Anteil in Prozent: {name}",
+      "orderText": "Zuerst zählt der Vorrang, dann die Zahl der Buchungen im Verhältnis zum Anteil. Bei Gleichstand ist dran, wer am längsten gewartet hat.",
+      "counted": "Gezählt werden",
+      "countedOf": {
+        "offer": "Nur diese Buchungsart",
+        "team": "Alle Termine im Team"
+      },
+      "period": "Zeitraum",
+      "periods": {
+        "recent": "30 Tage und Kommendes",
+        "month": "Monat des Termins",
+        "all": "Unbegrenzt"
+      },
+      "moving": "Verschiebt ein Gast",
+      "movings": {
+        "keep": "Dieselbe, wenn frei",
+        "always": "Immer dieselbe Person",
+        "anew": "Neu verteilen"
+      },
+      "perDay": "Höchstens pro Tag und Person",
+      "perWeek": "Höchstens pro Woche und Person",
+      "travelText": "Gerechnet wird für jede Person vom Startort ihrer Verfügbarkeit. Ohne Startort zählt für sie keine Fahrzeit.",
+      "hoursText": "Gemeinsame Zeiten des Teams. Eine Buchungsart kann sie statt der eigenen Zeiten jeder Person nutzen.",
+      "noHours": "Noch keine gemeinsamen Zeiten. Ohne sie gelten die eigenen jeder Person.",
+      "people": "Mitglieder",
+      "you": "du",
+      "yours": "Deine Angaben für dieses Team",
+      "yoursText": "Das Team sieht nur, ob du buchbar bist, nie deine Termine.",
+      "choose": "Bitte wählen",
+      "bookable": "Buchbar",
+      "problems": {
+        "hours": "Verfügbarkeit fehlt.",
+        "calendar": "Kalender fehlt.",
+        "signIn": "Ein Konto muss neu verbunden werden."
+      },
+      "role": "Rolle",
+      "roleOf": "Rolle: {name}",
+      "roles": {
+        "admin": "Verwaltung",
+        "member": "Mitglied"
+      },
+      "roleTexts": {
+        "admin": "Richtet das Team ein, lädt ein und sieht alle Termine des Teams.",
+        "member": "Wird gebucht und sieht nur die eigenen Termine des Teams."
+      },
+      "lastAdmin": "Jemand muss das Team verwalten.",
+      "invite": "Einladen",
+      "inviteTitle": "Ins Team einladen",
+      "inviteText": "Die Einladung gilt sieben Tage und für eine Person.",
+      "invitedMail": "Eine E-Mail an {email} ist unterwegs. Du kannst den Link auch selbst schicken.",
+      "invitedLink": "Dieser Server verschickt keine E-Mails. Schick den Link bitte selbst an {email}.",
+      "invitedUntil": "Eingeladen bis {day}",
+      "withdraw": "Zurückziehen",
+      "close": "Fertig",
+      "remove": "Entfernen",
+      "removeNamed": "{name} entfernen",
+      "removeTitle": "Aus dem Team entfernen?",
+      "removeText": "{name} kann danach nicht mehr über das Team gebucht werden.",
+      "joinTitle": "Einladung ins Team „{name}“",
+      "joinText": "Das Team kann dich dann buchen lassen. Es sieht nie, was in deinen Kalendern steht.",
+      "join": "Beitreten",
+      "notNow": "Nicht beitreten",
+      "joined": "Willkommen im Team. Wähl noch deine Verfügbarkeit und einen Kalender.",
+      "invitationGone": "Diese Einladung gilt nicht mehr. Bitte lass dich noch einmal einladen.",
+      "with": "Mit {name}",
+      "passedTo": "Übernommen von {name}"
+    }
   },
   "catalog": {
     "icloud": {

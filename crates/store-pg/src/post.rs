@@ -9,6 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, to_booking};
+use crate::turns::face_from;
 use crate::vault::open;
 use crate::{PgStore, Tx, hide, text};
 
@@ -27,9 +28,9 @@ impl PostStore for PgStore {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let find = format!(
-            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, coalesce(e.location, '') as location, p.name as host, p.notify, p.lang, u.email,
-               coalesce(s.tz, (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
-             from booking b join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = p.user_id
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, coalesce(e.location, '') as location, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
+               coalesce(s.tz, (select h.tz from team_seat t join booking_schedule h on h.workspace_id = t.workspace_id and h.id = t.schedule_id where t.workspace_id = $1 and t.team_id = b.team_id), (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
+             from booking b left join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = coalesce(b.user_id, p.user_id)
                left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
                left join booking_offer o on o.workspace_id = b.workspace_id and o.id = b.offer_id
                left join booking_schedule s on s.workspace_id = b.workspace_id and s.id = o.schedule_id
@@ -40,9 +41,21 @@ impl PostStore for PgStore {
             Some(secret) => open(&self.user_key(&mut tx, visit.user_id()).await?, booking.as_bytes(), &secret).and_then(|key| String::from_utf8(key).ok()),
             None => None,
         };
+        let own = to_booking(&row).map_err(hide)?;
+        let team = match own.team_id {
+            Some(team) => face_from(&mut tx, ws, team, visit.user_id()).await?,
+            None => None,
+        };
+        let page: Option<String> = row.get("lang");
+        let host_lang = lang(page.as_deref().or(team.as_ref().and_then(|(_, lang)| lang.as_deref())).unwrap_or("en"));
+        let (host, with) = match team {
+            Some((face, _)) => (face.name, Some(face.person)),
+            None if own.team_id.is_some() => (own.host_name.clone(), None),
+            None => (text(&row, "host").map_err(hide)?, None),
+        };
         let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);
         Ok(Some(Draft {
-            booking: to_booking(&row).map_err(hide)?,
+            booking: own,
             // Unless the user wrote another one since, a stranger did.
             location: text(&row, "location").map_err(hide).map(|location| if row.get("place_by_guest") && location.expose() == row.get::<&str, _>("place") { "".into() } else { location })?,
             key,
@@ -51,9 +64,10 @@ impl PostStore for PgStore {
             sequence: row.get("sequence"),
             unsaid: text(&row, "unsaid").map_err(hide)?,
             by_guest: row.get("by_guest"),
-            host: text(&row, "host").map_err(hide)?,
+            host,
+            with,
             host_tz: row.get("host_tz"),
-            host_lang: lang(row.get("lang")),
+            host_lang,
             host_email: row.get::<Option<&str>, _>("email").filter(|_| row.get("notify")).map(Into::into),
         }))
     }
@@ -86,8 +100,11 @@ impl PostStore for PgStore {
     async fn visit_about(&self, booking: Uuid) -> Result<Option<Visit>, Error> {
         let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
         sqlx::query("select set_config('app.answered', $1, true)").bind(booking.to_string()).execute(&mut *tx).await.map_err(hide)?;
-        let row = sqlx::query("select workspace_id from booking where id = $1").bind(booking).fetch_optional(&mut *tx).await.map_err(hide)?;
-        let Some(ws) = row.map(|row| row.get::<Uuid, _>(0)) else { return Ok(None) };
+        let row = sqlx::query("select workspace_id, user_id from booking where id = $1").bind(booking).fetch_optional(&mut *tx).await.map_err(hide)?;
+        let Some((ws, user)) = row.map(|row| (row.get::<Uuid, _>(0), row.get::<Option<Uuid>, _>(1))) else { return Ok(None) };
+        if let Some(user) = user {
+            return Ok(Some(Visit::to(user, ws)));
+        }
         sqlx::query("select set_config('app.workspace_id', $1, true)").bind(ws.to_string()).execute(&mut *tx).await.map_err(hide)?;
         let owner = sqlx::query("select user_id from booking_page where workspace_id = $1").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?;
         Ok(owner.map(|owner| Visit::to(owner.get(0), ws)))

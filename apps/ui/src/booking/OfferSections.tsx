@@ -11,7 +11,7 @@ import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
 import type { Ask, Offer, Place, PlaceKind, Schedule } from "./api"
 import { AddressInput, type Part, siteOf } from "./Bookings"
-import { hasOwnText, hasPostcode } from "./draft"
+import { hasOwnText, hasPostcode, scheduleOf } from "./draft"
 import { slugOf } from "./hours"
 import { Amount, Field } from "./Offers"
 import { Questions } from "./Questions"
@@ -24,24 +24,27 @@ const today = () => now().slice(0, 10)
 const BUFFERS = [0, 5, 10, 15, 30, 45, 60, 90, 120]
 const NOTICES = [0, 60, 120, 240, 720, 1440, 2880, 10080]
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120]
-const MOST = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20]
+export const MOST = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20]
 const LENGTHS = [15, 30, 45, 60, 90]
 const PLACES: PlaceKind[] = ["address", "meet", "teams", "online", "phone", "guest"]
 const ASKS: Ask[] = ["no", "optional", "required"]
 const chip = "button bg-side px-2.5 aria-pressed:bg-ink aria-pressed:text-paper"
-const Narrow = ({ children }: { children: React.ReactNode }) => <span className="w-48 phone:w-full">{children}</span>
+export const Narrow = ({ children }: { children: React.ReactNode }) => <span className="w-48 phone:w-full">{children}</span>
 
 export function SetUp({ draft, known, calendars, makes, set, setup }: SectionProps) {
+  const team = setup.team
+  /** With a team it is enough when one of them can. Who cannot is shown next to them. */
+  const able = (call: Call) => (team ? team.people.some(({ calls }) => calls.includes(call)) : calendars.some((one) => makes(call, one)))
   // The link follows the title until someone types one.
   const [ownSlug, setOwnSlug] = useState(known || draft.slug !== slugOf(draft.title))
   const place = (id: string, change: Partial<Place>) => set({ places: draft.places.map((one) => (one.id === id ? { ...one, ...change } : one)) })
   /** A call needs a calendar of its service, so that one comes along. */
   const pick = (id: string, kind: PlaceKind) => {
     const call = CALLS.find((one) => one === kind)
-    const able = call && !makes(call, calendars.find((one) => one.id === draft.calendarId)) ? firstHome(calendars.filter((one) => makes(call, one))) : undefined
-    set({ places: draft.places.map((one) => (one.id === id ? { ...one, kind } : one)), ...(able && { calendarId: able.id }) })
+    const other = !team && call && !makes(call, calendars.find((one) => one.id === draft.calendarId)) ? firstHome(calendars.filter((one) => makes(call, one))) : undefined
+    set({ places: draft.places.map((one) => (one.id === id ? { ...one, kind } : one)), ...(other && { calendarId: other.id }) })
   }
-  const kinds = PLACES.filter((kind) => CALLS.every((call) => call !== kind || calendars.some((one) => makes(call, one)) || draft.places.some((one) => one.kind === kind)))
+  const kinds = PLACES.filter((kind) => CALLS.every((call) => call !== kind || able(call) || draft.places.some((one) => one.kind === kind)))
   const target = calendars.some(({ id }) => id === draft.calendarId)
   return (
     <>
@@ -73,7 +76,7 @@ export function SetUp({ draft, known, calendars, makes, set, setup }: SectionPro
         </ul>
         {draft.places.length < 10 && <button type="button" onClick={() => set({ places: [...draft.places, { id: crypto.randomUUID(), kind: "address", text: "" }] })} className="button mt-2 bg-side"><Icon name="plus" />{w.addPlace}</button>}
       </section>
-      <Row title={w.calendar}>
+      {!team && <Row title={w.calendar}>
         <Narrow>
           <Choice
             label={w.calendar} value={target ? draft.calendarId! : ""}
@@ -81,7 +84,7 @@ export function SetUp({ draft, known, calendars, makes, set, setup }: SectionPro
             onChange={(calendarId) => set({ calendarId })}
           />
         </Narrow>
-      </Row>
+      </Row>}
     </>
   )
 }
@@ -206,15 +209,16 @@ function Home({ schedule, run, onMessage }: { schedule: Schedule } & Pick<Sectio
   )
 }
 
+export const numbers = (values: number[], value: number, name: (n: number) => string) => [...new Set([...values, value])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: name(n) }))
+
 export function Limits({ draft, set, setup, run, onMessage }: SectionProps) {
-  const numbers = (values: number[], value: number, name: (n: number) => string) => [...new Set([...values, value])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: name(n) }))
   const pick = (name: "before" | "after" | "notice" | "step", label: string, values: number[], text?: string) => (
     <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name])} items={numbers(values, draft[name], (n) => (n ? w.minutes(n) : w.none))} onChange={(next) => set({ [name]: Number(next) })} /></Narrow></Row>
   )
   const most = (name: "perDay" | "perWeek" | "perGuest", label: string, text?: string) => (
     <Row title={label} text={text}><Narrow><Choice label={label} value={String(draft[name] ?? "none")} items={[{ value: "none", label: w.noLimit }, ...numbers(MOST, draft[name] ?? 1, String)]} onChange={(next) => set({ [name]: next === "none" ? null : Number(next) })} /></Narrow></Row>
   )
-  const schedule = setup.schedules.find(({ id }) => id === draft.scheduleId)
+  const schedule = scheduleOf(draft, setup)
   const period = draft.firstDay !== null || draft.lastDay !== null
   return (
     <>
@@ -225,6 +229,7 @@ export function Limits({ draft, set, setup, run, onMessage }: SectionProps) {
         <>
           <Row title={w.longestWay} text={w.longestWayText}><Narrow><Choice label={w.longestWay} value={String(draft.travel.most)} items={numbers(WAYS, draft.travel.most, (n) => w.minutes(n))} onChange={(next) => set({ travel: { most: Number(next) } })} /></Narrow></Row>
           {schedule && <Home key={schedule.id + schedule.home} schedule={schedule} run={run} onMessage={onMessage} />}
+          {draft.who && !schedule && <p className="py-2 leading-relaxed text-mute">{w.team.travelText}</p>}
           {!draft.places.some(({ kind }) => kind === "address" || kind === "guest") && <p className="py-2 text-mute">{w.travelNowhere}</p>}
           <p className="pb-3 text-mute">{w.travelSource} <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer" className="underline">GeoNames</a> (CC BY 4.0).</p>
         </>
@@ -239,8 +244,8 @@ export function Limits({ draft, set, setup, run, onMessage }: SectionProps) {
           <Row title={w.lastDay}><DateField label={w.lastDay} value={draft.lastDay ?? today()} onChange={(lastDay) => set({ lastDay })} /></Row>
         </>
       )}
-      {most("perDay", w.perDay)}
-      {most("perWeek", w.perWeek)}
+      {!draft.who && most("perDay", w.perDay)}
+      {!draft.who && most("perWeek", w.perWeek)}
       {most("perGuest", w.perGuest, w.perGuestText)}
     </>
   )
