@@ -20,7 +20,7 @@ export function PageForm({ setup, state, run, onMessage, page }: Part & { page: 
     if (!isSlug(edit.handle) || edit.handle.length < 3) return setError(w.handleWrong)
     setBusy(true)
     // Calendars that are gone would only pile up.
-    const failure = await run({ action: "savePage", page: { ...edit, name: edit.name.trim(), ignored: edit.ignored.filter((id) => state.calendars.has(id)) }, tz: viewTz() })
+    const failure = await run({ action: "savePage", page: { ...edit, name: edit.name.trim(), ignored: edit.ignored.filter((id) => state.calendars.has(id)) }, tz: viewTz(), hours: w.workHours })
     setBusy(false)
     setError(failure && (failure === "stale" ? w.handleTaken : w.failed))
     if (!failure) onMessage(w.saved)

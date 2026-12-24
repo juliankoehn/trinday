@@ -23,14 +23,14 @@ impl BookingStore for PgStore {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
         match command {
-            Command::SavePage { page, tz } => {
+            Command::SavePage { page, tz, hours } => {
                 let save = sqlx::query(
                     "insert into booking_page (workspace_id, user_id, handle, name, ignored) values ($1, $2, $3, $4, $5)
                      on conflict (workspace_id) do update set handle = excluded.handle, name = excluded.name, ignored = excluded.ignored",
                 );
                 save.bind(ws).bind(access.user_id()).bind(&page.handle).bind(page.name.expose().trim()).bind(&page.ignored).execute(&mut *tx).await.map_err(hide)?;
                 if schedules(&mut tx, ws).await?.is_empty() {
-                    save_schedule(&mut tx, ws, &first_schedule(&tz)).await?;
+                    save_schedule(&mut tx, ws, &first_schedule(&tz, &hours)).await?;
                 }
             }
             Command::SaveSchedule { schedule } => save_schedule(&mut tx, ws, &schedule).await?,

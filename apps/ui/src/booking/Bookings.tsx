@@ -71,7 +71,7 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
           {!setup && online && !failed && <p className="text-mute">{w.loading}</p>}
           {part && (
             <fieldset disabled={!online} className="contents">
-              {!part.setup.page ? <Start {...part} name={name} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
+              {!part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute("offers", part.setup.offers.length ? undefined : "new")} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
             </fieldset>
           )}
         </div>
@@ -82,7 +82,7 @@ export function Bookings({ state, store, route, name, onRoute, onMessage, confir
 
 export const siteOf = ({ site }: Setup) => site || location.origin
 
-function Start({ setup, state, run, name: known }: Part & { name?: string }) {
+function Start({ setup, state, run, name: known, onStarted }: Part & { name?: string; onStarted: () => void }) {
   const [name, setName] = useState(known ?? "")
   const [typed, setHandle] = useState<string>()
   const [error, setError] = useState<string>()
@@ -91,9 +91,10 @@ function Start({ setup, state, run, name: known }: Part & { name?: string }) {
   async function create() {
     if (!name.trim() || !isSlug(handle) || handle.length < 3) return setError(name.trim() ? w.handleWrong : w.nameMissing)
     setBusy(true)
-    const failure = await run({ action: "savePage", page: { handle, name: name.trim(), ignored: [] }, tz: viewTz() })
+    const failure = await run({ action: "savePage", page: { handle, name: name.trim(), ignored: [] }, tz: viewTz(), hours: w.workHours })
     setBusy(false)
     if (failure) setError(failure === "stale" ? w.handleTaken : w.failed)
+    else onStarted()
   }
   return (
     <form

@@ -8,10 +8,11 @@ import { PublicError, type Range, type Trouble } from "./api"
 import { troubleText } from "./Book"
 
 const later = (month: string, n: number) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + n, 1)).toISOString().slice(0, 7)
-/** Every zone is within a day of UTC. */
+/** The weeks at both ends show up to six days of other months, and every zone is within a day of UTC. The server gives 45 days at most. */
+const AROUND = 7 * 86_400_000
 export const rangeOf = (month: string): Range => ({
-  from: new Date(Date.parse(`${month}-01T00:00Z`) - 86_400_000).toISOString(),
-  to: new Date(Date.parse(`${later(month, 1)}-01T00:00Z`) + 86_400_000).toISOString(),
+  from: new Date(Date.parse(`${month}-01T00:00Z`) - AROUND).toISOString(),
+  to: new Date(Date.parse(`${later(month, 1)}-01T00:00Z`) + AROUND).toISOString(),
 })
 /** How far to look for the first free time by itself. */
 const LOOK_AHEAD = 3

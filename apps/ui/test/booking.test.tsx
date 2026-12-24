@@ -25,7 +25,7 @@ const booking = (id: string, over: Partial<Booking> = {}): Booking => ({ id, off
 
 function prepared() {
   const api = new FakeApi()
-  void api.booking("ws", { action: "savePage", page: { handle: "ada", name: "Ada", ignored: [] }, tz: "Europe/Berlin" })
+  void api.booking("ws", { action: "savePage", page: { handle: "ada", name: "Ada", ignored: [] }, tz: "Europe/Berlin", hours: "Arbeitszeit" })
   api.setup.offers = [offer]
   api.bookingCommands = []
   return api
@@ -64,7 +64,7 @@ describe("the area for bookings", () => {
     await user.clear(screen.getByLabelText(w.handle))
     await user.type(screen.getByLabelText(w.handle), "ada")
     await user.click(screen.getByRole("button", { name: w.startButton }))
-    await user.click(await screen.findByRole("button", { name: w.newOffer }))
+    expect(await screen.findByRole("heading", { name: w.newOffer })).toBeTruthy()
     expect(location.pathname).toBe("/bookings/offers/new")
     await user.click(screen.getByRole("button", { name: w.save }))
     await waitFor(() => expect(api.setup.offers).toHaveLength(1))
@@ -244,7 +244,7 @@ describe("the page for visitors", () => {
   })
 
   it("asks for a little more than the month, because of the zones", () => {
-    expect(rangeOf("2026-12")).toEqual({ from: "2026-11-30T00:00:00.000Z", to: "2027-01-02T00:00:00.000Z" })
+    expect(rangeOf("2026-12")).toEqual({ from: "2026-11-24T00:00:00.000Z", to: "2027-01-08T00:00:00.000Z" })
   })
 
   it("writes a calendar file others can read", () => {

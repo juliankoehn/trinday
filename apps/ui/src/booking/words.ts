@@ -21,7 +21,7 @@ const de = {
   back: "Zurück", save: "Speichern", cancel: "Abbrechen", remove: "Löschen", edit: "Bearbeiten",
   deleteOffer: "Buchungsart löschen?", deleteOfferText: (title: string) => `Über den Link zu „${title}“ kann danach niemand mehr buchen. Gebuchte Termine bleiben bestehen.`,
   deleteSchedule: "Verfügbarkeit löschen?", deleteScheduleText: (name: string) => `„${name}“ wird endgültig gelöscht.`, scheduleUsed: "Diese Verfügbarkeit gehört noch zu einer Buchungsart.",
-  hoursText: "Zu diesen Zeiten bist du buchbar, solange kein Termin dazwischenliegt.", newSchedule: "Neue Verfügbarkeit", scheduleName: "Name", zone: "Zeitzone", nameMissing: "Bitte gib einen Namen ein.",
+  hoursText: "Zu diesen Zeiten bist du buchbar, solange kein Termin dazwischenliegt.", newSchedule: "Neue Verfügbarkeit", workHours: "Arbeitszeit", scheduleName: "Name", zone: "Zeitzone", nameMissing: "Bitte gib einen Namen ein.",
   off: "Nicht buchbar", addTime: (day: string) => `Zeit hinzufügen: ${day}`, removeTime: (day: string, n: number) => `Zeit ${n} entfernen: ${day}`, from: (day: string, n: number) => `${day}, Zeit ${n}, von`, until: (day: string, n: number) => `${day}, Zeit ${n}, bis`,
   wrongTime: "Bei mindestens einer Zeit liegt das Ende nicht nach dem Beginn.",
   exceptions: "Ausnahmen", exceptionsText: "Andere Zeiten für einzelne Tage, zum Beispiel an Urlaubstagen.", exceptionDay: "Tag", addException: "Ausnahme hinzufügen", removeException: (day: string) => `Ausnahme entfernen: ${day}`,
@@ -36,7 +36,7 @@ const de = {
   yourName: "Name", yourEmail: "E-Mail", message: "Nachricht (optional)", book: "Buchen", ask: "Anfragen", booking: "Wird gebucht …", emailWrong: "Bitte prüfe die E-Mail-Adresse.",
   taken: "Diese Zeit ist inzwischen vergeben. Bitte wähl eine andere.", tooMany: "Zu viele Versuche. Bitte warte ein paar Minuten.", unreachable: "Der Server ist gerade nicht erreichbar.", retry: "Erneut versuchen",
   done: "Dein Termin ist gebucht", asked: "Deine Anfrage ist gesendet", askedText: (name: string) => `${name} muss noch zusagen. Den Stand siehst du auf dieser Seite.`, wasDeclined: "Die Anfrage wurde abgelehnt", wasCancelled: "Der Termin ist abgesagt", over: "Der Termin ist vorbei",
-  keep: "Speichere diese Seite. Wir verschicken keine E-Mail, und nur hier kannst du verschieben oder absagen.", linkTitle: "Dein Link zur Buchung", file: "In den Kalender", move: "Verschieben", moveHere: "Hierher verschieben", moveTitle: "Neue Zeit wählen", keepTime: "Zeit behalten", again: "Neuen Termin buchen", cancelText: "Die Zeit wird wieder frei.", privacy: (name: string) => `Name, E-Mail und Nachricht sieht nur ${name}.`,
+  keep: "Speichere diese Seite. Wir verschicken keine E-Mail, und nur hier kannst du verschieben oder absagen.", linkTitle: "Dein Link zur Buchung", file: "In den Kalender", move: "Verschieben", moveHere: "Hierher verschieben", moveTitle: "Neue Zeit wählen", keepTime: "Zeit behalten", again: "Neuen Termin buchen", cancelText: "Die Zeit wird wieder frei.", privacy: (name: string) => `Name, E-Mail und Nachricht gehen an ${name}.`,
 }
 const en: typeof de = {
   area: "Bookings",
@@ -57,7 +57,7 @@ const en: typeof de = {
   back: "Back", save: "Save", cancel: "Cancel", remove: "Delete", edit: "Edit",
   deleteOffer: "Delete booking type?", deleteOfferText: (title) => `Nobody can book through the link to “${title}” any more. Existing bookings stay.`,
   deleteSchedule: "Delete availability?", deleteScheduleText: (name) => `“${name}” will be deleted for good.`, scheduleUsed: "A booking type still uses this availability.",
-  hoursText: "You can be booked at these times unless an event is in the way.", newSchedule: "New availability", scheduleName: "Name", zone: "Time zone", nameMissing: "Please enter a name.",
+  hoursText: "You can be booked at these times unless an event is in the way.", newSchedule: "New availability", workHours: "Working hours", scheduleName: "Name", zone: "Time zone", nameMissing: "Please enter a name.",
   off: "Not bookable", addTime: (day) => `Add time: ${day}`, removeTime: (day, n) => `Remove time ${n}: ${day}`, from: (day, n) => `${day}, time ${n}, from`, until: (day, n) => `${day}, time ${n}, until`,
   wrongTime: "At least one time does not end after it starts.",
   exceptions: "Exceptions", exceptionsText: "Other times for single days, such as holidays.", exceptionDay: "Day", addException: "Add exception", removeException: (day) => `Remove exception: ${day}`,
@@ -71,7 +71,7 @@ const en: typeof de = {
   yourName: "Name", yourEmail: "Email", message: "Message (optional)", book: "Book", ask: "Send request", booking: "Booking …", emailWrong: "Please check the email address.",
   taken: "This time has just been taken. Please choose another one.", tooMany: "Too many attempts. Please wait a few minutes.", unreachable: "The server cannot be reached right now.", retry: "Try again",
   done: "You are booked", asked: "Your request is sent", askedText: (name) => `${name} still has to accept. This page shows the current state.`, wasDeclined: "The request was declined", wasCancelled: "The booking is cancelled", over: "The booking is over",
-  keep: "Save this page. We do not send an email, and only here you can move or cancel the booking.", linkTitle: "Your link to the booking", file: "Add to calendar", move: "Reschedule", moveHere: "Move to this time", moveTitle: "Choose a new time", keepTime: "Keep the time", again: "Book again", cancelText: "The time becomes free again.", privacy: (name) => `Only ${name} sees your name, email and message.`,
+  keep: "Save this page. We do not send an email, and only here you can move or cancel the booking.", linkTitle: "Your link to the booking", file: "Add to calendar", move: "Reschedule", moveHere: "Move to this time", moveTitle: "Choose a new time", keepTime: "Keep the time", again: "Book again", cancelText: "The time becomes free again.", privacy: (name) => `Your name, email and message go to ${name}.`,
 }
 export const w = lang === "de" ? de : en
 

@@ -107,7 +107,7 @@ function Times({ name, hours, onChange }: { name: string; hours: Hours[]; onChan
   const next = another(hours)
   return (
     <div className="flex flex-1 items-start gap-2">
-      <div className="flex min-w-60 flex-col gap-1.5">
+      <div className="flex min-w-44 flex-col gap-1.5">
         {hours.length === 0 && <span className="flex h-7.5 items-center text-mute">{w.off}</span>}
         {hours.map(([from, until], i) => (
           <span key={i} className="flex items-center gap-1.5">

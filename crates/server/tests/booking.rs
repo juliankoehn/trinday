@@ -31,7 +31,7 @@ impl<'a> Host<'a> {
         let user = User::open(api, token).await;
         let handle = format!("h-{}", &Uuid::new_v4().simple().to_string()[..20]);
         let mut host = Self { user, handle, schedule: Value::Null, offer: Value::Null };
-        let setup = host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada" }, "tz": "UTC" })).await;
+        let setup = host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada" }, "tz": "UTC", "hours": "Arbeitszeit" })).await;
         host.schedule = setup["schedules"][0].clone();
         host.offer = json!({
             "id": Uuid::new_v4(), "slug": "talk", "title": "Gespräch", "description": "Kurz", "location": "https://meet.jit.si/geheim", "minutes": 60, "step": 60,
@@ -154,7 +154,7 @@ async fn a_calendar_can_be_left_out() {
     let host = Host::open(&api, &a).await;
     host.busy("09:00", "17:00").await;
     assert!(host.free().await.is_empty());
-    host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada", "ignored": [host.user.calendar] }, "tz": "UTC" })).await;
+    host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada", "ignored": [host.user.calendar] }, "tz": "UTC", "hours": "Arbeitszeit" })).await;
     assert_eq!(host.free().await.len(), 8);
     assert_eq!(host.book("10:00").await.0, 200);
     assert_eq!(host.book("10:00").await.0, 409, "bookings always count");
@@ -213,7 +213,7 @@ async fn the_setup_belongs_to_one_user() {
     assert!(other.bookings().await.is_empty());
     let id = host.bookings().await[0]["id"].clone();
     assert_eq!(other.try_ask(json!({ "action": "cancel", "id": id })).await.0, 404);
-    let page = json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Eve" }, "tz": "UTC" });
+    let page = json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Eve" }, "tz": "UTC", "hours": "x" });
     assert_eq!(other.try_ask(page).await.0, 409, "the address is taken");
     // Ids of others lead nowhere.
     let mut stolen = host.offer.clone();

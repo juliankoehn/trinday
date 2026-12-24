@@ -20,7 +20,7 @@ export type Booking = { id: string; offerId: string | null; title: string; visit
 export type Setup = { /** Where the public pages are, without a slash at the end. Empty during development. */ site: string; page: Page | null; schedules: Schedule[]; offers: Offer[]; bookings: Booking[] }
 
 export type BookingCommand =
-  | { action: "savePage"; page: Page; tz: string }
+  | { action: "savePage"; page: Page; /** Both are for the first schedule, which a new page gets. */ tz: string; hours: string }
   | { action: "saveSchedule"; schedule: Schedule }
   | { action: "saveOffer"; offer: Offer }
   | { action: "deleteSchedule" | "deleteOffer" | "accept"; id: string }

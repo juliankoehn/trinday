@@ -98,8 +98,8 @@ pub struct Ledger {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
-    /// `tz` is for the first schedule, which a new page gets.
-    SavePage { page: Page, tz: String },
+    /// `tz` and the name `hours` are for the first schedule, which a new page gets.
+    SavePage { page: Page, tz: String, hours: Text },
     SaveSchedule { schedule: Schedule },
     DeleteSchedule { id: Uuid },
     SaveOffer { offer: Offer },
@@ -338,9 +338,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     pub async fn manage_booking(&self, token: &str, workspace_id: Uuid, command: Command) -> Result<Setup, Error> {
         let access = self.authorize(token, workspace_id).await?;
         let fine = match &command {
-            Command::SavePage { page, tz } => {
+            Command::SavePage { page, tz, hours } => {
                 let name = page.name.expose().trim().chars().count();
-                (3..=40).contains(&page.handle.len()) && valid_slug(&page.handle) && (1..=100).contains(&name) && page.ignored.len() <= 200 && domain::valid_zone(tz)
+                (3..=40).contains(&page.handle.len()) && valid_slug(&page.handle) && (1..=100).contains(&name) && page.ignored.len() <= 200 && first_schedule(tz, hours).validate().is_ok()
             }
             Command::SaveSchedule { schedule } => schedule.validate().is_ok(),
             Command::SaveOffer { offer } => offer.validate().is_ok(),
@@ -532,8 +532,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 }
 
 /// What a new page starts with.
-pub fn first_schedule(tz: &str) -> Schedule {
+pub fn first_schedule(tz: &str, name: &Text) -> Schedule {
     let mut weekly: [Vec<Hours>; 7] = Default::default();
     weekly[..5].fill(vec![WORKDAY]);
-    Schedule { id: Uuid::new_v4(), name: "Arbeitszeit".into(), tz: tz.to_owned(), weekly, days: Default::default() }
+    Schedule { id: Uuid::new_v4(), name: name.clone(), tz: tz.to_owned(), weekly, days: Default::default() }
 }
