@@ -98,7 +98,7 @@ test("opening the browser again leaves the first attempt behind", async () => {
 test("on the website the page leaves for the sign-in without a word about another browser", async () => {
   api.fail = "unauthenticated"
   shell = { ...shell, account: { ...shell.account!, leaves: true } }
-  show()
+  render(<App api={api} disk={disk} retryMs={20} shell={shell} notice="The sign-in was refused." />)
   await user.click(await button("Sign in"))
   expect(accounts.signIn).toHaveBeenCalledTimes(1)
   expect(screen.queryByText("Continue in your browser.")).toBeNull()
