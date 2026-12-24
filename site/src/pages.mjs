@@ -13,6 +13,12 @@ export const pages = (t, lang) => {
 
   const { hero, captions, bits, quick } = p.home
   const bit = (i, show, wide = "") => `<div class="bit${wide}"><h3>${bits[i][0]}</h3><p>${bits[i][1]}</p><div class="show">${show}</div></div>`
+  // The app itself, one picture per view. A phone gets its own pictures, because the large ones are not readable there.
+  const picture = (view, alt) => `<picture><source media="(max-width: 640px)" srcset="/app/${lang}-phone-${view}.webp" width="780" height="1560"><img src="/app/${lang}-${view}.webp" width="2720" height="1700" alt="${alt}" loading="lazy" decoding="async"></picture>`
+  const app = () => `<section class="wrap part app"><div class="two"><h2>${p.home.app.title}</h2><p class="lead">${p.home.app.text}</p></div>
+<fieldset class="term" aria-label="${p.home.app.choose}">${p.home.app.views.map(([view, name], i) => `<label><input type="radio" name="view" value="${view}"${i ? "" : " checked"}>${name}</label>`).join("")}</fieldset>
+<div class="shots">${p.home.app.views.map(([view, , line, alt]) => `<figure class="shot" data-view="${view}">${picture(view, alt)}<figcaption>${line}</figcaption></figure>`).join("")}</div></section>`
+
   const home = `<section class="stage"><div class="scene">${world()}<div class="say">
 <div class="first"><h1>${hero.title}</h1>
 <p class="lead">${hero.lead}</p>
@@ -21,6 +27,7 @@ ${start(to("sync", hero.more))}
 ${captions.map(([title, text], i) => `<div class="cap${text ? "" : " last"}"><h2>${title}</h2>${text ? `<p class="lead">${text}</p>` : ""}</div>`).join("\n")}
 </div></div></section>
 <section class="wrap part">${strip()}</section>
+${app()}
 <section class="wrap part"><p class="story">${p.home.story}</p></section>
 ${split(p.home.freelance, freelance())}
 ${proof()}

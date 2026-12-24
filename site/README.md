@@ -18,6 +18,16 @@ node site/previews.mjs
 
 needs Chrome and writes a picture for each page and language to `src/assets/previews`, and the icons. Run it after changing a headline, the looks or a language, and commit the pictures. The build stops when a picture is missing or shows an old headline. `node site/previews.mjs home` draws only the pictures with that name.
 
+## Pictures of the app
+
+The start page shows the app itself:
+
+```bash
+node site/shots.mjs
+```
+
+needs Chrome and the network. It opens the released app from app.trinday.com with made-up events, whose titles are in the texts under `shots`, and writes the pictures for each language to `src/assets/app`. No account is involved. Run it when the app looks different, and commit the pictures. `node site/shots.mjs phone` takes only the pictures with that name.
+
 ## Languages
 
 Every text is in `src/texts/<language>.json`. To add a language, copy `en.json`, translate it and give the pages their own addresses, such as `/fr/`. Menus, links between the languages and the sitemap follow by themselves. The build stops and names the place when a text is missing or empty. The font in `src/assets` covers Western European languages; others need a further subset of Hanken Grotesk.

@@ -203,6 +203,37 @@
           "You see it all. In one place."
         ]
       ],
+      "app": {
+        "title": "One calendar for your whole day.",
+        "text": "Trinday does more than sync. It is the calendar app where you plan, change and share your time. In the browser, on your phone and on Linux.",
+        "choose": "View",
+        "views": [
+          [
+            "week",
+            "Week",
+            "Family, work and client in one week. Each colour is a calendar.",
+            "The week view of Trinday with events from three calendars"
+          ],
+          [
+            "month",
+            "Month",
+            "The whole month at a glance, across all accounts.",
+            "The month view of Trinday"
+          ],
+          [
+            "event",
+            "Event",
+            "Set repeats, reminders and guests right in the event.",
+            "An event being edited in Trinday"
+          ],
+          [
+            "hours",
+            "Availability",
+            "You decide for each weekday when guests can book.",
+            "The times in Trinday when guests can book"
+          ]
+        ]
+      },
       "story": "At the office, nobody knows you pick up the kids at three. At home, nobody knows you present at ten. So everyone plans right over you. Trinday tells both sides. And your day finally has a shape.",
       "freelance": {
         "title": "Three accounts. One freelancer. Zero back and forth.",
@@ -1086,5 +1117,59 @@
       "back": "To the start page"
     }
   },
-  "uses": "Use cases"
+  "uses": "Use cases",
+  "shots": {
+    "person": "Lena Berg",
+    "schedule": "Working hours",
+    "calendars": [
+      "Family",
+      "Work",
+      "Client"
+    ],
+    "accounts": [
+      "lena@icloud.example",
+      "lena@company.example",
+      "l.berg@client.example"
+    ],
+    "events": [
+      "Team round",
+      "Sprint planning",
+      "Swimming class",
+      "Write proposal",
+      "Concept workshop",
+      "Pick up the kids",
+      "Quarterly numbers",
+      "Review",
+      "Parents' evening",
+      "Presentation",
+      "Pediatrician",
+      "Job interview",
+      "Status call",
+      "Birthday party",
+      "Lunch with Paul",
+      "Football",
+      "Dinner at Grandma's",
+      "Tax advisor",
+      "Kick-off",
+      "Strategy",
+      "Sign-off",
+      "Cinema",
+      "Trade fair",
+      "Dentist"
+    ],
+    "offers": [
+      [
+        "Intro call",
+        "Get to know each other"
+      ],
+      [
+        "Consulting",
+        "One hour for your topic"
+      ],
+      [
+        "On-site visit",
+        "I come to you"
+      ]
+    ]
+  }
 }
