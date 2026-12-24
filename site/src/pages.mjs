@@ -116,13 +116,11 @@ ${questions(p.security.gaps)}
 <div id="report">${split(p.security.found)}</div>
 ${end(p.security.end)}`
 
-  const processors = `${intro(p.processors, `<div class="acts">${to("security", t.menuNames.security)}${to("privacy", t.menuNames.privacy)}</div>`)}
-${facts(p.processors.ours, p.processors.oursNote)}
-${facts(p.processors.yours, p.processors.yoursNote)}
-${split(p.processors.stripe)}
-${split(p.processors.other)}
+  const processors = `${intro(p.processors, "")}
+${facts(p.processors.list, p.processors.date)}
 ${split(p.processors.changes)}
-${end(p.processors.end)}`
+${split(p.processors.contact)}
+<div style="padding-bottom:var(--gap)"></div>`
 
   // Legal texts are paragraphs.
   const legal = ({ title, parts }) => `<section class="wrap intro legal"><h1>${title}</h1>

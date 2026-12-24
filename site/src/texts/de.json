@@ -594,9 +594,14 @@
           "Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO), für die Aufbewahrung von Rechnungen unsere gesetzliche Pflicht (Art. 6 Abs. 1 lit. c DSGVO)."
         ],
         [
+          "Verbundene Dienste",
+          "Verbindest du einen Kalender oder meldest du dich mit Google an, tauschen wir Daten direkt mit dem Anbieter aus, den du gewählt hast. Diese Anbieter sind für ihre Verarbeitung selbst verantwortlich. Es gelten ihre Datenschutzhinweise, etwa von <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> und <a href=\"https://www.apple.com/legal/privacy/\">Apple</a>.",
+          "Die Linux-App ruft Updates bei GitHub ab und lädt, wenn du dich mit Google anmeldest, dein Profilbild von Google. Öffnest du den Ort eines Termins auf der Karte, führt der Link zu OpenStreetMap. Dabei wird jeweils deine IP-Adresse übertragen. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO)."
+        ],
+        [
           "Wer Daten bekommt",
-          "Wir geben Daten nur weiter, wenn es für den Betrieb von Trinday nötig ist oder du es veranlasst. Empfänger sind unsere Dienstleister für Hosting, Mailversand, Zahlungen und Datenschutzanfragen sowie die Anbieter, die du selbst verbindest oder aufrufst.",
-          "Wer das ist, wozu und an welchem Ort, steht in der <a href=\"/subprozessoren/\">Liste der Subprozessoren</a>. Wir halten sie laufend aktuell.",
+          "Wir geben Daten nur weiter, wenn es für den Betrieb von Trinday nötig ist oder du es veranlasst. Empfänger sind unsere Dienstleister für Hosting, Mailversand, Zahlungen und Datenschutzanfragen sowie die Dienste, die du selbst verbindest oder aufrufst.",
+          "Unsere Dienstleister stehen mit Zweck, Daten und Ort in der <a href=\"/subprozessoren/\">Liste der Subprozessoren</a>. Wir halten sie laufend aktuell.",
           "Trinday selbst wird in Deutschland betrieben. Bei einzelnen Empfängern können Daten in Länder außerhalb der EU gelangen, etwa in die USA. Grundlage ist ein Angemessenheitsbeschluss wie das EU-US Data Privacy Framework (Art. 45 DSGVO) oder, bei Anbietern, die du selbst verbindest, dass der gewünschte Abgleich es erfordert (Art. 49 Abs. 1 lit. b DSGVO).",
           "Wie wir Daten schützen, steht unter <a href=\"/sicherheit/\">Sicherheit</a>."
         ],
@@ -1029,12 +1034,12 @@
     },
     "processors": {
       "path": "/subprozessoren/",
-      "meta": "Subprozessoren und angebundene Dienste | Trinday",
-      "description": "Alle Dienste, die für Trinday Daten verarbeiten oder die du selbst verbindest, mit Zweck, Daten und Ort.",
-      "title": "Wer deine Daten sieht.",
-      "lead": "Hier steht immer der aktuelle Stand. Hetzner betreibt unsere Server, Kopexa wickelt Zahlungen über Stripe ab und kümmert sich um Anfragen zum Datenschutz. Alle anderen Dienste kommen erst ins Spiel, wenn du sie selbst nutzt.",
-      "ours": {
-        "title": "In unserem Auftrag",
+      "meta": "Subprozessoren | Trinday",
+      "description": "Die Subprozessoren von Trinday mit Zweck, verarbeiteten Daten und Ort der Verarbeitung.",
+      "title": "Subprozessoren",
+      "lead": "Subprozessoren sind Unternehmen, die personenbezogene Daten verarbeiten, damit wir Trinday bereitstellen können. Diese Liste nennt alle, die wir einsetzen.",
+      "list": {
+        "title": "Aktuelle Liste",
         "head": [
           "Zweck",
           "Daten",
@@ -1042,101 +1047,33 @@
         ],
         "rows": [
           [
-            "Hetzner Online GmbH, Cloud",
-            "Server, Datenbank und Sicherungen",
-            "alle Daten, Zugangsdaten verschlüsselt",
-            "Deutschland"
-          ],
-          [
-            "Hetzner Online GmbH, Webhosting",
-            "diese Webseite, Mails über Buchungen und zum Anmelden",
-            "Zugriffsprotokolle; Name, E-Mail, Titel, Zeit, Ort und Nachricht einer Buchung; E-Mail und Link zum Anmelden",
+            "Hetzner Online GmbH",
+            "Hosting, Sicherungen und Mailversand",
+            "Konto-, Kalender- und Buchungsdaten, Zugriffsprotokolle",
             "Deutschland"
           ],
           [
             "Kopexa GmbH",
-            "Zahlungen abwickeln, Anfragen zum Datenschutz",
-            "Name, E-Mail, Rechnungsanschrift, Tarif und Betrag; Inhalt der Anfrage",
+            "Zahlungsabwicklung und Datenschutzanfragen",
+            "Kontakt- und Rechnungsdaten, Tarif, Inhalt von Anfragen",
             "Deutschland"
           ],
           [
             "Stripe Payments Europe, Limited",
-            "Zahlungen für bezahlte Tarife",
-            "Name, E-Mail, Rechnungsanschrift, Tarif, Betrag und Zahlungsdaten",
-            "Irland, auch USA"
+            "Zahlungsdienstleister für bezahlte Tarife",
+            "Kontakt-, Rechnungs- und Zahlungsdaten",
+            "Irland, USA"
           ]
         ]
       },
-      "oursNote": "Die Anmeldung verwaltet die Open-Source-Software FerrisKey auf unserem eigenen Server. Du meldest dich mit Google oder mit einem Link per Mail an.",
-      "yours": {
-        "title": "Nur, wenn du sie nutzt",
-        "head": [
-          "Zweck",
-          "Daten",
-          "Ort"
-        ],
-        "rows": [
-          [
-            "Google-Anmeldung",
-            "anmelden",
-            "Name, E-Mail und Kennung deines Kontos",
-            "auch USA"
-          ],
-          [
-            "Google Kalender",
-            "Kalender abgleichen",
-            "Termine und Liste deiner Kalender",
-            "auch USA"
-          ],
-          [
-            "Microsoft 365",
-            "Kalender abgleichen",
-            "Termine und Liste deiner Kalender",
-            "auch USA, je nach Konto"
-          ],
-          [
-            "Apple iCloud",
-            "Kalender abgleichen",
-            "Termine der verbundenen Kalender",
-            "auch USA"
-          ],
-          [
-            "Nextcloud und andere CalDAV-Server",
-            "Kalender abgleichen",
-            "Termine der verbundenen Kalender",
-            "dort, wo dein Server steht"
-          ],
-          [
-            "GitHub",
-            "Updates der Linux-App",
-            "IP-Adresse und Version der App",
-            "USA"
-          ],
-          [
-            "OpenStreetMap",
-            "Karte, erst nach deinem Klick",
-            "Ort des Termins und IP-Adresse",
-            "Vereinigtes Königreich und EU"
-          ]
-        ]
-      },
-      "yoursNote": "Meldest du dich mit Google an, lädt die Linux-App dein Profilbild direkt von dort. Google, Microsoft und Stripe nehmen am EU-US Data Privacy Framework teil. Es gelten auch die Hinweise von <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> und den anderen Anbietern.",
-      "other": {
-        "title": "Und die Kontaktadresse?",
-        "text": "Mails an <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> leitet Hetzner an das Postfach des Betreibers weiter. Es liegt auf einem eigenen Server, ebenfalls bei Hetzner. Anfragen an <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> gehen an das Datenschutzpostfach der Kopexa GmbH."
-      },
+      "date": "Stand: 24. Dezember 2026",
       "changes": {
-        "title": "Wenn sich etwas ändert",
-        "text": "Kommt ein Dienst dazu, steht er hier, bevor er Daten bekommt. Jede Änderung an der Liste ist im <a href=\"https://github.com/juliankoehn/trinday/blob/main/docs/subprocessors.md\">öffentlichen Verlauf auf GitHub</a> nachvollziehbar. Stand: 24. Dezember 2026."
+        "title": "Änderungen",
+        "text": "Wir aktualisieren diese Liste, bevor ein neuer Subprozessor personenbezogene Daten erhält."
       },
-      "end": [
-        "Kurze Liste.",
-        "Der Rest für dich.",
-        "Alles offen."
-      ],
-      "stripe": {
-        "title": "Stripe und deine Zahlungsdaten",
-        "text": "Stripe betrifft nur, wer bezahlt. Karten- und Kontodaten gibst du auf der Seite von Stripe ein, Trinday sieht sie nicht. Stripe arbeitet im Auftrag der Kopexa GmbH, die für uns die Zahlungen abwickelt, ist aber für einige Zwecke wie den Schutz vor Betrug selbst verantwortlich. <a href=\"https://stripe.com/privacy\">Datenschutz bei Stripe</a>"
+      "contact": {
+        "title": "Fragen",
+        "text": "Fragen zu Subprozessoren und Datenschutz beantwortet unser Datenschutzbeauftragter unter <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a>."
       }
     },
     "lost": {
