@@ -224,9 +224,9 @@ impl Microsoft {
         Ok(self.lock().ids.get(&key).cloned())
     }
 
-    /// An event with all its changed and cancelled dates.
+    /// An event with all its changed and cancelled dates. What is selected holds for the changed dates too.
     async fn event(&self, credential: &Credential, calendar: &str, id: &str) -> Result<Option<Value>, Fault> {
-        let query = [("$select", format!("{FIELDS},cancelledOccurrences,exceptionOccurrences")), ("$expand", format!("exceptionOccurrences,{}", own_properties()))];
+        let query = [("$select", format!("{FIELDS},occurrenceId,originalStart,cancelledOccurrences,exceptionOccurrences")), ("$expand", format!("exceptionOccurrences,{}", own_properties()))];
         match self.get(credential, &["calendars", calendar, "events", id], &query).await {
             Err(Fault::Missing) => Ok(None),
             item => item.map(Some),

@@ -121,7 +121,14 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
                 }
                 data.events[at]["changeKey"] = version;
             }
-            Json(data.events[at].clone()).into_response()
+            // Only what was asked for comes back, also for the changed dates of a series.
+            let mut event = data.events[at].clone();
+            if let Some(select) = query.get("$select") {
+                let only = |event: &mut Value| event.as_object_mut().unwrap().retain(|name, _| name == "id" || name == "singleValueExtendedProperties" || select.split(',').any(|one| one == name));
+                only(&mut event);
+                event["exceptionOccurrences"].as_array_mut().into_iter().flatten().for_each(only);
+            }
+            Json(event).into_response()
         }
         _ => panic!("{uri}"),
     }
