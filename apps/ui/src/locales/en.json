@@ -524,6 +524,8 @@
   "mirrorBusyText": "The title stays in your calendar.",
   "mirrorTitled": "With title, private",
   "mirrorTitledText": "For example “[{name}] Dinner”.",
+  "mirrorColor": "Colour of the events there",
+  "mirrorColorHere": "Google shows this colour. Outlook and iCloud keep the colour of the calendar.",
   "mirrorStart": "Start syncing",
   "mirrorEdit": "Edit calendar sync",
   "mirrorAllTaken": "Every calendar already shows up wherever it can.",

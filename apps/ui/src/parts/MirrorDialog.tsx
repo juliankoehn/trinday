@@ -5,18 +5,20 @@ import type { Calendar } from "../api"
 import { t } from "../i18n"
 import type { State } from "../store"
 import { Choice, Swatch } from "./Choice"
+import { ColorPicker } from "./ColorPicker"
 import { Icon } from "./icons"
 import { Tick } from "./Tick"
 
 /** Empty for a new one. */
-export type Edited = { source?: string; target?: string; titled?: boolean }
-type Shown = "busy" | "title"
+export type Edited = { source?: string; target?: string; titled?: boolean; color?: string }
+/** How the copies look. */
+export type Look = { titled: boolean; color: string | null }
 type FormProps = {
   edited: Edited; state: State; online: boolean
   freeFor: (source: string) => Calendar[]
   accountOf: (calendar: Calendar) => string
-  /** Without `shown` it ends. */
-  onSave: (source: string, targets: string[], shown?: Shown) => Promise<void>
+  /** Without a look it ends. */
+  onSave: (source: string, targets: string[], look?: Look) => Promise<void>
 }
 type Props = Omit<FormProps, "edited"> & { edited?: Edited; onClose: () => void; focusBack: () => HTMLElement | null }
 
@@ -36,24 +38,28 @@ function Form({ edited, state, online, freeFor, accountOf, onSave }: FormProps) 
   const isNew = !edited.source
   const [source, setSource] = useState(edited.source ?? "")
   const [targets, setTargets] = useState<string[]>(edited.target ? [edited.target] : [])
-  const [shown, setShown] = useState<Shown>(edited.titled ? "title" : "busy")
+  const [shown, setShown] = useState(edited.titled ? "title" : "busy")
+  const [color, setColor] = useState(edited.color ?? null)
   const [busy, setBusy] = useState(false)
   const free = source ? freeFor(source) : []
   const target = edited.target ? state.calendars.get(edited.target) : undefined
   // One that takes no more events can only be ended.
   const fixed = Boolean(target?.readOnly)
+  const providers = targets.map((id) => state.connections.find((one) => one.id === state.calendars.get(id)?.connection)?.provider)
+  // Copies are not shown here, so a colour is only of use where the provider shows it.
+  const colorful = providers.some((one) => one === "googleCalendar" || one === "caldav")
   /** Whether others see private events there only as busy. */
-  const hides = targets.every((id) => ["googleCalendar", "microsoft365"].includes(state.connections.find((one) => one.id === state.calendars.get(id)?.connection)?.provider ?? ""))
+  const hides = providers.every((one) => one === "googleCalendar" || one === "microsoft365")
 
   function pick(next: string) {
     const able = freeFor(next)
     setSource(next)
     setTargets(able.length === 1 ? [able[0].id] : [])
   }
-  async function save(shown?: Shown) {
+  async function save(look?: Look) {
     if (busy) return
     setBusy(true)
-    await onSave(source, targets, shown)
+    await onSave(source, targets, look)
     setBusy(false)
   }
   return (
@@ -61,7 +67,7 @@ function Form({ edited, state, online, freeFor, accountOf, onSave }: FormProps) 
       className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
-        void save(shown)
+        void save({ titled: shown === "title", color: colorful ? color : null })
       }}
     >
       {isNew ? (
@@ -86,7 +92,7 @@ function Form({ edited, state, online, freeFor, accountOf, onSave }: FormProps) 
         </fieldset>
       )}
       {source && !fixed && (
-        <RadioGroup aria-label={t.mirrorShow} value={shown} onValueChange={(next) => next && setShown(next as Shown)} className="flex flex-col gap-2">
+        <RadioGroup aria-label={t.mirrorShow} value={shown} onValueChange={(next) => next && setShown(next)} className="flex flex-col gap-2">
           <span className="font-medium">{t.mirrorShow}</span>
           {([["busy", t.mirrorBusy, t.mirrorBusyText], ["title", t.mirrorTitled, `${t.mirrorTitledText(state.calendars.get(source)?.name ?? "")} ${hides ? t.mirrorEditorsSee : t.mirrorAllSee}`]] as const).map(([value, name, text]) => (
             <label key={value} className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 hover:border-edge has-data-checked:border-ink">
@@ -97,6 +103,13 @@ function Form({ edited, state, online, freeFor, accountOf, onSave }: FormProps) 
             </label>
           ))}
         </RadioGroup>
+      )}
+      {colorful && !fixed && (
+        <div>
+          <p className="mb-2 font-medium">{t.mirrorColor}</p>
+          <ColorPicker value={color} onChange={setColor} canClear />
+          {providers.some((one) => one !== "googleCalendar") && <p className="mt-2 leading-relaxed text-mute">{t.mirrorColorHere}</p>}
+        </div>
       )}
       {fixed && <p className="text-mute">{t.mirrorReadOnly}</p>}
       <div className="flex flex-wrap items-center justify-end gap-1.5">

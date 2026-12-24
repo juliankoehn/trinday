@@ -5,7 +5,7 @@ import { t } from "../i18n"
 import type { State, Store } from "../store"
 import { Swatch } from "./Choice"
 import { Icon } from "./icons"
-import { type Edited, MirrorDialog } from "./MirrorDialog"
+import { type Edited, type Look, MirrorDialog } from "./MirrorDialog"
 import { Panel } from "./Panel"
 
 type Props = { state: State; store: Store; /** Leads to where accounts are connected. */ onConnect: () => void; onMessage: (text: string) => void }
@@ -32,17 +32,18 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
   const freeFor = (source: string) => calendars.filter((one) => one.id !== source && !one.readOnly && !into(one.id)?.sources.includes(source))
   const pairs = calendars.flatMap((source) => calendars.flatMap((target) => {
     const mirror = into(target.id)
-    return mirror?.sources.includes(source.id) ? [{ source, target, titled: Boolean(mirror.titled?.includes(source.id)) }] : []
+    return mirror?.sources.includes(source.id) ? [{ source, target, titled: Boolean(mirror.titled?.includes(source.id)), color: mirror.colors?.[source.id] }] : []
   }))
   const troubled = state.mirrors.filter((mirror) => mirror.refused > 0 && state.calendars.has(mirror.target))
   const canAdd = calendars.some(({ id }) => freeFor(id).length > 0)
 
-  async function save(source: string, targets: string[], shown?: "busy" | "title") {
+  async function save(source: string, targets: string[], look?: Look) {
     try {
       for (const target of targets) {
-        const { sources = [], titled = [] } = store.get().mirrors.find((mirror) => mirror.target === target) ?? {}
+        const { sources = [], titled = [], colors = {} } = store.get().mirrors.find((mirror) => mirror.target === target) ?? {}
         const and = (ids: string[], more: boolean) => [...ids.filter((id) => id !== source), ...(more ? [source] : [])]
-        await store.mirror(target, and(sources, shown !== undefined), and(titled, shown === "title"))
+        const { [source]: _, ...others } = colors
+        await store.mirror(target, and(sources, look !== undefined), and(titled, Boolean(look?.titled)), { ...others, ...(look?.color && { [source]: look.color }) })
       }
       setEdited(undefined)
     } catch {
@@ -59,7 +60,7 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
       <Panel title={t.mirrorList} text={t.mirrorsText} action={canAdd && pairs.length > 0 && add()}>
         {pairs.length > 0 ? (
           <ul>
-            {pairs.map(({ source, target, titled }) => {
+            {pairs.map(({ source, target, titled, color }) => {
               const name = t.mirrorPair(source.name, target.name)
               return (
                 <li key={`${source.id} ${target.id}`} aria-label={name} className="flex items-center gap-4 border-b border-line px-5 py-3.5 last:border-b-0 phone:px-4">
@@ -72,8 +73,8 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-3 phone:flex-col phone:items-end phone:gap-1.5">
-                    <span className="rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{titled ? t.mirrorTitled : t.mirrorBusy}</span>
-                    <button type="button" disabled={!online} aria-label={`${t.edit}: ${name}`} title={t.edit} onClick={(event) => open({ source: source.id, target: target.id, titled }, event.currentTarget)} className="icon-button"><Icon name="edit" /></button>
+                    <span className="flex items-center gap-1.5 rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{color && <span role="img" aria-label={t.colors[color as keyof typeof t.colors]} title={t.mirrorColor} data-color={color} className="size-2 rounded-full bg-(--tone)" />}{titled ? t.mirrorTitled : t.mirrorBusy}</span>
+                    <button type="button" disabled={!online} aria-label={`${t.edit}: ${name}`} title={t.edit} onClick={(event) => open({ source: source.id, target: target.id, titled, color }, event.currentTarget)} className="icon-button"><Icon name="edit" /></button>
                   </div>
                 </li>
               )

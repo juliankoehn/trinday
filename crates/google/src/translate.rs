@@ -10,6 +10,8 @@ const DAY: &str = "%Y%m%d";
 const LOCAL: &str = "%Y-%m-%dT%H:%M:%S";
 /// Where a copy keeps its mark at Google.
 const MARK: &str = "trindayCopy";
+/// The colours of the app and those that events can have at Google. Only copies are sent with theirs.
+const COLORS: [(&str, &str); 8] = [("blue", "9"), ("green", "10"), ("orange", "6"), ("purple", "3"), ("red", "11"), ("teal", "7"), ("pink", "4"), ("gray", "8")];
 /// All reminders of an event with some that Google does not take.
 const REMINDERS: &str = "trindayReminders";
 pub const CONFERENCE: &str = "conferenceData";
@@ -143,6 +145,9 @@ fn date(out: &mut String, item: &Value, name: &str, extra: &Extra) -> Option<()>
     }
     if let Some(mark) = item["extendedProperties"]["private"][MARK].as_str().filter(|_| !single) {
         add(format!("{COPY}:{}", quoted(mark)));
+        if let Some((color, _)) = COLORS.iter().find(|(_, id)| *id == string(item, "colorId")) {
+            add(format!("COLOR:{color}"));
+        }
     }
     let place = [string(item, "location"), string(item, "hangoutLink")].into_iter().find(|place| !place.is_empty()).unwrap_or_default();
     // Google makes it in its own time.
@@ -248,6 +253,8 @@ fn fields(date: &Component) -> Option<Map<String, Value>> {
         set("recurrence", lines.collect::<Vec<_>>().into());
         if let Some(mark) = date.value(COPY) {
             private[MARK] = mark.into();
+            let color = date.value("COLOR").and_then(|color| COLORS.iter().find(|(name, _)| *name == color.trim()));
+            set("colorId", color.map(|(_, id)| *id).into());
         }
     }
     set("extendedProperties", json!({ "private": private }));
@@ -331,7 +338,7 @@ pub fn changes(items: &[Value], name: &str, extra: &Extra, new: &str) -> Option<
     }
     with_known(&mut event, item, extra);
     if items.is_empty() {
-        event.retain(|_, value| !(value == "" || value.as_array().is_some_and(Vec::is_empty)));
+        event.retain(|_, value| !(value.is_null() || value == "" || value.as_array().is_some_and(Vec::is_empty)));
         for name in ["start", "end"] {
             event[name].as_object_mut()?.retain(|_, value| !value.is_null());
         }
@@ -629,6 +636,19 @@ mod tests {
         let made = changes(&[], NAME, &extra(), &raw).unwrap();
         let there = with(plain(), json!({ "extendedProperties": made.event["extendedProperties"] }));
         assert_eq!(event(std::slice::from_ref(&there)).locked, Some(Lock::Copy));
+        assert!(!made.event.contains_key("colorId"));
+
+        new.details.color = Some("gray".into());
+        let gray = write(&new, None, Some(NAME), &owner(), DateTime::UNIX_EPOCH).unwrap();
+        assert_eq!(changes(&[], NAME, &extra(), &gray).unwrap().event["colorId"], "8");
+        let sent = changes(std::slice::from_ref(&there), NAME, &extra(), &gray).unwrap();
+        assert_eq!(Value::from(sent.event), json!({ "colorId": "8" }));
+        let colored = with(there.clone(), json!({ "colorId": "8" }));
+        assert_eq!(event(std::slice::from_ref(&colored)).details.color.as_deref(), Some("gray"));
+        let back = changes(std::slice::from_ref(&colored), NAME, &extra(), &raw).unwrap();
+        assert_eq!(Value::from(back.event), json!({ "colorId": null }));
+        // Events that are no copies keep what they have there, and say nothing about it here.
+        assert_eq!(event(&[with(plain(), json!({ "colorId": "8" }))]).details.color, None);
         // Someone who duplicates it gets an event of their own.
         let other = text(&[there], "other", &extra()).unwrap();
         assert!(matches!(read(&other, Uuid::nil(), Uuid::nil(), &owner()), Reading::Event(event) if event.locked.is_none()));
