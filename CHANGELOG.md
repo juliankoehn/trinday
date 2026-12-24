@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/juliankoehn/trinday/compare/v0.1.7...v0.1.8) (2026-12-24)
+
+
+### Bug Fixes
+
+* put calls into the user's own calendar and tell guests the way into Teams ([#26](https://github.com/juliankoehn/trinday/issues/26)) ([2f1a76d](https://github.com/juliankoehn/trinday/commit/2f1a76d2c5df1fc3e5c1fa597c577b48866606f1))
+
 ## [0.1.7](https://github.com/juliankoehn/trinday/compare/v0.1.6...v0.1.7) (2026-12-24)
 
 
