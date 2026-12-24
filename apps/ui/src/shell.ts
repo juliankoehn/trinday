@@ -1,3 +1,4 @@
+import { post } from "./api"
 import type { Reminder } from "./core"
 import { formatTime, t } from "./i18n"
 import { describeTime } from "./grid/label"
@@ -31,6 +32,16 @@ export type Updates = {
   install(): Promise<void>
 }
 
+/** Calendar accounts that are connected by signing in at the provider. */
+export type Grants = {
+  /** Goes on in the browser, on the website. */
+  outside?: boolean
+  /** Leads to the provider. In a browser it leaves this page. */
+  begin(provider: string, workspace: string): Promise<unknown>
+  /** Takes what the provider gave after the browser came back. */
+  finish?(provider: string, workspace: string, tz: string): Promise<unknown>
+}
+
 export type ExportFile = { name: string; text: string }
 
 /** What depends on where the app runs. The first three only exist in the desktop window. */
@@ -40,6 +51,7 @@ export type Shell = {
   quit?(): void
   updates?: Updates
   account?: Accounts
+  grants?: Grants
   exports?: {
     /** Writes to the user's downloads, in a new folder if possible. */
     save(folder: string, files: ExportFile[]): Promise<void>
@@ -93,6 +105,7 @@ export function desktop(): Shell | undefined {
       cancel: () => run("cancel_sign_in"),
       signOut: (gone = false) => tauri.core.invoke<void>("sign_out", { gone }),
     },
+    grants: { outside: true, begin: (provider) => tauri.core.invoke("connect_calendar", { provider }) },
     exports: {
       save: (folder, files) => tauri.core.invoke<void>("export", { folder, files }),
       show: () => run("show_export"),
@@ -143,6 +156,13 @@ export function website(leave = (to: string) => location.assign(to)): Shell {
         if (!gone && !response?.ok && response?.status !== 401) throw new Error("unavailable")
       },
     },
+    grants: {
+      async begin(_, workspace) {
+        const { url } = await post<{ url: string }>("/auth/calendar/google", { workspace })
+        leave(url)
+      },
+      finish: (_, workspace, tz) => post("/auth/calendar/google/finish", { workspace, tz }),
+    },
     exports: {
       async save(folder, files) {
         for (const file of files) {
@@ -163,6 +183,24 @@ export function returned(): string | undefined {
   if (location.pathname === "/") history.replaceState(null, "", back && /^\/(?!\/)/.test(back) ? back : "/")
   if (reason === null) return
   return t.signInFailures[reason as keyof typeof t.signInFailures] ?? t.signInFailures.failed
+}
+
+export type Granted = "finish" | "denied" | "failed"
+let granted: Granted | undefined
+
+/** What became of the way to a calendar provider, when the browser just came back from it. */
+export function returnedGrant() {
+  const reason = new URLSearchParams(location.search).get("connect")
+  if (reason === null) return
+  history.replaceState(null, "", location.pathname)
+  granted = reason === "finish" || reason === "denied" ? reason : "failed"
+}
+export const isGranted = () => granted !== undefined
+/** Tells it once. */
+export function takeGrant() {
+  const reason = granted
+  granted = undefined
+  return reason
 }
 
 /** The shell only opens addresses it recognises as a video call itself. */

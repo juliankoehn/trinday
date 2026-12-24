@@ -19,6 +19,7 @@ Hier verbindet der Nutzer sein eigenes Konto. Der Anbieter hat die Daten bereits
 | --- | --- | --- | --- |
 | Google-Anmeldung | anmelden | Name, E-Mail und Kennung, keine Kalender | OpenID Connect, nur `openid email profile` |
 | Apple iCloud | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu `*.icloud.com`, app-spezifisches Passwort |
+| Google Kalender | Kalender abgleichen | Termine und Liste der verbundenen Kalender | Google Calendar API, nur `calendar.events` und `calendar.calendarlist.readonly`. Das Zugriffstoken liegt verschlüsselt auf dem Server und wird beim Trennen bei Google widerrufen |
 | Nextcloud und andere CalDAV-Server | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu der Adresse, die der Nutzer eingibt, nie ins interne Netz |
 
 Das Profilbild lädt die Desktop-App direkt vom Anbieter der Anmeldung, zum Beispiel von Google.

@@ -4,6 +4,7 @@ import { ApiError, type Connection, type Login } from "../api"
 import { viewTz } from "../core"
 import { dayOf, now } from "../dates"
 import { format, formatTime, t } from "../i18n"
+import { type Grants, isGranted, takeGrant } from "../shell"
 import type { State, Store } from "../store"
 import { nameOf } from "../catalog"
 
@@ -73,18 +74,59 @@ function SignInForm({ provider, known, disabled, onConnect }: FormProps) {
   )
 }
 
+/** Providers where the user signs in themselves, so no password comes through here. */
+const GRANTED = ["googleCalendar"]
+
+type GrantProps = { provider: string; again?: boolean; disabled: boolean; store: Store; grants?: Grants; onConnected: () => void }
+
+function GrantButton({ provider, again, disabled, store, grants, onConnected }: GrantProps) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [outside, setOutside] = useState(false)
+  const name = nameOf(provider)
+  async function run(step: (workspace: string, tz: string) => Promise<unknown>) {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await store.grant(step)
+      return true
+    } catch (reason) {
+      const kind = reason instanceof ApiError ? reason.kind : "unavailable"
+      setError(kind === "refused" ? t.grantRefused(name) : kind === "provider" ? t.grantAway(name) : kind === "notFound" ? t.grantMissing(name) : kind === "tooMany" ? t.tooManyTries : t.connectFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+  // Only once the workspace is known the way back can be finished.
+  useEffect(() => {
+    if (disabled || again) return
+    const reason = takeGrant()
+    if (reason === "finish" && grants?.finish) void run((workspace, tz) => grants.finish!(provider, workspace, tz)).then((done) => done && onConnected())
+    else if (reason) setError(reason === "denied" ? t.grantDenied : t.grantRefused(name))
+  }, [disabled])
+  return (
+    <div className="flex max-w-130 flex-col gap-3">
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      {outside && !error && <p role="status" className="text-mute">{t.grantOutside}</p>}
+      <button type="button" disabled={disabled || busy || !grants} onClick={() => void run((workspace) => grants!.begin(provider, workspace)).then((done) => done && setOutside(Boolean(grants?.outside)))} className="button primary h-8.5 self-start">
+        {busy ? t.connecting : again ? t.signIn : t.grantStart(name)}
+      </button>
+    </div>
+  )
+}
+
 const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString("sv", { timeZone: viewTz() }).replace(" ", "T").slice(0, 16)
-function describeSync({ state, syncedAt }: Connection) {
+function describeSync({ provider, state, syncedAt }: Connection) {
   if (state === "new") return t.connectionStates.new
-  if (state === "signIn") return t.connectionStates.signIn
+  if (state === "signIn") return GRANTED.includes(provider) ? t.grantEnded : t.connectionStates.signIn
   const at = syncedAt ? localTime(syncedAt) : undefined
   const last = at && t.synced(dayOf(at) === dayOf(now()) ? formatTime(at) : `${format(dayOf(at), { day: "numeric", month: "short" })}, ${formatTime(at)}`)
   return [state === "unavailable" && t.connectionStates.unavailable, last].filter(Boolean).join(" ")
 }
 
-type CardProps = { connection: Connection; state: State; store: Store; online: boolean; onDisconnect: () => void; onFailed: () => void; onLate: () => void }
+type CardProps = { connection: Connection; state: State; store: Store; grants?: Grants; online: boolean; onDisconnect: () => void; onFailed: () => void; onLate: () => void }
 
-function Card({ connection, state, store, online, onDisconnect, onFailed, onLate }: CardProps) {
+function Card({ connection, state, store, grants, online, onDisconnect, onFailed, onLate }: CardProps) {
   const { id, account, refused, unreadable } = connection
   const [syncing, setSyncing] = useState(false)
   const stopped = useRef(false)
@@ -123,7 +165,9 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
         {connection.state !== "signIn" && <button type="button" disabled={!online || syncing} onClick={() => void sync()} className="button shrink-0 bg-side">{t.syncNow}</button>}
         <button type="button" disabled={!online} onClick={onDisconnect} className="button shrink-0 bg-side text-danger">{t.disconnect}</button>
       </div>
-      {connection.state === "signIn" && <SignInForm provider={connection.provider} known={connection} disabled={!online} onConnect={(login) => store.connect(login)} />}
+      {connection.state === "signIn" && (GRANTED.includes(connection.provider)
+        ? <GrantButton again provider={connection.provider} disabled={!online} store={store} grants={grants} onConnected={() => {}} />
+        : <SignInForm provider={connection.provider} known={connection} disabled={!online} onConnect={(login) => store.connect(login)} />)}
       {refused.length > 0 && (
         <div className="flex flex-col gap-2 rounded-[10px] bg-side p-3">
           <p>{t.refusedByProvider(refused.length)}</p>
@@ -142,11 +186,12 @@ function Card({ connection, state, store, online, onDisconnect, onFailed, onLate
   )
 }
 
-type Props = { provider: string; state: State; store: Store; /** How to get the credentials. */ guide: ReactNode; onMessage: (text: string) => void }
+type Props = { provider: string; state: State; store: Store; grants?: Grants; /** How to get the credentials. */ guide: ReactNode; onMessage: (text: string) => void }
 
-export function Connections({ provider, state, store, guide, onMessage }: Props) {
+export function Connections({ provider, state, store, grants, guide, onMessage }: Props) {
   const online = state.status === "ready"
-  const [adding, setAdding] = useState(false)
+  // Someone who comes back from the provider sees how it ends, also next to other accounts.
+  const [adding, setAdding] = useState(isGranted)
   const [leaving, setLeaving] = useState<Connection>()
   /** The provider did not take all copies back, so the user decides. */
   const [left, setLeft] = useState(false)
@@ -174,7 +219,7 @@ export function Connections({ provider, state, store, guide, onMessage }: Props)
   }
   return (
     <>
-      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} online={online} onDisconnect={() => {
+      {connections.map((connection) => <Card key={connection.id} connection={connection} state={state} store={store} grants={grants} online={online} onDisconnect={() => {
         setLeft(false)
         setLeaving(connection)
       }} onFailed={failed} onLate={() => onMessage(t.syncLate)} />)}
@@ -184,15 +229,22 @@ export function Connections({ provider, state, store, guide, onMessage }: Props)
             <h3 className="mb-3 font-semibold">{title}</h3>
             {!online && <p className="mb-3 text-mute">{t.deleteAccountOffline}</p>}
             {guide}
-            <SignInForm
-              provider={provider}
-              disabled={!online}
-              onConnect={async (login) => {
-                await store.connect(login)
+            {GRANTED.includes(provider) ? (
+              <GrantButton provider={provider} disabled={!online} store={store} grants={grants} onConnected={() => {
                 setAdding(false)
                 onMessage(t.connected(nameOf(provider)))
-              }}
-            />
+              }} />
+            ) : (
+              <SignInForm
+                provider={provider}
+                disabled={!online}
+                onConnect={async (login) => {
+                  await store.connect(login)
+                  setAdding(false)
+                  onMessage(t.connected(nameOf(provider)))
+                }}
+              />
+            )}
           </>
         ) : <button type="button" onClick={() => setAdding(true)} className="button bg-side">{t.connectAnother}</button>}
       </section>

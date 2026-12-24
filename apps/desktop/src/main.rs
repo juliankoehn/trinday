@@ -150,6 +150,15 @@ fn show_on_map(place: String) -> Result<(), String> {
     browse(&map_of(&place))
 }
 
+/// Opens the page of the website where an account at this provider is connected.
+#[tauri::command]
+fn connect_calendar(provider: String) -> Result<(), String> {
+    if provider.is_empty() || !provider.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("unknown".into());
+    }
+    browse(&format!("{}/settings/integrations/{provider}", settings::setting("CALENDAR_SERVER")?.trim_end_matches('/')))
+}
+
 fn map_of(place: &str) -> String {
     let query: String = place.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
     format!("https://www.openstreetmap.org/search?query={query}")
@@ -251,7 +260,7 @@ fn main() {
         .manage(update::Ready::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, export::export, export::show_export, join, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
+            api, background, connect_calendar, export::export, export::show_export, join, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
             update::updates, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })

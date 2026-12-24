@@ -99,6 +99,8 @@ async function call<T>(method: Method, path: string, body?: object): Promise<T> 
   throw new ApiError(FAILURES[reply.status] ?? "unavailable")
 }
 
+export const post = <T>(path: string, body: object) => call<T>("POST", path, body)
+
 /** The server sends a sign of life every 20 seconds. */
 const SILENCE_MS = 50_000
 

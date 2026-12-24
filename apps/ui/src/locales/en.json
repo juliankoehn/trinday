@@ -488,6 +488,13 @@
   "providerAway": "iCloud cannot be reached right now. Try again later.",
   "tooManyTries": "Too many tries. Wait ten minutes, then try again.",
   "connectFailed": "That did not work. Check your connection and try again.",
+  "grantStart": "Connect with {name}",
+  "grantOutside": "It goes on in the browser. Once you are done there, the account appears here.",
+  "grantDenied": "You did not allow access. Nothing was connected.",
+  "grantRefused": "That did not work. Try again and leave both boxes for the calendar ticked at {name}.",
+  "grantAway": "{name} cannot be reached right now. Try again later.",
+  "grantMissing": "{name} is not set up on this server.",
+  "grantEnded": "Access has ended. Please sign in there again.",
   "connectionStates": {
     "new": "Loading events …",
     "signIn": "The stored password no longer works. Please enter a new one.",
@@ -941,10 +948,19 @@
     "googleCalendar": {
       "summary": "Personal accounts and Google Workspace.",
       "description": "Brings your Google calendars here and keeps changes the same on both sides.",
+      "steps": [
+        "Click “Connect with Google Calendar” and choose your Google account.",
+        "Allow access to your events and to the list of your calendars.",
+        "Then you come back here, and your events are loaded."
+      ],
       "features": [
         "Create, change and delete events",
-        "Sign in directly at Google, without a password in the app",
-        "A Meet link when you create an event"
+        "Sign in directly at Google, without a password in the app"
+      ],
+      "access": [
+        "The app reads and changes events and reads the list of your calendars. It does not see mail, contacts or files.",
+        "The app never sees your Google password. The access is stored encrypted on the server, and you can end it at Google at any time.",
+        "If you disconnect the account, access and events disappear here. At Google your events stay."
       ]
     },
     "microsoft365": {

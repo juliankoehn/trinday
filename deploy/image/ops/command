@@ -25,7 +25,7 @@ case ${1:-} in
   # Takes one line NAME=value on standard input. The new master key only for moving to another server.
   secret)
     IFS= read -r line
-    case $line in GOOGLE_CLIENT_SECRET=?* | CALENDAR_MAIL_PASSWORD=?* | CALENDAR_MASTER_KEY=?*) ;; *) echo "not a secret of this server" >&2; exit 1 ;; esac
+    case $line in GOOGLE_CLIENT_SECRET=?* | CALENDAR_GOOGLE_CLIENT_SECRET=?* | CALENDAR_MAIL_PASSWORD=?* | CALENDAR_MASTER_KEY=?*) ;; *) echo "not a secret of this server" >&2; exit 1 ;; esac
     case $line in
       # The file is read by a shell, so the password stands in quotes there and cannot have one.
       CALENDAR_MAIL_PASSWORD=*)
@@ -52,7 +52,7 @@ case ${1:-} in
     sync
     mv $file.new $file
     sync
-    case $line in CALENDAR_MAIL_PASSWORD=*) touch /run/trinday/server/restart; exit 0 ;; esac
+    case $line in CALENDAR_MAIL_PASSWORD=* | CALENDAR_GOOGLE_CLIENT_SECRET=*) touch /run/trinday/server/restart; exit 0 ;; esac
     /ops/derive
     exec 9> /run/trinday/restore.lock
     flock -n 9 || { echo "a restore or an update is running" >&2; exit 1; }
