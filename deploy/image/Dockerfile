@@ -1,7 +1,7 @@
 # The containers of the server image. deploy/image/build puts them into LinuxKit.
 
 # Every container is read-only, so each place where something is mounted has to exist in it.
-FROM ubuntu:26.04 AS libs
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS libs
 RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates busybox-static
 COPY server /out/server
 # Only what the program needs. No package manager and no other tools reach the image.
@@ -26,7 +26,7 @@ COPY supervise /bin/supervise
 COPY signin/start /start
 ENTRYPOINT ["/bin/busybox", "sh", "/bin/supervise", "/bin/busybox", "sh", "/start"]
 
-FROM postgres:18-alpine AS db
+FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 AS db
 # Peer authentication looks the user of the other side up here.
 RUN addgroup -g 7001 trinday && adduser -D -H -u 7001 -G trinday -s /sbin/nologin trinday \
  && addgroup -g 7003 ferriskey && adduser -D -H -u 7003 -G ferriskey -s /sbin/nologin ferriskey
@@ -36,7 +36,7 @@ RUN printf 'create role trinday login;\ncreate database trinday owner trinday;\n
 # Otherwise errors in the log quote the values, such as addresses and titles.
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "docker-entrypoint.sh", "postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "io_method=worker", "-c", "log_error_verbosity=terse"]
 
-FROM caddy:2-alpine AS web
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS web
 COPY supervise /bin/supervise
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY ui /srv
@@ -45,7 +45,7 @@ COPY empty /etc/resolv.conf
 RUN setcap -r /usr/bin/caddy || true
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 
-FROM postgres:18-alpine AS ops
+FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 AS ops
 RUN apk add --no-cache openssh-server age openssl curl jq minisign zstd && sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow && mkdir -p /run/sshd /run/trinday /run/postgresql /data /var/log
 COPY ops/ /ops/
 COPY supervise /bin/supervise

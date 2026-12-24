@@ -51,7 +51,7 @@ Every release on GitHub carries a server image, built and rehearsed by `.github/
 2. It makes a backup, keeps the running system on the volume, writes the new one to its disk and restarts. The server is away for about a minute.
 3. If the API, the app and the sign-in service do not answer within five minutes, the version before comes back, and the broken one is skipped. `scripts/deploy status` says so.
 
-So a merged release pull request is all it takes. GitHub cannot reach the server, it only offers the image. Two cases need an image written in the rescue system, as for the first start: the power fails in the seconds while the disk is written, or the new system does not even get as far as its services. The second is why the same build starts in a virtual machine before anything is published. After a failure of any other kind the server tries again six hours later.
+So it takes a merged release pull request, and an approval for the environment `release` once image and package are built. GitHub cannot reach the server, it only offers the image. Two cases need an image written in the rescue system, as for the first start: the power fails in the seconds while the disk is written, or the new system does not even get as far as its services. The second is why the same build starts in a virtual machine before anything is published. After a failure of any other kind the server tries again six hours later.
 
 Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. It cannot read new values in old fields either: before going back by hand to a version without calls (0.1.6 or older), take Google Meet and Microsoft Teams out of the booking types. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
 
@@ -65,7 +65,7 @@ scripts/deploy release
 
 Builds an image, makes and fetches a backup, and swaps the image. The server is away for about a minute. If the new version does not answer, the previous image comes back. Migrations may only add things, because the previous version has to work with the newer database.
 
-Security updates of the system arrive the same way: raise the tags in `deploy/image/trinday.yml`, then release. Do this at least once a month.
+Security updates of the system arrive the same way: raise the tags in `deploy/image/trinday.yml`, then release. Do this at least once a month. Dependabot proposes newer images for `deploy/image/Dockerfile`; the tags of LinuxKit in `trinday.yml` are raised by hand.
 
 ## Signing in
 

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Whether every file that docs/controls.md names as evidence is still there, and every control names one.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../docs"
+failed=0
+while read -r file; do
+  [ -e "$file" ] || { echo "docs/controls.md names $file, which is gone" >&2; failed=1; }
+done < <(grep -oE '\]\([^)#]+' controls.md | cut -c3- | sort -u)
+controls=$(grep -cE '^\| 8\.[0-9]+ ' controls.md) || { echo "docs/controls.md holds no controls" >&2; exit 1; }
+[ "$controls" = "$(grep -cE '^\| 8\.[0-9]+ .*\]\([^)]+\) \|$' controls.md)" ] || { echo "a control in docs/controls.md has no evidence" >&2; failed=1; }
+[ $failed = 0 ] && echo "$controls controls, all with evidence"
+exit $failed
