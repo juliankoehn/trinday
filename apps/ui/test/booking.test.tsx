@@ -73,7 +73,7 @@ describe("the area for bookings", () => {
     await user.clear(screen.getByLabelText(w.handle))
     await user.type(screen.getByLabelText(w.handle), "ada")
     await user.click(screen.getByRole("button", { name: w.startButton }))
-    expect(await screen.findByRole("heading", { name: w.firstOffer })).toBeTruthy()
+    expect(await screen.findByRole("heading", { name: w.firstOffer, level: 2 })).toBeTruthy()
     expect(location.pathname).toBe("/bookings/offers/new")
     await user.click(screen.getByRole("button", { name: w.save }))
     await waitFor(() => expect(api.setup.offers).toHaveLength(1))
