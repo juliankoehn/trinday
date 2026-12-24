@@ -8,7 +8,11 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
 
 - A project at [Hetzner Cloud](https://console.hetzner.cloud) that holds the DNS zone of your domain, and an API token with read and write access
 - A [web client at Google](https://console.cloud.google.com/auth/clients) with `https://<TRINDAY_SIGNIN>/realms/trinday/broker/google/endpoint` as its only redirect. It asks for name and address only.
-- Rust, Docker, `age`, `jq` and `zstd`, and in `.tools/bin`: `linuxkit` 1.8.2, `hcloud` and `hcloud-upload-image`
+- Rust, Docker, `jq` and `zstd`, and in `.tools/bin`: `linuxkit` 1.8.2, `hcloud` and `hcloud-upload-image`
+- `age` 1.3 or newer. Those of Ubuntu 24.04 and 26.04 are older. `age --version` tells; if needed, put a newer one into `.tools/bin`, where the scripts look first:
+  ```bash
+  (cd .tools/bin && curl -fsSLO https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz && echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age-v1.4.0-linux-amd64.tar.gz" | sha256sum -c && tar -xzf age-v1.4.0-linux-amd64.tar.gz --strip-components 1 age/age age/age-keygen && rm age-v1.4.0-linux-amd64.tar.gz)
+  ```
 
 ## Once
 
@@ -91,7 +95,28 @@ This also fetches the master key, encrypted. Without it the credentials of conne
 
 `scripts/deploy restore <file>` replaces the data on the server and keeps the replaced database beside it. Accounts that were deleted after the backup stay deleted, as long as the replaced database is still there. Restore both copies of one night, first the calendars and then the sign-ins. Everyone has to sign in again after that.
 
-After losing the volume: `create` a new server, send it the old master key with `age -d -i ~/.config/trinday/backup.key master-key-….age | ssh root@… secret`, then `restore`.
+After losing the volume: `create` a new server, send it the old master key with `.tools/bin/age -d -i ~/.config/trinday/backup.key master-key-….age | ssh root@… secret`, then `restore`.
+
+### Changing the key
+
+The key is a hybrid of ML-KEM-768 and X25519 (its public half starts with `age1pq1`), so that a copy someone keeps today cannot be opened by a quantum computer later. Keys made before the end of 2026 start with `age1` alone and lack that. To change one:
+
+1. Fetch what is there, then create the new key. The one before becomes `backup.key.old` and still opens the older copies; `fetch` and `restore` use both.
+   ```bash
+   scripts/deploy fetch
+   ```
+   ```bash
+   scripts/deploy key new
+   ```
+   Put a second copy of the new `~/.config/trinday/backup.key` where the one before is kept, and keep both.
+2. The public key it prints goes into the image: into `TRINDAY_BACKUP_PUB` in `deploy/official.env` for the server that updates itself, which then changes with the next release. `scripts/deploy release` takes it from the key by itself. Until the new image runs, the server seals for the key before.
+3. When the new version runs, wait for its first nightly backup and fetch it. `fetch` also saves the master key again, for the new key, and lists what only the key before opens. The new backup must not be in that list.
+   ```bash
+   scripts/deploy fetch
+   ```
+4. The older backups disappear after 28 days, here with the next `fetch`. The older copy of the master key stays until you delete it, and so do copies you made elsewhere. Delete them once the new ones open: whoever has one can keep trying. When `fetch` says that nothing needs `backup.key.old`, delete that too. Going back to an image from before the change brings the old key back, so check the list again after that.
+
+The new key protects only what is sealed with it. If someone may have a copy sealed with the old one, the master key inside stays exposed.
 
 ## Desktop app
 
