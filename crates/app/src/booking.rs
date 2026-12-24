@@ -330,7 +330,7 @@ pub(crate) struct Counter {
     turns: [Mutex<()>; 64],
 }
 impl Counter {
-    fn turn(&self, workspace: Uuid) -> &Mutex<()> {
+    pub(crate) fn turn(&self, workspace: Uuid) -> &Mutex<()> {
         &self.turns[usize::from(workspace.as_bytes()[15]) % self.turns.len()]
     }
 }
@@ -575,6 +575,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Command::Cancel { id, reason: why } => self.decide(access, id, Status::Cancelled, reason(why)?).await?,
             setup => {
                 let _turn = self.counter.turn(workspace_id).lock().await;
+                if let Command::SaveOffer { offer, .. } = &setup {
+                    self.may_offer(access, offer).await?;
+                }
                 if !self.ways_known(access, &setup).await? {
                     return Err(Error::Invalid);
                 }
