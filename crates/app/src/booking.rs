@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Answer, Details, Event, Hours, Lang, Offer, Schedule, Text, Visitor, When, slots, taken, valid_slug};
+use domain::{Answer, Answered, Ask, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, slots, taken, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -84,8 +84,16 @@ pub struct Booking {
     pub answer: Option<Answer>,
     /// What they last wrote back.
     pub said: Text,
+    /// What was agreed on. Once there is an event, its location counts.
+    pub place: Text,
+    pub place_by_guest: bool,
+    pub answers: Vec<Answered>,
 }
 impl Booking {
+    /// Stays when it moves. The user can have stretched the event over days, and then the offer counts.
+    fn minutes(&self, offer: &Offer) -> u16 {
+        u16::try_from((self.end - self.start).num_minutes()).ok().filter(|minutes| (5..=24 * 60).contains(minutes)).unwrap_or(offer.minutes)
+    }
     fn counts(&self) -> bool {
         matches!(self.status, Status::Pending | Status::Accepted)
     }
@@ -138,23 +146,30 @@ pub struct Shown {
     slug: String,
     title: Text,
     description: Text,
-    /// Empty for a link, which only those get who booked.
-    location: Text,
-    online: bool,
+    /// Without the links, which only those get who booked.
+    places: Vec<Place>,
     minutes: u16,
+    lengths: Vec<u16>,
     confirm: bool,
+    notes: Ask,
+    questions: Vec<Question>,
 }
 impl Shown {
     fn new(offer: &Offer) -> Self {
-        let online = offer.location.expose().split_whitespace().any(is_link);
+        let show = |place: &Place| {
+            let link = place.kind == PlaceKind::Online || place.text.expose().split_whitespace().any(is_link);
+            if link { Place { id: place.id, kind: PlaceKind::Online, text: Text::default() } } else { place.clone() }
+        };
         Self {
             slug: offer.slug.clone(),
             title: offer.title.clone(),
             description: offer.description.clone(),
-            location: if online { Text::default() } else { offer.location.clone() },
-            online,
+            places: offer.places.iter().map(show).collect(),
             minutes: offer.minutes,
+            lengths: offer.lengths.clone(),
             confirm: offer.confirm,
+            notes: offer.notes,
+            questions: offer.questions.clone(),
         }
     }
 }
@@ -178,11 +193,22 @@ pub struct Free {
 pub struct Range {
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
+    /// For another length than the usual one.
+    #[serde(default)]
+    pub minutes: Option<u16>,
 }
 impl Range {
     fn checked(self) -> Result<(DateTime<Utc>, DateTime<Utc>), Error> {
         if self.from < self.to && self.to - self.from <= LONGEST_LOOK { Ok((self.from, self.to)) } else { Err(Error::Invalid) }
     }
+}
+
+/// An offer that is not saved yet.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sketch {
+    pub offer: Offer,
+    pub range: Range,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +218,8 @@ pub struct Request {
     pub key: String,
     pub start: DateTime<Utc>,
     pub visitor: Visitor,
+    #[serde(default)]
+    pub choices: Choices,
 }
 
 /// What someone sees of their own booking.
@@ -214,6 +242,9 @@ pub struct Ticket {
     /// The user has to agree to another time.
     confirm: bool,
     mail: bool,
+    /// What the user wants to say to whoever booked, and where to lead them.
+    thanks: Text,
+    redirect: Text,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -284,7 +315,8 @@ impl Ledger {
     }
 
     /// `except` is a booking that moves, so its own time counts as free.
-    fn free(&self, offer: &Offer, except: Option<&Booking>, now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
+    fn free(&self, offer: &Offer, minutes: u16, except: Option<&Booking>, now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
+        let offer = &Offer { minutes, lengths: vec![], ..offer.clone() };
         // Someone can name any year, and series would be followed until then.
         let range = (range.0.max(now - TimeDelta::days(1)), range.1.min(now + TimeDelta::days(i64::from(offer.ahead) + 2)));
         if range.0 >= range.1 {
@@ -309,23 +341,21 @@ impl Ledger {
         slots(offer, schedule, &busy, &booked, now, range).map_err(|_| Error::Invalid)
     }
 
-    fn is_free(&self, offer: &Offer, except: Option<&Booking>, now: DateTime<Utc>, start: DateTime<Utc>) -> Result<bool, Error> {
+    fn is_free(&self, offer: &Offer, minutes: u16, except: Option<&Booking>, now: DateTime<Utc>, start: DateTime<Utc>) -> Result<bool, Error> {
         let Some(end) = start.checked_add_signed(TimeDelta::minutes(1)) else { return Ok(false) };
-        Ok(self.free(offer, except, now, (start, end))?.contains(&start))
+        Ok(self.free(offer, minutes, except, now, (start, end))?.contains(&start))
     }
 
     fn event_for(&self, offer: &Offer, booking: &Booking) -> Result<Event, Error> {
         let tz = self.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).map_or("UTC", |schedule| schedule.tz.as_str());
         let visitor = &booking.visitor;
-        let mut words = visitor.notes.expose().to_owned();
-        // The app would offer to join a call that a stranger wants the user in.
-        if domain::meeting(&Text::default(), &visitor.notes).is_some() {
-            words = words.split("https://").collect();
-        }
-        let notes = [visitor.name.expose(), visitor.email.expose(), &words].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
+        let answers: Vec<String> = booking.answers.iter().map(|one| format!("{}: {}", one.question.expose(), one.answer.expose())).collect();
+        let lines = [visitor.name.expose(), visitor.email.expose(), visitor.notes.expose()].into_iter().chain(answers.iter().map(String::as_str));
+        let notes = harmless(lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
+        let title = if offer.event_title.expose().trim().is_empty() { "{offer}: {name}" } else { offer.event_title.expose().trim() };
         let details = Details {
-            title: format!("{}: {}", offer.title.expose(), visitor.name.expose()).as_str().into(),
-            location: offer.location.clone(),
+            title: title.replace("{offer}", offer.title.expose()).replace("{name}", visitor.name.expose()).as_str().into(),
+            location: booking.place.clone(),
             notes: notes.as_str().into(),
             reminders: vec![10],
             color: None,
@@ -346,7 +376,13 @@ impl Ledger {
 
     fn ticket(&self, booking: &Booking, mail: bool) -> Ticket {
         let offer = self.open().find(|offer| Some(offer.id) == booking.offer_id);
-        let location = self.event_of(booking).filter(|_| booking.status == Status::Accepted).map(|event| event.details.location.clone());
+        let location = match booking.status {
+            Status::Accepted => self.event_of(booking).map(|event| event.details.location.clone()),
+            // Not a link before the user agreed.
+            Status::Pending => Some(booking.place.clone()).filter(|place| booking.place_by_guest || !place.expose().split_whitespace().any(is_link)),
+            _ => None,
+        };
+        let words = |words: fn(&Offer) -> &Text| offer.filter(|_| booking.counts()).map(words).cloned().unwrap_or_default();
         Ticket {
             id: booking.id,
             host: self.page.name.clone(),
@@ -361,6 +397,8 @@ impl Ledger {
             confirm: offer.is_some_and(|offer| offer.confirm),
             slug: offer.map(|offer| offer.slug.clone()),
             mail: mail && !booking.undelivered,
+            thanks: words(|offer| &offer.thanks),
+            redirect: words(|offer| &offer.redirect),
         }
     }
 }
@@ -374,6 +412,15 @@ fn when(booking: &Booking, tz: &str) -> Result<When, Error> {
         None if tz != "UTC" => self::when(booking, "UTC"),
         None => Err(Error::Invalid),
     }
+}
+
+/// Otherwise the app would offer to join a call that a stranger wants the user in.
+fn harmless(mut notes: String) -> String {
+    while domain::meeting(&Text::default(), &notes.as_str().into()).is_some() {
+        let Some(at) = notes.to_ascii_lowercase().find("https://") else { break };
+        notes.replace_range(at..at + "https://".len(), "");
+    }
+    notes
 }
 
 /// Also without a scheme, as people type it.
@@ -499,11 +546,23 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     pub async fn free(&self, from: &str, handle: &str, slug: &str, range: Range) -> Result<Free, Error> {
-        let range = range.checked()?;
+        let (picked, range) = (range.minutes, range.checked()?);
         let (visit, now) = (self.visit(from, handle).await?, Utc::now());
         let ledger = self.store.ledger(visit, now, true).await?;
         let offer = ledger.offer(slug)?;
-        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots: ledger.free(offer, None, now, range)?, mail: self.mails })
+        let minutes = offer.length(picked).map_err(|_| Error::Invalid)?;
+        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots: ledger.free(offer, minutes, None, now, range)?, mail: self.mails })
+    }
+
+    /// What visitors would see of an offer that is not saved yet.
+    pub async fn preview(&self, token: &str, workspace_id: Uuid, Sketch { offer, range }: Sketch) -> Result<Free, Error> {
+        let access = self.authorize(token, workspace_id).await?;
+        let (minutes, range) = (offer.length(range.minutes).map_err(|_| Error::Invalid)?, range.checked()?);
+        offer.validate().map_err(|_| Error::Invalid)?;
+        let offer = Offer { active: true, ..offer };
+        let now = Utc::now();
+        let ledger = self.store.ledger(Visit(access), now, true).await?;
+        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(&offer), slots: ledger.free(&offer, minutes, None, now, range)?, mail: self.mails })
     }
 
     /// Fails with `Stale` when the time is no longer free. Asking again with the same key gives the same booking.
@@ -511,7 +570,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if !is_key(&request.key) {
             return Err(Error::Invalid);
         }
-        let visitor = request.visitor.checked().map_err(|_| Error::Invalid)?;
+        let mut visitor = request.visitor.checked().map_err(|_| Error::Invalid)?;
         let visit = self.visit(from, handle).await?;
         self.counter.tries.take(from.to_owned())?;
         let turn = self.counter.turn(visit.workspace_id()).lock().await;
@@ -522,11 +581,18 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Ok(ledger.ticket(&booking.ok_or(Error::Stale)?, self.mails));
         }
         let offer = ledger.offer(slug)?;
-        if !ledger.is_free(offer, None, now, request.start)? {
+        let agreed = offer.agree(&request.choices).map_err(|_| Error::Invalid)?;
+        match offer.notes {
+            Ask::Required if visitor.notes.expose().is_empty() => return Err(Error::Invalid),
+            Ask::No => visitor.notes = Text::default(),
+            _ => {}
+        }
+        if !ledger.is_free(offer, agreed.minutes, None, now, request.start)? {
             return Err(Error::Stale);
         }
-        let ahead = ledger.bookings.iter().filter(|booking| booking.counts() && booking.start > now && booking.visitor.email == visitor.email);
-        if ahead.count() >= MOST_AHEAD {
+        let ahead: Vec<_> = ledger.bookings.iter().filter(|booking| booking.is_ahead(now) && booking.visitor.email == visitor.email).collect();
+        let same = ahead.iter().filter(|booking| booking.offer_id == Some(offer.id)).count();
+        if ahead.len() >= MOST_AHEAD || offer.per_guest.is_some_and(|most| same >= most.into()) {
             return Err(Error::TooMany);
         }
         // Only what really takes time counts, or strangers could close the page for everyone.
@@ -540,11 +606,14 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             status,
             reason: Text::default(),
             start: request.start,
-            end: request.start + TimeDelta::minutes(offer.minutes.into()),
+            end: request.start + TimeDelta::minutes(agreed.minutes.into()),
             event_id: None,
             undelivered: false,
             answer: None,
             said: Text::default(),
+            place: agreed.location,
+            place_by_guest: agreed.by_guest,
+            answers: agreed.answers,
         };
         let event = if offer.confirm { None } else { Some(ledger.event_for(offer, &booking)?) };
         booking.event_id = event.as_ref().map(|event| event.id);
@@ -584,7 +653,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 let ledger = self.store.ledger(visit, now, matches!(wish, Wish::Slots { .. })).await?;
                 let booking = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?;
                 if let Wish::Slots { from, to } = wish {
-                    let slots = ledger.free(&own(&ledger, &booking)?, Some(&booking), now, Range { from, to }.checked()?)?;
+                    let offer = own(&ledger, &booking)?;
+                    let slots = ledger.free(&offer, booking.minutes(&offer), Some(&booking), now, Range { from, to, minutes: None }.checked()?)?;
                     return Ok(Reply::Slots { slots });
                 }
                 (ledger, booking)
@@ -593,10 +663,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 self.counter.tries.take(from.to_owned())?;
                 self.rebook(visit, id, true, |ledger, booking| {
                     let (now, offer) = (Utc::now(), own(ledger, booking)?);
-                    if !booking.is_ahead(now) || !ledger.is_free(&offer, Some(booking), now, start)? {
+                    let minutes = booking.minutes(&offer);
+                    if !booking.is_ahead(now) || !ledger.is_free(&offer, minutes, Some(booking), now, start)? {
                         return Err(Error::Stale);
                     }
-                    let mut next = Booking { start, end: start + TimeDelta::minutes(offer.minutes.into()), ..booking.clone() };
+                    let mut next = Booking { start, end: start + TimeDelta::minutes(minutes.into()), ..booking.clone() };
                     // The user agreed to another time.
                     if offer.confirm {
                         next.status = Status::Pending;
@@ -643,10 +714,19 @@ mod tests {
         for hour in 22..28 {
             let start = "2026-10-24T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::hours(hour);
             let booking = Booking {
-                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(),
+                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, answers: vec![],
             };
             assert_eq!(domain::moments(&when(&booking, "Europe/Berlin").unwrap()), Some((booking.start, booking.end)), "{hour}");
         }
+    }
+
+    #[test]
+    fn strangers_cannot_plant_a_call() {
+        for link in ["https://zoom.us/j/123456789", "HTTPS://zoom.us/j/123456789", "hthttps://tps://zoom.us/j/123456789"] {
+            let notes = harmless(format!("Gast\nZimmer: {link}"));
+            assert!(domain::meeting(&"".into(), &notes.as_str().into()).is_none() && notes.starts_with("Gast\nZimmer: "), "{notes}");
+        }
+        assert_eq!(harmless("https://example.com".into()), "https://example.com");
     }
 
     #[test]

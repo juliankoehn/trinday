@@ -43,7 +43,8 @@ impl PostStore for PgStore {
         let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);
         Ok(Some(Draft {
             booking: to_booking(&row).map_err(hide)?,
-            location: text(&row, "location").map_err(hide)?,
+            // Unless the user wrote another one since, a stranger did.
+            location: text(&row, "location").map_err(hide).map(|location| if row.get("place_by_guest") && location.expose() == row.get::<&str, _>("place") { "".into() } else { location })?,
             key,
             told: told("told"),
             host_told: told("host_told"),

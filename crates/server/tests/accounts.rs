@@ -1205,7 +1205,7 @@ async fn booked(world: &World, calendar: &str) -> (String, String) {
     let handle = format!("h-{}", &Uuid::new_v4().simple().to_string()[..20]);
     let setup = ask(json!({ "action": "savePage", "page": { "handle": handle, "name": "Ada" }, "tz": "UTC", "hours": "x" })).await;
     ask(json!({ "action": "saveOffer", "offer": {
-        "id": Uuid::new_v4(), "slug": "talk", "title": "Gespräch", "description": "", "location": "", "minutes": 60, "step": 60, "before": 0, "after": 0,
+        "id": Uuid::new_v4(), "slug": "talk", "title": "Gespräch", "description": "", "minutes": 60, "step": 60, "before": 0, "after": 0,
         "notice": 0, "ahead": 60, "perDay": null, "confirm": false, "active": true, "scheduleId": setup["schedules"][0]["id"], "calendarId": world.calendar(calendar).await["id"],
     } })).await;
     let day = |days| (chrono::Utc::now() + chrono::Duration::days(days)).format("%Y-%m-%dT00:00:00Z").to_string();

@@ -67,10 +67,11 @@ pub enum Endpoint {
     Connection,
     Mirror,
     Booking,
+    Preview,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 9] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking];
+    pub const ALL: [Self; 10] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -83,6 +84,7 @@ impl Endpoint {
             Self::Connection => "/api/workspaces/{workspace}/connections/{connection}",
             Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
             Self::Booking => "/api/workspaces/{workspace}/booking",
+            Self::Preview => "/api/workspaces/{workspace}/booking/preview",
         }
     }
 
@@ -97,6 +99,7 @@ impl Endpoint {
             Self::Connection => post(command::<I, S, P>).delete(disconnect::<I, S, P>),
             Self::Mirror => post(mirror::<I, S, P>),
             Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
+            Self::Preview => post(booking::preview::<I, S, P>),
         }
     }
 }
