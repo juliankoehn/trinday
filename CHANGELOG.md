@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.14](https://github.com/juliankoehn/trinday/compare/v0.1.13...v0.1.14) (2026-12-24)
+
+
+### Features
+
+* sign in with a link by mail, without Google ([#41](https://github.com/juliankoehn/trinday/issues/41)) ([70d8291](https://github.com/juliankoehn/trinday/commit/70d829164a18a8bda47c67ab4abe0c0c5cdd95d5))
+
 ## [0.1.13](https://github.com/juliankoehn/trinday/compare/v0.1.12...v0.1.13) (2026-12-24)
 
 
