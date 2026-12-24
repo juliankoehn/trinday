@@ -132,6 +132,9 @@ function download({ name, text }: ExportFile) {
 }
 
 /** In a browser. The server keeps the sign-in, and this page never sees a token. */
+/** The providers know these addresses as well. */
+const grantPath = (provider: string) => `/auth/calendar/${provider === "microsoft365" ? "microsoft" : "google"}`
+
 export function website(leave = (to: string) => location.assign(to)): Shell {
   const tabs = new BroadcastChannel("signed-out")
   return {
@@ -157,11 +160,11 @@ export function website(leave = (to: string) => location.assign(to)): Shell {
       },
     },
     grants: {
-      async begin(_, workspace) {
-        const { url } = await post<{ url: string }>("/auth/calendar/google", { workspace })
+      async begin(provider, workspace) {
+        const { url } = await post<{ url: string }>(grantPath(provider), { workspace })
         leave(url)
       },
-      finish: (_, workspace, tz) => post("/auth/calendar/google/finish", { workspace, tz }, 40_000),
+      finish: (provider, workspace, tz) => post(`${grantPath(provider)}/finish`, { workspace, tz }, 40_000),
     },
     exports: {
       async save(folder, files) {

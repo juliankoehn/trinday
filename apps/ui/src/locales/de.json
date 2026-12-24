@@ -966,10 +966,19 @@
     "microsoft365": {
       "summary": "Outlook-Kalender aus Beruf und Privatleben.",
       "description": "Bringt deine Outlook-Kalender hierher und gleicht Änderungen in beide Richtungen ab.",
+      "steps": [
+        "Klick auf „Mit Microsoft 365 verbinden“ und wähl dein Microsoft-Konto.",
+        "Erlaub den Zugriff auf deine Kalender.",
+        "Danach kommst du hierher zurück, und deine Termine werden geladen."
+      ],
       "features": [
         "Termine anlegen, ändern und löschen",
-        "Anmeldung direkt bei Microsoft, ohne Passwort in der App",
-        "Teams-Link beim Anlegen eines Termins"
+        "Anmeldung direkt bei Microsoft, ohne Passwort in der App"
+      ],
+      "access": [
+        "Die App liest und ändert deine Kalender und Termine. Mails, Kontakte und Dateien sieht sie nicht.",
+        "Dein Microsoft-Passwort sieht die App nie. Der Zugriff liegt verschlüsselt auf dem Server, und du kannst ihn bei Microsoft jederzeit beenden.",
+        "Trennst du das Konto, verschwinden Zugriff und Termine hier. Bei Microsoft bleiben deine Termine erhalten."
       ]
     },
     "nextcloud": {

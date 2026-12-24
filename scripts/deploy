@@ -15,7 +15,8 @@ usage: scripts/deploy <command>
   create           rent the server and its volume, and point the domain to it
   update           have the server look for a new release now, not within ten minutes
   release          build a new image here and put it on the server
-  secret [mail]    enter the secret of the Google client people sign in with, or the password of the mailbox
+  secret [which]   enter the secret of the Google client people sign in with, or that of "calendar" (Google calendars),
+                   "microsoft" (Microsoft 365) or "mail" (the password of the mailbox)
   fetch            copy new backups and the encrypted master key to this computer
   restore <file>   put a backup in place of the data on the server
   status           show version, disk, health and the newest backup
@@ -116,6 +117,7 @@ case ${1:-} in
     case ${2:-google} in
       google) secret=GOOGLE_CLIENT_SECRET prompt="Client secret" ;;
       calendar) secret=CALENDAR_GOOGLE_CLIENT_SECRET prompt="Client secret for Google calendars" ;;
+      microsoft) secret=CALENDAR_MICROSOFT_CLIENT_SECRET prompt="Client secret for Microsoft 365 (the value, not its ID)" ;;
       mail) secret=CALENDAR_MAIL_PASSWORD prompt="Password of ${TRINDAY_MAIL_ADDRESS:?is not set in $settings}" ;;
       *) usage ;;
     esac

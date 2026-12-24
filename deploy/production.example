@@ -19,6 +19,11 @@ TRINDAY_GOOGLE_CLIENT_ID=
 # Another web client there, with https://<TRINDAY_APP>/auth/calendar/google/callback as its only redirect and the Google Calendar API enabled.
 # Its secret goes in with "scripts/deploy secret calendar". Without it nobody can connect a Google calendar.
 TRINDAY_CALENDAR_CLIENT_ID=
+# An app from https://entra.microsoft.com with https://<TRINDAY_APP>/auth/calendar/microsoft/callback as its web redirect and the delegated
+# permission Calendars.ReadWrite of Microsoft Graph. Its secret goes in with "scripts/deploy secret microsoft". Without it nobody can connect Microsoft 365.
+TRINDAY_MICROSOFT_CLIENT_ID=
+# The directory whose accounts may connect, or "common" for all, which the app has to allow as well.
+TRINDAY_MICROSOFT_TENANT=common
 # The mailbox that writes to guests and gets their answers. Nobody else should use it. Without an address no mail is sent.
 # Its password goes in with "scripts/deploy secret mail". Mail is sent through port 587 and read through port 993.
 TRINDAY_MAIL_ADDRESS=

@@ -103,6 +103,20 @@ impl SyncStore for PgStore {
         Ok(Credential { provider: row.get("provider"), server: row.get("server"), account: text(&row, "account").map_err(hide)?, password: password.as_str().into() })
     }
 
+    async fn renew(&self, access: Access, connection: Uuid, old: &Text, new: &Text) -> Result<(), Error> {
+        let ws = access.workspace_id();
+        let mut tx = self.begin(access.user_id(), ws).await?;
+        let row = sqlx::query("select sealed from credential where workspace_id = $1 and connection_id = $2 for update").bind(ws).bind(connection);
+        let Some(row) = row.fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(()) };
+        let key = self.user_key(&mut tx, access.user_id()).await?;
+        if open(&key, connection.as_bytes(), row.get("sealed")).as_deref() != Some(old.expose().as_bytes()) {
+            return Ok(());
+        }
+        let sealed = seal(&key, connection.as_bytes(), new.expose().as_bytes())?;
+        sqlx::query("update credential set sealed = $3 where workspace_id = $1 and connection_id = $2").bind(ws).bind(connection).bind(sealed).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
     async fn origin(&self, access: Access, connection: Uuid) -> Result<(Option<String>, Owner), Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
         let row = sqlx::query("select case when found_at > now() - interval '1 day' then home end, tz, account, addresses, workspace_id, array(select c.id from calendar c where c.workspace_id = $1) as calendars from connection where workspace_id = $1 and id = $2").bind(access.workspace_id()).bind(connection);

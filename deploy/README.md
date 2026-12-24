@@ -38,6 +38,10 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
    ```bash
    scripts/deploy secret calendar
    ```
+8. For Microsoft 365, fill in `TRINDAY_MICROSOFT_CLIENT_ID` and `TRINDAY_MICROSOFT_TENANT` before the image is built, and enter the secret that belongs to them. Microsoft lets it end after two years at most.
+   ```bash
+   scripts/deploy secret microsoft
+   ```
 
 ## New versions
 

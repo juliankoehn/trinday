@@ -2716,6 +2716,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "microsoft"
+version = "0.0.0"
+dependencies = [
+ "app",
+ "axum",
+ "chrono",
+ "chrono-tz",
+ "domain",
+ "futures-util",
+ "oauth",
+ "reqwest",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4216,10 +4235,12 @@ dependencies = [
  "base64 0.22.1",
  "caldav",
  "chrono",
+ "domain",
  "futures-util",
  "google",
  "jsonwebtoken",
  "mail",
+ "microsoft",
  "oauth",
  "reqwest",
  "serde",

@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use app::{Identity, Service};
 use caldav::{CalDav, Site};
-use google::{Google, Keys};
+use google::Google;
+use microsoft::Microsoft;
 use mail::{Inbox, Mailer};
 use server::post::{Postman, collect_forever};
 use server::{DevIdentity, FerrisKey, OidcIdentity, Providers, Web, router_with};
@@ -47,16 +48,16 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
     tracing::info!("listening on {}", listener.local_addr()?);
     let site = env::var("CALENDAR_WEB_URL").unwrap_or_default();
     let mail = if site.is_empty() { None } else { mail()? };
-    let keys = google_keys();
-    let google = keys.clone().map(Google::new).transpose()?;
-    let web = match keys {
-        Some(keys) => web.map(|web| web.with_google(keys)),
-        None => {
-            tracing::warn!("without access to Google nobody can connect a Google calendar");
-            web
-        }
-    };
-    let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google });
+    let (google, microsoft) = (google_keys(), microsoft_keys());
+    let web = web.map(|web| google.as_ref().into_iter().fold(web, Web::with_google)).map(|web| microsoft.as_ref().into_iter().fold(web, Web::with_microsoft));
+    if google.is_none() {
+        tracing::warn!("without access to Google nobody can connect a Google calendar");
+    }
+    if microsoft.is_none() {
+        tracing::warn!("without access to Microsoft nobody can connect a Microsoft 365 calendar");
+    }
+    let (google, microsoft) = (google.map(Google::new).transpose()?, microsoft.map(Microsoft::new).transpose()?);
+    let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google, microsoft });
     let service = Arc::new(if mail.is_some() { service.with_mail() } else { service });
     match mail {
         Some((postman, inbox)) => {
@@ -101,9 +102,16 @@ fn mail() -> Result<Option<(Postman, Inbox)>, Failure> {
 }
 
 /// What Google gave this server to ask people for their calendars.
-fn google_keys() -> Option<Keys> {
+fn google_keys() -> Option<google::Keys> {
     let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
-    Some(Keys::new(read("CALENDAR_GOOGLE_CLIENT_ID")?, read("CALENDAR_GOOGLE_CLIENT_SECRET")?))
+    Some(google::Keys::new(read("CALENDAR_GOOGLE_CLIENT_ID")?, read("CALENDAR_GOOGLE_CLIENT_SECRET")?))
+}
+
+/// The same from Microsoft, and the directory whose accounts may connect.
+fn microsoft_keys() -> Option<microsoft::Keys> {
+    let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+    let tenant = read("CALENDAR_MICROSOFT_TENANT").unwrap_or_else(|| "common".into());
+    Some(microsoft::Keys::new(read("CALENDAR_MICROSOFT_CLIENT_ID")?, read("CALENDAR_MICROSOFT_CLIENT_SECRET")?, &tenant))
 }
 
 /// The real one, unless a server on this computer stands in for it.

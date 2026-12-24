@@ -1,3 +1,4 @@
+import { website } from "../src/shell"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, test, vi } from "vitest"
@@ -57,13 +58,13 @@ test("an account is connected with an app password, which is not kept", async ()
 test("integrations have a page each, and planned ones offer nothing to connect", async () => {
   show()
   await accounts()
-  await user.click(await button(/^Microsoft 365 Planned/))
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Microsoft 365" }))
-  expect(screen.getByText(/^Microsoft 365 is not available yet/)).toBeTruthy()
+  await user.click(await button(/^Zoom Planned/))
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Zoom" }))
+  expect(screen.getByText(/^Zoom is not available yet/)).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull()
   const main = within(screen.getByRole("main"))
   await user.click(main.getByRole("button", { name: "Integrations" }))
-  expect(document.activeElement).toBe(await button(/^Microsoft 365/))
+  expect(document.activeElement).toBe(await button(/^Zoom/))
   await user.click(await button(/^iCloud/))
   expect(screen.getByText(/account\.apple\.com/)).toBeTruthy()
   expect(await button("Connect")).toBeTruthy()
@@ -315,4 +316,21 @@ test("a server without access to Google says so, and ended access is renewed the
   await screen.findByText(/^Access has ended/)
   await user.click(await button("Sign in"))
   await screen.findByText(/is not set up on this server/)
+})
+
+test("the website goes to the provider that was picked", async () => {
+  const asked: string[] = []
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url)
+    return Response.json({ url: "https://login.example.com" })
+  })
+  vi.stubGlobal("BroadcastChannel", class { postMessage() {} addEventListener() {} removeEventListener() {} })
+  const leave = vi.fn()
+  const { grants } = website(leave)
+  await grants!.begin("microsoft365", "ws")
+  await grants!.finish!("microsoft365", "ws", "Europe/Berlin")
+  await grants!.begin("googleCalendar", "ws")
+  expect(asked).toEqual(["/auth/calendar/microsoft", "/auth/calendar/microsoft/finish", "/auth/calendar/google"])
+  expect(leave).toHaveBeenCalledWith("https://login.example.com")
+  vi.unstubAllGlobals()
 })

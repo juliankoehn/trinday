@@ -869,6 +869,16 @@ fn add_zones(calendar: &mut Component, event: &Event, now: DateTime<Utc>) {
     }
 }
 
+/// The zone that a Microsoft program or the time zone database calls so.
+pub fn zone_named(name: &str) -> Option<Tz> {
+    let known = WINDOWS.iter().find(|(windows, _)| windows.eq_ignore_ascii_case(name)).map_or(name, |(_, zone)| zone);
+    known.parse().ok()
+}
+/// What Microsoft programs call a zone, if they have a name for it.
+pub fn windows_name(zone: &str) -> Option<&'static str> {
+    WINDOWS.iter().find(|(_, known)| *known == zone).map(|(windows, _)| *windows)
+}
+
 /// Names that Microsoft programs use, and the zones to try for one that is only described.
 const WINDOWS: &[(&str, &str)] = &[
     ("W. Europe Standard Time", "Europe/Berlin"),
