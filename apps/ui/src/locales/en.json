@@ -217,6 +217,7 @@
     "integrations": "Integrations",
     "mirrors": "Calendar sync",
     "keys": "Keyboard shortcuts",
+    "plan": "Plan",
     "account": "Account"
   },
   "joinWith": "Join with {service}",
@@ -512,6 +513,26 @@
   "synced": "Last synchronised: {time}",
   "mirrorList": "Synced calendars",
   "mirrorsText": "Events from one calendar also show up in another, always marked as private there. Location, notes and guests are never copied, and neither are free and declined events.",
+  "planNames": {
+    "personal": "Personal",
+    "pro": "Pro",
+    "team": "Team"
+  },
+  "planTexts": {
+    "personal": "Free, with no time limit.",
+    "pro": "For everyone who works with their calendar.",
+    "team": "For teams with a shared booking page."
+  },
+  "planOffers": "Active booking types",
+  "planSynced": "Calendars in the calendar sync",
+  "planBuffers": "Buffers before and after events",
+  "planTravel": "Travel times",
+  "planQuestions": "Your own questions for guests",
+  "planTeams": "Teams",
+  "planUnlimited": "No limit",
+  "planIncluded": "Included",
+  "planMissing": "Not included",
+  "planSyncLimit": "Your plan does not include more calendars in the sync.",
   "mirrorNew": "Sync a calendar",
   "mirrorNone": "Nothing is synced yet",
   "mirrorNoneText": "For example, sync your family calendar into your work calendar. Then people there see when you have no time.",
@@ -685,6 +706,7 @@
     "firstOffer": "Intro call",
     "title": "Title",
     "slug": "Link",
+    "planLimit": "Your plan does not include this. The settings show under “Plan” what it does include.",
     "slugTaken": "Another booking type has this link.",
     "slugWrong": "Only lower-case letters, digits and single hyphens.",
     "titleMissing": "Please enter a title.",

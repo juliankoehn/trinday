@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login } from "../src/api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
 import type { CalendarEvent } from "../src/core"
@@ -109,6 +109,12 @@ export class FakeApi implements Api {
     at.setUTCHours(10, 0, 0, 0)
     const slot = at.toISOString()
     return { name: "Ada", offer: { ...offer, places: [], travel: Boolean(offer.travel) }, slots: slot >= from && slot < to ? [slot] : [] }
+  }
+  /** Without plans, like most servers. */
+  plan: Included = { plan: null, set: { buffers: true, travel: true, questions: true, teams: true, syncedCalendars: null, offers: null } }
+  async included() {
+    this.#check()
+    return this.plan
   }
   async booking(_: string, command?: BookingCommand) {
     this.#check()

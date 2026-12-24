@@ -420,3 +420,20 @@ test("the website goes to the provider that was picked", async () => {
   expect(leave).toHaveBeenCalledWith("https://login.example.com")
   vi.unstubAllGlobals()
 })
+
+test("the plan is shown only where there are plans", async () => {
+  api.plan = { plan: "personal", set: { buffers: false, travel: false, questions: false, teams: false, syncedCalendars: 2, offers: 1 } }
+  show()
+  await accounts()
+  await user.click(await button("Plan"))
+  const panel = within(await screen.findByRole("region", { name: "Personal" }))
+  expect(panel.getByText("Active booking types").nextSibling?.textContent).toBe("1")
+  expect(panel.getByText("Travel times").nextSibling?.textContent).toBe("Not included")
+})
+
+test("without plans nobody hears of them", async () => {
+  show()
+  await accounts()
+  await button("Calendar sync")
+  expect(screen.queryByRole("button", { name: "Plan" })).toBeNull()
+})

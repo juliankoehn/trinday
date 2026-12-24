@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import type { Calendar } from "../api"
+import { ApiError, type Calendar } from "../api"
 import { nameOf } from "../catalog"
 import { t } from "../i18n"
 import type { State, Store } from "../store"
@@ -46,8 +46,8 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
         await store.mirror(target, and(sources, look !== undefined), and(titled, Boolean(look?.titled)), { ...others, ...(look?.color && { [source]: look.color }) })
       }
       setEdited(undefined)
-    } catch {
-      onMessage(t.connectFailed)
+    } catch (error) {
+      onMessage(error instanceof ApiError && error.kind === "plan" ? t.planSyncLimit : t.connectFailed)
     }
   }
   const add = (primary?: boolean) => (
