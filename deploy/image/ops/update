@@ -10,7 +10,7 @@ dir=/data/images
 version=$(cat /config/version)
 mkdir -p $dir
 
-restart() { sync; echo "restarting"; kill -TERM 1; sleep 600; }
+restart() { sync; echo "restarting"; while :; do kill -TERM 1; sleep 600; done; }
 # The names of the disks change between starts. The system is on the one that does not hold the data.
 system_disk() {
   data=$(sed -n 's|^/dev/\(sd[a-z]\)[0-9]* /data ext4 .*|\1|p' /proc/mounts)
@@ -24,15 +24,21 @@ system_disk() {
   done
   [ -n "$found" ] && echo "$found"
 }
+# Whether the volume has room for $1 bytes and some more, because the database stops when it is full.
+room() { [ "$(df -Pk /data | awk 'NR == 2 { print $4 }')" -gt $(($1 / 1024 + 2000000)) ] || { echo "the volume is too full"; return 1; }; }
 # Writes the image $1 and reads it again.
 write() {
   disk=/dev/$(system_disk) || { echo "it is not clear which disk holds the system"; return 1; }
   size=$(zstd -dcq "$1" | wc -c)
   sum=$(zstd -dcq "$1" | sha256sum)
   [ "$size" -gt 50000000 ] || return 1
+  # Until it is read again, the disk holds nothing to go back to.
+  touch $dir/dirty
+  sync
   zstd -dcq "$1" | dd of="$disk" bs=4M conv=fsync 2> /dev/null
   # "direct" asks the disk and not the memory.
-  [ "$(dd if="$disk" iflag=direct bs=4M count=$((size / 4194304 + 1)) 2> /dev/null | head -c "$size" | sha256sum)" = "$sum" ]
+  [ "$(dd if="$disk" iflag=direct bs=4M count=$((size / 4194304 + 1)) 2> /dev/null | head -c "$size" | sha256sum)" = "$sum" ] || return 1
+  rm $dir/dirty
 }
 go_back() {
   echo "$1" > $dir/failed
@@ -59,7 +65,7 @@ if [ -s $dir/pending ]; then
   fi
   rm -f $dir/pending
 fi
-rm -f $dir/new.*
+rm -f $dir/new.* $dir/previous.new
 
 # Only a number like 1.2.3 comes out of here.
 newest() {
@@ -72,6 +78,11 @@ update() {
   next=$(newest) || { echo "could not look for a new version"; return 0; }
   newer "$next" || return 0
   [ "$next" != "$(cat $dir/failed 2> /dev/null)" ] || return 0
+  # Before anything is fetched, so that what cannot work does not fill the volume every ten minutes.
+  disk=$(system_disk) || { echo "it is not clear which disk holds the system"; return 1; }
+  [ ! -e $dir/dirty ] || { echo "the system disk is damaged, write an image in the rescue system before the next start"; return 1; }
+  end=$((($(cat "/sys/block/$disk/${disk}1/start") + $(cat "/sys/block/$disk/${disk}1/size")) * 512))
+  room $((end + 1000000000)) || return 1
   name=trinday-server-$next.img.zst
   echo "getting version $next"
   get "$name.sig" $dir/new.sig 4096
@@ -80,11 +91,13 @@ update() {
   # The signature also covers the name and version, so nobody can pass off an older image or another file.
   about=$(minisign -VQm $dir/new.img.zst -x $dir/new.minisig -P "$UPDATE_KEY") || { echo "the signature is wrong"; return 1; }
   [ "$(echo "$about" | tr '\t' '\n' | grep -cxF -e "file:$name" -e "version:$next")" = 2 ] || { echo "the signature belongs to something else"; return 1; }
+  # A restore must not be cut off. The lock is held until the restart.
+  exec 9> /run/trinday/restore.lock
+  flock -n 9 || { echo "a restore is running"; return 1; }
   /ops/backup
-  disk=$(system_disk) || { echo "it is not clear which disk holds the system"; return 1; }
-  end=$((($(cat "/sys/block/$disk/${disk}1/start") + $(cat "/sys/block/$disk/${disk}1/size")) * 512))
   head -c "$end" "/dev/$disk" | zstd -q -1 -f -o $dir/previous.new
-  zstd -tq $dir/previous.new
+  # This shell has no pipefail, so what could not be read shows in the size.
+  [ "$(zstd -dcq $dir/previous.new | wc -c)" = "$end" ] || { echo "the running system could not be saved"; return 1; }
   sync
   mv $dir/previous.new $dir/previous.img.zst
   echo "$next" > $dir/pending
@@ -100,10 +113,11 @@ while :; do
   # In a shell of its own, because "set -e" does not count on the left of "||".
   update_failed=
   (set -e; update) & wait $! || update_failed=1
-  [ -z "$update_failed" ] || echo "the update did not happen"
-  rm -f $dir/new.*
-  # Every ten minutes, or when "update" was sent.
+  rm -f $dir/new.* $dir/previous.new
+  # Every ten minutes, six hours after a failure, or when "update" was sent.
+  rounds=120
+  [ -z "$update_failed" ] || { echo "the update did not happen"; rounds=4320; }
   n=0
-  while [ $n -lt 120 ] && [ ! -e /run/trinday/update ]; do sleep 5; n=$((n + 1)); done
+  while [ $n -lt $rounds ] && [ ! -e /run/trinday/update ]; do sleep 5; n=$((n + 1)); done
   rm -f /run/trinday/update
 done

@@ -2,7 +2,7 @@ name: Server image
 
 on:
   pull_request:
-    paths: [deploy/**, scripts/image, scripts/rehearse, scripts/deploy, .github/workflows/image.yml]
+    paths: [deploy/**, crates/**, Cargo.lock, pnpm-lock.yaml, scripts/**, .github/actions/setup/**, .github/workflows/image.yml]
   # For a release.
   workflow_call:
     inputs:

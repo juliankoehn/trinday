@@ -43,7 +43,9 @@ Every release on GitHub carries a server image, built and rehearsed by `.github/
 2. It makes a backup, keeps the running system on the volume, writes the new one to its disk and restarts. The server is away for about a minute.
 3. If the API, the app and the sign-in service do not answer within five minutes, the version before comes back, and the broken one is skipped. `scripts/deploy status` says so.
 
-So a merged release pull request is all it takes. GitHub has no access to the server. An image whose kernel does not start at all cannot go back by itself; then write one in the rescue system, as for the first start. That is why every image starts in a virtual machine before it is published.
+So a merged release pull request is all it takes. GitHub cannot reach the server, it only offers the image. Two cases need an image written in the rescue system, as for the first start: the power fails in the seconds while the disk is written, or the new system does not even get as far as its services. The second is why the same build starts in a virtual machine before anything is published. After a failure of any other kind the server tries again six hours later.
+
+Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
 
 `scripts/deploy update` has the server look right away. This only works for the address in `deploy/official.env`. For a server of your own leave `TRINDAY_UPDATES` empty, or publish images of your own.
 

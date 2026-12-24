@@ -3,5 +3,8 @@
 set -euo pipefail
 version=$1 out=$(realpath "$2")
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The server takes only what the key of the desktop app signed, so a mix-up here would end all updates.
+key=$(sed -n 's/^TRINDAY_UPDATE_KEY=//p' deploy/official.env)
+grep -ohE '"pubkey": *"[^"]+"' apps/desktop/*.json | cut -d'"' -f4 | base64 -d | grep -qxF "$key" || { echo "deploy/official.env has another update key than the desktop app" >&2; exit 1; }
 TRINDAY_KEY_FILE=$PWD/deploy/official.pub deploy/image/build deploy/official.env "$version" "$out"
 zstd -q -10 -T0 --rm "$out/trinday-bios.img" -o "$out/trinday-server-$version.img.zst"
