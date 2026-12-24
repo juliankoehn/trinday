@@ -7,7 +7,7 @@ mod vault;
 use std::collections::HashMap;
 
 use app::{Access, Calendar, ChangeSet, Error, Login, Profile, Session, Snapshot, Store, Subject};
-use domain::{Answer, Call, Details, Event, Exception, Guest, Lock, Person, Task, Text, When};
+use domain::{Answer, Call, Details, Event, Exception, Guest, Lang, Lock, Person, Plan, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
@@ -112,6 +112,11 @@ impl Store for PgStore {
         Ok(Session { user_id, workspace_id: row.get(0) })
     }
 
+    async fn speak(&self, user_id: Uuid, lang: &Lang, chosen: bool) -> Result<bool, Error> {
+        let save = sqlx::query("update app_user set lang = $2 where id = $1 and (lang is null or $3) and lang is distinct from $2");
+        Ok(save.bind(user_id).bind(lang.as_str()).bind(chosen).execute(&self.pool).await.map_err(hide)?.rows_affected() == 1)
+    }
+
     async fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin(user_id, Uuid::nil()).await?;
         let row = sqlx::query("select 1 from membership where user_id = $1 and workspace_id = $2")
@@ -121,6 +126,17 @@ impl Store for PgStore {
             .await
             .map_err(hide)?;
         Ok(row.is_some())
+    }
+
+    async fn plan(&self, access: Access) -> Result<Plan, Error> {
+        let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        let row = sqlx::query("select plan from workspace where id = $1").bind(access.workspace_id()).fetch_optional(&mut *tx).await.map_err(hide)?;
+        match row.ok_or(Error::NotFound)?.get::<&str, _>(0) {
+            "personal" => Ok(Plan::Personal),
+            "pro" => Ok(Plan::Pro),
+            "team" => Ok(Plan::Team),
+            _ => Err(Error::Storage("unknown plan")),
+        }
     }
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {

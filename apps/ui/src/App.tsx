@@ -31,6 +31,7 @@ import { Icon } from "./parts/icons"
 import { Issues } from "./parts/Issues"
 import { type Action, Palette } from "./parts/Palette"
 import { EventSheet, PhoneHeader, PhoneNav, SideDrawer, useSwipe } from "./parts/Phone"
+import { PlanSettings, useIncluded } from "./parts/PlanSettings"
 import { ProposeDialog, type Proposed } from "./parts/ProposeDialog"
 import { Preferences } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
@@ -656,6 +657,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
     const next = { view, day, count: Number(count), ...part }
     navigate({ area: "calendar", view: next.view, count: next.count, ...(next.day !== today && { day: next.day }) }, replace)
   }
+  const included = useIncluded(store, state.status === "ready" && route.area === "settings")
   const configure = (section: Section, integration?: string) => {
     calm()
     setDrawer(false)
@@ -1007,7 +1009,7 @@ function Calendars({ store, state, shell, notice, onSignedOut }: { store: Store;
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
-      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onMessage={(text) => toaster(text)} />} section={route.section === "account" && !shell?.account ? "general" : route.section} onSection={configure} onChange={setSettings} />}
+      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onConnect={() => configure("integrations")} onMessage={(text) => toaster(text)} />} plan={included && <PlanSettings included={included} />} section={(route.section === "account" && !shell?.account) || (route.section === "plan" && !included) ? "general" : route.section} onSection={configure} onChange={setSettings} />}
       {area === "calendar" && (phone || sidebar === "open") && beside(
         <Sidebar
           day={day}

@@ -3,6 +3,7 @@
 mod booking;
 mod ferriskey;
 mod grant;
+pub mod link;
 mod oidc;
 pub mod post;
 mod providers;
@@ -71,10 +72,11 @@ pub enum Endpoint {
     Mirror,
     Booking,
     Preview,
+    Plan,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 10] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview];
+    pub const ALL: [Self; 11] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -88,6 +90,7 @@ impl Endpoint {
             Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
             Self::Booking => "/api/workspaces/{workspace}/booking",
             Self::Preview => "/api/workspaces/{workspace}/booking/preview",
+            Self::Plan => "/api/workspaces/{workspace}/plan",
         }
     }
 
@@ -103,6 +106,7 @@ impl Endpoint {
             Self::Mirror => post(mirror::<I, S, P>),
             Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
             Self::Preview => post(booking::preview::<I, S, P>),
+            Self::Plan => get(plan::<I, S, P>),
         }
     }
 }
@@ -153,6 +157,7 @@ impl IntoResponse for Failure {
             Error::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
             Error::Refused => (StatusCode::FORBIDDEN, "refused"),
             Error::Left => (StatusCode::LOCKED, "left"),
+            Error::Plan => (StatusCode::PAYMENT_REQUIRED, "plan"),
             Error::TooMany => (StatusCode::TOO_MANY_REQUESTS, "tooMany"),
             Error::Provider => (StatusCode::BAD_GATEWAY, "provider"),
             Error::Identity => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
@@ -176,6 +181,10 @@ fn token(headers: &HeaderMap) -> Result<String, Error> {
     Ok(format!("{}{}", app::WEB, web::key(headers).ok_or(Error::Unauthenticated)?))
 }
 
+async fn plan<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(workspace): Path<Uuid>, headers: HeaderMap) -> Reply<app::plan::Included> {
+    Ok(Json(service.included(&token(&headers)?, workspace).await?))
+}
+
 /// For the update script, and for whoever watches the server. Says nothing about anyone.
 async fn health<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>) -> Reply<serde_json::Value> {
     service.ready().await?;
@@ -185,6 +194,11 @@ async fn health<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Se
 #[derive(Deserialize)]
 struct Known {
     workspace: Option<Uuid>,
+    /// What the app shows its texts in.
+    lang: Option<domain::Lang>,
+    /// Whether the user just picked it.
+    #[serde(default)]
+    chosen: bool,
 }
 
 async fn session<I: Identity, S: Store, P: Provider>(
@@ -192,7 +206,7 @@ async fn session<I: Identity, S: Store, P: Provider>(
     Query(known): Query<Known>,
     headers: HeaderMap,
 ) -> Reply<app::Session> {
-    Ok(Json(service.session(&token(&headers)?, known.workspace).await?))
+    Ok(Json(service.session(&token(&headers)?, known.workspace, known.lang.as_ref(), known.chosen).await?))
 }
 
 async fn erase<I: Identity, S: Store, P: Provider>(

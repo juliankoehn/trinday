@@ -1,134 +1,116 @@
 import { useEffect, useRef, useState } from "react"
-import type { Calendar } from "../api"
+import { ApiError, type Calendar } from "../api"
 import { nameOf } from "../catalog"
 import { t } from "../i18n"
 import type { State, Store } from "../store"
-import { Choice, Swatch } from "./Choice"
-import { Tick } from "./Tick"
+import { Swatch } from "./Choice"
+import { Icon } from "./icons"
+import { type Edited, type Look, MirrorDialog } from "./MirrorDialog"
+import { Panel } from "./Panel"
 
-type Props = { state: State; store: Store; onMessage: (text: string) => void }
+type Props = { state: State; store: Store; /** Leads to where accounts are connected. */ onConnect: () => void; onMessage: (text: string) => void }
 
 /** The server knows what comes into each calendar. People think the other way: this calendar shows up there. */
-export function Mirrors({ state, store, onMessage }: Props) {
+export function Mirrors({ state, store, onConnect, onMessage }: Props) {
   const online = state.status === "ready"
-  // Calendars the user picked that are not copied anywhere yet, so the server does not know about them.
-  const [added, setAdded] = useState<string[]>([])
-  const intro = useRef<HTMLParagraphElement>(null)
-  const [busy, setBusy] = useState(false)
+  const [edited, setEdited] = useState<Edited>()
+  const page = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLElement>(null)
+  function open(next: Edited, button: HTMLElement) {
+    opener.current = button
+    setEdited(next)
+  }
   useEffect(() => void store.refresh(), [store])
 
   const calendars = [...state.calendars.values()]
-  const account = (calendar: Calendar) => {
-    const connection = state.connections.find((one) => one.id === calendar.connection)
-    return connection && `${nameOf(connection.provider)}, ${connection.account}`
+  const accountOf = ({ connection }: Calendar) => {
+    const found = state.connections.find((one) => one.id === connection)
+    return found ? `${nameOf(found.provider)}, ${found.account}` : t.ownCalendar
   }
-  /** Whether others see private events there only as busy. */
-  const hides = (calendar: Calendar) => ["googleCalendar", "microsoft365"].includes(state.connections.find((one) => one.id === calendar.connection)?.provider ?? "")
   const into = (target: string) => state.mirrors.find((mirror) => mirror.target === target)
-  const copied = (source: string) => state.mirrors.some((mirror) => mirror.sources.includes(source))
-  const shown = calendars.filter(({ id }) => copied(id) || added.includes(id))
-  const free = calendars.filter((calendar) => !shown.includes(calendar))
-  const left = state.mirrors.filter((mirror) => !mirror.sources.length && mirror.refused > 0 && state.calendars.has(mirror.target))
+  /** Where a calendar could show up and does not yet. */
+  const freeFor = (source: string) => calendars.filter((one) => one.id !== source && !one.readOnly && !into(one.id)?.sources.includes(source))
+  const pairs = calendars.flatMap((source) => calendars.flatMap((target) => {
+    const mirror = into(target.id)
+    return mirror?.sources.includes(source.id) ? [{ source, target, titled: Boolean(mirror.titled?.includes(source.id)), color: mirror.colors?.[source.id] }] : []
+  }))
+  const troubled = state.mirrors.filter((mirror) => mirror.refused > 0 && state.calendars.has(mirror.target))
+  const canAdd = calendars.some(({ id }) => freeFor(id).length > 0)
 
-  const add = (source: string) => setAdded((all) => (all.includes(source) ? all : [...all, source]))
-  async function save(source: string, targets: string[], on: boolean, withTitle = false) {
-    if (busy) return false
-    setBusy(true)
-    // Keeps the block in place when its last calendar is switched off.
-    add(source)
+  async function save(source: string, targets: string[], look?: Look) {
     try {
       for (const target of targets) {
-        const { sources = [], titled = [] } = into(target) ?? {}
+        const { sources = [], titled = [], colors = {} } = store.get().mirrors.find((mirror) => mirror.target === target) ?? {}
         const and = (ids: string[], more: boolean) => [...ids.filter((id) => id !== source), ...(more ? [source] : [])]
-        await store.mirror(target, and(sources, on), and(titled, on && withTitle))
+        const { [source]: _, ...others } = colors
+        await store.mirror(target, and(sources, look !== undefined), and(titled, Boolean(look?.titled)), { ...others, ...(look?.color && { [source]: look.color }) })
       }
-      return true
-    } catch {
-      onMessage(t.connectFailed)
-      return false
-    } finally {
-      setBusy(false)
+      setEdited(undefined)
+    } catch (error) {
+      onMessage(error instanceof ApiError && error.kind === "plan" ? t.planSyncLimit : t.connectFailed)
     }
   }
-  async function end(source: string) {
-    const targets = state.mirrors.filter((mirror) => mirror.sources.includes(source)).map((mirror) => mirror.target)
-    if (!(await save(source, targets, false))) return
-    setAdded((all) => all.filter((id) => id !== source))
-    // Its button is gone.
-    intro.current?.focus()
-  }
+  const add = (primary?: boolean) => (
+    <button type="button" data-add="" disabled={!online} onClick={(event) => open({}, event.currentTarget)} className={`button shrink-0 ${primary ? "primary" : "border border-line bg-paper"}`}><Icon name="plus" />{t.mirrorNew}</button>
+  )
 
   return (
-    <>
-      <p ref={intro} tabIndex={-1} className="mb-5 outline-0 max-w-130 leading-relaxed text-mute">{t.mirrorsText}</p>
+    <div ref={page}>
       {!online && <p className="mb-3 text-mute">{t.deleteAccountOffline}</p>}
-      {shown.map((calendar) => {
-        const source = calendar.id
-        // One that takes no more events only stays in the list to be switched off.
-        const targets = calendars.filter((one) => one.id !== source && (!one.readOnly || into(one.id)?.sources.includes(source)))
-        return (
-          <section key={source} aria-label={t.mirrorFrom(calendar.name)} className="border-t border-line py-5">
-            <div className="flex items-start gap-2">
-              <div className="min-w-0 flex-1">
-                <h3 className="flex items-center gap-2 font-semibold"><Swatch color={calendar.color} /><span className="truncate">{t.mirrorFrom(calendar.name)}</span></h3>
-                <p className="text-mute">{account(calendar) ?? t.ownCalendar}</p>
-              </div>
-              <button type="button" disabled={!online} aria-disabled={busy} aria-label={`${t.mirrorEnd}: ${calendar.name}`} onClick={() => void end(source)} className="button shrink-0 bg-side text-danger">{t.mirrorEnd}</button>
-            </div>
-            {targets.length ? (
-              <fieldset className="mt-3 min-w-0" disabled={!online}>
-                <legend className="mb-1 font-medium">{t.mirrorInto}</legend>
-                {targets.map((one) => {
-                  const mirror = into(one.id)
-                  const on = Boolean(mirror?.sources.includes(source))
-                  const titled = Boolean(mirror?.titled?.includes(source))
-                  return (
-                    <div key={one.id}>
-                      <Tick label={one.name} disabled={!online} checked={on} onChange={() => void save(source, [one.id], !on)}>
-                        <Swatch color={one.color} />
-                        <span className="truncate">{one.name}</span>
-                        <span className="truncate text-mute">{one.readOnly ? t.mirrorReadOnly : account(one)}</span>
-                      </Tick>
-                      {on && !one.readOnly && (
-                        <div className="mb-2 pl-7">
-                          <span className="block w-56 max-w-full">
-                            <Choice
-                              label={t.mirrorShownAs(calendar.name, one.name)}
-                              value={titled ? "title" : "busy"}
-                              items={[{ value: "busy", label: t.mirrorBusy }, { value: "title", label: t.mirrorTitled }]}
-                              onChange={(next) => online && void save(source, [one.id], true, next === "title")}
-                            />
-                          </span>
-                          {titled && <p className="mt-1 max-w-110 text-mute">{hides(one) ? t.mirrorEditorsSee : t.mirrorAllSee}</p>}
-                        </div>
-                      )}
-                      {on && mirror!.refused > 0 && <p className="pl-7 text-danger">{t.mirrorRefused(mirror!.refused)}</p>}
-                    </div>
-                  )
-                })}
-              </fieldset>
-            ) : <p className="mt-3">{t.mirrorNoTarget}</p>}
-          </section>
-        )
-      })}
-      {left.map(({ target, refused }) => {
-        const { name, color } = state.calendars.get(target)!
-        return (
-          <section key={target} aria-label={t.mirrorLeftIn(name)} className="border-t border-line py-5">
-            <h3 className="flex items-center gap-2 font-semibold"><Swatch color={color} /><span className="truncate">{t.mirrorLeftIn(name)}</span></h3>
-            <p className="mt-2 text-danger">{t.mirrorLeft(refused)}</p>
-          </section>
-        )
-      })}
-      {calendars.length > 1 && free.length > 0 && (
-        <section aria-label={t.mirrorAdd} className="border-t border-line py-5">
-          <h3 className="mb-2 font-semibold">{t.mirrorAdd}</h3>
-          <div className="w-72 max-w-full">
-            <Choice label={t.mirrorAdd} value="" items={[{ value: "", label: t.mirrorPick }, ...free.map((one) => ({ value: one.id, label: one.name, mark: <Swatch color={one.color} /> }))]} onChange={add} />
+      <Panel title={t.mirrorList} text={t.mirrorsText} action={canAdd && pairs.length > 0 && add()}>
+        {pairs.length > 0 ? (
+          <ul>
+            {pairs.map(({ source, target, titled, color }) => {
+              const name = t.mirrorPair(source.name, target.name)
+              return (
+                <li key={`${source.id} ${target.id}`} aria-label={name} className="flex items-center gap-4 border-b border-line px-5 py-3.5 last:border-b-0 phone:px-4">
+                  <div className="grid min-w-0 flex-1 grid-cols-[1fr_1rem_1fr] items-center gap-3 phone:grid-cols-1 phone:gap-1">
+                    <Side calendar={source} account={accountOf(source)} />
+                    <span className="text-mute phone:hidden"><Icon name="right" /></span>
+                    <span className="flex min-w-0 items-center gap-2 phone:items-start">
+                      <span className="mt-0.5 hidden text-mute phone:block"><Icon name="right" /></span>
+                      <span className="min-w-0 flex-1"><Side calendar={target} account={target.readOnly ? t.mirrorReadOnly : accountOf(target)} /></span>
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 phone:flex-col phone:items-end phone:gap-1.5">
+                    <span className="flex items-center gap-1.5 rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{color && <span role="img" aria-label={t.colors[color as keyof typeof t.colors]} title={t.mirrorColor} data-color={color} className="size-2 rounded-full bg-(--tone)" />}{titled ? t.mirrorTitled : t.mirrorBusy}</span>
+                    <button type="button" disabled={!online} aria-label={`${t.edit}: ${name}`} title={t.edit} onClick={(event) => open({ source: source.id, target: target.id, titled, color }, event.currentTarget)} className="icon-button"><Icon name="edit" /></button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <div className="flex flex-col items-center px-5 py-10 text-center">
+            <p className="font-semibold">{t.mirrorNone}</p>
+            <p className="mt-1 mb-4 max-w-100 leading-relaxed text-mute">{calendars.length < 2 ? t.mirrorNeedsTwo : canAdd ? t.mirrorNoneText : t.mirrorNoTarget}</p>
+            {canAdd ? add(true) : <button type="button" onClick={onConnect} className="button bg-side"><Icon name="plus" />{t.addAccount}</button>}
           </div>
-        </section>
-      )}
-      {calendars.length < 2 && <p className="border-t border-line py-5">{t.mirrorNeedsTwo}</p>}
-    </>
+        )}
+      </Panel>
+      {pairs.length > 0 && !canAdd && <p className="mt-3 text-mute">{t.mirrorAllTaken}</p>}
+      {troubled.map(({ target, sources, refused }) => {
+        const { name, color } = state.calendars.get(target)!
+        const title = sources.length ? name : t.mirrorLeftIn(name)
+        return (
+          <section key={target} aria-label={title} className="mt-4 rounded-xl border border-line px-5 py-4 phone:px-4">
+            <h3 className="flex items-center gap-2 font-semibold"><Swatch color={color} /><span className="truncate">{title}</span></h3>
+            <p className="mt-1 text-danger">{sources.length ? t.mirrorRefused(refused) : t.mirrorLeft(refused)}</p>
+          </section>
+        )
+      })}
+      <MirrorDialog
+        edited={edited} state={state} online={online} freeFor={freeFor} accountOf={accountOf} onSave={save} onClose={() => setEdited(undefined)}
+        // The button that opened it may be gone with its row.
+        focusBack={() => (opener.current?.isConnected ? opener.current : page.current?.querySelector<HTMLElement>("[data-add]") ?? null)}
+      />
+    </div>
   )
 }
+
+const Side = ({ calendar, account }: { calendar: Calendar; account: string }) => (
+  <span className="flex min-w-0 items-start gap-2.5">
+    <span className="mt-0.75 flex"><Swatch color={calendar.color} /></span>
+    <span className="min-w-0"><span className="block truncate font-medium">{calendar.name}</span><span className="block truncate text-mute" title={account}>{account}</span></span>
+  </span>
+)

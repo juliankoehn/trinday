@@ -8,6 +8,7 @@ mod ical;
 mod invite;
 mod meeting;
 mod merge;
+mod plan;
 mod recur;
 mod resource;
 #[cfg(target_arch = "wasm32")]
@@ -17,9 +18,10 @@ pub use booking::{Agreed, Answered, Ask, Choices, Hours, Lang, Offer, Place, Pla
 pub use invite::{Invitation, Reply, read_reply};
 pub use edit::{Changes, Edit, Scope, change, create, remove};
 pub use event::{Details, Error, Event, Exception, Lock, Task, Text, When, valid_color, valid_reminders, valid_zone, validate};
-pub use guests::{Answer, Guest, Owner, Person, has_guests, only_answers, respond, settle, without_answers};
+pub use guests::{Answer, Guest, Owner, Person, has_guests, only_answers, respond, settle, valid_email, without_answers};
 pub use ical::{CALL, COPY, Ical, ical};
 pub use meeting::{Call, Meeting, Service, meeting};
 pub use merge::{Merged, merge};
+pub use plan::{Feature, Plan, Set};
 pub use resource::{Component, Property, Reading, parse, read, same_content, windows_name, with_local, write, zone_named};
 pub use recur::{Occurrence, busy, original_at, busy_with_title, convert, Reminder, expand, reminders};

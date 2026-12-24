@@ -908,13 +908,13 @@ async fn titles_come_along_where_the_user_wants_it() {
     let copies = world.copies();
     assert_eq!((copies.len(), &copies[0].0), (1, &path));
     let raw = &copies[0].1;
-    assert!(raw.contains("SUMMARY:Therapie") && raw.contains("CLASS:PRIVATE") && !raw.contains("Geheim"), "{raw}");
+    assert!(raw.contains("SUMMARY:[Persönlich] Therapie") && raw.contains("CLASS:PRIVATE") && !raw.contains("Geheim"), "{raw}");
     assert_eq!(world.snapshot().await["mirrors"][0]["titled"], json!([world.calendar("Persönlich").await["id"]]));
 
     event["title"] = json!("Zahnarzt");
     assert_eq!(world.save(&event).await, 200);
     world.service.sync_due().await.unwrap();
-    assert!(world.copies()[0].1.contains("SUMMARY:Zahnarzt"));
+    assert!(world.copies()[0].1.contains("SUMMARY:[Persönlich] Zahnarzt"));
     let before = world.puts();
     world.sync().await;
     assert_eq!(world.puts(), before, "once is enough");
@@ -924,6 +924,30 @@ async fn titles_come_along_where_the_user_wants_it() {
     world.service.sync_due().await.unwrap();
     let copies = world.copies();
     assert!(copies.len() == 1 && copies[0].1.contains("SUMMARY:Belegt") && !copies[0].1.contains("Zahnarzt"));
+}
+
+#[tokio::test]
+async fn copies_get_the_color_the_user_wants() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let (target, source) = (world.calendar("Privat").await["id"].clone(), world.calendar("Persönlich").await["id"].clone());
+    let path = format!("/api/workspaces/{}/mirrors/{}", world.workspace, target.as_str().unwrap());
+    let paint = async |colors: Value| send(&world.api, Some(&world.token), "POST", &path, Some(json!({ "sources": [source], "colors": colors }))).await.0.as_u16();
+    let of = |color: &str| json!({ source.as_str().unwrap(): color });
+    assert_eq!(paint(of("#ff0000")).await, 422);
+    assert_eq!(paint(json!({ target.as_str().unwrap(): "gray" })).await, 422);
+
+    assert_eq!(paint(of("gray")).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert_eq!(world.snapshot().await["mirrors"][0]["colors"], of("gray"));
+    assert!(world.copies()[0].1.contains("COLOR:gray"));
+    let before = world.puts();
+    world.sync().await;
+    assert_eq!(world.puts(), before, "once is enough");
+
+    assert_eq!(paint(json!({})).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies().len() == 1 && !world.copies()[0].1.contains("COLOR"));
 }
 
 #[tokio::test]
@@ -944,6 +968,47 @@ async fn copies_come_back_as_they_were() {
     world.sync().await;
     world.service.sync_due().await.unwrap();
     assert_eq!(world.copies().len(), 1);
+}
+
+#[tokio::test]
+async fn copies_speak_the_language_of_the_user() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let titles = world.titles().await;
+    let speak = async |query: &str| {
+        assert_eq!(send(&world.api, Some(&world.token), "GET", &format!("/api/session?{query}"), None).await.0, 200);
+        world.service.sync_due().await.unwrap();
+        world.sync().await;
+        let copies = world.copies();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(world.titles().await, titles, "a copy is one whatever it is called");
+        let summary = copies[0].1.lines().find_map(|line| line.trim_end().strip_prefix("SUMMARY:")).unwrap().to_owned();
+        (copies[0].0.clone(), summary)
+    };
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    // Nobody said a language yet.
+    let (path, title) = speak("").await;
+    assert_eq!(title, "Belegt");
+    assert_eq!(speak("lang=en-GB").await, (path.clone(), "Busy".into()));
+
+    // Another device in another language does not rename everything, only a choice does.
+    let before = world.puts();
+    assert_eq!(speak("lang=de").await, (path.clone(), "Busy".into()));
+    assert_eq!(world.puts(), before);
+    assert_eq!(speak("lang=de&chosen=true").await, (path.clone(), "Belegt".into()));
+    // Without texts for it, it is English like everything else the server writes.
+    assert_eq!(speak("lang=xx&chosen=true").await, (path, "Busy".into()));
+}
+
+#[tokio::test]
+async fn a_german_user_gets_german_copies() {
+    let world = World::connected().await;
+    world.with_private_event().await;
+    let (status, _) = send(&world.api, Some(&world.token), "GET", "/api/session?lang=de-AT", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(world.mirror("Privat", &["Persönlich"]).await, 200);
+    world.service.sync_due().await.unwrap();
+    assert!(world.copies()[0].1.contains("SUMMARY:Belegt"));
 }
 
 #[tokio::test]
@@ -1229,7 +1294,7 @@ async fn copies_that_stay_after_the_end_are_shown() {
     world.fake.data().fail = Some(("DELETE", Fail::With(403)));
     assert_eq!(world.mirror("Privat", &[]).await, 200);
     world.service.sync_due().await.unwrap();
-    assert_eq!(world.snapshot().await["mirrors"], json!([{ "target": world.calendar("Privat").await["id"], "sources": [], "titled": [], "refused": 1 }]));
+    assert_eq!(world.snapshot().await["mirrors"], json!([{ "target": world.calendar("Privat").await["id"], "sources": [], "titled": [], "colors": {}, "refused": 1 }]));
     // The next day.
     sqlx::query("update mirror_job set done_on = current_date - 1").execute(world.store.pool()).await.unwrap();
     world.service.reflect_due().await.unwrap();

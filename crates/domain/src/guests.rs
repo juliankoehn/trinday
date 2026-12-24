@@ -53,7 +53,8 @@ pub struct Owner {
     pub calendars: Vec<uuid::Uuid>,
 }
 
-pub(crate) fn valid_email(email: &str) -> bool {
+/// In lower case only.
+pub fn valid_email(email: &str) -> bool {
     let plain = |c: char| !c.is_control() && !c.is_whitespace() && !"\"<>,;:\\".contains(c);
     let parts = email.split_once('@').is_some_and(|(name, host)| !name.is_empty() && !host.is_empty() && !host.contains('@'));
     parts && email.len() <= 254 && email.chars().all(plain) && email == email.to_lowercase()

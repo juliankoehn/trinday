@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login } from "../src/api"
+import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
 import type { CalendarEvent } from "../src/core"
@@ -73,9 +73,9 @@ export class FakeApi implements Api {
     if (command.action !== "choose") return
     for (const one of this.connections.flatMap(({ calendars = [] }) => calendars)) if (one.id === command.calendar) one.chosen = command.chosen
   }
-  async mirror(_: string, target: string, sources: string[], titled: string[]) {
+  async mirror(_: string, target: string, sources: string[], titled: string[], colors: Record<string, string>) {
     this.#check()
-    this.mirrors = [...this.mirrors.filter((one) => one.target !== target), ...(sources.length ? [{ target, sources, titled, refused: 0 }] : [])]
+    this.mirrors = [...this.mirrors.filter((one) => one.target !== target), ...(sources.length ? [{ target, sources, titled, colors, refused: 0 }] : [])]
   }
   async disconnect(_: string, connection: string, anyway: boolean) {
     this.#check()
@@ -109,6 +109,12 @@ export class FakeApi implements Api {
     at.setUTCHours(10, 0, 0, 0)
     const slot = at.toISOString()
     return { name: "Ada", offer: { ...offer, places: [], travel: Boolean(offer.travel) }, slots: slot >= from && slot < to ? [slot] : [] }
+  }
+  /** Without plans, like most servers. */
+  plan: Included = { plan: null, set: { buffers: true, travel: true, questions: true, teams: true, syncedCalendars: null, offers: null } }
+  async included() {
+    this.#check()
+    return this.plan
   }
   async booking(_: string, command?: BookingCommand) {
     this.#check()

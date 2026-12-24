@@ -151,6 +151,10 @@ fn write_event(out: &mut Lines, event: &Event, uid: &str, owner: Option<&Owner>,
     let people = |out: &mut Lines, details: &Details| -> Result<(), Error> {
         if let Some(owner) = owner.filter(|_| event.locked == Some(Lock::Copy)) {
             out.add(COPY, &format!("{}/{}/{uid}", owner.mark, event.calendar_id));
+            // The names are those of CSS, as RFC 7986 wants them.
+            if let Some(color) = &event.details.color {
+                out.add("COLOR", color);
+            }
         }
         for (name, params, value) in invite(details, event.organizer.as_ref(), owner)? {
             out.add(&format!("{name}{params}"), &value);

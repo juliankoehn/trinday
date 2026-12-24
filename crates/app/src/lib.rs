@@ -3,15 +3,18 @@
 mod attempts;
 pub mod booking;
 pub mod mirror;
+pub mod plan;
 pub mod post;
 pub mod sync;
 mod travel;
 mod words;
 
+pub use attempts::Attempts;
+
 use std::fmt;
 use std::future::Future;
 
-use domain::{Event, Text};
+use domain::{Event, Lang, Text};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Notify};
@@ -39,6 +42,8 @@ pub enum Error {
     Left,
     /// Too many attempts in a short time.
     TooMany,
+    /// The plan of the user does not include it.
+    Plan,
     Storage(&'static str),
 }
 
@@ -55,6 +60,7 @@ impl fmt::Display for Error {
             Self::Provider => f.write_str("the calendar provider could not be reached"),
             Self::Left => f.write_str("copies are still at the calendar provider"),
             Self::TooMany => f.write_str("too many attempts"),
+            Self::Plan => f.write_str("not included in the plan"),
             Self::Storage(what) => write!(f, "storage: {what}"),
         }
     }
@@ -214,7 +220,10 @@ pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore +
     /// Fails with `Erased` for a login from before a deletion, and while the sign-in still has to go. Also when the
     /// client `known` a workspace of the deleted account: its login is renewed by itself and is no new sign-up.
     fn open_session(&self, login: &Login, known: Option<Uuid>) -> impl Future<Output = Result<Session, Error>> + Send;
+    /// Remembers what the user reads the app in, if nothing is known yet or they have `chosen` it. Whether that is new.
+    fn speak(&self, user_id: Uuid, lang: &Lang, chosen: bool) -> impl Future<Output = Result<bool, Error>> + Send;
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
+    fn plan(&self, access: Access) -> impl Future<Output = Result<domain::Plan, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     /// Removes the user with everything they own and remembers when. `pending`: the sign-in still has to go.
@@ -262,6 +271,8 @@ pub struct Service<I, S, P> {
     /// Calls when someone may have to hear about a booking.
     posting: Notify,
     mails: bool,
+    /// Whether what people may use depends on their plan.
+    plans: bool,
     /// Calls when an account may have become due.
     wake: Notify,
     /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
@@ -274,7 +285,7 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), posting: Notify::new(), mails: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), posting: Notify::new(), mails: false, plans: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
@@ -286,10 +297,17 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         self.store.ready().await
     }
 
-    /// `known` is the workspace the client already has something of.
-    pub async fn session(&self, token: &str, known: Option<Uuid>) -> Result<Session, Error> {
+    /// `known` is the workspace the client already has something of. `lang` is what it shows its texts in, and `chosen`
+    /// says that the user just picked it. Otherwise two devices in two languages would rename the copies in turns.
+    pub async fn session(&self, token: &str, known: Option<Uuid>, lang: Option<&Lang>, chosen: bool) -> Result<Session, Error> {
         let login = self.login(token).await?;
-        self.store.open_session(&login, known).await
+        let session = self.store.open_session(&login, known).await?;
+        if let Some(lang) = lang
+            && self.store.speak(session.user_id, lang, chosen).await?
+        {
+            self.renew(Access { user_id: session.user_id, workspace_id: session.workspace_id }).await;
+        }
+        Ok(session)
     }
 
     async fn login(&self, token: &str) -> Result<Login, Error> {
@@ -397,7 +415,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     }
 
     async fn authorize(&self, token: &str, workspace_id: Uuid) -> Result<Access, Error> {
-        let user_id = self.session(token, Some(workspace_id)).await?.user_id;
+        let user_id = self.session(token, Some(workspace_id), None, false).await?.user_id;
         if self.store.is_member(user_id, workspace_id).await? { Ok(Access { user_id, workspace_id }) } else { Err(Error::NotFound) }
     }
 }

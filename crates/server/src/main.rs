@@ -7,6 +7,7 @@ use caldav::{CalDav, Site};
 use google::Google;
 use microsoft::Microsoft;
 use mail::{Inbox, Mailer};
+use server::link::{self, Links};
 use server::post::{Postman, collect_forever};
 use server::{DevIdentity, FerrisKey, OidcIdentity, Providers, Web, router_with};
 use store_pg::{MasterKey, PgStore};
@@ -26,22 +27,27 @@ async fn main() -> Result<(), Failure> {
                 (site, client) if site.is_empty() || client.is_empty() => None,
                 (site, client) => Some(Web::new(&site, issuer.clone(), client, read("CALENDAR_AUDIENCE")?)?),
             };
+            let mut accounts = None;
             match (env::var("CALENDAR_SIGNIN_CLIENT_ID"), env::var("CALENDAR_SIGNIN_CLIENT_SECRET")) {
-                (Ok(id), Ok(secret)) => identity = identity.deleting_with(FerrisKey::new(&env::var("CALENDAR_SIGNIN_URL").unwrap_or(issuer), id, secret)?),
+                (Ok(id), Ok(secret)) => {
+                    let service = FerrisKey::new(&env::var("CALENDAR_SIGNIN_URL").unwrap_or(issuer.clone()), id, secret)?;
+                    identity = identity.deleting_with(service.clone());
+                    accounts = Some((service, issuer));
+                }
                 _ => tracing::warn!("without access to the sign-in service the sign-in stays when someone deletes their account"),
             }
-            run(identity, store, web).await
+            run(identity, store, web, accounts).await
         }
         // Its fixed token must never open a server that others can reach.
         Err(_) if !cfg!(debug_assertions) => Err("CALENDAR_ISSUER is not set".into()),
         Err(_) => {
             tracing::warn!("no sign-in service is set, only the development token works");
-            run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store, None).await
+            run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store, None, None).await
         }
     }
 }
 
-async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Result<(), Failure> {
+async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts: Option<(FerrisKey, String)>) -> Result<(), Failure> {
     // The development identity is only safe on this computer.
     let port = env::var("CALENDAR_PORT").map_or(Ok(4870), |port| port.parse::<u16>())?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
@@ -58,10 +64,21 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
     }
     let (google, microsoft) = (google.map(Google::new).transpose()?, microsoft.map(Microsoft::new).transpose()?);
     let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google, microsoft });
-    let service = Arc::new(if mail.is_some() { service.with_mail() } else { service });
+    let service = if mail.is_some() { service.with_mail() } else { service };
+    // Only our own service sells plans. Without this everything is free.
+    let service = Arc::new(if env::var("CALENDAR_PLANS").is_ok_and(|on| on == "on") { service.with_plans() } else { service });
+    let mut links = None;
     match mail {
         Some((postman, inbox)) => {
             let postman = Arc::new(postman);
+            // The sign-in service hands its mail over here.
+            if let (Some((accounts, issuer)), Ok(port)) = (accounts, env::var("CALENDAR_SIGNIN_MAIL_PORT")) {
+                let open = env::var("CALENDAR_SIGNUP").is_ok_and(|who| who == "open");
+                let made = Arc::new(Links::new(accounts, postman.clone(), &issuer, open));
+                let listener = tokio::net::TcpListener::bind(("127.0.0.1", port.parse::<u16>()?)).await?;
+                tokio::spawn(made.clone().pass_on_forever(listener));
+                links = Some(link::router(made));
+            }
             tokio::spawn(service.clone().post_forever(postman.clone(), site.trim_end_matches('/').to_owned()));
             tokio::spawn(collect_forever(service.clone(), inbox));
         }
@@ -80,7 +97,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
             }
         }
     });
-    let serve = axum::serve(listener, router_with(service, web)).with_graceful_shutdown(stop());
+    let serve = axum::serve(listener, router_with(service, web).merge(links.unwrap_or_default())).with_graceful_shutdown(stop());
     tokio::select! {
         done = serve => done?,
         // Clients that watch for changes never hang up by themselves.

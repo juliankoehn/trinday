@@ -3,7 +3,7 @@ import { flushSync } from "react-dom"
 import { CATALOG } from "./catalog"
 import type { View } from "./dates"
 
-export const SECTIONS = ["general", "place", "events", "integrations", "mirrors", "keys", "account"] as const
+export const SECTIONS = ["general", "place", "events", "integrations", "mirrors", "keys", "plan", "account"] as const
 export type Section = (typeof SECTIONS)[number]
 
 export const BOOKING_TABS = ["offers", "list", "hours", "page"] as const

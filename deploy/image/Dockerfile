@@ -33,13 +33,14 @@ RUN addgroup -g 7001 trinday && adduser -D -H -u 7001 -G trinday -s /sbin/nologi
 COPY supervise /bin/supervise
 COPY pg_hba.conf /etc/postgresql/pg_hba.conf
 RUN printf 'create role trinday login;\ncreate database trinday owner trinday;\n' > /docker-entrypoint-initdb.d/trinday.sql
-ENTRYPOINT ["/bin/sh", "/bin/supervise", "docker-entrypoint.sh", "postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "io_method=worker"]
+# Otherwise errors in the log quote the values, such as addresses and titles.
+ENTRYPOINT ["/bin/sh", "/bin/supervise", "docker-entrypoint.sh", "postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "io_method=worker", "-c", "log_error_verbosity=terse"]
 
 FROM caddy:2-alpine AS web
 COPY supervise /bin/supervise
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY ui /srv
-COPY signin/login.html signin/failed.html signin/signin.js signin/signin.css signin/icon.svg signin/hanken-grotesk.woff2 /srv-signin/
+COPY signin/login.html signin/link.html signin/failed.html signin/signin.js signin/signin.css signin/icon.svg signin/hanken-grotesk.woff2 /srv-signin/
 COPY empty /etc/resolv.conf
 RUN setcap -r /usr/bin/caddy || true
 ENTRYPOINT ["/bin/sh", "/bin/supervise", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
