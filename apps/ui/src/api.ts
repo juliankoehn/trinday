@@ -43,12 +43,15 @@ type Batch<T> = { upsert: T[]; delete: { id: string; version: number }[] }
 export type ChangeRequest = { id: string; calendars: Batch<Calendar>; events: Batch<CalendarEvent> }
 
 /** `unavailable` and `provider` may work later; every other kind will fail again. `erased`: the account was deleted. The last two are about connected accounts. `left`: copies are still at the provider. */
-export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid" | "left" | "tooMany"
+export type Failure = "refused" | "provider" | "unavailable" | "unauthenticated" | "erased" | "notFound" | "stale" | "invalid" | "left" | "tooMany" | "plan"
 export class ApiError extends Error {
   constructor(readonly kind: Failure) {
     super(kind)
   }
 }
+
+/** What the user may use. Without a `plan` this server has none, and everything is free. A limit of null is none. */
+export type Included = { plan: "personal" | "pro" | "team" | null; set: { buffers: boolean; travel: boolean; questions: boolean; teams: boolean; syncedCalendars: number | null; offers: number | null } }
 
 /** What became of the sign-in at the provider when the account was deleted. */
 export type SignInLeft = "deleted" | "pending" | "kept"
@@ -67,6 +70,7 @@ export type Api = {
   disconnect(workspace: string, connection: string, anyway: boolean): Promise<unknown>
   /** Without sources nothing is copied to the calendar any more. */
   mirror(workspace: string, target: string, sources: string[], titled: string[], colors: Record<string, string>): Promise<unknown>
+  included(workspace: string): Promise<Included>
   /** Without a command it only reads. */
   booking(workspace: string, command?: BookingCommand): Promise<Setup>
   /** The free times of a booking type that is not saved yet. */
@@ -86,7 +90,7 @@ async function send(method: Method, path: string, body?: string, patience = 15_0
   return { status: response.status, body: await response.text() }
 }
 
-const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 423: "left", 429: "tooMany", 502: "provider" }
+const FAILURES: Record<number, Failure> = { 401: "unauthenticated", 402: "plan", 403: "refused", 404: "notFound", 409: "stale", 413: "invalid", 422: "invalid", 423: "left", 429: "tooMany", 502: "provider" }
 
 async function call<T>(method: Method, path: string, body?: object, patience?: number): Promise<T> {
   let reply: Reply
@@ -178,6 +182,7 @@ export const api: Api = {
   command: (workspace, connection, command) => call("POST", `/api/workspaces/${workspace}/connections/${connection}`, command),
   disconnect: (workspace, connection, anyway) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}${anyway ? "?anyway=true" : ""}`),
   mirror: (workspace, target, sources, titled, colors) => call("POST", `/api/workspaces/${workspace}/mirrors/${target}`, { sources, titled, colors }),
+  included: (workspace) => call("GET", `/api/workspaces/${workspace}/plan`),
   booking: (workspace, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/booking`, command),
   preview: (workspace, offer, range) => call("POST", `/api/workspaces/${workspace}/booking/preview`, { offer, range }),
   erase: (workspace, anyway) => call("DELETE", `/api/workspaces/${workspace}/account${anyway ? "?anyway=true" : ""}`),

@@ -306,6 +306,10 @@ export class Store {
     await this.refresh()
   }
 
+  included() {
+    return this.#api.included(this.#workspace!)
+  }
+
   /** Everything about being booked. It stays on the server. */
   preview(offer: Offer, range: Range & Where & { minutes?: number }) {
     return this.#api.preview(this.#workspace!, offer, range)
