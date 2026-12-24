@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.11](https://github.com/juliankoehn/trinday/compare/v0.1.10...v0.1.11) (2026-12-24)
+
+
+### Features
+
+* set up the calendar sync in a dialog, and name the calendar in copied titles ([#33](https://github.com/juliankoehn/trinday/issues/33)) ([a0f8397](https://github.com/juliankoehn/trinday/commit/a0f8397f405b6b29aaa12ea5ecf7d40ef3857cb4))
+
 ## [0.1.10](https://github.com/juliankoehn/trinday/compare/v0.1.9...v0.1.10) (2026-12-24)
 
 
