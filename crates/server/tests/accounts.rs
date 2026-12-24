@@ -1193,3 +1193,64 @@ async fn leaving_goes_on_when_the_client_hangs_up() {
     }
     panic!("still connected");
 }
+
+/// Books the first free time of a new page that writes into this calendar. Gives the secret and the title.
+async fn booked(world: &World, calendar: &str) -> (String, String) {
+    let path = format!("/api/workspaces/{}/booking", world.workspace);
+    let ask = async |command: Value| {
+        let (status, body) = send(&world.api, Some(&world.token), "POST", &path, Some(command)).await;
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    let handle = format!("h-{}", &Uuid::new_v4().simple().to_string()[..20]);
+    let setup = ask(json!({ "action": "savePage", "page": { "handle": handle, "name": "Ada" }, "tz": "UTC", "hours": "x" })).await;
+    ask(json!({ "action": "saveOffer", "offer": {
+        "id": Uuid::new_v4(), "slug": "talk", "title": "Gespräch", "description": "", "location": "", "minutes": 60, "step": 60, "before": 0, "after": 0,
+        "notice": 0, "ahead": 60, "perDay": null, "confirm": false, "active": true, "scheduleId": setup["schedules"][0]["id"], "calendarId": world.calendar(calendar).await["id"],
+    } })).await;
+    let day = |days| (chrono::Utc::now() + chrono::Duration::days(days)).format("%Y-%m-%dT00:00:00Z").to_string();
+    let page = format!("/api/pages/{handle}/talk");
+    let (_, free) = send(&world.api, None, "GET", &format!("{page}?from={}&to={}", day(7), day(14)), None).await;
+    let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let visitor = json!({ "name": "Gast", "email": "gast@example.com", "tz": "UTC" });
+    let (status, body) = send(&world.api, None, "POST", &page, Some(json!({ "key": key, "start": free["slots"][0], "visitor": visitor }))).await;
+    assert_eq!(status, 200, "{body}");
+    (key, "Gespräch: Gast".into())
+}
+async fn booking_status(world: &World, key: &str) -> String {
+    let (_, seen) = send(&world.api, None, "POST", "/api/booking", Some(json!({ "key": key, "wish": { "action": "show" } }))).await;
+    seen["status"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_booking_survives_another_calendar_at_the_provider() {
+    let world = World::connected().await;
+    let (key, title) = booked(&world, "Privat").await;
+    world.sync().await;
+    let (path, raw) = world.fake.data().with(&title);
+    world.fake.data().remove(&path);
+    world.fake.data().put("/1/calendars/family/moved.ics", &raw);
+    world.sync().await;
+    assert_eq!(world.event(&title).await["calendarId"], world.calendar("Familie").await["id"]);
+    assert_eq!(booking_status(&world, &key).await, "accepted");
+    let cancel = json!({ "key": key, "wish": { "action": "cancel" } });
+    assert_eq!(send(&world.api, None, "POST", "/api/booking", Some(cancel)).await.0, 200);
+    world.sync().await;
+    assert!(!world.fake.data().items.values().any(|(_, raw)| raw.contains(&title)), "the right event goes");
+}
+
+#[tokio::test]
+async fn a_booking_outlives_a_disconnected_account_but_not_its_event() {
+    let mut world = World::connected().await;
+    let (key, title) = booked(&world, "Privat").await;
+    world.sync().await;
+    let path = format!("/api/workspaces/{}/connections/{}", world.workspace, world.connection);
+    assert_eq!(send(&world.api, Some(&world.token), "DELETE", &path, None).await.0, 200);
+    assert_eq!(booking_status(&world, &key).await, "accepted");
+    assert_eq!(world.connect("abcd-efgh").await, 200);
+    world.sync().await;
+    let item = world.fake.data().with(&title).0;
+    world.fake.data().remove(&item);
+    world.sync().await;
+    assert_eq!(booking_status(&world, &key).await, "cancelled");
+}

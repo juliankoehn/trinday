@@ -1,7 +1,9 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
+mod booking;
 mod ferriskey;
 mod oidc;
+pub mod post;
 mod web;
 
 use std::collections::HashMap;
@@ -19,7 +21,7 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::json;
@@ -64,10 +66,11 @@ pub enum Endpoint {
     Connections,
     Connection,
     Mirror,
+    Booking,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 8] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror];
+    pub const ALL: [Self; 9] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -79,6 +82,7 @@ impl Endpoint {
             Self::Connections => "/api/workspaces/{workspace}/connections",
             Self::Connection => "/api/workspaces/{workspace}/connections/{connection}",
             Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
+            Self::Booking => "/api/workspaces/{workspace}/booking",
         }
     }
 
@@ -92,6 +96,7 @@ impl Endpoint {
             Self::Connections => post(connect::<I, S, P>),
             Self::Connection => post(command::<I, S, P>).delete(disconnect::<I, S, P>),
             Self::Mirror => post(mirror::<I, S, P>),
+            Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
         }
     }
 }
@@ -102,11 +107,14 @@ pub fn router<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>
 
 /// With `web` people can also sign in with a browser.
 pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>, web: Option<Web>) -> Router {
+    let site = web.as_ref().map_or(String::new(), |web| web.site.clone());
     let sign_in = web.map_or(Router::new(), web::router);
     Endpoint::ALL
         .into_iter()
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .route("/health", get(health::<I, S, P>))
+        .merge(booking::router())
+        .layer(Extension(booking::Site(site)))
         .merge(sign_in)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))

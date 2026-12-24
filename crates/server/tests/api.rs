@@ -43,6 +43,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             Endpoint::Account => vec![("DELETE", None)],
             Endpoint::Connections => vec![("POST", Some(json!({ "provider": "icloud", "account": "a@example.com", "password": "x", "tz": "UTC" })))],
             Endpoint::Connection => vec![("DELETE", None), ("POST", Some(json!({ "action": "sync" })))],
+            Endpoint::Booking => vec![("GET", None), ("POST", Some(json!({ "action": "deleteOffer", "id": owner.calendar })))],
             Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
             Endpoint::Snapshot | Endpoint::Live => vec![("GET", None)],
             Endpoint::Changes => vec![

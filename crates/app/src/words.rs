@@ -1,0 +1,128 @@
+//! What the server writes to people. One file in `locales` for each language; a new one only has to be named here.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
+use domain::Lang;
+use serde::Deserialize;
+
+const FILES: [(&str, &str); 2] = [("de", include_str!("../locales/de.json")), ("en", include_str!("../locales/en.json"))];
+const FALLBACK: &str = "en";
+
+/// Subject and first sentence.
+pub(crate) type Pair = [String; 2];
+
+/// Every language has to have every text, or the tests fail.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Words {
+    weekdays: [String; 7],
+    months: [String; 12],
+    day: String,
+    same_day: String,
+    several_days: String,
+    pub hello: String,
+    pub event: String,
+    pub when: String,
+    #[serde(rename = "where")]
+    pub place_name: String,
+    pub reason: String,
+    pub guest: String,
+    pub message: String,
+    pub via: String,
+    pub change: String,
+    pub guest_foot: String,
+    pub confirmed: Pair,
+    pub moved: Pair,
+    pub place: Pair,
+    pub requested: Pair,
+    pub declined: Pair,
+    pub cancelled: Pair,
+    pub bookings: String,
+    pub host_foot: String,
+    pub new_request: Pair,
+    pub other_request: Pair,
+    pub new_booking: Pair,
+    pub guest_moved: Pair,
+    pub guest_cancelled: Pair,
+    pub guest_wrote: Pair,
+    pub declined_but_kept: String,
+}
+
+static ALL: LazyLock<HashMap<&str, Words>> = LazyLock::new(|| FILES.into_iter().map(|(lang, text)| (lang, serde_json::from_str(text).expect("tested"))).collect());
+
+/// The closest there is: `pt-BR`, else `pt`, else English.
+pub(crate) fn words(lang: &Lang) -> &'static Words {
+    let tag = lang.as_str();
+    ALL.get(tag).or_else(|| ALL.get(tag.split('-').next()?)).unwrap_or_else(|| &ALL[FALLBACK])
+}
+
+/// Puts values in place of `{names}`. What is in a value is never looked at again.
+pub(crate) fn fill(text: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        let Some((name, behind)) = after.split_once('}') else { break };
+        out.push_str(values.iter().find(|(known, _)| *known == name).map_or("", |(_, value)| value));
+        rest = behind;
+    }
+    out.push_str(rest);
+    out
+}
+
+impl Words {
+    fn day(&self, at: NaiveDateTime) -> String {
+        let (day, year) = (at.day().to_string(), at.year().to_string());
+        fill(&self.day, &[("weekday", &self.weekdays[at.weekday().num_days_from_monday() as usize]), ("day", &day), ("month", &self.months[at.month0() as usize]), ("year", &year)])
+    }
+
+    /// For example "Mittwoch, 6. Januar 2027, 10:00 bis 11:00 Uhr (Europe/Berlin)".
+    pub fn time(&self, start: DateTime<Utc>, end: DateTime<Utc>, tz: &str) -> String {
+        let ((start, zone), (end, _)) = (domain::wall_clock(start, tz), domain::wall_clock(end, tz));
+        let clock = |at: NaiveDateTime| at.format("%H:%M").to_string();
+        let pattern = if start.date() == end.date() { &self.same_day } else { &self.several_days };
+        fill(pattern, &[("day", &self.day(start)), ("start", &clock(start)), ("lastDay", &self.day(end)), ("end", &clock(end)), ("zone", &zone.replace('_', " "))])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lang(tag: &str) -> Lang {
+        serde_json::from_value(serde_json::json!(tag)).unwrap()
+    }
+
+    #[test]
+    fn every_language_has_every_text_with_the_same_gaps() {
+        let gaps = |text: &str| {
+            let mut found: Vec<_> = text.split('{').skip(1).filter_map(|rest| rest.split('}').next().map(str::to_owned)).collect();
+            found.sort();
+            found
+        };
+        let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let model = read(FILES[0].1);
+        for (name, file) in FILES {
+            serde_json::from_str::<Words>(file).unwrap_or_else(|error| panic!("{name}: {error}"));
+            for (key, text) in read(file).as_object().unwrap() {
+                assert_eq!(gaps(&text.to_string()), gaps(&model[key].to_string()), "{name}: {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn says_when_it_is() {
+        let utc = |text: &str| text.parse::<DateTime<Utc>>().unwrap();
+        let (start, end) = (utc("2027-01-06T09:00:00Z"), utc("2027-01-06T10:00:00Z"));
+        assert_eq!(words(&lang("de")).time(start, end, "Europe/Berlin"), "Mittwoch, 6. Januar 2027, 10:00 bis 11:00 Uhr (Europe/Berlin)");
+        assert_eq!(words(&lang("en-GB")).time(start, end, "America/New_York"), "Wednesday, 6 January 2027, 04:00 to 05:00 (America/New York)");
+        assert_eq!(words(&lang("xx")).time(start, utc("2027-01-07T10:00:00Z"), "UTC"), "Wednesday, 6 January 2027, 09:00 to Thursday, 7 January 2027, 10:00 (UTC)");
+    }
+
+    #[test]
+    fn a_name_cannot_ask_for_more() {
+        assert_eq!(fill("{a} und {b}", &[("a", "{b}"), ("b", "x")]), "{b} und x");
+    }
+}

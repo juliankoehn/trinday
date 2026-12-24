@@ -283,7 +283,7 @@ describe("creating with the mouse", () => {
     await start()
     await user.keyboard("n")
     await user.type(await screen.findByRole("textbox", { name: "Title" }), "Trip")
-    await user.click(screen.getByRole("button", { name: "Pick start date" }))
+    await user.click(screen.getByRole("button", { name: "Pick: Start date" }))
     const target = `${today.slice(0, 7)}-15`
     const long = new Date(`${target}T00:00Z`).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
     await user.click(within(await screen.findByRole("dialog", { name: "Start date" })).getByRole("gridcell", { name: new RegExp(long) }))
@@ -294,7 +294,7 @@ describe("creating with the mouse", () => {
   test("the calendar follows a new event to another week", async () => {
     await start()
     await user.keyboard("n")
-    await user.click(await screen.findByRole("button", { name: "Pick start date" }))
+    await user.click(await screen.findByRole("button", { name: "Pick: Start date" }))
     const picker = within(await screen.findByRole("dialog", { name: "Start date" }))
     await user.click(picker.getByRole("button", { name: "Next month" }))
     const target = `${addMonths(today, 1).slice(0, 7)}-15`

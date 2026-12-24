@@ -132,6 +132,7 @@ export function website(leave = (to: string) => location.assign(to)): Shell {
       current: webAccount,
       picture: async () => null,
       signIn: () => {
+        sessionStorage.setItem("back", location.pathname)
         leave("/auth/sign-in")
         return new Promise(() => {})
       },
@@ -154,11 +155,13 @@ export function website(leave = (to: string) => location.assign(to)): Shell {
   }
 }
 
-/** Why the sign-in did not work, when the browser just came back from it. */
+/** Why the sign-in did not work, when the browser just came back from it. Also goes back to the page it started from. */
 export function returned(): string | undefined {
   const reason = new URLSearchParams(location.search).get("signIn")
+  const back = sessionStorage.getItem("back")
+  sessionStorage.removeItem("back")
+  if (location.pathname === "/") history.replaceState(null, "", back && /^\/(?!\/)/.test(back) ? back : "/")
   if (reason === null) return
-  history.replaceState(null, "", location.pathname)
   return t.signInFailures[reason as keyof typeof t.signInFailures] ?? t.signInFailures.failed
 }
 

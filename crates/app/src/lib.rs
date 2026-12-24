@@ -1,8 +1,11 @@
 //! Use cases and the one permission check. Identity and storage are traits.
 
 mod attempts;
+pub mod booking;
 pub mod mirror;
+pub mod post;
 pub mod sync;
+mod words;
 
 use std::fmt;
 use std::future::Future;
@@ -123,6 +126,8 @@ pub struct Snapshot {
     pub connections: Vec<sync::Connection>,
     /// Only when everything was asked for.
     pub mirrors: Vec<mirror::Mirror>,
+    /// Bookings that wait for the user. Only when everything was asked for.
+    pub requests: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -177,8 +182,8 @@ pub struct Profile {
 /// Marks a token as the key of a sign-in in a browser. Only the server puts it there, never a client.
 pub const WEB: &str = "web:";
 
-/// Proof that a user may use a workspace. Only `Service::authorize` can make one,
-/// and the store asks for it, so no use case can skip the check.
+/// Proof that a user may use a workspace. Only `Service::authorize` makes one for users; for people from outside
+/// there is `booking::Visit`. The store asks for it, so no use case can skip the check.
 #[derive(Debug, Clone, Copy)]
 pub struct Access {
     user_id: Uuid,
@@ -201,7 +206,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
@@ -250,7 +255,12 @@ pub struct Service<I, S, P> {
     store: S,
     provider: P,
     open: sync::Open,
-    attempts: attempts::Attempts,
+    attempts: attempts::Attempts<Uuid>,
+    counter: booking::Counter,
+    letters: post::Limits,
+    /// Calls when someone may have to hear about a booking.
+    posting: Notify,
+    mails: bool,
     /// Calls when an account may have become due.
     wake: Notify,
     /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
@@ -263,7 +273,12 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), posting: Notify::new(), mails: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+    }
+
+    /// Says to everyone that mail about bookings is sent.
+    pub fn with_mail(self) -> Self {
+        Self { mails: true, ..self }
     }
 
     pub async fn ready(&self) -> Result<(), Error> {

@@ -7,6 +7,7 @@ Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetr
 | Dienst | Zweck | Daten | Ort | Stand |
 | --- | --- | --- | --- | --- |
 | Hetzner | Server und Sicherungen | alle, Zugangsdaten verschlüsselt | Deutschland | in Betrieb |
+| Hetzner Webhosting | Mails über Buchungen senden und Antworten lesen | Name und E-Mail von Gast und Gastgeber, Titel, Zeit, Ort und Nachricht. Gelesene Antworten löscht der Server, Protokolle des Versands hebt Hetzner höchstens 7 Tage auf | Deutschland | wird eingerichtet |
 
 Die Anmeldung läuft mit FerrisKey auf unserem eigenen Server. Dort liegen Name, E-Mail, die Kennung des Google-Kontos und die IP-Adressen der Anmeldungen, bis der Nutzer sein Konto löscht.
 

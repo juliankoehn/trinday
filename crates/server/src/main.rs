@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use app::{Identity, Service};
 use caldav::{CalDav, Site};
+use mail::{Inbox, Mailer};
+use server::post::{Postman, collect_forever};
 use server::{DevIdentity, FerrisKey, OidcIdentity, Web, router_with};
 use store_pg::{MasterKey, PgStore};
 
@@ -42,7 +44,18 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
     let port = env::var("CALENDAR_PORT").map_or(Ok(4870), |port| port.parse::<u16>())?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
-    let service = Arc::new(Service::new(identity, store, CalDav::new(icloud()?)?));
+    let site = env::var("CALENDAR_WEB_URL").unwrap_or_default();
+    let mail = if site.is_empty() { None } else { mail()? };
+    let service = Service::new(identity, store, CalDav::new(icloud()?)?);
+    let service = Arc::new(if mail.is_some() { service.with_mail() } else { service });
+    match mail {
+        Some((postman, inbox)) => {
+            let postman = Arc::new(postman);
+            tokio::spawn(service.clone().post_forever(postman.clone(), site.trim_end_matches('/').to_owned()));
+            tokio::spawn(collect_forever(service.clone(), inbox));
+        }
+        None => tracing::warn!("no mailbox is set, nobody gets mail about bookings"),
+    }
     tokio::spawn(service.clone().sync_forever());
     let tidying = service.clone();
     tokio::spawn(async move {
@@ -63,6 +76,18 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>) -> Resul
         () = async { stop().await; tokio::time::sleep(Duration::from_secs(3)).await } => {}
     }
     Ok(())
+}
+
+/// The mailbox that writes about bookings and gets the answers. `None` without an address or a password.
+fn mail() -> Result<Option<(Postman, Inbox)>, Failure> {
+    let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+    let (Some(address), Some(password)) = (read("CALENDAR_MAIL_ADDRESS"), read("CALENDAR_MAIL_PASSWORD")) else { return Ok(None) };
+    let needed = |name: &str| read(name).ok_or(format!("{name} is not set"));
+    let port = |name: &str, usual: u16| read(name).map_or(Ok(usual), |port| port.parse::<u16>());
+    let user = read("CALENDAR_MAIL_USER").unwrap_or_else(|| address.clone());
+    let mailer = Mailer::new(&needed("CALENDAR_SMTP_HOST")?, port("CALENDAR_SMTP_PORT", 587)?, user.clone(), password.clone(), &address).ok_or("the settings for sending mail are wrong")?;
+    let inbox = Inbox::new(&needed("CALENDAR_IMAP_HOST")?, port("CALENDAR_IMAP_PORT", 993)?, user, password).ok_or("the settings for reading mail are wrong")?;
+    Ok(Some((Postman::new(mailer, address), inbox)))
 }
 
 /// The real one, unless a server on this computer stands in for it.

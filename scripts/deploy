@@ -14,7 +14,7 @@ usage: scripts/deploy <command>
   key              create the key that opens the backups, once, on this computer
   create           rent the server and its volume, and point the domain to it
   release          build a new image and put it on the server
-  secret           enter the secret of the Google client people sign in with
+  secret [mail]    enter the secret of the Google client people sign in with, or the password of the mailbox
   fetch            copy new backups and the encrypted master key to this computer
   restore <file>   put a backup in place of the data on the server
   status           show version, disk, health and the newest backup
@@ -111,9 +111,16 @@ case ${1:-} in
     ;;
   secret)
     load
-    read -rsp "Client secret: " secret; echo
-    printf 'GOOGLE_CLIENT_SECRET=%s\n' "$secret" | remote secret
-    echo "stored on the server, takes a few seconds until people can sign in"
+    case ${2:-google} in
+      google) secret=GOOGLE_CLIENT_SECRET prompt="Client secret" ;;
+      mail) secret=CALENDAR_MAIL_PASSWORD prompt="Password of ${TRINDAY_MAIL_ADDRESS:?is not set in $settings}" ;;
+      *) usage ;;
+    esac
+    # Without IFS= spaces around a pasted one are dropped.
+    read -rsp "$prompt: " value; echo
+    [ -n "$value" ] || { echo "nothing entered" >&2; exit 1; }
+    printf '%s=%s\n' "$secret" "$value" | remote secret
+    echo "stored on the server, which uses it in a few seconds"
     ;;
   logs) load; remote logs ;;
   fetch)

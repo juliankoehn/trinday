@@ -25,8 +25,10 @@ export type Settings = {
   hiddenHolidays: string[]
   /** `null` follows the system. */
   tz: string | null
+  /** `null` follows the system. Read by `i18n` before anything is drawn. */
+  language: string | null
 }
-const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null }
+const DEFAULTS: Settings = { theme: "light", preview: true, notify: true, background: true, remind: 10, remindAllDay: null, zones: [], weekends: true, hour: 54, place: null, moreHolidays: [], hiddenHolidays: [], tz: null, language: null }
 
 /** A zone this system does not know would break every time on screen. */
 function known(tz: string | null) {
@@ -59,6 +61,10 @@ export function useSettings() {
   // Before anything below reads the clock.
   useMemo(() => setViewTz(settings.tz), [settings.tz])
   useEffect(() => localStorage.setItem("settings", JSON.stringify(settings)), [settings])
+  const [language] = useState(settings.language)
+  useEffect(() => {
+    if (settings.language !== language) location.reload()
+  }, [settings.language])
   useEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)")
     const show = () => {

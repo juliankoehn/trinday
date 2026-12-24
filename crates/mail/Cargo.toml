@@ -1,0 +1,18 @@
+[package]
+name = "mail"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
+futures-util = "0.3.34"
+lettre = { version = "0.11", default-features = false, features = ["aws-lc-rs", "builder", "rustls-native-certs", "smtp-transport", "tokio1-rustls"] }
+mail-parser = { version = "1.0.6", default-features = false }
+rustls-native-certs = "0.8.5"
+tokio = { version = "1", features = ["net", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

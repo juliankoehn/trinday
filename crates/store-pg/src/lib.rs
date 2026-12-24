@@ -1,4 +1,6 @@
+mod booking;
 mod mirror;
+mod post;
 mod sync;
 mod vault;
 
@@ -77,7 +79,7 @@ impl Store for PgStore {
         }
         if !exists {
             let mut tx = self.begin(user_id, workspace_id).await?;
-            let created = sqlx::query("insert into app_user (id, issuer, subject) values ($1, $2, $3) on conflict do nothing")
+            let created = sqlx::query("insert into app_user (id, issuer, subject, email) values ($1, $2, $3, (select email from web_session where issuer = $2 and subject = $3 and email is not null order by issued_at desc limit 1)) on conflict do nothing")
                 .bind(user_id)
                 .bind(&subject.issuer)
                 .bind(&subject.subject)
@@ -126,7 +128,7 @@ impl Store for PgStore {
         let mut snapshot = read(&mut tx, access.workspace_id(), None).await?;
         // The user sees the events they stand for.
         snapshot.events.retain(|event| event.locked != Some(Lock::Copy));
-        Ok(Snapshot { mirrors: mirror::mirrors(&mut tx, access.workspace_id()).await?, connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
+        Ok(Snapshot { requests: booking::requests(&mut tx, access.workspace_id()).await?, mirrors: mirror::mirrors(&mut tx, access.workspace_id()).await?, connections: sync::connections(&mut tx, access.workspace_id()).await?, ..snapshot })
     }
 
     async fn apply(&self, access: Access, mut changes: ChangeSet) -> Result<Snapshot, Error> {
@@ -231,7 +233,9 @@ impl Store for PgStore {
     async fn keep_sign_in(&self, key: &str, Login { subject, issued_at }: &Login, profile: &Profile) -> Result<(), Error> {
         let keep = sqlx::query("insert into web_session (key, issuer, subject, name, email, issued_at, expires_at) values (sha256(convert_to($1, 'UTF8')), $2, $3, $4, $5, $6, now() + interval '30 days')");
         let keep = keep.bind(key).bind(&subject.issuer).bind(&subject.subject).bind(&profile.name).bind(&profile.email).bind(issued_at);
-        keep.execute(&self.pool).await.map(drop).map_err(hide)
+        keep.execute(&self.pool).await.map_err(hide)?;
+        let reach = sqlx::query("update app_user set email = $3 where issuer = $1 and subject = $2 and $3 is not null and email is distinct from $3");
+        reach.bind(&subject.issuer).bind(&subject.subject).bind(&profile.email).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
     async fn kept_sign_in(&self, key: &str) -> Result<Option<(Login, Profile)>, Error> {
@@ -303,7 +307,8 @@ async fn delete_event(tx: &mut Tx, ws: Uuid, id: Uuid, version: i64) -> Result<(
     delete(tx, "delete from event where workspace_id = $1 and id = $2 and version = $3", "select 1 from event where workspace_id = $1 and id = $2", ws, &[item]).await?;
     // If it comes back, its versions start anew.
     let forget = sqlx::query("update remote set version = 0 where workspace_id = $1 and event_id = $2").bind(ws).bind(id);
-    forget.execute(&mut **tx).await.map(drop).map_err(hide)
+    forget.execute(&mut **tx).await.map_err(hide)?;
+    booking::gone(tx, ws, id).await
 }
 
 fn written(rows: u64) -> Result<(), Error> {
@@ -374,7 +379,8 @@ async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> 
         .execute(&mut **tx)
         .await
         .map_err(hide)?;
-    written(done.rows_affected())
+    written(done.rows_affected())?;
+    booking::follow(tx, ws, event.id, &event.details.when).await
 }
 
 /// Everything in the workspace, or only the rows with the given ids.
@@ -396,6 +402,7 @@ async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot,
         events: events.iter().map(to_event).collect::<Result<_, _>>().map_err(hide)?,
         connections: vec![],
         mirrors: vec![],
+        requests: 0,
     })
 }
 

@@ -28,7 +28,9 @@ for target in server signin db web ops; do
   docker build -q --target "$target" -t "trinday/$target:build" "$context" >/dev/null
 done
 export TRINDAY_DOMAIN TRINDAY_APP TRINDAY_SIGNIN CALENDAR_AUDIENCE="${CALENDAR_AUDIENCE:?}" TRINDAY_GOOGLE_CLIENT_ID="${TRINDAY_GOOGLE_CLIENT_ID:?}"
+export TRINDAY_MAIL_ADDRESS="${TRINDAY_MAIL_ADDRESS:-}" TRINDAY_SMTP_HOST="${TRINDAY_SMTP_HOST:-}" TRINDAY_IMAP_HOST="${TRINDAY_IMAP_HOST:-}"
+[ -z "$TRINDAY_MAIL_ADDRESS" ] || : "${TRINDAY_SMTP_HOST:?}" "${TRINDAY_IMAP_HOST:?}"
 # shellcheck disable=SC2016 # envsubst wants the names themselves
-envsubst '$TRINDAY_DOMAIN $TRINDAY_APP $TRINDAY_SIGNIN $CALENDAR_AUDIENCE $TRINDAY_GOOGLE_CLIENT_ID' < trinday.yml > "$context/trinday.yml"
+envsubst '$TRINDAY_DOMAIN $TRINDAY_APP $TRINDAY_SIGNIN $CALENDAR_AUDIENCE $TRINDAY_GOOGLE_CLIENT_ID $TRINDAY_MAIL_ADDRESS $TRINDAY_SMTP_HOST $TRINDAY_IMAP_HOST' < trinday.yml > "$context/trinday.yml"
 "$root/.tools/bin/linuxkit" build --docker --format raw-bios --name trinday --dir "$out" "$context/trinday.yml"
 ls -la "$out"/trinday*

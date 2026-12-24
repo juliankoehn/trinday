@@ -90,6 +90,9 @@ services:
       - CALENDAR_SIGNIN_CLIENT_ID=trinday-server
       - CALENDAR_WEB_URL=https://${TRINDAY_APP}
       - CALENDAR_WEB_CLIENT_ID=trinday-web
+      - CALENDAR_MAIL_ADDRESS=${TRINDAY_MAIL_ADDRESS}
+      - CALENDAR_SMTP_HOST=${TRINDAY_SMTP_HOST}
+      - CALENDAR_IMAP_HOST=${TRINDAY_IMAP_HOST}
     binds:
       - /etc/resolv.conf:/etc/resolv.conf:ro
       - /var/data/secrets:/secrets:ro
