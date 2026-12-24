@@ -12,6 +12,9 @@ app=/Applications/Trinday.app
 has() { plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist" 2> /dev/null || echo none; }
 age() { plutil -replace CFBundleShortVersionString -string 0.0.1 "$app/Contents/Info.plist"; }
 
+{ echo "-----BEGIN PUBLIC KEY-----"; sed -n 's/^MAC_KEY=//p' site/src/assets/install.sh | fold -w 64; echo; echo "-----END PUBLIC KEY-----"; } | grep . | openssl ec -pubin -noout > "$work/out" 2>&1
+check "has a key that macOS can read" $? 0
+
 INSTALLER_KEY=$(openssl ecparam -name prime256v1 -genkey -noout); export INSTALLER_KEY
 public=$(printf '%s\n' "$INSTALLER_KEY" | openssl ec -pubout 2> /dev/null | grep -v -- ----- | tr -d '\n')
 sed "s|^MAC_KEY=.*|MAC_KEY=$public|" site/src/assets/install.sh > "$work/install.sh"

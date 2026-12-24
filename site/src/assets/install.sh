@@ -11,7 +11,7 @@ set -eu
 # The key that the app checks its updates with, see apps/desktop/tauri.package.json.
 KEY=RWSgrKZaSksDC0qT4vAQZO0E/iK6y8mifJ4+OqNSGei1kbOH4szliOVq
 # The openssl of macOS cannot use that key, so scripts/sign-installer has another one.
-MAC_KEY=
+MAC_KEY=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKx3fS4sUUNtUGCedN4wZD3Ygc4d2UbJOdGzhU1bQf/7TSeHNWSZ+IHXToX0ULTSZOmeTvAiJvVDPlbKRKurpRA==
 NEWEST=https://github.com/juliankoehn/trinday/releases/latest/download
 WEB=https://app.trinday.com
 
