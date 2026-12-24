@@ -461,11 +461,18 @@ async fn invites_by_mail() {
     world.out.fault.store(0, Ordering::Relaxed);
     sqlx::query("update invitation_job set due_at = now()").execute(world.store.pool()).await.unwrap();
     let [letter] = &sent().await[..] else { panic!("one mail") };
-    assert_eq!((letter.to.as_str(), letter.from.as_str(), letter.subject.as_str()), (GUEST, "Ada über Trinday", "Einladung ins Team Praxis <Nord>"));
+    assert_eq!((letter.to.as_str(), letter.from.as_str(), letter.subject.as_str()), (GUEST, "Trinday", "Einladung ins Team Praxis <Nord>"));
     assert!(letter.text.contains(&format!("https://app.test/join#{key}")) && letter.html.contains(&format!("https://app.test/join#{key}")));
     assert!(letter.html.contains("Praxis &lt;Nord&gt;") && !letter.html.contains("<Nord>"));
     assert_eq!(secrets().await, (0, false));
     assert!(sent().await.is_empty());
+
+    // When it comes back, whoever invited them sees that.
+    let id: Uuid = letter.id[..36].parse().unwrap();
+    let back = |about: Uuid| Incoming { id: None, from: "mailer-daemon@example.com".into(), about: vec![about], automatic: true, bounce: true, calendar: None, text: String::new() };
+    assert_eq!(world.service.receive(back(Uuid::new_v4())).await, Ok(false));
+    assert_eq!(world.service.receive(back(id)).await, Ok(true));
+    assert_eq!(secrets().await, (0, true));
 
     // One that was replaced or withdrawn is not sent, and a refused one is marked.
     invite("b@example.com").await;

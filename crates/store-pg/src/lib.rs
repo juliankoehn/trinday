@@ -39,7 +39,7 @@ impl PgStore {
     async fn begin(&self, user_id: Uuid, workspace_id: Uuid) -> Result<Tx, Error> {
         // Later reads see the state of the first one, so an event never arrives without its calendar.
         let mut tx = self.pool.begin_with("begin isolation level repeatable read").await.map_err(hide)?;
-        sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true)")
+        sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true), set_config('app.teams', 'on', true)")
             .bind(user_id.to_string())
             .bind(workspace_id.to_string())
             .execute(&mut *tx)

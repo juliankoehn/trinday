@@ -227,8 +227,47 @@ async fn names_and_addresses_have_to_make_sense() {
         assert_eq!(ada.call("POST", "teams", Some(json!({ "name": name, "own": "Ada" }))).await.0, 422);
         assert_eq!(ada.ask(&team, json!({ "action": "rename", "name": name })).await.0, 422);
     }
+    for name in ["https://x.example", "WWW.example.com", "a\u{202e}b"] {
+        assert_eq!(ada.ask(&team, json!({ "action": "callMe", "name": name })).await.0, 422);
+    }
+    assert_eq!(ada.ask(&team, json!({ "action": "callMe", "name": "Zoë O’Neill 👩‍⚕️" })).await.0, 200);
     for email in ["", "a", "a@b\r\nBcc: c@d", "A@example.com"] {
         assert_eq!(ada.invite(&team, email, "member").await.0, 422);
     }
     assert_eq!(ada.invite(&team, "a@example.com", "owner").await.0, 422);
+}
+
+#[tokio::test]
+async fn nobody_belongs_to_more_than_twenty() {
+    let (api, a, b) = api().await;
+    let (ada, ben) = (User::open(&api, &a).await, User::open(&api, &b).await);
+    let mut team = String::new();
+    for _ in 0..19 {
+        team = ada.found().await;
+    }
+    let one = || ada.call("POST", "teams", Some(json!({ "name": "a", "own": "a" })));
+    let all = tokio::join!(one(), one(), one());
+    assert!([all.0.0, all.1.0, all.2.0].iter().filter(|status| **status == 200).count() <= 1);
+    let _ = one().await;
+    assert_eq!(ada.call("GET", "teams", None).await.1.as_array().unwrap().len(), 20);
+    assert_eq!(one().await.0, 429);
+    let other = ben.found().await;
+    assert_eq!(ada.join(&ben.key(&other, "member").await).await.0, 429);
+    assert_eq!(ada.join(&ada.key(&team, "member").await).await.0, 200, "they are in that one already");
+}
+
+/// After an update went wrong the version before teams runs again, with these queries.
+#[tokio::test]
+async fn the_version_before_teams_never_sees_one() {
+    let (api, a, _) = api().await;
+    let ada = User::open(&api, &a).await;
+    for _ in 0..8 {
+        ada.found().await;
+    }
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let mut tx = store.pool().begin().await.unwrap();
+    let user: Uuid = sqlx::query_scalar("select id from app_user where subject = $1").bind(&a).fetch_one(&mut *tx).await.unwrap();
+    sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true)").bind(user.to_string()).bind(Uuid::nil().to_string()).execute(&mut *tx).await.unwrap();
+    let seen: Vec<Uuid> = sqlx::query_scalar("select workspace_id from membership").fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(seen, [ada.workspace.parse::<Uuid>().unwrap()]);
 }

@@ -334,11 +334,12 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         let credentials = join_all(connections.iter().map(|connection| self.store.credential(access, connection.id, "disconnect"))).await;
         let deletes = self.identity.deletes();
         let mut done = self.store.erase(access, &subject, deletes).await;
-        for _ in 0..3 {
-            // A change was saved at the same moment.
+        for turn in 1..10 {
+            // A change was saved at the same moment, here or in one of their teams.
             if done != Err(Error::Stale) {
                 break;
             }
+            tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
             done = self.store.erase(access, &subject, deletes).await;
         }
         done?;

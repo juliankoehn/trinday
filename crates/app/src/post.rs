@@ -133,7 +133,7 @@ pub(crate) struct Limits {
     guests: Attempts<String>,
     hosts: Attempts<String>,
     pages: Attempts<Uuid>,
-    all: Attempts<()>,
+    pub(crate) all: Attempts<()>,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -149,11 +149,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Runs as long as the server does. `site` is where the public pages are.
     pub async fn post_forever(self: Arc<Self>, post: Arc<impl Post>, site: String) {
         loop {
-            if let Err(error) = self.invite_due(&*post, &site).await {
-                tracing::warn!(%error, "invitations could not be sent");
-            }
             if let Err(error) = self.post_due(&*post, &site).await {
                 tracing::warn!(%error, "mail about bookings could not be sent");
+            }
+            if let Err(error) = self.invite_due(&*post, &site).await {
+                tracing::warn!(%error, "invitations could not be sent");
             }
             let _ = timeout(Duration::from_secs(15), self.posting.notified()).await;
         }
@@ -256,7 +256,14 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 break;
             }
         }
-        let Some((visit, id)) = found else { return Ok(false) };
+        let Some((visit, id)) = found else {
+            for id in mail.about.iter().filter(|_| mail.bounce).take(5) {
+                if self.store.invitation_returned(*id).await? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        };
         let Some(draft) = self.store.draft(visit, id).await? else { return Ok(false) };
         if mail.bounce {
             self.store.undelivered(visit, id).await?;

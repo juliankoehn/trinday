@@ -147,6 +147,8 @@ pub trait TeamStore: Send + Sync + 'static {
     /// Nothing when it is gone or no longer valid.
     fn invitation_draft(&self, job: &Job) -> impl Future<Output = Result<Option<Draft>, Error>> + Send;
     fn invitation_done(&self, job: &Job, arrived: bool) -> impl Future<Output = Result<(), Error>> + Send;
+    /// The mail with it came back. Says whether there is such an invitation.
+    fn invitation_returned(&self, id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
     fn invitation_later(&self, job: &Job, pause: Duration) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
@@ -154,16 +156,21 @@ pub trait TeamStore: Send + Sync + 'static {
 pub(crate) struct Limits {
     users: Attempts<Uuid>,
     addresses: Attempts<String>,
+    /// Every change of a team makes others in it wait, so this one is for ten minutes.
+    commands: Attempts<Uuid>,
 }
 impl Default for Limits {
     fn default() -> Self {
-        Self { users: Attempts::within(DAY, 50), addresses: Attempts::within(DAY, 5) }
+        Self { users: Attempts::within(DAY, 50), addresses: Attempts::within(DAY, 5), commands: Attempts::new(200) }
     }
 }
 
 fn valid_name(name: &Text) -> bool {
     let name = name.expose();
-    name.trim() == name && (1..=60).contains(&name.chars().count()) && !name.chars().any(char::is_control)
+    // It goes out in our mail to people who may not know the sender, so it must not lead anywhere or hide anything.
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    let link = name.contains("://") || name.to_lowercase().contains("www.");
+    name.trim() == name && (1..=60).contains(&name.chars().count()) && !link && !name.chars().any(hidden)
 }
 
 impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
@@ -189,6 +196,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Nothing when the user no longer belongs to it.
     pub async fn manage_team(&self, token: &str, workspace_id: Uuid, team: Uuid, command: Command) -> Result<Option<View>, Error> {
         let access = self.authorize(token, workspace_id).await?;
+        self.inviting.commands.take(access.user_id)?;
         let seat = self.seat(access, team).await?;
         if seat.role != Role::Admin && !command.is_for_everyone() {
             return Err(Error::Refused);
@@ -244,24 +252,21 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         Ok(Seat { user_id: access.user_id, team_id, role })
     }
 
+    /// Sends some of what is due, the rest comes with the next call. So mail about bookings never waits long.
     pub async fn invite_due(&self, post: &impl Post, site: &str) -> Result<(), Error> {
-        loop {
-            let jobs = self.store.invitations_due(LEASE, 10).await?;
-            if jobs.is_empty() {
-                return Ok(());
-            }
-            for job in jobs {
-                let sent = match self.store.invitation_draft(&job).await {
-                    Ok(Some(draft)) => post.send(letter(&draft, job.invitation, site)).await,
-                    Ok(None) => Ok(()),
-                    Err(_) => Err(Unsent::Later),
-                };
-                match sent {
-                    Err(Unsent::Later) if job.failures < MOST_FAILURES => self.store.invitation_later(&job, Duration::from_secs(60 << job.failures.clamp(0, 8))).await?,
-                    sent => self.store.invitation_done(&job, sent.is_ok()).await?,
-                }
+        for job in self.store.invitations_due(LEASE, 10).await? {
+            let sent = match self.store.invitation_draft(&job).await {
+                Ok(Some(_)) if !self.letters.all.has_room(&()) => Err(Unsent::Later),
+                Ok(Some(draft)) => post.send(letter(&draft, job.invitation, site)).await.inspect(|()| _ = self.letters.all.take(())),
+                Ok(None) => Ok(()),
+                Err(_) => Err(Unsent::Later),
+            };
+            match sent {
+                Err(Unsent::Later) if job.failures < MOST_FAILURES => self.store.invitation_later(&job, Duration::from_secs(60 << job.failures.clamp(0, 8))).await?,
+                sent => self.store.invitation_done(&job, sent.is_ok()).await?,
             }
         }
+        Ok(())
     }
 }
 
@@ -272,5 +277,5 @@ fn letter(draft: &Draft, id: Uuid, site: &str) -> Letter {
     // Behind the `#`, so that it does not end up in the logs of any server.
     let button = (w.see_invitation.as_str(), format!("{site}/join#{}", draft.key.expose()));
     let (text, html) = write(&draft.lang, &fill(lead, &values), &[], None, Some(&button), &w.invited_foot);
-    Letter { to: draft.email.expose().to_owned(), from: fill(&w.via, &[("host", inviter)]), reply_to: None, id: format!("{id}.0"), subject: fill(subject, &values), text, html, invite: None }
+    Letter { to: draft.email.expose().to_owned(), from: "Trinday".into(), reply_to: None, id: format!("{id}.0"), subject: fill(subject, &values), text, html, invite: None }
 }

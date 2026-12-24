@@ -75,8 +75,10 @@ async fn find(tx: &mut Tx, key: &str) -> Result<(Uuid, Uuid), Error> {
     Ok((row.get(0), row.get(1)))
 }
 
-async fn has_room(tx: &mut Tx, user: Uuid) -> Result<(), Error> {
-    let teams = sqlx::query("select count(*) from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.kind = 'team'").bind(user);
+/// Whether the user may belong to one team more. Their own workspace keeps two requests at once apart.
+async fn has_room(tx: &mut Tx, access: Access) -> Result<(), Error> {
+    sqlx::query("update workspace set revision = revision + 1 where id = $1").bind(access.workspace_id()).execute(&mut **tx).await.map_err(hide)?;
+    let teams = sqlx::query("select count(*) from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.kind = 'team'").bind(access.user_id());
     if teams.fetch_one(&mut **tx).await.map_err(hide)?.get::<i64, _>(0) < MOST_TEAMS { Ok(()) } else { Err(Error::TooMany) }
 }
 
@@ -90,10 +92,11 @@ impl TeamStore for PgStore {
 
     async fn found_team(&self, access: Access, founding: &Founding) -> Result<Uuid, Error> {
         let team = Uuid::new_v4();
-        let mut tx = self.begin(access.user_id(), team).await?;
-        has_room(&mut tx, access.user_id()).await?;
+        let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        has_room(&mut tx, access).await?;
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(team.to_string()).execute(&mut *tx).await.map_err(hide)?;
         sqlx::query("insert into workspace (id, kind, name) values ($1, 'team', $2)").bind(team).bind(founding.name.expose()).execute(&mut *tx).await.map_err(hide)?;
-        let join = sqlx::query("insert into membership (workspace_id, user_id, role, name) values ($1, $2, 'admin', $3)");
+        let join = sqlx::query("insert into membership (workspace_id, user_id, team, role, name) values ($1, $2, true, 'admin', $3)");
         join.bind(team).bind(access.user_id()).bind(founding.own.expose()).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)?;
         Ok(team)
@@ -196,11 +199,14 @@ impl TeamStore for PgStore {
         let user = access.user_id();
         let mut tx = self.begin(user, access.workspace_id()).await?;
         let (team, invitation) = find(&mut tx, key).await?;
-        has_room(&mut tx, user).await?;
+        let inside = sqlx::query("select 1 from membership where workspace_id = $1 and user_id = $2").bind(team).bind(user);
+        if inside.fetch_optional(&mut *tx).await.map_err(hide)?.is_none() {
+            has_room(&mut tx, access).await?;
+        }
         enter(&mut tx, team).await?;
         let used = sqlx::query("delete from invitation where workspace_id = $1 and id = $2 returning role").bind(team).bind(invitation);
         let used = used.fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
-        let join = sqlx::query("insert into membership (workspace_id, user_id, role, name) values ($1, $2, $3, $4) on conflict do nothing");
+        let join = sqlx::query("insert into membership (workspace_id, user_id, team, role, name) values ($1, $2, true, $3, $4) on conflict do nothing");
         join.bind(team).bind(user).bind(used.get::<&str, _>(0)).bind(name.expose()).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)?;
         Ok(team)
@@ -236,6 +242,17 @@ impl TeamStore for PgStore {
         note.bind(job.team).bind(job.invitation).bind(arrived).execute(&mut *tx).await.map_err(hide)?;
         sqlx::query("delete from invitation_job where workspace_id = $1 and invitation_id = $2").bind(job.team).bind(job.invitation).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
+    }
+
+    async fn invitation_returned(&self, id: Uuid) -> Result<bool, Error> {
+        let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
+        sqlx::query("select set_config('app.returned', $1, true)").bind(id.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        let Some(row) = sqlx::query("select workspace_id from invitation where id = $1").bind(id).fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(false) };
+        let team: Uuid = row.get(0);
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(team.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        sqlx::query("update invitation set undelivered = true where workspace_id = $1 and id = $2").bind(team).bind(id).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)?;
+        Ok(true)
     }
 
     async fn invitation_later(&self, job: &Job, pause: Duration) -> Result<(), Error> {
