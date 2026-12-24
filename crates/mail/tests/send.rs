@@ -40,6 +40,7 @@ fn mail() -> Mail {
         to: "gast@example.com".into(),
         from: "Ada\r\nBcc: other@example.com".into(),
         reply_to: Some("ada@example.com".into()),
+        id: "0b1c.2".into(),
         subject: "Kennenlernen\r\nBcc: other@example.com".into(),
         text: "Hallo".into(),
         html: "<p>Hallo</p>".into(),
@@ -54,7 +55,7 @@ async fn sends_text_page_and_invitation() {
     mailer.send(mail()).await.unwrap();
     drop(mailer);
     let said = said.await.unwrap();
-    for part in ["MAIL FROM:<termine@example.org>", "RCPT TO:<gast@example.com>", "Reply-To: ada@example.com", "text/plain", "text/html", "method=REQUEST", "filename=\"invite.ics\"", "multipart/alternative"] {
+    for part in ["MAIL FROM:<termine@example.org>", "RCPT TO:<gast@example.com>", "Reply-To: ada@example.com", "text/plain", "text/html", "method=REQUEST", "filename=\"invite.ics\"", "Message-ID: <0b1c.2@example.org>", "Auto-Submitted: auto-generated", "multipart/alternative"] {
         assert!(said.contains(part), "{part} is missing in\n{said}");
     }
     assert!(!said.lines().any(|line| line.starts_with("Bcc")), "{said}");

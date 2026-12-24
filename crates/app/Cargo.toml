@@ -10,6 +10,7 @@ chrono = { version = "0.4", default-features = false, features = ["now", "serde"
 domain = { path = "../domain" }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["serde", "v4"] }

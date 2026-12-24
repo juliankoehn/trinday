@@ -1,0 +1,333 @@
+//! Mail about bookings, from the page of the visitor to the answer of their calendar.
+mod common;
+
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex as Shared};
+
+use app::Service;
+use app::post::{Incoming, Letter, Post, Unsent};
+use axum::Router;
+use caldav::CalDav;
+use common::host::{Host, text, wednesday};
+use common::{database, master, nowhere};
+use mail::Inbox;
+use serde_json::{Value, json};
+use server::post::collect;
+use server::{DevIdentity, router};
+use store_pg::PgStore;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::sync::{Mutex, MutexGuard};
+use uuid::Uuid;
+
+/// Whoever sends takes everything that is due, also of another test.
+static ALONE: Mutex<()> = Mutex::const_new(());
+const GUEST: &str = "gast@example.com";
+const US: &str = "termine@trinday.test";
+
+#[derive(Default)]
+struct Outbox {
+    letters: Shared<Vec<Letter>>,
+    /// 1 for later, 2 for refused.
+    fault: AtomicU8,
+}
+impl Post for Outbox {
+    fn address(&self) -> &str {
+        US
+    }
+    async fn send(&self, letter: Letter) -> Result<(), Unsent> {
+        match self.fault.load(Ordering::Relaxed) {
+            1 => return Err(Unsent::Later),
+            2 => return Err(Unsent::Refused),
+            _ => {}
+        }
+        self.letters.lock().unwrap().push(letter);
+        Ok(())
+    }
+}
+
+struct World {
+    service: Arc<Service<DevIdentity, PgStore, CalDav>>,
+    store: PgStore,
+    api: Router,
+    token: String,
+    host: String,
+    out: Outbox,
+    _alone: MutexGuard<'static, ()>,
+}
+impl World {
+    async fn new() -> Self {
+        let alone = ALONE.lock().await;
+        let store = PgStore::connect(&database(), master()).await.unwrap();
+        sqlx::query("delete from booking_job").execute(store.pool()).await.unwrap();
+        let token = Uuid::new_v4().to_string();
+        let service = Arc::new(Service::new(DevIdentity::new([(token.clone(), token.clone())]), PgStore::connect(&database(), master()).await.unwrap(), nowhere()).with_mail());
+        Self { api: router(service.clone()), service, store, host: format!("{token}@example.org"), token, out: Outbox::default(), _alone: alone }
+    }
+    async fn open(&self) -> Host<'_> {
+        let host = Host::open(&self.api, &self.token).await;
+        sqlx::query("update app_user set email = $1 where subject = $2").bind(&self.host).bind(&self.token).execute(self.store.pool()).await.unwrap();
+        self.page(&host, true, "de").await;
+        host
+    }
+    async fn page(&self, host: &Host<'_>, notify: bool, lang: &str) {
+        host.ask(json!({ "action": "savePage", "page": { "handle": host.handle, "name": "Ada", "ignored": [], "notify": notify, "lang": lang }, "tz": "Europe/Berlin", "hours": "x" })).await;
+    }
+    /// What went out since the last time: to the guest, and to the host.
+    async fn sent(&self) -> (Vec<Letter>, Vec<Letter>) {
+        self.service.post_due(&self.out, "https://app.test").await.unwrap();
+        std::mem::take(&mut *self.out.letters.lock().unwrap()).into_iter().partition(|letter| letter.to != self.host)
+    }
+    async fn hurry(&self) {
+        sqlx::query("update booking_job set due_at = now()").execute(self.store.pool()).await.unwrap();
+    }
+    async fn waiting(&self) -> i64 {
+        sqlx::query_scalar("select count(*) from booking_job").fetch_one(self.store.pool()).await.unwrap()
+    }
+    async fn receive(&self, mail: Incoming) -> bool {
+        self.service.receive(&self.out, mail).await.unwrap()
+    }
+}
+fn subjects(letters: &[Letter]) -> Vec<&str> {
+    letters.iter().map(|letter| letter.subject.as_str()).collect()
+}
+fn ics(letter: &Letter) -> (&'static str, String) {
+    let (method, text) = letter.invite.as_ref().expect("an invitation");
+    (method, text.replace("\r\n ", ""))
+}
+fn id(booking: &Value) -> Uuid {
+    booking["id"].as_str().unwrap().parse().unwrap()
+}
+fn reply(booking: Uuid, answer: &str, from: &str) -> String {
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:{booking}@trinday\r\nSEQUENCE:1\r\nATTENDEE;PARTSTAT={answer}:mailto:{from}\r\nCOMMENT:Leider krank\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+}
+fn answer(booking: Uuid) -> Incoming {
+    Incoming { from: GUEST.into(), about: vec![booking], automatic: false, bounce: false, calendar: None, text: String::new() }
+}
+
+#[tokio::test]
+async fn everyone_hears_about_every_change() {
+    let world = World::new().await;
+    let host = world.open().await;
+    let (_, booked) = host.book("10:00").await;
+    assert_eq!(booked["ticket"]["mail"], true);
+    let (guest, own) = world.sent().await;
+    assert_eq!((guest.len(), own.len()), (1, 1));
+    assert_eq!((guest[0].to.as_str(), guest[0].reply_to.as_deref()), (GUEST, Some(US)));
+    let key = booked["key"].as_str().unwrap();
+    assert!(guest[0].text.contains(&format!("https://app.test/b#{key}")), "{}", guest[0].text);
+    // Without a language of theirs we have, it is English.
+    assert_eq!((subjects(&guest), subjects(&own)), (vec!["Confirmed: Gespräch"], vec!["Neue Buchung: Gespräch · Gast"]));
+    assert!(!guest[0].text.contains("Gast") && !guest[0].text.contains("Hallo"), "nothing they typed");
+    assert!(guest[0].text.contains("Asia/Tokyo") && own[0].text.contains("Hallo"));
+    assert_eq!(own[0].reply_to.as_deref(), Some(GUEST));
+    let (method, first) = ics(&guest[0]);
+    assert_eq!(method, "REQUEST");
+    assert!(first.contains("SEQUENCE:1\r\n") && first.contains(&format!("ORGANIZER;CN=\"Ada\":mailto:{US}")), "{first}");
+    assert_eq!(world.sent().await.0.len() + world.waiting().await as usize, 0, "only once");
+
+    host.wish(&booked["key"], json!({ "action": "move", "start": text(wednesday("14:00")) })).await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((subjects(&guest), subjects(&own)), (vec!["Moved: Gespräch"], vec!["Verschoben: Gespräch · Gast"]));
+    let (method, second) = ics(&guest[0]);
+    let uid = |text: &str| text.lines().find(|line| line.starts_with("UID")).unwrap().to_owned();
+    assert_eq!((method, uid(&second)), ("REQUEST", uid(&first)));
+    assert!(second.contains("SEQUENCE:2\r\n") && second.contains("T140000Z"));
+
+    host.wish(&booked["key"], json!({ "action": "cancel", "reason": "Krank" })).await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((subjects(&guest), subjects(&own)), (vec!["Cancelled: Gespräch"], vec!["Abgesagt: Gespräch · Gast"]));
+    assert_eq!(ics(&guest[0]).0, "CANCEL");
+    assert!(own[0].text.contains("Krank") && !guest[0].text.contains("Krank"));
+}
+
+#[tokio::test]
+async fn pressing_no_in_the_mail_program_cancels() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    let booking = id(&host.bookings().await[0]);
+    world.sent().await;
+    assert_eq!(host.events().await.len(), 1);
+
+    let mail = format!(
+        "From: Gast <Gast@Example.com>\r\nTo: {US}\r\nSubject: Abgelehnt\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nLeider krank\r\n--b\r\nContent-Type: text/calendar; method=REPLY\r\n\r\n{}--b--\r\n",
+        reply(booking, "DECLINED", "GAST@example.com")
+    );
+    let (port, said) = mailbox(vec![mail, "From: spam@example.com\r\nSubject: Hi\r\n\r\nKauf das\r\n".into()]).await;
+    collect(&world.service, &world.out, &Inbox::local(port, "termine".into(), "geheim \"x\"".into())).await.unwrap();
+    let said = said.await.unwrap();
+    assert!(said.contains("UID STORE 1 +FLAGS.SILENT (\\Seen \\Deleted)") && said.contains("UID STORE 2 +FLAGS.SILENT (\\Seen)") && said.contains("EXPUNGE"), "{said}");
+
+    assert!(host.events().await.is_empty(), "the time is free again");
+    assert!(host.free().await.contains(&"10:00".into()));
+    let seen = &host.bookings().await[0];
+    assert_eq!((&seen["status"], &seen["reason"]), (&json!("cancelled"), &json!("Leider krank")));
+    let (guest, own) = world.sent().await;
+    assert_eq!((ics(&guest[0]).0, subjects(&own)), ("CANCEL", vec!["Abgesagt: Gespräch · Gast"]));
+    assert!(own[0].text.contains("Leider krank"));
+    // The same answer again changes nothing.
+    assert!(world.receive(Incoming { calendar: Some(reply(booking, "DECLINED", GUEST)), ..answer(booking) }).await);
+    assert_eq!(world.sent().await.1.len(), 0);
+}
+
+/// A mailbox with these new mails, for one visit.
+async fn mailbox(mails: Vec<String>) -> (u16, tokio::task::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let said = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let (mut lines, mut said) = (BufReader::new(read).lines(), String::new());
+        write.write_all(b"* OK ready\r\n").await.unwrap();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let (tag, command) = line.split_once(' ').unwrap();
+            said.push_str(command);
+            said.push('\n');
+            let data = if command.starts_with("SELECT") {
+                format!("* {} EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n", mails.len())
+            } else if command.starts_with("UID SEARCH") {
+                format!("* SEARCH {}\r\n", (1..=mails.len()).map(|n| n.to_string()).collect::<Vec<_>>().join(" "))
+            } else if let Some(rest) = command.strip_prefix("UID FETCH ") {
+                let n: usize = rest.split(' ').next().unwrap().parse().unwrap();
+                format!("* {n} FETCH (UID {n} BODY[]<0> {{{}}}\r\n{})\r\n", mails[n - 1].len(), mails[n - 1])
+            } else {
+                String::new()
+            };
+            write.write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
+            if command == "LOGOUT" {
+                break;
+            }
+        }
+        let _ = write.shutdown().await;
+        let _ = lines.into_inner().read_to_end(&mut vec![]).await;
+        said
+    });
+    (port, said)
+}
+
+#[tokio::test]
+async fn only_the_guest_can_answer() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    let booking = id(&host.bookings().await[0]);
+    world.sent().await;
+    let other = "other@example.com";
+    assert!(!world.receive(Incoming { from: other.into(), calendar: Some(reply(booking, "DECLINED", other)), ..answer(booking) }).await);
+    assert!(!world.receive(answer(Uuid::new_v4())).await);
+    assert!(!world.receive(Incoming { calendar: Some("BEGIN:VCALENDAR".into()), about: vec![], ..answer(booking) }).await);
+    assert_eq!(host.bookings().await[0]["status"], "accepted");
+    // A yes is only noted.
+    assert!(world.receive(Incoming { calendar: Some(reply(booking, "ACCEPTED", GUEST)), ..answer(booking) }).await);
+    assert_eq!(host.bookings().await[0]["answer"], "accepted");
+    assert_eq!(world.sent().await.0.len(), 0);
+}
+
+#[tokio::test]
+async fn words_reach_the_host() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    let booking = id(&host.bookings().await[0]);
+    world.sent().await;
+    assert!(world.receive(Incoming { text: "Darf mein Kollege mit?\n\nOn Wed Ada wrote:\n> Hello".into(), ..answer(booking) }).await);
+    let (_, own) = world.sent().await;
+    assert_eq!(subjects(&own), ["Nachricht: Gespräch · Gast"]);
+    assert!(own[0].text.contains("Darf mein Kollege mit?") && !own[0].text.contains("> Hello"));
+    assert_eq!(host.bookings().await[0]["said"], "Darf mein Kollege mit?");
+    // Notes of absence bother nobody, and a mail that did not arrive is shown.
+    assert!(world.receive(Incoming { automatic: true, text: "Urlaub".into(), ..answer(booking) }).await);
+    assert_eq!(world.sent().await.1.len(), 0);
+    assert_eq!(host.bookings().await[0]["undelivered"], false);
+    assert!(world.receive(Incoming { from: "mailer-daemon@example.com".into(), automatic: true, bounce: true, ..answer(booking) }).await);
+    assert_eq!(host.bookings().await[0]["undelivered"], true);
+}
+
+#[tokio::test]
+async fn an_event_only_the_host_can_remove_stays() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    let booking = id(&host.bookings().await[0]);
+    world.sent().await;
+    let mut event = host.events().await.remove(0);
+    event["rule"] = json!("FREQ=WEEKLY");
+    host.user.change(json!({ "events": { "upsert": [event] } })).await;
+    assert!(world.receive(Incoming { calendar: Some(reply(booking, "DECLINED", GUEST)), ..answer(booking) }).await);
+    let (_, own) = world.sent().await;
+    assert_eq!(own.len(), 1);
+    assert!(own[0].text.contains("Bitte lösch ihn selbst") && own[0].text.contains("Leider krank"));
+    assert_eq!(host.events().await.len(), 1);
+}
+
+#[tokio::test]
+async fn changes_in_the_calendar_reach_the_guest() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    world.sent().await;
+    let mut event = host.events().await.remove(0);
+    let local = |time| text(wednesday(time))[..16].to_owned();
+    event["when"] = json!({ "kind": "timed", "start": local("15:00"), "end": local("16:00"), "tz": "UTC" });
+    let (_, saved) = host.user.change(json!({ "events": { "upsert": [event] } })).await;
+    assert_eq!(world.sent().await.0.len(), 0, "they may still be dragging it");
+    world.hurry().await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((subjects(&guest), own.len()), (vec!["Moved: Gespräch"], 0));
+    let mut event = saved["events"][0].clone();
+    event["location"] = json!("Büro 7");
+    let (_, saved) = host.user.change(json!({ "events": { "upsert": [event] } })).await;
+    world.hurry().await;
+    let (guest, _) = world.sent().await;
+    assert_eq!(subjects(&guest), ["Changed: Gespräch"]);
+    assert!(ics(&guest[0]).1.contains("LOCATION:Büro 7"));
+    let event = &saved["events"][0];
+    host.user.change(json!({ "events": { "delete": [{ "id": event["id"], "version": event["version"] }] } })).await;
+    world.hurry().await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((subjects(&guest), ics(&guest[0]).0, own.len()), (vec!["Cancelled: Gespräch"], "CANCEL", 0));
+}
+
+#[tokio::test]
+async fn a_request_becomes_an_invitation_with_the_yes() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.save(json!({ "confirm": true })).await;
+    world.page(&host, true, "en").await;
+    host.book("10:00").await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((subjects(&guest), subjects(&own)), (vec!["Requested: Gespräch"], vec!["New request: Gespräch · Gast"]));
+    assert!(guest[0].invite.is_none());
+    host.ask(json!({ "action": "accept", "id": host.bookings().await[0]["id"] })).await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((subjects(&guest), ics(&guest[0]).0, own.len()), (vec!["Confirmed: Gespräch"], "REQUEST", 0));
+    host.book("12:00").await;
+    world.sent().await;
+    let second = host.bookings().await.into_iter().find(|booking| booking["status"] == "pending").unwrap();
+    host.ask(json!({ "action": "decline", "id": second["id"], "reason": "Urlaub" })).await;
+    let (guest, _) = world.sent().await;
+    assert_eq!(subjects(&guest), ["Declined: Gespräch"]);
+    assert!(guest[0].text.contains("Urlaub") && guest[0].invite.is_none());
+}
+
+#[tokio::test]
+async fn trouble_with_the_mail_service_loses_nothing() {
+    let world = World::new().await;
+    let host = world.open().await;
+    world.page(&host, false, "de").await;
+    host.book("10:00").await;
+    world.out.fault.store(1, Ordering::Relaxed);
+    assert_eq!(world.sent().await.0.len(), 0);
+    assert_eq!(world.waiting().await, 1);
+    world.out.fault.store(0, Ordering::Relaxed);
+    world.hurry().await;
+    let (guest, own) = world.sent().await;
+    assert_eq!((guest.len(), own.len()), (1, 0), "the host wants no mail");
+    assert_eq!(world.waiting().await, 0);
+    world.out.fault.store(2, Ordering::Relaxed);
+    let (_, booked) = host.book("12:00").await;
+    world.sent().await;
+    assert_eq!(world.waiting().await, 0);
+    assert_eq!(host.wish(&booked["key"], json!({ "action": "show" })).await.1["mail"], false);
+}

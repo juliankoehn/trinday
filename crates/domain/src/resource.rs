@@ -123,7 +123,7 @@ pub fn with_local(mut event: Event, mine: &Event) -> Event {
     event
 }
 
-struct Property {
+pub(crate) struct Property {
     name: String,
     /// As in the text, with the leading semicolon.
     params: String,
@@ -142,7 +142,7 @@ impl Property {
         let kept = split(&self.params, ';').into_iter().filter(|param| !param.is_empty() && !param.split('=').next().unwrap_or_default().eq_ignore_ascii_case(name));
         self.params = kept.map(str::to_owned).chain(value.map(|value| format!("{name}={value}"))).map(|param| format!(";{param}")).collect();
     }
-    fn mail(&self) -> Option<String> {
+    pub(crate) fn mail(&self) -> Option<String> {
         let value = self.value.trim().to_lowercase();
         // Some servers name people by a path and add the address.
         let found = value.strip_prefix("mailto:").map(str::to_owned).or_else(|| self.param("EMAIL").map(str::to_lowercase));
@@ -153,7 +153,7 @@ impl Property {
         let value = value.strip_prefix("mailto:").unwrap_or(&value);
         owner.addresses.iter().any(|own| own == value) || self.mail().is_some_and(|mail| owner.addresses.contains(&mail))
     }
-    fn answer(&self) -> Answer {
+    pub(crate) fn answer(&self) -> Answer {
         match self.param("PARTSTAT").unwrap_or_default().to_ascii_uppercase().as_str() {
             "ACCEPTED" => Answer::Accepted,
             "TENTATIVE" => Answer::Tentative,
@@ -168,7 +168,7 @@ impl Property {
         Text::from(plain_name(self.param("CN").unwrap_or_default()).as_str())
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let (mut out, mut chars) = (String::new(), self.value.chars());
         while let Some(c) = chars.next() {
             match c {
@@ -185,12 +185,12 @@ impl Property {
     }
 }
 
-enum Item {
+pub(crate) enum Item {
     Property(Property),
     Component(Component),
 }
 
-struct Component {
+pub(crate) struct Component {
     name: String,
     items: Vec<Item>,
 }
@@ -210,7 +210,7 @@ fn split(text: &str, at: char) -> Vec<&str> {
     parts
 }
 
-fn parse(text: &str) -> Option<Component> {
+pub(crate) fn parse(text: &str) -> Option<Component> {
     let text = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
     let mut open: Vec<Component> = vec![];
     for line in text.split('\n').filter(|line| !line.trim().is_empty()) {
@@ -248,25 +248,25 @@ impl Component {
         out.add("END", &self.name);
     }
 
-    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Property> {
+    pub(crate) fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Property> {
         self.items.iter().filter_map(move |item| match item {
             Item::Property(p) if p.name == name => Some(p),
             _ => None,
         })
     }
-    fn get(&self, name: &str) -> Option<&Property> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Property> {
         self.items.iter().find_map(|item| match item {
             Item::Property(p) if p.name == name => Some(p),
             _ => None,
         })
     }
-    fn value(&self, name: &str) -> Option<&str> {
+    pub(crate) fn value(&self, name: &str) -> Option<&str> {
         self.get(name).map(|p| p.value.as_str())
     }
-    fn is(&self, name: &str, value: &str) -> bool {
+    pub(crate) fn is(&self, name: &str, value: &str) -> bool {
         self.value(name).is_some_and(|found| found.trim().eq_ignore_ascii_case(value))
     }
-    fn parts<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Component> {
+    pub(crate) fn parts<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Component> {
         self.items.iter().filter_map(move |item| match item {
             Item::Component(c) if c.name == name => Some(c),
             _ => None,

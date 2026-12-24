@@ -1,0 +1,435 @@
+//! Mail about bookings. Nothing is queued: next to each booking stands what the visitor and the user last heard,
+//! and when that is no longer true they get a mail. So it does not matter who changed it where.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use domain::{Answer, Invitation, Lang, Text, read_reply};
+use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use crate::attempts::Attempts;
+use crate::booking::{Booking, Status, Visit};
+use crate::words::{Pair, fill, words};
+use crate::{Error, Identity, Service, Store, sync::Provider};
+
+const LEASE: Duration = Duration::from_secs(300);
+/// About a day with growing pauses.
+const MOST_FAILURES: i32 = 12;
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const LONGEST_WORDS: usize = 4000;
+
+/// One mail, ready to go.
+pub struct Letter {
+    pub to: String,
+    /// The name next to our address.
+    pub from: String,
+    pub reply_to: Option<String>,
+    /// Comes back in answers. Without the part after the `@`.
+    pub id: String,
+    pub subject: String,
+    pub text: String,
+    pub html: String,
+    /// Method and iCalendar text.
+    pub invite: Option<(&'static str, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsent {
+    /// Will never arrive.
+    Refused,
+    Later,
+}
+
+pub trait Post: Send + Sync + 'static {
+    /// Where answers arrive.
+    fn address(&self) -> &str;
+    fn send(&self, letter: Letter) -> impl Future<Output = Result<(), Unsent>> + Send;
+}
+
+/// A mail that came in.
+pub struct Incoming {
+    /// In lower case.
+    pub from: String,
+    /// The bookings that the mails it answers were about.
+    pub about: Vec<Uuid>,
+    /// Written by a program, such as a note of absence.
+    pub automatic: bool,
+    /// Says that a mail of ours did not arrive.
+    pub bounce: bool,
+    pub calendar: Option<String>,
+    pub text: String,
+}
+
+/// What someone was told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    pub status: Status,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    #[serde(default)]
+    pub location: Text,
+}
+
+#[derive(Clone, Copy)]
+pub struct Job {
+    pub visit: Visit,
+    pub booking: Uuid,
+    /// Until when nobody else takes it.
+    pub until: DateTime<Utc>,
+    pub failures: i32,
+}
+
+/// Everything a mail about a booking can say.
+pub struct Draft {
+    pub booking: Booking,
+    pub location: Text,
+    /// The secret of the visitor.
+    pub key: Option<String>,
+    pub told: Option<Told>,
+    pub host_told: Option<Told>,
+    pub sequence: i32,
+    pub by_guest: bool,
+    pub host: Text,
+    pub host_tz: String,
+    pub host_lang: Lang,
+    /// Empty when the user wants no mail or no address is known.
+    pub host_email: Option<Text>,
+}
+
+pub trait PostStore: Send + Sync + 'static {
+    /// Takes some that are due, so nobody else does for a while.
+    fn letters_due(&self, lease: Duration, most: i64) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
+    fn draft(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<Option<Draft>, Error>> + Send;
+    fn told_guest(&self, visit: Visit, booking: Uuid, told: &Told, sequence: i32, arrived: bool) -> impl Future<Output = Result<(), Error>> + Send;
+    fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Unless it became due again meanwhile.
+    fn letter_done(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
+    fn letter_later(&self, job: &Job, pause: Duration) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Whose booking an answer names.
+    fn visit_about(&self, booking: Uuid) -> impl Future<Output = Result<Option<Visit>, Error>> + Send;
+    fn undelivered(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
+    fn answered(&self, visit: Visit, booking: Uuid, answer: Answer) -> impl Future<Output = Result<(), Error>> + Send;
+    fn said(&self, visit: Visit, booking: Uuid, words: &str) -> impl Future<Output = Result<(), Error>> + Send;
+}
+
+/// Strangers can enter any address, so nobody gets more than this.
+pub(crate) struct Limits {
+    guests: Attempts<String>,
+    hosts: Attempts<String>,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self { guests: Attempts::within(DAY, 30), hosts: Attempts::within(DAY, 200) }
+    }
+}
+
+pub fn uid(booking: Uuid) -> String {
+    format!("{booking}@trinday")
+}
+
+impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
+    /// Runs as long as the server does. `site` is where the public pages are.
+    pub async fn post_forever(self: Arc<Self>, post: Arc<impl Post>, site: String) {
+        loop {
+            if let Err(error) = self.post_due(&*post, &site).await {
+                tracing::warn!(%error, "mail about bookings could not be sent");
+            }
+            let _ = timeout(Duration::from_secs(15), self.posting.notified()).await;
+        }
+    }
+
+    pub async fn post_due(&self, post: &impl Post, site: &str) -> Result<(), Error> {
+        loop {
+            let jobs = self.store.letters_due(LEASE, 10).await?;
+            if jobs.is_empty() {
+                return Ok(());
+            }
+            for job in jobs {
+                match self.deliver(post, site, &job).await {
+                    Ok(true) => self.store.letter_done(&job).await?,
+                    Ok(false) if job.failures >= MOST_FAILURES => {
+                        tracing::warn!("a mail about a booking was given up");
+                        self.store.undelivered(job.visit, job.booking).await?;
+                        self.store.letter_done(&job).await?;
+                    }
+                    other => {
+                        if let Err(error) = other {
+                            tracing::warn!(%error, "a mail about a booking could not be written");
+                        }
+                        self.store.letter_later(&job, Duration::from_secs(60 << job.failures.clamp(0, 8))).await?;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether nothing is left to say.
+    async fn deliver(&self, post: &impl Post, site: &str, job: &Job) -> Result<bool, Error> {
+        let Some(draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(true) };
+        let booking = &draft.booking;
+        if booking.end < Utc::now() {
+            return Ok(true);
+        }
+        let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
+        let now = Told { status: booking.status, start: booking.start, end: booking.end, location };
+        if draft.told.as_ref() != Some(&now) {
+            let sequence = draft.sequence + 1;
+            let mut arrived = true;
+            if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
+                arrived = self.letters.guests.take(letter.to.clone()).is_ok()
+                    && match post.send(letter).await {
+                        Ok(()) => true,
+                        Err(Unsent::Refused) => false,
+                        Err(Unsent::Later) => return Ok(false),
+                    };
+            }
+            self.store.told_guest(job.visit, booking.id, &now, sequence, arrived).await?;
+            if !arrived {
+                self.tell(job.visit.workspace_id());
+            }
+        }
+        let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start));
+        if !same {
+            if let Some(letter) = to_host(&draft, &now, site).filter(|letter| self.letters.hosts.take(letter.to.clone()).is_ok()) {
+                if post.send(letter).await == Err(Unsent::Later) {
+                    return Ok(false);
+                }
+            }
+            self.store.told_host(job.visit, booking.id, &now).await?;
+        }
+        Ok(true)
+    }
+
+    /// Whether the mail was about a booking, so nobody has to look at it.
+    pub async fn receive(&self, post: &impl Post, mail: Incoming) -> Result<bool, Error> {
+        let reply = mail.calendar.as_deref().and_then(read_reply);
+        let named = reply.as_ref().and_then(|reply| reply.uid.get(..36)?.parse().ok());
+        let mut found = None;
+        for id in named.into_iter().chain(mail.about.iter().copied()).take(5) {
+            if let Some(visit) = self.store.visit_about(id).await? {
+                found = Some((visit, id));
+                break;
+            }
+        }
+        let Some((visit, id)) = found else { return Ok(false) };
+        let Some(draft) = self.store.draft(visit, id).await? else { return Ok(false) };
+        if mail.bounce {
+            self.store.undelivered(visit, id).await?;
+            self.tell(visit.workspace_id());
+            return Ok(true);
+        }
+        // Some answer from another address than the one they are invited with.
+        let guest = draft.booking.visitor.email.expose();
+        if mail.from != guest && reply.as_ref().is_none_or(|reply| reply.email.expose() != guest) {
+            return Ok(false);
+        }
+        if let Some(reply) = reply.filter(|_| named == Some(id)) {
+            if reply.answer != Answer::Declined {
+                self.store.answered(visit, id, reply.answer).await?;
+                self.tell(visit.workspace_id());
+                return Ok(true);
+            }
+            return match self.cancel_for_guest(visit, id, reply.comment.clone()).await {
+                // Already off or over.
+                Ok(()) | Err(Error::Stale) => Ok(true),
+                // Only the user can take that event apart.
+                Err(Error::Refused) => {
+                    let kept = [words(&draft.host_lang).declined_but_kept.as_str(), reply.comment.expose()].join("\n");
+                    self.pass_on(post, visit, &draft, kept.trim()).await.map(|()| true)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        if !mail.automatic {
+            let words = own_words(&mail.text);
+            if !words.is_empty() {
+                self.pass_on(post, visit, &draft, &words).await?;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn pass_on(&self, post: &impl Post, visit: Visit, draft: &Draft, words: &str) -> Result<(), Error> {
+        if let Some(letter) = said_to_host(draft, words).filter(|letter| self.letters.hosts.take(letter.to.clone()).is_ok()) {
+            if post.send(letter).await == Err(Unsent::Later) {
+                return Err(Error::Provider);
+            }
+        }
+        self.store.said(visit, draft.booking.id, words).await?;
+        self.tell(visit.workspace_id());
+        Ok(())
+    }
+}
+
+/// Without what they quote.
+fn own_words(text: &str) -> String {
+    let mut lines: Vec<&str> = vec![];
+    for line in text.lines().map(str::trim_end) {
+        let below = line.starts_with("-----") || line.starts_with("_____");
+        if line.starts_with('>') || below {
+            // "On Monday someone wrote:" can take two lines.
+            let intro = lines.iter().rposition(|line| !line.is_empty()).filter(|at| !below && lines[*at].ends_with(':'));
+            if let Some(at) = intro {
+                let start = if at > 0 && !lines[at - 1].is_empty() && !lines[at].starts_with("Am ") && !lines[at].starts_with("On ") { at - 1 } else { at };
+                lines.truncate(start);
+            }
+            break;
+        }
+        lines.push(line);
+    }
+    lines.join("\n").replace('\0', "").trim().chars().take(LONGEST_WORDS).collect()
+}
+
+/// Never holds anything the visitor wrote: strangers can enter any address.
+fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str) -> Option<Letter> {
+    let (booking, before) = (&draft.booking, draft.told.as_ref());
+    let (w, key) = (words(&booking.visitor.lang), draft.key.as_ref()?);
+    let (title, host) = (booking.title.expose(), draft.host.expose());
+    let was = before.map(|told| told.status);
+    let moved = before.is_some_and(|told| told.start != now.start || told.end != now.end);
+    let link = format!("{site}/b#{key}");
+    let [subject, lead] = match (now.status, was) {
+        (Status::Accepted, Some(Status::Accepted)) if moved => &w.moved,
+        (Status::Accepted, Some(Status::Accepted)) => &w.place,
+        (Status::Accepted, _) => &w.confirmed,
+        (Status::Pending, _) => &w.requested,
+        (Status::Declined, _) => &w.declined,
+        (Status::Cancelled, Some(Status::Accepted | Status::Pending)) => &w.cancelled,
+        (Status::Cancelled, _) => return None,
+    };
+    let open = matches!(now.status, Status::Accepted | Status::Pending);
+    let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(now.start, now.end, &booking.visitor.tz))];
+    if !now.location.expose().is_empty() {
+        facts.push((&w.place_name, now.location.expose().to_owned()));
+    }
+    if !open && !draft.by_guest && !booking.reason.expose().is_empty() {
+        facts.push((&w.reason, booking.reason.expose().to_owned()));
+    }
+    let event = format!("{title} · {host}");
+    let invited = was == Some(Status::Accepted);
+    let invite = (now.status == Status::Accepted || invited).then(|| {
+        let cancelled = now.status != Status::Accepted;
+        let shown = before.filter(|_| cancelled).unwrap_or(now);
+        let invitation = Invitation {
+            uid: &uid(booking.id),
+            sequence,
+            cancelled,
+            title: &event,
+            location: shown.location.expose(),
+            notes: &format!("{}: {link}", w.change),
+            host: (host, address),
+            guest: booking.visitor.email.expose(),
+            start: shown.start,
+            end: shown.end,
+        };
+        (invitation.method(), invitation.write(Utc::now()))
+    });
+    let button = open.then_some((w.change.as_str(), link));
+    let (text, html) = write(&booking.visitor.lang, &fill(lead, &[("host", host)]), &facts, None, button.as_ref(), &w.guest_foot);
+    Some(Letter {
+        to: booking.visitor.email.expose().to_owned(),
+        from: fill(&w.via, &[("host", host)]),
+        // The one address that reads calendar answers.
+        reply_to: Some(address.to_owned()),
+        id: format!("{}.{sequence}", booking.id),
+        subject: format!("{subject}: {title}"),
+        text,
+        html,
+        invite,
+    })
+}
+
+fn host_letter(draft: &Draft, [subject, lead]: &Pair, when: (DateTime<Utc>, DateTime<Utc>), message: &str, quote: Option<&str>, button: Option<(&str, String)>) -> Option<Letter> {
+    let (booking, visitor, w) = (&draft.booking, &draft.booking.visitor, words(&draft.host_lang));
+    let (title, name) = (booking.title.expose(), visitor.name.expose());
+    let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(when.0, when.1, &draft.host_tz)), (&w.guest, format!("{name} ({})", visitor.email.expose()))];
+    if !message.is_empty() {
+        facts.push((&w.message, message.to_owned()));
+    }
+    let (text, html) = write(&draft.host_lang, &fill(lead, &[("name", name)]), &facts, quote, button.as_ref(), &w.host_foot);
+    Some(Letter {
+        to: draft.host_email.as_ref()?.expose().to_owned(),
+        from: "Trinday".into(),
+        reply_to: Some(visitor.email.expose().to_owned()),
+        id: format!("host-{}", Uuid::new_v4()),
+        subject: format!("{subject}: {title} · {name}"),
+        text,
+        html,
+        invite: None,
+    })
+}
+
+/// Only about what the visitor did. The user knows what they did themselves.
+fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
+    if !draft.by_guest {
+        return None;
+    }
+    let (booking, w) = (&draft.booking, words(&draft.host_lang));
+    let pair = match (now.status, &draft.host_told) {
+        (Status::Pending, None) => &w.new_request,
+        (Status::Pending, Some(_)) => &w.other_request,
+        (Status::Accepted, None) => &w.new_booking,
+        (Status::Accepted, Some(_)) => &w.guest_moved,
+        (Status::Cancelled, Some(_)) => &w.guest_cancelled,
+        _ => return None,
+    };
+    let message = if now.status == Status::Cancelled { &booking.reason } else { &booking.visitor.notes };
+    host_letter(draft, pair, (now.start, now.end), message.expose(), None, Some((&w.bookings, format!("{site}/bookings"))))
+}
+
+fn said_to_host(draft: &Draft, said: &str) -> Option<Letter> {
+    host_letter(draft, &words(&draft.host_lang).guest_wrote, (draft.booking.start, draft.booking.end), "", Some(said), None)
+}
+
+/// The same as text and as a page. Everything that comes in is escaped here.
+fn write(lang: &Lang, lead: &str, facts: &[(&str, String)], quote: Option<&str>, button: Option<&(&str, String)>, foot: &str) -> (String, String) {
+    let safe = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "<br>");
+    let hello = &words(lang).hello;
+    let mut text = format!("{hello}\n\n{lead}\n");
+    let mut rows = String::new();
+    if let Some(words) = quote {
+        text.push_str(&format!("\n{words}\n"));
+        rows.push_str(&format!("<p style=\"margin:0 0 20px;padding:12px 16px;background:#f6f6f4;border-radius:10px\">{}</p>", safe(words)));
+    }
+    text.push('\n');
+    rows.push_str("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 24px\">");
+    for (name, value) in facts {
+        text.push_str(&format!("{name}: {value}\n"));
+        rows.push_str(&format!("<tr><td style=\"padding:4px 20px 4px 0;color:#6b6b66;vertical-align:top\">{}</td><td style=\"padding:4px 0;vertical-align:top\">{}</td></tr>", safe(name), safe(value)));
+    }
+    rows.push_str("</table>");
+    if let Some((label, link)) = button {
+        text.push_str(&format!("\n{label}:\n{link}\n"));
+        rows.push_str(&format!("<p style=\"margin:0 0 24px\"><a href=\"{}\" style=\"display:inline-block;padding:10px 18px;border-radius:10px;background:#1c1c1a;color:#ffffff;text-decoration:none;font-weight:600\">{}</a></p>", safe(link), safe(label)));
+    }
+    text.push_str(&format!("\n--\n{foot}\n"));
+    let html = format!(
+        "<!doctype html><html lang=\"{}\" dir=\"auto\"><body style=\"margin:0;padding:32px 16px;background:#ffffff;color:#1c1c1a;font:16px/1.5 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif\"><div style=\"max-width:520px;margin:0 auto\"><p style=\"margin:0 0 12px\">{}</p><p style=\"margin:0 0 20px;font-size:18px;font-weight:600\">{}</p>{rows}<p style=\"margin:0;padding-top:16px;border-top:1px solid #e6e6e2;color:#6b6b66;font-size:13px\">{}</p></div></body></html>",
+        lang.as_str(), safe(hello), safe(lead), safe(foot)
+    );
+    (text, html)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_only_what_they_wrote_themselves() {
+        assert_eq!(own_words("Kann ich jemanden mitbringen?\n\nAm Mi., 24. Dez. 2026 um 12:00 schrieb Ada über Trinday\n<termine@example.org>:\n\n> Hallo,\n> dein Termin"), "Kann ich jemanden mitbringen?");
+        assert_eq!(own_words("Yes: two things\n\nOn Wed Ada wrote:\n> Hello"), "Yes: two things");
+        assert_eq!(own_words("Danke!\n________________________________\nVon: Ada"), "Danke!");
+        assert_eq!(own_words("Drei Fragen:\neins"), "Drei Fragen:\neins");
+    }
+
+    #[test]
+    fn a_page_cannot_be_broken_out_of() {
+        let (text, html) = write(&Lang::default(), "<b>x</b>", &[("Ort", "\"><script>".into())], Some("a\nb"), None, "Fuß");
+        assert!(!html.contains("<script>") && !html.contains("<b>x") && html.contains("a<br>b"));
+        assert!(text.contains("<b>x</b>"));
+    }
+}

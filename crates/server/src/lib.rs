@@ -3,6 +3,7 @@
 mod booking;
 mod ferriskey;
 mod oidc;
+pub mod post;
 mod web;
 
 use std::collections::HashMap;

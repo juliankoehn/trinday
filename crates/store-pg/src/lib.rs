@@ -1,5 +1,6 @@
 mod booking;
 mod mirror;
+mod post;
 mod sync;
 mod vault;
 
@@ -78,7 +79,7 @@ impl Store for PgStore {
         }
         if !exists {
             let mut tx = self.begin(user_id, workspace_id).await?;
-            let created = sqlx::query("insert into app_user (id, issuer, subject) values ($1, $2, $3) on conflict do nothing")
+            let created = sqlx::query("insert into app_user (id, issuer, subject, email) values ($1, $2, $3, (select email from web_session where issuer = $2 and subject = $3 and email is not null order by issued_at desc limit 1)) on conflict do nothing")
                 .bind(user_id)
                 .bind(&subject.issuer)
                 .bind(&subject.subject)
@@ -232,7 +233,9 @@ impl Store for PgStore {
     async fn keep_sign_in(&self, key: &str, Login { subject, issued_at }: &Login, profile: &Profile) -> Result<(), Error> {
         let keep = sqlx::query("insert into web_session (key, issuer, subject, name, email, issued_at, expires_at) values (sha256(convert_to($1, 'UTF8')), $2, $3, $4, $5, $6, now() + interval '30 days')");
         let keep = keep.bind(key).bind(&subject.issuer).bind(&subject.subject).bind(&profile.name).bind(&profile.email).bind(issued_at);
-        keep.execute(&self.pool).await.map(drop).map_err(hide)
+        keep.execute(&self.pool).await.map_err(hide)?;
+        let reach = sqlx::query("update app_user set email = $3 where issuer = $1 and subject = $2 and $3 is not null and email is distinct from $3");
+        reach.bind(&subject.issuer).bind(&subject.subject).bind(&profile.email).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
     async fn kept_sign_in(&self, key: &str) -> Result<Option<(Login, Profile)>, Error> {

@@ -1,0 +1,120 @@
+use std::time::Duration;
+
+use app::Error;
+use app::booking::Visit;
+use app::post::{Draft, Job, PostStore, Told};
+use domain::Answer;
+use sqlx::Row;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+use crate::booking::{BOOKING, lang, to_booking};
+use crate::vault::open;
+use crate::{PgStore, hide, text};
+
+impl PostStore for PgStore {
+    async fn letters_due(&self, lease: Duration, most: i64) -> Result<Vec<Job>, Error> {
+        let take = sqlx::query(
+            "update booking_job j set due_at = now() + $1 * interval '1 second' from (
+               select workspace_id, booking_id from booking_job where due_at <= now() order by due_at limit $2 for update skip locked
+             ) d where j.workspace_id = d.workspace_id and j.booking_id = d.booking_id returning j.user_id, j.workspace_id, j.booking_id, j.due_at, j.failures",
+        );
+        let rows = take.bind(lease.as_secs() as i32).bind(most).fetch_all(&self.pool).await.map_err(hide)?;
+        Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4) }).collect())
+    }
+
+    async fn draft(&self, visit: Visit, booking: Uuid) -> Result<Option<Draft>, Error> {
+        let ws = visit.workspace_id();
+        let mut tx = self.begin(visit.user_id(), ws).await?;
+        let find = format!(
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.by_guest, coalesce(e.location, '') as location, p.name as host, p.notify, p.lang, u.email,
+               coalesce(s.tz, (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
+             from booking b join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = p.user_id
+               left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
+               left join booking_offer o on o.workspace_id = b.workspace_id and o.id = b.offer_id
+               left join booking_schedule s on s.workspace_id = b.workspace_id and s.id = o.schedule_id
+             where b.workspace_id = $1 and b.id = $2"
+        );
+        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(find)).bind(ws).bind(booking).fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(None) };
+        let key = match row.get::<Option<Vec<u8>>, _>("secret") {
+            Some(secret) => open(&self.user_key(&mut tx, visit.user_id()).await?, booking.as_bytes(), &secret).and_then(|key| String::from_utf8(key).ok()),
+            None => None,
+        };
+        let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);
+        Ok(Some(Draft {
+            booking: to_booking(&row).map_err(hide)?,
+            location: text(&row, "location").map_err(hide)?,
+            key,
+            told: told("told"),
+            host_told: told("host_told"),
+            sequence: row.get("sequence"),
+            by_guest: row.get("by_guest"),
+            host: text(&row, "host").map_err(hide)?,
+            host_tz: row.get("host_tz"),
+            host_lang: lang(row.get("lang")),
+            host_email: row.get::<Option<&str>, _>("email").filter(|_| row.get("notify")).map(Into::into),
+        }))
+    }
+
+    async fn told_guest(&self, visit: Visit, booking: Uuid, told: &Told, sequence: i32, arrived: bool) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        // They answer to what they were told, so an older answer no longer counts.
+        let note = sqlx::query("update booking set told = $3, sequence = $4, undelivered = not $5, answer = null where workspace_id = $1 and id = $2");
+        note.bind(visit.workspace_id()).bind(booking).bind(Json(told)).bind(sequence).bind(arrived).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let note = sqlx::query("update booking set host_told = $3 where workspace_id = $1 and id = $2");
+        note.bind(visit.workspace_id()).bind(booking).bind(Json(told)).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn letter_done(&self, job: &Job) -> Result<(), Error> {
+        let done = sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2 and due_at = $3");
+        done.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
+    async fn letter_later(&self, job: &Job, pause: Duration) -> Result<(), Error> {
+        let later = sqlx::query("update booking_job set due_at = now() + $4 * interval '1 second', failures = failures + 1 where workspace_id = $1 and booking_id = $2 and due_at = $3");
+        later.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).bind(pause.as_secs() as i32).execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
+    async fn visit_about(&self, booking: Uuid) -> Result<Option<Visit>, Error> {
+        let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
+        sqlx::query("select set_config('app.answered', $1, true)").bind(booking.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        let row = sqlx::query("select workspace_id from booking where id = $1").bind(booking).fetch_optional(&mut *tx).await.map_err(hide)?;
+        let Some(ws) = row.map(|row| row.get::<Uuid, _>(0)) else { return Ok(None) };
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(ws.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        let owner = sqlx::query("select user_id from booking_page where workspace_id = $1").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?;
+        Ok(owner.map(|owner| Visit::to(owner.get(0), ws)))
+    }
+
+    async fn undelivered(&self, visit: Visit, booking: Uuid) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let note = sqlx::query("update booking set undelivered = true where workspace_id = $1 and id = $2");
+        note.bind(visit.workspace_id()).bind(booking).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn answered(&self, visit: Visit, booking: Uuid, answer: Answer) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let answer = match answer {
+            Answer::Accepted => "accepted",
+            Answer::Tentative => "tentative",
+            Answer::Declined => "declined",
+            Answer::Open => "open",
+        };
+        let note = sqlx::query("update booking set answer = $3 where workspace_id = $1 and id = $2");
+        note.bind(visit.workspace_id()).bind(booking).bind(answer).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn said(&self, visit: Visit, booking: Uuid, words: &str) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let note = sqlx::query("update booking set said = $3 where workspace_id = $1 and id = $2");
+        note.bind(visit.workspace_id()).bind(booking).bind(words).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+}

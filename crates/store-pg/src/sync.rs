@@ -17,7 +17,7 @@ pub(crate) const EVENT: &str = "e.id, e.calendar_id, e.title, e.location, e.note
 
 impl PgStore {
     /// The key of the user, made when it is needed first.
-    async fn user_key(&self, tx: &mut Tx, user: Uuid) -> Result<Key, Error> {
+    pub(crate) async fn user_key(&self, tx: &mut Tx, user: Uuid) -> Result<Key, Error> {
         let find = "select sealed from user_key where user_id = $1";
         if let Some(row) = sqlx::query(find).bind(user).fetch_optional(&mut **tx).await.map_err(hide)? {
             let key = open(self.master.key(), user.as_bytes(), row.get(0)).and_then(|key| key.try_into().ok());

@@ -78,12 +78,31 @@ pub struct Visitor {
     pub lang: Lang,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Lang {
-    #[default]
-    De,
-    En,
+/// The tag of a language, such as `de` or `pt-BR`. Whether there are texts for it is decided where they are needed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Lang(String);
+impl Lang {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl Default for Lang {
+    fn default() -> Self {
+        Self("en".into())
+    }
+}
+impl TryFrom<String> for Lang {
+    type Error = Error;
+    fn try_from(tag: String) -> Result<Self, Error> {
+        let fine = tag.len() <= 20 && tag.split('-').all(|part| (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric()));
+        if fine { Ok(Self(tag)) } else { Err(Error::TooLong) }
+    }
+}
+impl From<Lang> for String {
+    fn from(lang: Lang) -> Self {
+        lang.0
+    }
 }
 
 /// Lower-case letters, digits and single hyphens in between.
@@ -139,6 +158,12 @@ impl Visitor {
         }
         Ok(Self { name: name.into(), email: email.as_str().into(), notes: self.notes.expose().trim().into(), ..self })
     }
+}
+
+/// What a clock in the zone shows, and the zone. An unknown one counts as UTC.
+pub fn wall_clock(at: DateTime<Utc>, tz: &str) -> (chrono::NaiveDateTime, &'static str) {
+    let zone = tz.parse::<Tz>().unwrap_or(Tz::UTC);
+    (to_local(at, zone), zone.name())
 }
 
 /// When a timed event really happens.

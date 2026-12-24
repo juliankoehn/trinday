@@ -1,9 +1,13 @@
-//! Sends mail through any SMTP service. Knows nothing about what it says.
+//! Sends mail through any SMTP service and reads the answers from any IMAP mailbox. Knows nothing about what they say.
+
+mod inbox;
 
 use std::fmt;
 use std::time::Duration;
 
-use lettre::message::header::ContentType;
+pub use inbox::{Inbox, Received, Verdict, read};
+
+use lettre::message::header::{ContentType, Header, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -13,6 +17,8 @@ pub struct Mail {
     /// The name next to our own address.
     pub from: String,
     pub reply_to: Option<String>,
+    /// Names the mail in answers. Our host comes behind it.
+    pub id: String,
     pub subject: String,
     pub text: String,
     pub html: String,
@@ -77,6 +83,8 @@ impl Mailer {
         let mut message = Message::builder()
             .from(Mailbox::new(Some(line(&mail.from)), self.from.clone()))
             .to(Mailbox::new(None, mail.to.parse().ok()?))
+            .message_id(Some(format!("<{}@{}>", mail.id, self.from.domain())))
+            .header(Automatic)
             .subject(line(&mail.subject));
         if let Some(address) = mail.reply_to {
             message = message.reply_to(Mailbox::new(None, address.parse().ok()?));
@@ -88,6 +96,21 @@ impl Mailer {
         same = same.singlepart(SinglePart::builder().header(kind).body(ics.clone()));
         let file = Attachment::new("invite.ics".into()).body(ics, ContentType::parse("application/ics").ok()?);
         message.multipart(MultiPart::mixed().multipart(same).singlepart(file)).ok()
+    }
+}
+
+/// Keeps notes of absence away.
+#[derive(Clone)]
+struct Automatic;
+impl Header for Automatic {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("Auto-Submitted")
+    }
+    fn parse(_: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self)
+    }
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), "auto-generated".to_owned())
     }
 }
 
