@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../src/App"
 import { t } from "../src/i18n"
-import { parse, pathOf, type Route } from "../src/route"
+import { navigate, parse, pathOf, type Route } from "../src/route"
 import { returned, website } from "../src/shell"
 import { FakeApi } from "./fake-api"
 
@@ -71,5 +71,44 @@ describe("the app", () => {
     history.replaceState(null, "", "/")
     expect(returned()).toBeUndefined()
     expect(location.pathname, "only once").toBe("/")
+  })
+})
+
+describe("the way from page to page", () => {
+  const taken: (() => void)[] = []
+  let reduced = false
+  const pages = () => screen.queryByRole("navigation", { name: t.settings })
+  beforeEach(async () => {
+    taken.length = 0
+    reduced = false
+    const match = window.matchMedia
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => (query.includes("reduced-motion") ? ({ matches: reduced } as MediaQueryList) : match(query)))
+    Object.assign(document, { startViewTransition: (change: () => void) => (taken.push(change), { ready: Promise.reject(new Error("skipped")) }) })
+    history.replaceState(null, "", "/week")
+    render(<App api={new FakeApi()} />)
+    await screen.findByRole("button", { name: t.settings })
+    return () => {
+      vi.restoreAllMocks()
+      Reflect.deleteProperty(document, "startViewTransition")
+    }
+  })
+  it("shows the old page until the browser has its picture", async () => {
+    fireEvent.click(screen.getByRole("button", { name: t.settings }))
+    expect(location.pathname).toBe("/settings/general")
+    expect(pages()).toBeNull()
+    expect(taken).toHaveLength(1)
+    act(() => taken[0]!())
+    expect(pages()).not.toBeNull()
+    await back()
+    expect(taken).toHaveLength(2)
+    act(() => taken[1]!())
+    expect(pages()).toBeNull()
+  })
+  it("does not move for people who want less motion, nor between days", () => {
+    act(() => navigate({ area: "calendar", view: "week", day: "2027-02-03" }))
+    reduced = true
+    fireEvent.click(screen.getByRole("button", { name: t.settings }))
+    expect(taken).toHaveLength(0)
+    expect(pages()).not.toBeNull()
   })
 })

@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react"
+import { flushSync } from "react-dom"
 import { CATALOG } from "./catalog"
 import type { View } from "./dates"
 
@@ -54,6 +55,23 @@ export function pathOf(route: Route): string {
 
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((listener) => listener())
+/** The address that is still on screen while the browser takes its picture of it. */
+let held: string | undefined
+/** Other days of the same view follow each other too fast to fade. */
+const pageOf = (path: string) => pathOf({ ...parse(path), day: undefined } as Route)
+/** Fades from the page at `from` to the one the address names now. */
+function turn(from: string) {
+  const still = !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches
+  if (still || pageOf(from) === pageOf(location.pathname)) return tell()
+  held ??= from
+  const fade = document.startViewTransition(() => {
+    held = undefined
+    flushSync(tell)
+  })
+  // The next one can come before this one is done.
+  fade.ready.catch(() => {})
+}
+let last = ""
 /** Set while leaving would lose something. */
 let guard: { path: string; /** Its pages share what is unsaved. */ scope: string; ask: () => Promise<boolean> } | undefined
 /** Whether nothing is lost there. */
@@ -64,14 +82,22 @@ function safe(path: string) {
 }
 
 /** The browser has already gone, so it is brought back until the user has answered. */
-function popped() {
-  if (safe(location.pathname) || !guard) return tell()
+function popped(event: PopStateEvent) {
+  if (safe(location.pathname) || !guard) {
+    const from = last
+    last = location.pathname
+    // Some browsers have shown a movement of their own.
+    return event.hasUAVisualTransition ? tell() : turn(from)
+  }
   const target = location.pathname
   history.pushState(null, "", guard.path)
   void guard.ask().then((leave) => leave && navigate(parse(target), true, true))
 }
 function subscribe(listener: () => void) {
-  if (!listeners.size) addEventListener("popstate", popped)
+  if (!listeners.size) {
+    last = location.pathname
+    addEventListener("popstate", popped)
+  }
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
@@ -93,13 +119,16 @@ export function useGuard(unsaved: boolean, ask: () => Promise<boolean>, scope = 
   }, [unsaved])
 }
 
-export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
+export const usePath = () => useSyncExternalStore(subscribe, () => held ?? location.pathname)
 
 /** `replace` for a step that the back button should skip, `sure` when nothing unsaved is left. */
 export function navigate(route: Route, replace = false, sure = false) {
   const path = pathOf(route)
   if (path === location.pathname) return
   if (!sure && !safe(path)) return void guard!.ask().then((leave) => leave && navigate(route, replace, true))
+  const from = location.pathname
   history[replace ? "replaceState" : "pushState"](null, "", path)
-  tell()
+  last = path
+  if (replace) tell()
+  else turn(from)
 }
