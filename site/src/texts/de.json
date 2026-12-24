@@ -562,14 +562,14 @@
         ],
         [
           "Diese Webseite",
-          "Diese Seiten setzen keine Cookies, messen keine Besuche und laden nichts von anderen Anbietern. Schrift und Bilder kommen vom selben Server.",
-          "Die Seiten liegen bei der Hetzner Online GmbH in Deutschland. Beim Abruf protokolliert der Server Zeitpunkt, Adresse der Seite, übertragene Menge, Browser und die IP-Adresse. Hetzner anonymisiert die IP-Adresse in den dauerhaft gespeicherten Protokollen und löscht nicht anonymisierte nach sieben Tagen. Grundlage ist unser berechtigtes Interesse an einem sicheren Betrieb (Art. 6 Abs. 1 lit. f DSGVO)."
+          "Diese Seiten setzen keine Cookies, messen keine Besuche und laden nichts von anderen Anbietern.",
+          "Beim Abruf verarbeitet der Server Zeitpunkt, Adresse der Seite, übertragene Menge, Browser und IP-Adresse. Grundlage ist unser berechtigtes Interesse an einem sicheren Betrieb (Art. 6 Abs. 1 lit. f DSGVO)."
         ],
         [
           "Konto und Anmeldung",
-          "Du meldest dich mit deinem Google-Konto oder mit einem Link per Mail an. Bei Google bekommen wir deinen Namen, deine E-Mail-Adresse und die Kennung deines Kontos, aber keinen Zugriff auf deine Kalender. Den gibst du getrennt frei, wenn du ein Konto verbindest. Für den Link brauchen wir nur deine E-Mail-Adresse. Er gilt zehn Minuten, und wir verschicken ihn über unser Postfach bei Hetzner. Meldest du dich mit einem neuen Konto nie an, löschen wir es nach zwei Tagen.",
-          "Zu jeder Anmeldung speichern wir die IP-Adresse, um Missbrauch zu erkennen. Diese Daten bleiben, bis du dein Konto löschst. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO), für die IP-Adresse unser berechtigtes Interesse an der Sicherheit (Art. 6 Abs. 1 lit. f DSGVO).",
-          "Im Browser setzt die App nur Cookies, die für die Anmeldung und das Verbinden von Konten nötig sind. Das Anmelde-Cookie gilt 30 Tage oder bis du dich abmeldest. Einstellungen und eine Kopie deiner Termine liegen zusätzlich auf deinem Gerät, damit die App auch ohne Netz funktioniert. Eine Einwilligung ist dafür nicht nötig (§ 25 Abs. 2 Nr. 2 TDDDG)."
+          "Du meldest dich mit deinem Google-Konto oder mit einem Link per Mail an. Dafür verarbeiten wir deine E-Mail-Adresse, bei Google auch deinen Namen und die Kennung deines Kontos. Zugriff auf Kalender gibst du getrennt davon frei. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO).",
+          "Zu jeder Anmeldung speichern wir die IP-Adresse, um Missbrauch zu erkennen. Grundlage ist unser berechtigtes Interesse an der Sicherheit (Art. 6 Abs. 1 lit. f DSGVO).",
+          "Die App setzt nur Cookies, die für die Anmeldung und das Verbinden von Konten nötig sind. Sie gelten höchstens 30 Tage. Einstellungen und eine Kopie deiner Termine liegen zusätzlich auf deinem Gerät, damit die App auch ohne Netz funktioniert. Eine Einwilligung ist dafür nicht nötig (§ 25 Abs. 2 Nr. 2 TDDDG)."
         ],
         [
           "Kalender und Termine",
@@ -584,28 +584,27 @@
         [
           "Buchungsseiten",
           "Wer einen Termin bucht, gibt Name, E-Mail-Adresse und Antworten auf die Fragen des Gastgebers an, bei Terminen vor Ort auch eine Adresse. Diese Angaben bekommt die Person oder das Team, bei dem gebucht wird, und sie stehen im Termin im Kalender des Gastgebers.",
-          "Bestätigungen und Änderungen verschicken wir per Mail über ein Postfach bei Hetzner. Protokolle des Versands hebt Hetzner höchstens sieben Tage auf. Antworten der Gäste liest unser Server aus dem Postfach und löscht sie danach. Fahrzeiten schätzt unser Server selbst aus den Postleitzahlen, dafür fragen wir keinen anderen Dienst.",
+          "Bestätigungen und Änderungen verschicken wir per Mail. Antworten der Gäste verarbeiten wir, um den Termin aktuell zu halten.",
           "Die Angaben bleiben, bis der Gastgeber sein Konto löscht. Grundlage ist die Vereinbarung des Termins (Art. 6 Abs. 1 lit. b DSGVO). Nutzt ein Unternehmen die Buchungsseite, ist es für diese Daten selbst verantwortlich, und wir verarbeiten sie in seinem Auftrag."
         ],
         [
           "Bezahlung",
-          "Die Nutzung ist kostenlos, bis du einen bezahlten Tarif wählst. Bezahlte Tarife lassen sich noch nicht buchen. Sobald es sie gibt, gilt das Folgende.",
-          "Die Zahlungen für bezahlte Tarife wickelt die Kopexa GmbH für uns ab. Sie nutzt dafür Stripe, genauer die irische Gesellschaft Stripe Payments Europe, Limited. Du bezahlst auf der Seite von Stripe. Karten- und Kontodaten gibst du nur dort ein, wir bekommen sie nicht zu sehen. Kopexa und Stripe bekommen die Angaben, die für Zahlung und Rechnung nötig sind, etwa Name, E-Mail-Adresse, Rechnungsanschrift, Tarif und Betrag. Wir erfahren von Stripe, ob die Zahlung geklappt hat.",
-          "Stripe verarbeitet die Zahlungen im Auftrag der Kopexa GmbH. Für einige Zwecke, etwa um Betrug zu verhindern, ist Stripe selbst verantwortlich. Dabei können Daten in die USA gelangen. Die Stripe, LLC nimmt nach eigenen Angaben am EU-US Data Privacy Framework teil. Mehr steht in der <a href=\"https://stripe.com/privacy\">Datenschutzerklärung von Stripe</a>.",
-          "Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO). Rechnungen müssen wir nach Handels- und Steuerrecht aufbewahren, auch wenn du dein Konto löschst (Art. 6 Abs. 1 lit. c DSGVO)."
+          "Wählst du einen bezahlten Tarif, wickelt die Kopexa GmbH die Zahlung für uns ab. Sie nutzt dafür einen Zahlungsdienstleister, den du in der <a href=\"/subprozessoren/\">Liste der Subprozessoren</a> findest.",
+          "Dabei werden die Angaben verarbeitet, die für Zahlung und Rechnung nötig sind, etwa Name, E-Mail-Adresse, Rechnungsanschrift, Tarif und Betrag. Karten- und Kontodaten gibst du nur beim Zahlungsdienstleister ein, wir bekommen sie nicht zu sehen. Für einige Zwecke, etwa um Betrug zu verhindern, ist er selbst verantwortlich.",
+          "Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO), für die Aufbewahrung von Rechnungen unsere gesetzliche Pflicht (Art. 6 Abs. 1 lit. c DSGVO)."
         ],
         [
           "Wer Daten bekommt",
-          "Hetzner Online GmbH, Gunzenhausen, betreibt in unserem Auftrag Server, Sicherungen und Mailpostfach in Deutschland.",
-          "Die Kopexa GmbH und Stripe verarbeiten Zahlungen, sobald es bezahlte Tarife gibt, und nur von denen, die bezahlen. Kopexa bearbeitet außerdem Anfragen zum Datenschutz.",
-          "Google, Microsoft, Apple oder dein eigener CalDAV-Server bekommen Daten nur, wenn du dich dort anmeldest oder einen Kalender verbindest. Dabei können Daten in die USA gelangen. Google und Microsoft sind nach dem EU-US Data Privacy Framework zertifiziert. Es gelten auch die Hinweise von <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> und Apple.",
-          "Die Desktop-App fragt bei GitHub (USA) nach neuen Versionen. GitHub sieht dabei deine IP-Adresse und die Version der App, aber weder Konto noch Termine. Klickst du auf „Auf der Karte zeigen“, öffnet sich OpenStreetMap mit dem Ort des Termins.",
-          "Welche Dienste das genau sind, steht in der <a href=\"/subprozessoren/\">Liste der Subprozessoren</a>. Wie wir Daten schützen, steht unter <a href=\"/sicherheit/\">Sicherheit</a>."
+          "Wir geben Daten nur weiter, wenn es für den Betrieb von Trinday nötig ist oder du es veranlasst. Empfänger sind unsere Dienstleister für Hosting, Mailversand, Zahlungen und Datenschutzanfragen sowie die Anbieter, die du selbst verbindest oder aufrufst.",
+          "Wer das ist, wozu und an welchem Ort, steht in der <a href=\"/subprozessoren/\">Liste der Subprozessoren</a>. Wir halten sie laufend aktuell.",
+          "Trinday selbst wird in Deutschland betrieben. Bei einzelnen Empfängern können Daten in Länder außerhalb der EU gelangen, etwa in die USA. Grundlage ist ein Angemessenheitsbeschluss wie das EU-US Data Privacy Framework (Art. 45 DSGVO) oder, bei Anbietern, die du selbst verbindest, dass der gewünschte Abgleich es erfordert (Art. 49 Abs. 1 lit. b DSGVO).",
+          "Wie wir Daten schützen, steht unter <a href=\"/sicherheit/\">Sicherheit</a>."
         ],
         [
           "Wie lange wir speichern",
-          "Wir speichern deine Daten, solange dein Konto besteht. Löschst du es in der App, sind sie sofort aus der Datenbank entfernt. Damit eine alte Sicherung dein Konto nicht zurückbringt, merken wir uns seine Kennung noch 30 Tage.",
-          "Verschlüsselte Sicherungen löschen wir spätestens nach 30 Tagen. Protokolle über Zugriffe auf gespeicherte Zugangsdaten bleiben höchstens 90 Tage."
+          "Wir speichern deine Daten, solange dein Konto besteht. Löschst du dein Konto, löschen wir deine Daten unverzüglich.",
+          "Ausgenommen sind Daten, die wir nach Handels- und Steuerrecht aufbewahren müssen, etwa Rechnungen und Zahlungsbelege (Art. 6 Abs. 1 lit. c DSGVO). Dasselbe gilt für Daten, die wir noch brauchen, um ein Abo abzurechnen oder Ansprüche zu klären (Art. 6 Abs. 1 lit. b und f DSGVO). Wir nutzen sie dann nur noch dafür und löschen sie, sobald der Grund entfällt.",
+          "Sicherungen und technische Protokolle löschen wir nach festen Fristen, spätestens nach 90 Tagen."
         ],
         [
           "Deine Rechte",
@@ -985,7 +984,7 @@
           ],
           [
             "Löschen heißt löschen",
-            "Löschst du dein Konto, sind deine Daten sofort aus der Datenbank weg und spätestens nach 30 Tagen auch aus den Sicherungen."
+            "Löschst du dein Konto, löschen wir deine Daten unverzüglich, und spätestens nach 30 Tagen sind sie auch aus den Sicherungen verschwunden. Nur Rechnungen müssen wir länger aufbewahren."
           ]
         ]
       },
@@ -1033,7 +1032,7 @@
       "meta": "Subprozessoren und angebundene Dienste | Trinday",
       "description": "Alle Dienste, die für Trinday Daten verarbeiten oder die du selbst verbindest, mit Zweck, Daten und Ort.",
       "title": "Wer deine Daten sieht.",
-      "lead": "Hetzner verarbeitet Daten in unserem Auftrag. Kopexa kümmert sich um Anfragen zum Datenschutz. Mit den bezahlten Tarifen kommen Zahlungen über Kopexa und Stripe dazu. Alle anderen Dienste kommen erst ins Spiel, wenn du sie selbst nutzt.",
+      "lead": "Hier steht immer der aktuelle Stand. Hetzner betreibt unsere Server, Kopexa wickelt Zahlungen über Stripe ab und kümmert sich um Anfragen zum Datenschutz. Alle anderen Dienste kommen erst ins Spiel, wenn du sie selbst nutzt.",
       "ours": {
         "title": "In unserem Auftrag",
         "head": [
@@ -1056,12 +1055,12 @@
           ],
           [
             "Kopexa GmbH",
-            "Anfragen zum Datenschutz; geplant: Zahlungen abwickeln",
-            "Inhalt der Anfrage; später Name, E-Mail, Rechnungsanschrift, Tarif und Betrag",
+            "Zahlungen abwickeln, Anfragen zum Datenschutz",
+            "Name, E-Mail, Rechnungsanschrift, Tarif und Betrag; Inhalt der Anfrage",
             "Deutschland"
           ],
           [
-            "Stripe Payments Europe (geplant)",
+            "Stripe Payments Europe, Limited",
             "Zahlungen für bezahlte Tarife",
             "Name, E-Mail, Rechnungsanschrift, Tarif, Betrag und Zahlungsdaten",
             "Irland, auch USA"
@@ -1121,7 +1120,7 @@
           ]
         ]
       },
-      "yoursNote": "Meldest du dich mit Google an, lädt die Linux-App dein Profilbild direkt von dort.",
+      "yoursNote": "Meldest du dich mit Google an, lädt die Linux-App dein Profilbild direkt von dort. Google, Microsoft und Stripe nehmen am EU-US Data Privacy Framework teil. Es gelten auch die Hinweise von <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> und den anderen Anbietern.",
       "other": {
         "title": "Und die Kontaktadresse?",
         "text": "Mails an <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a> leitet Hetzner an das Postfach des Betreibers weiter. Es liegt auf einem eigenen Server, ebenfalls bei Hetzner. Anfragen an <a href=\"mailto:dataprivacy@kopexa.com\">dataprivacy@kopexa.com</a> gehen an das Datenschutzpostfach der Kopexa GmbH."
@@ -1136,8 +1135,8 @@
         "Alles offen."
       ],
       "stripe": {
-        "title": "Geplant: Stripe für Zahlungen",
-        "text": "Stripe ist noch nicht im Einsatz und betrifft nur, wer bezahlt. Karten- und Kontodaten gibst du auf der Seite von Stripe ein, Trinday sieht sie nicht. Stripe arbeitet im Auftrag der Kopexa GmbH, die für uns die Zahlungen abwickelt, ist aber für einige Zwecke wie den Schutz vor Betrug selbst verantwortlich. <a href=\"https://stripe.com/privacy\">Datenschutz bei Stripe</a>"
+        "title": "Stripe und deine Zahlungsdaten",
+        "text": "Stripe betrifft nur, wer bezahlt. Karten- und Kontodaten gibst du auf der Seite von Stripe ein, Trinday sieht sie nicht. Stripe arbeitet im Auftrag der Kopexa GmbH, die für uns die Zahlungen abwickelt, ist aber für einige Zwecke wie den Schutz vor Betrug selbst verantwortlich. <a href=\"https://stripe.com/privacy\">Datenschutz bei Stripe</a>"
       }
     },
     "lost": {
