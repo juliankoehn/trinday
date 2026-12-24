@@ -1,5 +1,5 @@
 import { clock } from "./dates"
-import { choose, filled, textsOf } from "./texts"
+import { choose, filled, forMac, textsOf } from "./texts"
 
 // Adding a language is adding its file. Only the one in use is loaded, and English for what it lacks.
 const files = import.meta.glob<{ default: Record<string, unknown> }>("./locales/*.json")
@@ -21,7 +21,8 @@ const [wish] = chosen()
 const here = (tag: string) => (tag.includes("-") ? tag : own[0].split("-")[0] === tag ? own[0] : `${tag}-${new Intl.Locale(own[0]).maximize().region ?? "001"}`)
 export const { lang, locale } = choose(wish ? [here(wish)] : own, languages)
 const english = await read("en")
-const texts = textsOf(lang === "en" ? english : filled(await read(lang), english), lang)
+const words = lang === "en" ? english : filled(await read(lang), english)
+const texts = textsOf(/^(Mac|iP)/.test(navigator.platform) ? forMac(words) : words, lang)
 
 export const t = {
   ...texts,

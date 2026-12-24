@@ -1,6 +1,5 @@
 //! Updates of the installed app: fetched in the background, installed when the user agrees.
 
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -49,26 +48,38 @@ pub async fn fetch_update(app: AppHandle, ready: State<'_, Ready>) -> Result<Ver
     Ok(versions(&app, &ready))
 }
 
-/// Asks for the password of the system, installs and starts anew.
+/// Asks for the password of the system where it is needed, installs and starts anew.
 #[tauri::command]
 pub async fn install_update(app: AppHandle, ready: State<'_, Ready>) -> Result<(), &'static str> {
     let Some((update, package)) = ready.0.lock().unwrap().clone() else { return Err("failed") };
     update.verify(&package).map_err(|_| "failed")?;
-    tauri::async_runtime::spawn_blocking(move || install(&package)).await.map_err(|_| "failed")??;
+    tauri::async_runtime::spawn_blocking(move || install(&update, &package)).await.map_err(|_| "failed")??;
     app.request_restart();
     Ok(())
 }
 
+/// Puts the new app in the place of the old one. macOS asks for the password only if the user may not write there.
+#[cfg(target_os = "macos")]
+fn install(update: &Update, package: &[u8]) -> Result<(), &'static str> {
+    use tauri_plugin_updater::Error;
+    update.install(package).map_err(|error| match error {
+        Error::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied => "cancelled",
+        _ => "failed",
+    })
+}
+
 /// The updater itself would ask for the password in a window of its own when the user closes the one of the system.
-fn install(package: &[u8]) -> Result<(), &'static str> {
+#[cfg(target_os = "linux")]
+fn install(_: &Update, package: &[u8]) -> Result<(), &'static str> {
     let folder = tempfile::Builder::new().prefix("trinday-update").tempdir().map_err(|_| "failed")?;
     let file = folder.path().join("trinday.deb");
     std::fs::write(&file, package).map_err(|_| "failed")?;
-    let done = Command::new("pkexec").args(["/usr/bin/apt-get", "install", "-y", "-q"]).arg(&file).status().map_err(|_| "failed")?;
+    let done = std::process::Command::new("pkexec").args(["/usr/bin/apt-get", "install", "-y", "-q"]).arg(&file).status().map_err(|_| "failed")?;
     outcome(done.code())
 }
 
 /// pkexec returns 126 when the user closes the window for the password.
+#[cfg(target_os = "linux")]
 fn outcome(code: Option<i32>) -> Result<(), &'static str> {
     match code {
         Some(0) => Ok(()),
@@ -77,7 +88,7 @@ fn outcome(code: Option<i32>) -> Result<(), &'static str> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     #[test]
     fn closing_the_password_window_is_no_failure() {

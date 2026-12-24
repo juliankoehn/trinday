@@ -14,7 +14,7 @@ export const isTouch = ({ pointerType }: PointerEvent) => pointerType === "touch
 export const pointer = { x: -1, y: -1 }
 window.addEventListener("pointermove", ({ clientX, clientY }) => Object.assign(pointer, { x: clientX, y: clientY }), true)
 
-/** Dragging with Ctrl leaves the event in place and drops a copy. */
+/** Dragging with Ctrl, or ⌘ on a Mac, leaves the event in place and drops a copy. */
 export const isCopy = (event?: Event) => event !== undefined && !(event instanceof KeyboardEvent) && "ctrlKey" in event && (event.ctrlKey === true || (event as PointerEvent).metaKey)
 
 export const keyAt = (x: number, y: number) => document.elementsFromPoint?.(x, y).flatMap((el) => (el as HTMLElement).dataset.key ?? [])[0]

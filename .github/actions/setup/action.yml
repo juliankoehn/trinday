@@ -3,7 +3,8 @@ description: Everything the builds need
 runs:
   using: composite
   steps:
-    - shell: bash
+    - if: runner.os == 'Linux'
+      shell: bash
       run: |
         sudo apt-get update -q
         sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
@@ -16,15 +17,21 @@ runs:
       run: |
         rustup toolchain install 1.100.0 --profile minimal --component clippy --target wasm32-unknown-unknown
         rustup default 1.100.0
+        # The Mac app is one for both kinds of processors.
+        [ "$RUNNER_OS" != macOS ] || rustup target add aarch64-apple-darwin x86_64-apple-darwin
         pnpm install --frozen-lockfile
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-    # Has to be exactly the version of the library in Cargo.lock. For a new one take the hash from its release.
+    # Has to be exactly the version of the library in Cargo.lock. For a new one take the hashes from its release.
     - shell: bash
       run: |
         version=0.2.130
         grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | grep -qxF "version = \"$version\"" || { echo "Cargo.lock has another wasm-bindgen than .github/actions/setup" >&2; exit 1; }
-        name=wasm-bindgen-$version-x86_64-unknown-linux-musl
+        case $RUNNER_OS in
+          macOS) system=aarch64-apple-darwin hash=b90ddb9357f584b1af897d58ad77e4cce2b48fc17e2a967bc249a87f72809444 ;;
+          *) system=x86_64-unknown-linux-musl hash=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f ;;
+        esac
+        name=wasm-bindgen-$version-$system
         mkdir -p .tools/bin
         curl -fsSL -o "$RUNNER_TEMP/wasm-bindgen.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz"
-        echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/wasm-bindgen.tar.gz" | sha256sum -c
+        echo "$hash  $RUNNER_TEMP/wasm-bindgen.tar.gz" | shasum -a 256 -c
         tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C .tools/bin --strip-components 1 "$name/wasm-bindgen"
