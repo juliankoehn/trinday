@@ -1,6 +1,6 @@
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import type { ReactNode } from "react"
-import { t } from "../i18n"
+import { languages, t } from "../i18n"
 import { ALL_DAY, describeMinutes, TIMED } from "../reminders"
 import type { Section } from "../route"
 import type { Settings } from "../settings"
@@ -24,6 +24,11 @@ export const Row = ({ title, text, children }: { title: string; text?: string; c
   </div>
 )
 
+/** In the language itself, so everyone finds theirs. */
+const nameOf = (tag: string) => {
+  const name = new Intl.DisplayNames([tag], { type: "language" }).of(tag) ?? tag
+  return name.charAt(0).toLocaleUpperCase(tag) + name.slice(1)
+}
 const ICONS: Record<Section, IconName> = { general: "settings", place: "pin", events: "calendar", integrations: "apps", mirrors: "copy", keys: "keyboard", account: "user" }
 
 export function Preferences({ settings, hasShell, updates, account, integrations, mirrors, section, onSection, onChange }: Props) {
@@ -53,6 +58,9 @@ export function Preferences({ settings, hasShell, updates, account, integrations
                     <SegmentedControlItem key={name} value={name} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm">{t.themes[name]}</SegmentedControlItem>
                   ))}
                 </SegmentedControl>
+              </Row>
+              <Row title={t.language} text={t.languageText}>
+                <span className="w-48"><Choice label={t.language} value={settings.language ?? "auto"} items={[{ value: "auto", label: t.languageAuto }, ...languages.map((tag) => ({ value: tag, label: nameOf(tag) }))]} onChange={(tag) => onChange({ language: tag === "auto" ? null : tag })} /></span>
               </Row>
               {toggle("weekends", t.weekends, t.weekendsText)}
               <Row title={t.zones} text={t.zonesText}>
