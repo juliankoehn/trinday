@@ -1,5 +1,5 @@
-//! Copies of events in other calendars, so others see that the time is taken. They say "Belegt", or the title where the
-//! user wants it, and are always private.
+//! Copies of events in other calendars, so others see that the time is taken. They say "Belegt", or the calendar
+//! and the title where the user wants it, and are always private.
 //!
 //! A copy says nothing but when and what. So nobody has to remember what it stands for: the times that should be there are
 //! compared with those that are.
@@ -17,6 +17,8 @@ use crate::{Access, Error, Identity, Service, Store, Versioned, sync::Provider};
 const TITLE: &str = "Belegt";
 /// How far ahead the dates of a series are copied.
 const AHEAD: TimeDelta = TimeDelta::days(183);
+/// What a title may have.
+const LONGEST: usize = 1000;
 const MOST_SOURCES: usize = 50;
 
 /// The events of `sources` show up in `target`.
@@ -43,8 +45,8 @@ pub struct Reflection {
     pub target: Uuid,
     /// Nothing is copied there any more.
     pub ended: bool,
-    /// The calendars whose titles come along.
-    pub titled: Vec<Uuid>,
+    /// The calendars whose titles come along, and their names.
+    pub titled: HashMap<Uuid, String>,
     pub events: Vec<Event>,
     pub copies: Vec<Event>,
 }
@@ -133,26 +135,29 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 fn compare(Reflection { target, ended, titled, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
     // Whole days, or a copy would be missing or too much depending on the time of day.
     let until = (now + AHEAD).date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
-    let shows = |event: &&Event| titled.contains(&event.calendar_id);
+    let shows = |event: &&Event| titled.contains_key(&event.calendar_id);
     let mut wanted: HashMap<When, HashSet<Text>> = HashMap::new();
     // An event nobody can read is not shown either.
     for event in events.iter().filter(|_| !ended) {
         for (when, title) in busy_with_title(event, now, until).unwrap_or_default() {
             let titles = wanted.entry(when).or_default();
-            if shows(&event) && !title.expose().trim().is_empty() {
-                titles.insert(title);
+            if let Some(name) = titled.get(&event.calendar_id).filter(|_| !title.expose().trim().is_empty()) {
+                titles.insert(named(name, &title));
             }
         }
     }
     for titles in wanted.values_mut().filter(|titles| titles.is_empty()) {
         titles.insert(TITLE.into());
     }
-    let known: HashSet<&Text> = events.iter().filter(shows).flat_map(|event| event.exceptions.iter().filter_map(|one| one.details.as_ref()).chain([&event.details])).map(|details| &details.title).collect();
+    let known: HashSet<&str> = events.iter().filter(shows).flat_map(|event| event.exceptions.iter().filter_map(|one| one.details.as_ref()).chain([&event.details])).map(|details| details.title.expose()).collect();
     let mut spare = vec![];
     for copy in copies {
         if !ended && copy.details.when.ended(now) {
             // What is over stays as it was, but shows no title that is not to be seen any more.
-            if copy.details.title.expose() != TITLE && !known.contains(&copy.details.title) {
+            let title = copy.details.title.expose();
+            // The calendar may have had another name then, or none in front.
+            let bare = title.match_indices("] ").map(|(at, found)| &title[at + found.len()..]);
+            if title != TITLE && !known.contains(title) && !(title.starts_with('[') && bare.into_iter().any(|bare| known.contains(bare))) {
                 upsert.push(Event { details: Details { title: TITLE.into(), ..copy.details }, ..copy });
             }
         } else if !wanted.get_mut(&copy.details.when).is_some_and(|titles| titles.remove(&copy.details.title)) {
@@ -180,6 +185,12 @@ fn compare(Reflection { target, ended, titled, events, copies }: Reflection, now
         });
     }
     delete.extend(spare.map(|copy| Versioned { id: copy.id, version: copy.version }));
+}
+
+/// So the user sees where it comes from.
+fn named(calendar: &str, title: &Text) -> Text {
+    let all = format!("[{}] {}", calendar.trim(), title.expose());
+    all.chars().take(LONGEST).collect::<String>().as_str().into()
 }
 
 fn copy_at(target: Uuid, when: When, title: Text) -> Event {
@@ -216,7 +227,7 @@ mod tests {
     /// The titles that are written, and how many copies go.
     fn compared(titled: &[Uuid], events: Vec<Event>, copies: Vec<Event>) -> (Vec<String>, usize) {
         let (mut upsert, mut delete) = (vec![], vec![]);
-        let reflection = Reflection { target: WORK, ended: false, titled: titled.to_vec(), events, copies };
+        let reflection = Reflection { target: WORK, ended: false, titled: titled.iter().map(|id| (*id, "Familie".into())).collect(), events, copies };
         compare(reflection, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
         (upsert.iter().map(|copy| copy.details.title.expose().to_owned()).collect(), delete.len())
     }
@@ -224,15 +235,21 @@ mod tests {
     #[test]
     fn a_title_says_more_than_belegt_at_the_same_time() {
         let events = || vec![event(HOME, 20, "Therapie"), event(FAMILY, 20, "Elternabend"), event(FAMILY, 21, " ")];
-        assert_eq!(compared(&[FAMILY], events(), vec![]), (vec!["Elternabend".into(), TITLE.into()], 0));
+        assert_eq!(compared(&[FAMILY], events(), vec![]), (vec!["[Familie] Elternabend".into(), TITLE.into()], 0));
         assert_eq!(compared(&[], events(), vec![]), (vec![TITLE.into(), TITLE.into()], 0));
-        assert_eq!(compared(&[FAMILY], events(), vec![at(20, "Elternabend"), at(21, TITLE)]), (vec![], 0));
+        assert_eq!(compared(&[FAMILY], events(), vec![at(20, "[Familie] Elternabend"), at(21, TITLE)]), (vec![], 0));
+        // One from before the calendar was named only gets its title.
+        assert_eq!(compared(&[FAMILY], events(), vec![at(20, "Elternabend"), at(21, TITLE)]), (vec!["[Familie] Elternabend".into()], 0));
+        let long = "ä".repeat(1000);
+        assert_eq!(compared(&[FAMILY], vec![event(FAMILY, 20, &long)], vec![]).0[0].chars().count(), 1000);
     }
 
     #[test]
     fn what_is_over_loses_a_title_nobody_should_see_any_more() {
         let events = || vec![event(FAMILY, 12, "Elternabend")];
         assert_eq!(compared(&[FAMILY], events(), vec![at(12, "Elternabend")]), (vec![], 0));
+        assert_eq!(compared(&[FAMILY], events(), vec![at(12, "[Alter [Name]] Elternabend")]), (vec![], 0));
+        assert_eq!(compared(&[], events(), vec![at(12, "[Familie] Elternabend")]), (vec![TITLE.into()], 0));
         assert_eq!(compared(&[], events(), vec![at(12, "Elternabend")]), (vec![TITLE.into()], 0));
         assert_eq!(compared(&[], events(), vec![at(12, TITLE)]), (vec![], 0));
     }

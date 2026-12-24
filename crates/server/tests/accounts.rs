@@ -893,13 +893,13 @@ async fn titles_come_along_where_the_user_wants_it() {
     let copies = world.copies();
     assert_eq!((copies.len(), &copies[0].0), (1, &path));
     let raw = &copies[0].1;
-    assert!(raw.contains("SUMMARY:Therapie") && raw.contains("CLASS:PRIVATE") && !raw.contains("Geheim"), "{raw}");
+    assert!(raw.contains("SUMMARY:[Persönlich] Therapie") && raw.contains("CLASS:PRIVATE") && !raw.contains("Geheim"), "{raw}");
     assert_eq!(world.snapshot().await["mirrors"][0]["titled"], json!([world.calendar("Persönlich").await["id"]]));
 
     event["title"] = json!("Zahnarzt");
     assert_eq!(world.save(&event).await, 200);
     world.service.sync_due().await.unwrap();
-    assert!(world.copies()[0].1.contains("SUMMARY:Zahnarzt"));
+    assert!(world.copies()[0].1.contains("SUMMARY:[Persönlich] Zahnarzt"));
     let before = world.puts();
     world.sync().await;
     assert_eq!(world.puts(), before, "once is enough");
