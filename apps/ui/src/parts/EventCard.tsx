@@ -7,16 +7,15 @@ import { nameOfGuest } from "../guests"
 import { t } from "../i18n"
 import { describeMinutes } from "../reminders"
 import { placeOf, showOnMap } from "../shell"
-import { Sign, type SignName, signOfService } from "./brands"
+import { Icon, type IconName } from "./icons"
 import { JoinButton } from "./JoinButton"
 import { AnswerButtons, GuestList, summaryOf } from "./Guests"
-import { Icon } from "./icons"
 
 type Props = { event: Occurrence; repeats?: string; /** The time where it takes place, if that is another zone. */ elsewhere?: string; calendar?: Calendar; organizer?: CalendarEvent["organizer"]; /** Why it cannot be changed. */ fixed?: Fixed; onAnswer?: (answer: Answer) => void; onEdit: () => void; onDelete: () => void }
 
-const Row = ({ icon, children }: { icon?: SignName; children: ReactNode }) => (
+const Row = ({ icon, children }: { icon?: IconName; children: ReactNode }) => (
   <div className="grid grid-cols-[1rem_1fr] gap-x-4">
-    <span className="pt-px text-mute">{icon && <Sign name={icon} />}</span>
+    <span className="pt-px text-mute">{icon && <Icon name={icon} />}</span>
     <div className="min-w-0 wrap-anywhere">{children}</div>
   </div>
 )
@@ -42,7 +41,7 @@ export function EventCard({ event, repeats, elsewhere, calendar, organizer, fixe
           </div>
         </div>
         {meeting && (
-          <Row icon={signOfService(meeting.service)}>
+          <Row icon="video">
             <div className="-mt-1.5"><JoinButton meeting={meeting} /></div>
             <p className="mt-1.5 truncate text-mute">{meeting.url.replace(/^https:\/\//, "")}</p>
           </Row>
