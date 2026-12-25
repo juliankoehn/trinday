@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.19](https://github.com/juliankoehn/trinday/compare/v0.1.18...v0.1.19) (2026-12-25)
+
+
+### Features
+
+* let several people of a team take part in the same appointment ([#81](https://github.com/juliankoehn/trinday/issues/81)) ([bef4e71](https://github.com/juliankoehn/trinday/commit/bef4e715cad5366579a3a9db8868d4774ca44de7))
+
+
+### Bug Fixes
+
+* make releases and the first start of a server more reliable ([#79](https://github.com/juliankoehn/trinday/issues/79)) ([0d2676d](https://github.com/juliankoehn/trinday/commit/0d2676d01993c9fb434aa2354f619527f87b4d42))
+
 ## [0.1.18](https://github.com/juliankoehn/trinday/compare/v0.1.17...v0.1.18) (2026-12-25)
 
 
