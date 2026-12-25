@@ -15,4 +15,7 @@ files=("$deb" "$deb.sig" "$mac" "$mac.sig" "$info" "$image" "$image.sig" "$sbom"
 installer=$(dirname "$mac")/install-mac.txt
 [ ! -f "$installer" ] || files+=("$installer" "$installer.sig")
 gh release upload "$tag" "${files[@]}" --repo "$repo" --clobber
-gh release edit "$tag" --repo "$repo" --draft=false --latest
+# One that was approved late must not take the place of a newer one.
+latest=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+if [ "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -1)" = "$tag" ]; then newest=true; else newest=false; fi
+gh release edit "$tag" --repo "$repo" --draft=false --latest="$newest"

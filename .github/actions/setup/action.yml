@@ -3,11 +3,21 @@ description: Everything the builds need
 runs:
   using: composite
   steps:
+    # The server of Ubuntu is sometimes so slow that the packages take ten minutes.
+    - if: runner.os == 'Linux'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/debs
+        key: debs-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml') }}
     - if: runner.os == 'Linux'
       shell: bash
       run: |
+        mkdir -p ~/debs/partial
+        printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99patience > /dev/null
         sudo apt-get update -q
-        sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
+        sudo apt-get install -yq --no-install-recommends -o Dir::Cache::Archives="$HOME/debs" -o APT::Keep-Downloaded-Packages=true libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
+        sudo rm -rf ~/debs/partial ~/debs/lock
+        sudo chown -R "$USER" ~/debs
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:

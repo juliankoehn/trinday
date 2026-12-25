@@ -13,11 +13,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: main-${{ github.ref }}
-  # A release must never stop halfway.
-  cancel-in-progress: false
-
 jobs:
   test:
     if: github.event_name != 'workflow_dispatch'
@@ -27,6 +22,10 @@ jobs:
     needs: test
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    # Only this one waits for its turn. A release that is being built or approved holds up nothing else.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     permissions:
       contents: write
       issues: write
@@ -179,6 +178,9 @@ jobs:
     if: needs.release-please.outputs.site_created == 'true'
     runs-on: ubuntu-24.04
     environment: website
+    concurrency:
+      group: website
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
