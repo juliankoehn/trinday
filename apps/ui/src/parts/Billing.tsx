@@ -1,9 +1,9 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog"
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
-import { type FormEvent, type ReactNode, useEffect, useState } from "react"
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react"
 import { ApiError, type Billing as View, type BillingCommand, type Failure } from "../api"
 import { format, locale, t } from "../i18n"
-import { goTo, openPlan, tauri } from "../shell"
+import { leaveToPay, openPlan, tauri } from "../shell"
 import type { Store } from "../store"
 import { Panel } from "./Panel"
 import { Row } from "./Preferences"
@@ -27,14 +27,22 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
   const [asking, setAsking] = useState<"buy" | "cancel">()
   const [interval, setInterval] = useState<"month" | "year">("month")
 
+  /** Until the server has asked the payment service, however often it is looked at meanwhile. */
+  const coming = useRef<"paid" | "back">(undefined)
+  const plan = useRef<string>(undefined)
+  const show = (next: View) => {
+    setView(next)
+    if (plan.current && plan.current !== next.plan) onChange()
+    plan.current = next.plan
+  }
+
   /** Resolves to what went wrong. */
   async function run(command: BillingCommand): Promise<string | undefined> {
     setBusy(true)
     try {
       const next = await store.billing(team, command)
-      if (next.url) return void goTo(next.url)
-      setView(next)
-      onChange()
+      if (next.url) return void leaveToPay(next.url, team)
+      show(next)
     } catch (error) {
       if (kindOf(error) === "stale") setAgain((again) => again + 1)
       return problemOf(kindOf(error))
@@ -50,16 +58,21 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
   useEffect(() => {
     let current = true
     // Only the payment page leads here with this. It does not prove anything, so the server asks there.
-    const paid = new URLSearchParams(location.search).has("paid")
-    if (paid) history.replaceState(null, "", location.pathname)
-    store.billing(team, paid ? { action: "refresh" } : undefined).then(
+    const query = new URLSearchParams(location.search)
+    const from = query.has("paid") ? "paid" : query.has("back") ? "back" : undefined
+    if (from) {
+      coming.current = from
+      history.replaceState(null, "", location.pathname)
+    }
+    store.billing(team, coming.current && { action: "refresh" }).then(
       (next) => {
         if (!current) return
-        setView(next)
+        const from = coming.current
+        coming.current = undefined
+        show(next)
         setFailed(false)
-        if (!paid) return
-        onChange()
-        onMessage(next.bought ? b.thanks : b.pending)
+        if (from) onChange()
+        if (from === "paid") onMessage(next.bought ? b.thanks : b.pending)
       },
       () => current && setFailed(true),
     )
@@ -74,11 +87,17 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
 
   if (!view) return failed ? <p role="alert" className="mt-4 text-mute">{b.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 inline-flex bg-side">{b.retry}</button></p> : null
   const { bought, price, people, offer } = view
-  if (view.given) return team ? <p className="mt-4 text-mute">{b.given}</p> : null
-  if (covered && !bought) return null
+  const outside = (work: () => void) => (tauri ? () => openPlan(team) : work)
+  const invoices = (
+    <Row title={b.invoices} text={b.invoicesText}>
+      <button type="button" disabled={busy} onClick={outside(() => void act({ action: "manage" }))} className="button bg-side">{b.open}</button>
+    </Row>
+  )
+  const past = view.invoices && !bought && <div className="mt-4 rounded-xl border border-line px-5 py-1 phone:px-4">{invoices}</div>
+  if (view.given && !bought) return <>{team && <p className="mt-4 text-mute">{b.given}</p>}{past}</>
+  if (covered && !bought) return past || null
   const name = t.planNames[offer]
   const total = (every: "month" | "year", seats: number) => (offer === "team" ? b.sums[every](seats, euros(price[every]), euros(price[every] * seats)) : b.prices[every](euros(price[every])))
-  const outside = (work: () => void) => (tauri ? () => openPlan(team) : work)
 
   return (
     <>
@@ -91,9 +110,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
                 ? <button type="button" disabled={busy} onClick={() => void act({ action: "resume" })} className="button bg-side">{b.resume}</button>
                 : <button type="button" disabled={busy} onClick={() => setAsking("cancel")} className="button bg-side">{b.cancel}</button>}
             </Row>
-            <Row title={b.invoices} text={b.invoicesText}>
-              <button type="button" disabled={busy} onClick={outside(() => void act({ action: "manage" }))} className="button bg-side">{b.open}</button>
-            </Row>
+            {invoices}
           </div>
         </Panel>
       ) : (view.sells || view.trial || view.canTry) && (
@@ -116,6 +133,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
           </div>
         </Panel>
       )}
+      {past}
       <Ask open={asking === "buy"} title={b.buy(name)} text={`${total(interval, people)}. ${b.net}`} onClose={() => setAsking(undefined)}>
         <BuyForm email={email} busy={busy} onBuy={(address) => run({ action: "buy", interval, address, business: true })} />
       </Ask>

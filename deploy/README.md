@@ -56,6 +56,10 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
       scripts/deploy secret stripe-webhook
       ```
 
+   3. In the billing settings of Stripe, have subscriptions cancelled once all attempts to collect a payment have failed, and have Stripe send its mails about failed payments.
+
+   Do not switch plans on for real customers yet: when a trial or a plan ends, booking pages that need it still stay open.
+
    Prices, VAT and the customer portal are set up by the server with the first purchase.
 
 ## New versions

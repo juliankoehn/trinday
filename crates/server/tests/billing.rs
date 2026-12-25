@@ -29,6 +29,8 @@ struct There {
     pages: Vec<(String, Plan, Interval, i64)>,
     forgotten: Vec<String>,
     down: bool,
+    /// Seats cannot be changed.
+    stiff: bool,
 }
 #[derive(Clone, Default)]
 struct Fake(Arc<std::sync::Mutex<There>>);
@@ -83,6 +85,9 @@ impl Cashier for Fake {
         self.does(move |there| there.paying.get(&customer).cloned())
     }
     fn set_seats<'a>(&'a self, one: &'a Subscription, seats: i64) -> BoxFuture<'a, Result<Subscription, Error>> {
+        if self.0.lock().unwrap().stiff {
+            return Box::pin(async { Err(Error::Provider) });
+        }
         let id = one.id.clone();
         self.does(move |there| {
             let one = there.paying.values_mut().find(|one| one.id == id).unwrap();
@@ -178,6 +183,7 @@ async fn buying_cancelling_and_going_on() {
     let (status, view) = user.bill(buy("month")).await;
     assert_eq!((status, &view["url"]), (200, &json!("https://app.example.com/settings/plan?paid")));
     assert_eq!(user.plan().await, "personal", "a page is not a payment");
+    assert_eq!(view["invoices"], true);
 
     let customer = fake.pay();
     assert_eq!(fake.0.lock().unwrap().pages[0], (customer.clone(), Plan::Pro, Interval::Month, 1));
@@ -209,9 +215,47 @@ async fn a_failed_payment_leaves_some_time() {
         let (_, view) = user.at("GET", "billing", None).await;
         assert_eq!((&view["plan"], &view["bought"]["failed"]), (&json!("pro"), &json!(true)));
     }
-    fake.change(&customer, |one| one.start -= TimeDelta::days(15));
+    user.force("update billing set late_since = now() - interval '15 days' where workspace_id = app_workspace()").await;
+    fake.change(&customer, |one| one.start += TimeDelta::days(30));
     hear(&api, &service, &customer).await;
-    assert_eq!(user.plan().await, "personal");
+    assert_eq!(user.plan().await, "personal", "the next unpaid period gives no more time");
+    fake.change(&customer, |one| one.state = State::Paid);
+    hear(&api, &service, &customer).await;
+    assert_eq!((user.plan().await, user.at("GET", "billing", None).await.1["bought"]["failed"].clone()), (json!("pro"), json!(false)));
+}
+
+#[tokio::test]
+async fn a_payment_is_noticed_without_any_message() {
+    let (_turn, api, service, fake, tokens) = open(1).await;
+    let user = User::open(&api, &tokens[0]).await;
+    user.bill(buy("month")).await;
+    // Opening another page does not end the waiting.
+    user.bill(act("refresh")).await;
+    fake.pay();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let sooner = sqlx::query("update billing_job set due_at = now() where workspace_id = $1::uuid").bind(&user.workspace).execute(store.pool()).await.unwrap();
+    assert_eq!(sooner.rows_affected(), 3);
+    service.settle_due().await.unwrap();
+    assert_eq!(user.plan().await, "pro");
+}
+
+#[tokio::test]
+async fn seats_that_cannot_change_lock_nobody_out() {
+    let (_turn, api, _, fake, tokens) = open(2).await;
+    let ada = User::open(&api, &tokens[0]).await;
+    let (_, team) = ada.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
+    let team = team["id"].as_str().unwrap().to_owned();
+    let path = format!("teams/{team}/billing");
+    ada.at("POST", &path, Some(buy("month"))).await;
+    fake.pay();
+    ada.at("POST", &path, Some(act("refresh"))).await;
+    let crew = Crew::join(&api, &tokens, team.clone()).await;
+    fake.0.lock().unwrap().stiff = true;
+    let (status, view) = crew.people[0].at("POST", &path, Some(act("cancel"))).await;
+    assert_eq!((status, &view["plan"], &view["bought"]["ending"], &view["bought"]["seats"]), (200, &json!("team"), &json!(true), &json!(1)));
+    fake.0.lock().unwrap().stiff = false;
+    let (_, view) = crew.people[0].at("POST", &path, Some(act("refresh"))).await;
+    assert_eq!(view["bought"]["seats"], 2);
 }
 
 #[tokio::test]
@@ -257,7 +301,7 @@ async fn a_team_pays_for_everyone_in_it() {
     assert_eq!((ada.plan().await, ben.plan().await), (json!("team"), json!("team")));
     assert_eq!((ben.at("GET", &path, None).await.0, ben.at("POST", &path, Some(act("cancel"))).await.0), (403, 403));
 
-    assert_eq!(ada.at("POST", &path, Some(buy("month"))).await.1["url"], format!("https://app.example.com/bookings/team/{team}/plan?paid"));
+    assert_eq!(ada.at("POST", &path, Some(buy("month"))).await.1["url"], "https://app.example.com/settings/plan?paid");
     let customer = fake.pay();
     assert_eq!(fake.seats(&customer), 3);
     ada.at("POST", &path, Some(act("refresh"))).await;

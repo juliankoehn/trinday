@@ -229,6 +229,20 @@ export function showOnMap(place: string) {
 /** To a page of someone else, in place of this one. */
 export const goTo = (url: string) => location.assign(url)
 
+/** The payment service leads everyone back to the same page. Which team it was about is only known here. */
+export const leaveToPay = (url: string, team?: string) => {
+  if (team) sessionStorage.setItem("paying", team)
+  else sessionStorage.removeItem("paying")
+  goTo(url)
+}
+/** Call it before the address is read. */
+export function returnedFromPaying() {
+  if (location.pathname !== "/settings/plan" || !/^\?(paid|back)$/.test(location.search)) return
+  const team = sessionStorage.getItem("paying")
+  sessionStorage.removeItem("paying")
+  if (team) history.replaceState(null, "", `/bookings/team/${encodeURIComponent(team)}/plan${location.search}`)
+}
+
 /** Paying happens in the browser. */
 export function openPlan(team?: string) {
   if (tauri) void tauri.core.invoke("open_plan", { team }).catch(() => {})

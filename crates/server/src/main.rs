@@ -167,7 +167,7 @@ fn stripe_keys() -> Result<Option<stripe::Keys>, &'static str> {
     let Some(secret) = read("CALENDAR_STRIPE_KEY") else { return Ok(None) };
     let messages = read("CALENDAR_STRIPE_WEBHOOK_SECRET");
     if messages.is_none() {
-        tracing::warn!("without CALENDAR_STRIPE_WEBHOOK_SECRET payments are only noticed when someone opens their plan");
+        tracing::warn!("without CALENDAR_STRIPE_WEBHOOK_SECRET payments are only noticed minutes later, and failed ones after a day");
     }
     stripe::Keys::new(secret, messages, read("CALENDAR_STRIPE_LIVE").is_some_and(|on| on == "on")).map(Some)
 }

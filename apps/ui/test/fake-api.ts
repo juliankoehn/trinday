@@ -117,7 +117,7 @@ export class FakeApi implements Api {
     this.#check()
     return this.plan
   }
-  bill: Billing = { offer: "pro", plan: "personal", given: false, trial: null, trialOver: false, canTry: true, sells: true, price: { month: 600, year: 6000 }, people: 1, bought: null }
+  bill: Billing = { offer: "pro", plan: "personal", given: false, trial: null, trialOver: false, canTry: true, sells: true, price: { month: 600, year: 6000 }, people: 1, bought: null, invoices: false }
   billings: [string | undefined, BillingCommand | undefined][] = []
   async billing(_: string, team?: string, command?: BillingCommand) {
     this.#check()

@@ -15,7 +15,7 @@ use crate::team::{Role, Seat};
 use crate::{Access, Error, Identity, Service, Store};
 
 pub const TRIAL_DAYS: i32 = 14;
-/// After a payment failed, counted from the start of the unpaid period.
+/// After a payment failed, counted from the start of the first unpaid period.
 const GRACE: TimeDelta = TimeDelta::days(14);
 /// The next period starts here once the payment service says so, which can take a while.
 const LEEWAY: TimeDelta = TimeDelta::days(3);
@@ -83,13 +83,18 @@ pub struct Subscription {
     pub ending: bool,
 }
 impl Subscription {
-    pub fn good_until(&self) -> Option<DateTime<Utc>> {
+    /// `late_since`: when payments began to fail, as far as that was known before.
+    pub fn good_until(&self, late_since: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
         match self.state {
             State::Paid if self.ending => Some(self.end),
             State::Paid => Some(self.end + LEEWAY),
-            State::Late => Some(self.start + GRACE),
+            State::Late => Some(late_since.unwrap_or(self.start) + GRACE),
             State::Unpaid => None,
         }
+    }
+    /// Whether the seats have to change for this many people.
+    fn wants(&self, people: i64) -> bool {
+        self.seats != people && self.state != State::Unpaid
     }
 }
 
@@ -166,6 +171,8 @@ pub trait BillingStore: Send + Sync + 'static {
     /// Fails with `Stale` when the user or the workspace has tried a plan before.
     fn start_trial(&self, payer: Payer, days: i32) -> impl Future<Output = Result<(), Error>> + Send;
     fn keep_customer(&self, payer: Payer, customer: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Someone may pay now. Looks a few times, in case no message comes.
+    fn expect_payment(&self, payer: Payer) -> impl Future<Output = Result<(), Error>> + Send;
     /// Replaces what was known. `again` is when to compare next.
     fn keep_subscription(&self, payer: Payer, subscription: Option<&Subscription>, again: Option<DateTime<Utc>>) -> impl Future<Output = Result<(), Error>> + Send;
     /// Something changed for this customer. Says whether anyone here is that.
@@ -175,6 +182,8 @@ pub trait BillingStore: Send + Sync + 'static {
     fn billing_done(&self, due: &Due, pause: Option<Duration>) -> impl Future<Output = Result<(), Error>> + Send;
     /// Customers to forget, with how often that failed.
     fn customers_to_forget(&self, most: i64) -> impl Future<Output = Result<Vec<(String, i32)>, Error>> + Send;
+    /// Someone the payment service knows and nobody here does.
+    fn forget_later(&self, customer: &str) -> impl Future<Output = Result<(), Error>> + Send;
     fn customer_forgotten(&self, customer: &str, pause: Option<Duration>) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
@@ -216,6 +225,8 @@ pub struct View {
     pub price: Price,
     pub people: i64,
     pub bought: Option<Bought>,
+    /// Whether there may be invoices, also of a plan that has ended.
+    pub invoices: bool,
     /// Where to go on, for whoever wants to pay or see invoices.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -244,7 +255,6 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if matches!(&command, Command::Buy { address, business, .. } if !business || !address.is_valid()) {
             return Err(Error::Invalid);
         }
-        let _turn = self.billing.lock().await;
         if let Command::Try {} = command {
             let account = self.store.account(payer).await?.ok_or(Error::NotFound)?;
             if !account.can_try() {
@@ -254,12 +264,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return self.view(payer, None).await;
         }
         let till = self.till.as_ref().ok_or(Error::NotFound)?;
+        let _turn = self.billing.lock().await;
         let live = self.compare(till, payer).await?;
         let account = self.store.account(payer).await?.ok_or(Error::NotFound)?;
-        let back = match team {
-            Some(team) => format!("{}/bookings/team/{team}/plan", till.site),
-            None => format!("{}/settings/plan", till.site),
-        };
+        // The same for everyone. The payment service must not learn the id of a team, so the web app remembers that.
+        let back = format!("{}/settings/plan", till.site);
         let mut url = None;
         match (command, live) {
             (Command::Buy { .. }, Some(_)) => return Err(Error::Stale),
@@ -270,14 +279,17 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                     && let Err(error) = self.store.keep_customer(payer, &customer).await
                 {
                     // The account may have gone meanwhile. Then nobody else would ever remove them there.
-                    _ = till.cashier.forget(&customer).await;
+                    if till.cashier.forget(&customer).await.is_err() {
+                        self.store.forget_later(&customer).await?;
+                    }
                     return Err(error);
                 }
+                self.store.expect_payment(payer).await?;
                 url = Some(till.cashier.checkout(&customer, account.sells(), interval, account.people, &format!("{back}?paid")).await?);
             }
-            (Command::Manage {}, _) => url = Some(till.cashier.portal(account.customer.as_deref().ok_or(Error::NotFound)?, &back).await?),
-            (Command::Cancel {}, Some(live)) => self.keep(payer, Some(till.cashier.set_ending(&live, true).await?)).await?,
-            (Command::Resume {}, Some(live)) => self.keep(payer, Some(till.cashier.set_ending(&live, false).await?)).await?,
+            (Command::Manage {}, _) => url = Some(till.cashier.portal(account.customer.as_deref().ok_or(Error::NotFound)?, &format!("{back}?back")).await?),
+            (Command::Cancel {}, Some(live)) => self.keep(payer, account.people, Some(till.cashier.set_ending(&live, true).await?)).await?,
+            (Command::Resume {}, Some(live)) => self.keep(payer, account.people, Some(till.cashier.set_ending(&live, false).await?)).await?,
             (Command::Cancel {} | Command::Resume {}, None) => return Err(Error::Stale),
             (Command::Refresh {} | Command::Try {}, _) => {}
         }
@@ -343,17 +355,25 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     async fn compare(&self, till: &Till, payer: Payer) -> Result<Option<Subscription>, Error> {
         let Some(account) = self.store.account(payer).await? else { return Ok(None) };
         let Some(customer) = &account.customer else { return Ok(None) };
-        let mut live = till.cashier.subscription(customer).await?;
-        if let Some(there) = live.as_ref().filter(|there| there.seats != account.people && there.state != State::Unpaid) {
-            live = Some(till.cashier.set_seats(there, account.people).await?);
+        let live = till.cashier.subscription(customer).await?;
+        self.keep(payer, account.people, live.clone()).await?;
+        // What someone has paid for counts even when the seats cannot be changed. They are tried again later.
+        if let Some(there) = live.as_ref().filter(|there| there.wants(account.people))
+            && let Ok(there) = till.cashier.set_seats(there, account.people).await
+        {
+            self.keep(payer, account.people, Some(there.clone())).await?;
+            return Ok(Some(there));
         }
-        self.keep(payer, live.clone()).await?;
         Ok(live)
     }
 
-    async fn keep(&self, payer: Payer, live: Option<Subscription>) -> Result<(), Error> {
+    async fn keep(&self, payer: Payer, people: i64, live: Option<Subscription>) -> Result<(), Error> {
         // In case a message gets lost.
-        let again = live.as_ref().map(|live| (live.end + TimeDelta::hours(2)).max(Utc::now() + TimeDelta::days(1)));
+        let again = live.as_ref().map(|live| match live.state {
+            _ if live.wants(people) => Utc::now() + TimeDelta::hours(1),
+            State::Paid => (live.end + TimeDelta::hours(2)).max(Utc::now() + TimeDelta::days(1)),
+            State::Late | State::Unpaid => Utc::now() + TimeDelta::days(1),
+        });
         self.store.keep_subscription(payer, live.as_ref(), again).await?;
         let _ = self.changes.send((payer.workspace_id, Uuid::nil()));
         Ok(())
@@ -373,6 +393,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             price: Price { month: offer.cents(Interval::Month), year: offer.cents(Interval::Year) },
             people: account.people,
             bought: account.bought,
+            invoices: self.till.is_some() && account.customer.is_some(),
             url,
         })
     }
@@ -389,11 +410,13 @@ mod tests {
     #[test]
     fn paid_time_ends_at_the_right_moment() {
         let day = |day: i64| DateTime::UNIX_EPOCH + TimeDelta::days(day);
-        let with = |state, ending| Subscription { id: "s".into(), item: "i".into(), interval: Interval::Month, seats: 1, state, start: day(0), end: day(30), ending }.good_until();
+        let with = |state, ending| Subscription { id: "s".into(), item: "i".into(), interval: Interval::Month, seats: 1, state, start: day(0), end: day(30), ending }.good_until(None);
         assert_eq!(with(State::Paid, false), Some(day(33)));
         assert_eq!(with(State::Paid, true), Some(day(30)), "cancelled means no day more");
         assert_eq!(with(State::Late, false), Some(day(14)));
         assert_eq!(with(State::Unpaid, false), None);
+        let next = Subscription { id: "s".into(), item: "i".into(), interval: Interval::Month, seats: 1, state: State::Late, start: day(30), end: day(60), ending: false };
+        assert_eq!(next.good_until(Some(day(0))), Some(day(14)), "another unpaid period gives no more time");
     }
 
     #[test]

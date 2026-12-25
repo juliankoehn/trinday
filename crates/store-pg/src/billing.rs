@@ -75,7 +75,9 @@ impl BillingStore for PgStore {
     async fn keep_subscription(&self, payer: Payer, subscription: Option<&Subscription>, again: Option<DateTime<Utc>>) -> Result<(), Error> {
         let ws = payer.workspace_id();
         let mut tx = self.begin(payer.user_id(), ws).await?;
-        let keep = sqlx::query("update billing set subscription = $2, yearly = $3, seats = $4, period_end = $5, ending = $6, failed = $7, paid_until = $8 where workspace_id = $1");
+        let known = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select late_since from billing where workspace_id = $1 for update").bind(ws).fetch_optional(&mut *tx).await.map_err(hide)?.flatten();
+        let late_since = subscription.filter(|one| one.state != State::Paid).map(|one| known.unwrap_or(one.start));
+        let keep = sqlx::query("update billing set subscription = $2, yearly = $3, seats = $4, period_end = $5, ending = $6, failed = $7, paid_until = $8, late_since = $9 where workspace_id = $1");
         let keep = keep
             .bind(ws)
             .bind(subscription.map(|one| &one.id))
@@ -84,13 +86,24 @@ impl BillingStore for PgStore {
             .bind(subscription.map(|one| one.end))
             .bind(subscription.is_some_and(|one| one.ending))
             .bind(subscription.is_some_and(|one| one.state != State::Paid))
-            .bind(subscription.and_then(Subscription::good_until));
+            .bind(subscription.and_then(|one| one.good_until(late_since)))
+            .bind(late_since);
         keep.execute(&mut *tx).await.map_err(hide)?;
-        // Those for later were for the same question.
-        sqlx::query("delete from billing_job where workspace_id = $1 and due_at > now()").bind(ws).execute(&mut *tx).await.map_err(hide)?;
         if let Some(again) = again {
+            // Those for later were for the same question. Without a plan they may still wait for a payment.
+            sqlx::query("delete from billing_job where workspace_id = $1 and due_at > now()").bind(ws).execute(&mut *tx).await.map_err(hide)?;
             sqlx::query("insert into billing_job (workspace_id, due_at) values ($1, $2)").bind(ws).bind(again).execute(&mut *tx).await.map_err(hide)?;
         }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn expect_payment(&self, payer: Payer) -> Result<(), Error> {
+        let ws = payer.workspace_id();
+        let mut tx = self.begin(payer.user_id(), ws).await?;
+        sqlx::query("delete from billing_job where workspace_id = $1 and due_at > now()").bind(ws).execute(&mut *tx).await.map_err(hide)?;
+        // The page can be paid on for a day.
+        let add = sqlx::query("insert into billing_job (workspace_id, due_at) select $1, now() + pause from unnest(array[interval '10 minutes', interval '1 hour', interval '25 hours']) as pause");
+        add.bind(ws).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
     }
 
@@ -126,6 +139,10 @@ impl BillingStore for PgStore {
     async fn customers_to_forget(&self, most: i64) -> Result<Vec<(String, i32)>, Error> {
         let rows = sqlx::query("select customer, failures from billing_ending where due_at <= now() order by due_at limit $1").bind(most).fetch_all(&self.pool).await.map_err(hide)?;
         Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+    }
+
+    async fn forget_later(&self, customer: &str) -> Result<(), Error> {
+        sqlx::query("insert into billing_ending (customer) values ($1) on conflict do nothing").bind(customer).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
     async fn customer_forgotten(&self, customer: &str, pause: Option<Duration>) -> Result<(), Error> {

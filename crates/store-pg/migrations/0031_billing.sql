@@ -11,6 +11,8 @@ create table billing (
   period_end timestamptz,
   ending boolean not null default false,
   failed boolean not null default false,
+  -- Since when payments fail. A new period with another unpaid invoice does not start the time anew.
+  late_since timestamptz,
   -- Later than the paid period, so a late message locks nobody out.
   paid_until timestamptz
 );

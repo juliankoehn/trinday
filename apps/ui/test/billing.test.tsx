@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { App } from "../src/App"
 import { t } from "../src/i18n"
+import { returnedFromPaying } from "../src/shell"
 import { FakeApi } from "./fake-api"
 
 const b = t.billing
@@ -11,7 +12,7 @@ const bought = { interval: "month" as const, seats: 1, until: "2030-02-01T10:00:
 let api: FakeApi
 let user: ReturnType<typeof userEvent.setup>
 const leave = vi.hoisted(() => vi.fn())
-vi.mock("../src/shell", async (load) => ({ ...(await load<object>()), goTo: leave }))
+vi.mock("../src/shell", async (load) => ({ ...(await load<object>()), leaveToPay: leave }))
 
 beforeEach(() => {
   localStorage.clear()
@@ -49,7 +50,7 @@ test("buying asks for the invoice address and goes on to the payment page", asyn
   await user.click(dialog.getByRole("checkbox", { name: b.business }))
   api.bill.url = "https://pay.example.com/1"
   await user.click(dialog.getByRole("button", { name: b.pay }))
-  await waitFor(() => expect(leave).toHaveBeenCalledWith("https://pay.example.com/1"))
+  await waitFor(() => expect(leave).toHaveBeenCalledWith("https://pay.example.com/1", undefined))
   expect(api.billings.at(-1)![1]).toEqual({ action: "buy", interval: "year", business: true, address: { company: "Studio Nord", street: "Hafenweg 1", postcode: "20457", city: "Hamburg", email: "ada@example.com" } })
 })
 
@@ -94,4 +95,43 @@ test("a team pays for each member, and only administrators see it", async () => 
   await screen.findByRole("button", { name: t.booking.tabs.people })
   expect(screen.queryByRole("button", { name: t.booking.tabs.plan })).toBeNull()
   expect(screen.queryByText(/€36/)).toBeNull()
+})
+
+test("looking again while the payment is checked loses nothing", async () => {
+  let answer = () => {}
+  const real = api.billing.bind(api)
+  api.billing = async (ws, team, command) => {
+    if (!api.billings.length) await new Promise<void>((done) => (answer = done, api.billings.push([team, command])))
+    return real(ws, team, command)
+  }
+  Object.assign(api.bill, { plan: "pro", bought })
+  open("/settings/plan?paid")
+  await waitFor(() => expect(api.billings).toHaveLength(1))
+  window.dispatchEvent(new Event("focus"))
+  expect(await screen.findByText(b.thanks)).toBeTruthy()
+  expect(api.billings.at(-1)![1]).toEqual({ action: "refresh" })
+  answer()
+})
+
+test("invoices stay within reach after a plan has ended", async () => {
+  Object.assign(api.bill, { invoices: true, url: "https://pay.example.com/portal" })
+  open()
+  await press(b.open)
+  await waitFor(() => expect(leave).toHaveBeenCalledWith("https://pay.example.com/portal", undefined))
+})
+
+test("a plan that is a gift can still be cancelled when it is also paid for", async () => {
+  Object.assign(api.bill, { given: true, plan: "pro", bought })
+  open()
+  expect(await screen.findByRole("button", { name: b.cancel })).toBeTruthy()
+})
+
+test("coming back finds the team it was about", () => {
+  sessionStorage.setItem("paying", "t1")
+  history.replaceState(null, "", "/settings/plan?paid")
+  returnedFromPaying()
+  expect(location.pathname + location.search).toBe("/bookings/team/t1/plan?paid")
+  history.replaceState(null, "", "/settings/plan?back")
+  returnedFromPaying()
+  expect(location.pathname).toBe("/settings/plan")
 })
