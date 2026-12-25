@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/juliankoehn/trinday/compare/site-v0.1.5...site-v0.1.6) (2026-12-25)
+
+
+### Bug Fixes
+
+* say on the home page what Trinday is ([#73](https://github.com/juliankoehn/trinday/issues/73)) ([d3ed7d8](https://github.com/juliankoehn/trinday/commit/d3ed7d852d1fe489657747ab021821f4602aa6a7))
+
 ## [0.1.5](https://github.com/juliankoehn/trinday/compare/site-v0.1.4...site-v0.1.5) (2026-12-25)
 
 
