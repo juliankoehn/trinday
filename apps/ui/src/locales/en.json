@@ -1003,6 +1003,12 @@
     "enough": "This email address already has as many bookings as possible.",
     "team": {
       "personal": "Personal",
+      "teams": "Teams",
+      "pitch": "One booking page together with others. Each booking goes to whoever is free.",
+      "onlyYou": "Only your own bookings",
+      "together": "Team with {names}",
+      "alone": "Team, only you so far",
+      "inviteFirst": "Invite members",
       "which": "Area",
       "create": "Create a team",
       "createText": "A team has a booking page together. Each booking goes to whoever is free and next in turn. Nobody sees the calendars of the others.",

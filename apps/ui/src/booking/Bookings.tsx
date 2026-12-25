@@ -6,7 +6,6 @@ import { plain, teamFile } from "../export"
 import { formatTime, locale } from "../i18n"
 import { Sign, signOfPlace } from "../parts/brands"
 import { Icon, type IconName } from "../parts/icons"
-import { Choice } from "../parts/Choice"
 import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection, TEAM_TABS } from "../route"
 import type { ExportFile } from "../shell"
 import type { State, Store } from "../store"
@@ -17,6 +16,7 @@ import { OfferEditor } from "./OfferEditor"
 import { Offers } from "./Offers"
 import { PageForm } from "./PageForm"
 import { Schedules } from "./Schedules"
+import { Spaces, Whose } from "./Spaces"
 import { NewTeam, People, TeamPage } from "./TeamPages"
 import { setupOf, sharedOf, type Team, type TeamBookingCommand, teamCommand, type TeamSetup } from "./team"
 import { inTz, longDay, reveal, w } from "./words"
@@ -34,7 +34,7 @@ const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", 
 
 export function Bookings({ state, home, store, route, name, onRoute, onSave, onMessage, confirm }: Props) {
   const [own, setOwn] = useState<Setup>()
-  const [teams, setTeams] = useState<Team[]>([])
+  const [teams, setTeams] = useState<Team[]>()
   const [shared, setShared] = useState<TeamSetup>()
   const { team } = route
   const onScreen = useRef(team)
@@ -111,6 +111,8 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
     }
   }
   const fixed = setup?.team?.team.role === "member"
+  /** The one just founded or joined may not be among them yet. */
+  const known = shared && team === shared.team.id && !teams?.some(({ id }) => id === team) ? [...(teams ?? []), shared.team] : teams
   const tabs: readonly BookingTab[] = team ? (!setup ? [] : TEAM_TABS.filter((name) => (setup.page || name === "people" || name === "page") && !(fixed && (name === "hours" || name === "page")))) : setup?.page ? BOOKING_TABS : own?.teams ? ["offers", "hours"] : []
   // One that is gone, or from an old link, shows the list.
   const found = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
@@ -128,26 +130,21 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
       {/* Hidden instead of gone, so that what was typed is still there once the server is back. */}
       {editing && <div hidden={!online} className="contents"><OfferEditor key={editor.current?.key} {...part} onCreated={(id) => void (editor.current = { item: `${team ?? ""}/${id}`, key: count.current })} section={route.section ?? "setup"} /></div>}
       {!(editing && online) && <>
-      <nav aria-label={w.area} className={`${setup?.page || own?.teams || team ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:flex-row phone:gap-1 phone:overflow-x-auto phone:border-r-0 phone:border-b phone:px-2 phone:py-2 phone:[scrollbar-width:none]`}>
+      <nav aria-label={w.area} className={`${setup?.page || own?.teams || team ? "" : "phone:hidden"} flex w-59 shrink-0 flex-col gap-0.5 border-r border-line bg-side px-3.5 py-3 phone:w-auto phone:gap-1.5 phone:border-r-0 phone:border-b phone:px-2 phone:py-2`}>
         <h1 className="mb-2 px-1.5 text-xl font-semibold tracking-tight phone:sr-only">{w.area}</h1>
-        {(own?.teams || team) && (
-          <div className="mb-2 w-full phone:mb-0 phone:w-44 phone:shrink-0">
-            <Choice
-              label={w.team.which} value={team ?? "own"}
-              items={[{ value: "own", label: w.team.personal }, ...(shared && team === shared.team.id && !teams.some(({ id }) => id === team) ? [shared.team] : []).concat(teams).map(({ id, name }) => ({ value: id, label: name })), { value: "new", label: w.team.create, mark: <Icon name="plus" /> }]}
-              onChange={(next) => next !== (team ?? "own") && onRoute({ ...(next !== "own" && { team: next }), tab: "offers" })}
-            />
-          </div>
-        )}
+        {(own?.teams || team) && <Spaces active={team} teams={known} onPick={(next) => onRoute({ ...(next && { team: next }), tab: "offers" })} />}
+        <div className="flex flex-col gap-0.5 phone:flex-row phone:gap-1 phone:overflow-x-auto phone:empty:hidden phone:[scrollbar-width:none]">
         {tabs.map((name) => (
           <button key={name} ref={tab === name ? reveal : undefined} type="button" aria-current={tab === name ? "page" : undefined} onClick={() => go({ tab: name })} className="flex h-8.5 items-center gap-2.5 rounded-[7px] px-2 phone:h-10 phone:shrink-0 phone:px-3 text-left hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:font-semibold">
             <Icon name={ICONS[name]} /><span className="flex-1">{w.tabs[name]}</span>
             {!team && name === "list" && state.requests > 0 && <span aria-label={w.waitingCount(state.requests)} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-paper">{state.requests}</span>}
           </button>
         ))}
+        </div>
       </nav>
       <main className="@container min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
         <div>
+          {setup && (team || !!teams?.length) && <Whose team={setup.team} onInvite={fixed || tab === "people" ? undefined : () => go({ tab: "people" })} />}
           {setup?.page && !item && (!online || tab === "list" || tab === "page" || tab === "people") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
           {!online && state.status !== "loading" && <p role="status" className="mb-3 text-mute">{w.offline}</p>}
           {online && failed && <div role="status" className="mb-3 text-mute">{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></div>}
