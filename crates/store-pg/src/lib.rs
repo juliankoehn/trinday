@@ -1,3 +1,4 @@
+mod billing;
 mod booking;
 mod mirror;
 mod post;
@@ -132,13 +133,13 @@ impl Store for PgStore {
 
     async fn plan(&self, access: Access) -> Result<Plan, Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let row = sqlx::query("select plan from workspace where id = $1").bind(access.workspace_id()).fetch_optional(&mut *tx).await.map_err(hide)?;
-        match row.ok_or(Error::NotFound)?.get::<&str, _>(0) {
-            "personal" => Ok(Plan::Personal),
-            "pro" => Ok(Plan::Pro),
-            "team" => Ok(Plan::Team),
-            _ => Err(Error::Storage("unknown plan")),
+        let own = billing::plan(&mut tx, access.workspace_id()).await?;
+        let teams = sqlx::query("select w.id from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.kind = 'team'").bind(access.user_id());
+        let mut best = own;
+        for row in teams.fetch_all(&mut *tx).await.map_err(hide)? {
+            best = best.max(billing::plan(&mut tx, row.get(0)).await?);
         }
+        Ok(best)
     }
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {

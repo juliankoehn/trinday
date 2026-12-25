@@ -406,6 +406,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 if shared.offer.validate().is_err() || !shared.who.is_valid() {
                     return Err(Error::Invalid);
                 }
+                self.may_offer_together(seat, &shared.offer).await?;
                 if shared.offer.travel.is_some() {
                     // Trying many addresses would tell where the others are.
                     self.counter.spots.take(seat.user_id().to_string())?;

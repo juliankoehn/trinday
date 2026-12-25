@@ -47,9 +47,12 @@ impl User<'_> {
     }
     /// The change in this workspace that no route makes.
     pub async fn force(&self, change: &str) {
+        self.force_in(&self.workspace, change).await;
+    }
+    pub async fn force_in(&self, workspace: &str, change: &str) {
         let store = PgStore::connect(&database(), master()).await.unwrap();
         let mut tx = store.pool().begin().await.unwrap();
-        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(&self.workspace).execute(&mut *tx).await.unwrap();
+        sqlx::query("select set_config('app.workspace_id', $1, true)").bind(workspace).execute(&mut *tx).await.unwrap();
         tx.execute(sqlx::query(sqlx::AssertSqlSafe(change.to_owned()))).await.unwrap();
         tx.commit().await.unwrap();
     }
@@ -57,13 +60,17 @@ impl User<'_> {
 
 impl<'a> Crew<'a> {
     pub async fn open(api: &'a Router, tokens: &'a [String]) -> Self {
+        let founder = User::open(api, &tokens[0]).await;
+        let (status, team) = founder.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
+        assert_eq!(status, 200, "{team}");
+        Self::join(api, tokens, team["id"].as_str().unwrap().to_owned()).await
+    }
+    /// Everyone comes into the team that the first one has founded.
+    pub async fn join(api: &'a Router, tokens: &'a [String], team: String) -> Self {
         let mut people = vec![];
         for token in tokens {
             people.push(User::open(api, token).await);
         }
-        let (status, team) = people[0].at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
-        assert_eq!(status, 200, "{team}");
-        let team = team["id"].as_str().unwrap().to_owned();
         for (person, name) in people.iter().zip(NAMES).skip(1) {
             let invite = json!({ "action": "invite", "email": format!("{}@example.com", Uuid::new_v4()), "role": "member", "lang": "de" });
             let (_, view) = people[0].at("POST", &format!("teams/{team}"), Some(invite)).await;

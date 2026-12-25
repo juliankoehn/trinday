@@ -165,6 +165,17 @@ fn connect_calendar(provider: String) -> Result<(), String> {
     browse(&format!("{}/settings/integrations/{provider}", settings::setting("CALENDAR_SERVER")?.trim_end_matches('/')))
 }
 
+/// Opens the page of the website where a plan is paid for.
+#[tauri::command]
+fn open_plan(team: Option<String>) -> Result<(), String> {
+    if team.as_ref().is_some_and(|id| id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+        return Err("unknown".into());
+    }
+    let site = settings::setting("CALENDAR_SERVER")?;
+    let path = team.map_or_else(|| "settings/plan".to_owned(), |team| format!("bookings/team/{team}/plan"));
+    browse(&format!("{}/{path}", site.trim_end_matches('/')))
+}
+
 fn map_of(place: &str) -> String {
     let query: String = place.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
     format!("https://www.openstreetmap.org/search?query={query}")
@@ -274,7 +285,7 @@ fn main() {
         .manage(update::Ready::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, connect_calendar, export::export, export::show_export, join, open_apple, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
+            api, background, connect_calendar, export::export, export::show_export, join, open_apple, open_plan, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
             update::updates, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })

@@ -194,6 +194,7 @@ is "the server runs with a mailbox it cannot reach" "$(health)" '{"ok":true}'
 
 echo 'CALENDAR_GOOGLE_CLIENT_SECRET=abc_DEF-456' | op secret
 echo 'CALENDAR_MICROSOFT_CLIENT_SECRET=~a8Q.b_c-D' | op secret
+echo 'CALENDAR_STRIPE_KEY=rk_test_abc123' | op secret
 sleep 4
 again
 is "the server runs with access to Google and Microsoft calendars" "$(health) $(op logs | grep -oE 'without access to (Google|Microsoft)|listening on' | tail -1)" '{"ok":true} listening on'

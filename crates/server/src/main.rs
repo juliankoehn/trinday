@@ -12,6 +12,7 @@ use server::link::{self, Links};
 use server::post::{Postman, collect_forever};
 use server::{DevIdentity, FerrisKey, OidcIdentity, Providers, Web, router_with};
 use store_pg::{MasterKey, PgStore};
+use stripe::Stripe;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -70,7 +71,22 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     // Hidden unless the owner of the server wants them.
     let service = if env::var("CALENDAR_TEAMS").is_ok_and(|on| on == "on") { service.with_teams() } else { service };
     // Only our own service sells plans. Without this everything is free.
-    let service = Arc::new(if env::var("CALENDAR_PLANS").is_ok_and(|on| on == "on") { service.with_plans() } else { service });
+    let plans = env::var("CALENDAR_PLANS").is_ok_and(|on| on == "on");
+    let service = if plans { service.with_plans() } else { service };
+    // A wrong key must not keep everyone from their calendar.
+    let service = match stripe_keys() {
+        Ok(Some(keys)) if plans && !site.is_empty() => service.with_cashier(Arc::new(Stripe::new(keys)?), &site),
+        Ok(Some(_)) => {
+            tracing::warn!("nothing is sold yet: Stripe also needs CALENDAR_PLANS=on and CALENDAR_WEB_URL");
+            service
+        }
+        Err(problem) => {
+            tracing::error!("nothing is sold: {problem}");
+            service
+        }
+        Ok(None) => service,
+    };
+    let service = Arc::new(service);
     let mut links = None;
     match mail {
         Some((postman, inbox)) => {
@@ -92,6 +108,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
         }
     }
     tokio::spawn(service.clone().sync_forever());
+    tokio::spawn(service.clone().settle_forever());
     let tidying = service.clone();
     tokio::spawn(async move {
         let mut hourly = tokio::time::interval(Duration::from_secs(3600));
@@ -142,6 +159,17 @@ fn microsoft_keys() -> Option<microsoft::Keys> {
     let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
     let tenant = read("CALENDAR_MICROSOFT_TENANT").unwrap_or_else(|| "common".into());
     Some(microsoft::Keys::new(read("CALENDAR_MICROSOFT_CLIENT_ID")?, read("CALENDAR_MICROSOFT_CLIENT_SECRET")?, &tenant))
+}
+
+/// The payment service. A key for real money is refused unless that is switched on.
+fn stripe_keys() -> Result<Option<stripe::Keys>, &'static str> {
+    let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+    let Some(secret) = read("CALENDAR_STRIPE_KEY") else { return Ok(None) };
+    let messages = read("CALENDAR_STRIPE_WEBHOOK_SECRET");
+    if messages.is_none() {
+        tracing::warn!("without CALENDAR_STRIPE_WEBHOOK_SECRET payments are only noticed minutes later, and failed ones after a day");
+    }
+    stripe::Keys::new(secret, messages, read("CALENDAR_STRIPE_LIVE").is_some_and(|on| on == "on")).map(Some)
 }
 
 /// The real one, unless a server on this computer stands in for it.

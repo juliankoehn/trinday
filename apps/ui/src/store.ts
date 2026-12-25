@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login } from "./api"
+import { type Api, ApiError, type BillingCommand, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Range, Where } from "./book/api"
 import type { BookingCommand, Offer } from "./booking/api"
@@ -309,6 +309,9 @@ export class Store {
 
   included() {
     return this.#api.included(this.#workspace!)
+  }
+  billing(team?: string, command?: BillingCommand) {
+    return this.#api.billing(this.#workspace!, team, command)
   }
 
   /** Everything about being booked. It stays on the server. */

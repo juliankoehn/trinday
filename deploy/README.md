@@ -46,6 +46,21 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
    ```bash
    scripts/deploy secret microsoft
    ```
+9. To sell plans, fill in `TRINDAY_PLANS=on` before the image is built. Try it with a sandbox of Stripe first: a live key is refused until `TRINDAY_STRIPE_LIVE=on`.
+   1. Create a restricted key at Stripe that may write customers, products, prices, tax rates, checkout sessions, subscriptions, and the customer portal (sessions and configurations), and nothing else.
+      ```bash
+      scripts/deploy secret stripe
+      ```
+   2. Create a webhook for `https://<TRINDAY_APP>/api/stripe` with the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`, and enter its signing secret.
+      ```bash
+      scripts/deploy secret stripe-webhook
+      ```
+
+   3. In the billing settings of Stripe, have subscriptions cancelled once all attempts to collect a payment have failed, and have Stripe send its mails about failed payments.
+
+   Do not switch plans on for real customers yet: when a trial or a plan ends, booking pages that need it still stay open.
+
+   Prices, VAT and the customer portal are set up by the server with the first purchase.
 
 ## New versions
 

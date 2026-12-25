@@ -4,12 +4,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::booking::Offer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Each has everything the one before it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Plan {
     Personal,
     Pro,
     Team,
+}
+
+/// How often someone pays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Interval {
+    Month,
+    Year,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +48,17 @@ impl Plan {
             Self::Personal => Set { buffers: false, travel: false, questions: false, teams: false, synced_calendars: Some(2), offers: Some(1) },
             Self::Pro => Set { teams: false, ..Set::FULL },
             Self::Team => Set::FULL,
+        }
+    }
+
+    /// The price in cents without VAT, for each person.
+    pub const fn cents(self, interval: Interval) -> u32 {
+        match (self, interval) {
+            (Self::Personal, _) => 0,
+            (Self::Pro, Interval::Month) => 6_00,
+            (Self::Pro, Interval::Year) => 60_00,
+            (Self::Team, Interval::Month) => 12_00,
+            (Self::Team, Interval::Year) => 12_000,
         }
     }
 }

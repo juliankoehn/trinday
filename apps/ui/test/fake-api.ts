@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
+import { type Api, ApiError, type Billing, type BillingCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
 import type { Shared, Takers, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
@@ -116,6 +116,15 @@ export class FakeApi implements Api {
   async included() {
     this.#check()
     return this.plan
+  }
+  bill: Billing = { offer: "pro", plan: "personal", given: false, trial: null, trialOver: false, canTry: true, sells: true, price: { month: 600, year: 6000 }, people: 1, bought: null, invoices: false }
+  billings: [string | undefined, BillingCommand | undefined][] = []
+  async billing(_: string, team?: string, command?: BillingCommand) {
+    this.#check()
+    this.billings.push([team, command])
+    if (command?.action === "try") Object.assign(this.bill, { trial: "2030-01-08T10:00:00Z", canTry: false })
+    if (command?.action === "cancel" || command?.action === "resume") this.bill.bought!.ending = command.action === "cancel"
+    return structuredClone(this.bill)
   }
   async booking(_: string, command?: BookingCommand) {
     this.#check()

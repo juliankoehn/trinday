@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 import type { Included } from "../api"
 import { t } from "../i18n"
 import type { Store } from "../store"
@@ -6,7 +6,7 @@ import { Icon } from "./icons"
 import { Panel } from "./Panel"
 
 /** Nothing until the server has said it, and on a server without plans. `asked` is when somebody looks. */
-export function useIncluded(store: Store, asked: boolean): Included | undefined {
+export function useIncluded(store: Store, asked: boolean, again = 0): Included | undefined {
   const [included, setIncluded] = useState<Included>()
   useEffect(() => {
     if (!asked) return
@@ -15,11 +15,11 @@ export function useIncluded(store: Store, asked: boolean): Included | undefined 
     return () => {
       gone = true
     }
-  }, [store, asked])
+  }, [store, asked, again])
   return included?.plan ? included : undefined
 }
 
-export function PlanSettings({ included: { plan, set } }: { included: Included }) {
+export function PlanSettings({ included: { plan, set }, children }: { included: Included; /** What can be done about it. */ children?: ReactNode }) {
   const rows: [string, string | boolean][] = [
     [t.planOffers, set.offers === null ? t.planUnlimited : String(set.offers)],
     [t.planSynced, set.syncedCalendars === null ? t.planUnlimited : String(set.syncedCalendars)],
@@ -29,6 +29,7 @@ export function PlanSettings({ included: { plan, set } }: { included: Included }
     [t.planTeams, set.teams],
   ]
   return (
+    <>
     <Panel title={t.planNames[plan!]} text={t.planTexts[plan!]}>
       <dl>
         {rows.map(([name, value]) => (
@@ -39,5 +40,7 @@ export function PlanSettings({ included: { plan, set } }: { included: Included }
         ))}
       </dl>
     </Panel>
+    {children}
+    </>
   )
 }

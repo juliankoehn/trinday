@@ -7,7 +7,7 @@ export const SECTIONS = ["general", "place", "events", "integrations", "mirrors"
 export type Section = (typeof SECTIONS)[number]
 
 export const BOOKING_TABS = ["offers", "list", "hours", "page"] as const
-export const TEAM_TABS = ["offers", "list", "people", "hours", "page"] as const
+export const TEAM_TABS = ["offers", "list", "people", "hours", "page", "plan"] as const
 export type BookingTab = (typeof TEAM_TABS)[number]
 export const OFFER_SECTIONS = ["setup", "times", "form", "after", "limits"] as const
 export type OfferSection = (typeof OFFER_SECTIONS)[number]
