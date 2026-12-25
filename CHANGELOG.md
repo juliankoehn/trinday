@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.18](https://github.com/juliankoehn/trinday/compare/v0.1.17...v0.1.18) (2026-12-25)
+
+
+### Features
+
+* show plainly whether bookings are your own or those of a team ([#77](https://github.com/juliankoehn/trinday/issues/77)) ([5526e00](https://github.com/juliankoehn/trinday/commit/5526e009767fdf81e45eee95003357c8facad5f5))
+
 ## [0.1.17](https://github.com/juliankoehn/trinday/compare/v0.1.16...v0.1.17) (2026-12-25)
 
 
