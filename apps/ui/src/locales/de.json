@@ -1003,6 +1003,12 @@
     "enough": "Mit dieser E-Mail-Adresse sind schon so viele Termine gebucht, wie möglich sind.",
     "team": {
       "personal": "Persönlich",
+      "teams": "Teams",
+      "pitch": "Eine gemeinsame Buchungsseite mit anderen. Jede Buchung bekommt, wer frei ist.",
+      "onlyYou": "Nur deine eigenen Buchungen",
+      "together": "Team mit {names}",
+      "alone": "Team, bisher nur mit dir",
+      "inviteFirst": "Mitglieder einladen",
       "which": "Bereich",
       "create": "Team anlegen",
       "createText": "Ein Team hat eine gemeinsame Buchungsseite. Jede Buchung bekommt, wer frei und an der Reihe ist. Die Kalender der anderen sieht niemand.",

@@ -12,6 +12,7 @@ import { After, Form, Limits, type SectionProps, SetUp, Times } from "./OfferSec
 import { Preview } from "./Preview"
 import { turnOf } from "./team"
 import { WhoSection } from "./WhoSection"
+import { TeamName } from "./Spaces"
 import { copyLink, reveal, w } from "./words"
 
 const ICONS: Record<OfferSection, IconName> = { setup: "settings", times: "clock", form: "notes", after: "check", limits: "lock" }
@@ -94,7 +95,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
       <main className="min-w-0 flex-1 overflow-y-auto phone:min-h-0">
         <header className="sticky top-0 z-10 border-b border-line bg-paper px-8 py-2.5 phone:px-4">
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight">{draft.title || w.newOffer}</h2>
+            <div className="min-w-0 flex-1">{setup.team && <TeamName name={setup.team.team.name} />}<h2 className="truncate text-[17px] font-semibold tracking-tight">{draft.title || w.newOffer}</h2></div>
             <div className="contents phone:order-1 phone:flex phone:w-full phone:items-center phone:gap-1.5">
               <Toggle label={w.activeName(draft.title || w.newOffer)} checked={draft.active} onChange={(active) => setDraft({ ...draft, active })} />
               <span className="hidden flex-1 phone:block" />

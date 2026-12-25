@@ -66,14 +66,15 @@ describe("teams", () => {
     const api = new FakeApi()
     open(api, "/bookings")
     await screen.findByLabelText(w.pageName)
-    expect(screen.queryByRole("combobox", { name: w.team.which })).toBeNull()
+    expect(screen.queryByRole("group", { name: w.team.which })).toBeNull()
   })
 
   it("are founded and get a page", async () => {
     const api = new FakeApi()
     api.setup.teams = true
     const user = open(api, "/bookings")
-    await pick(user, w.team.which, w.team.create)
+    expect(await screen.findByText(w.team.pitch)).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: w.team.create }))
     await user.click(await screen.findByRole("button", { name: w.team.createButton }))
     expect((await screen.findByText(w.nameMissing)).getAttribute("role")).toBe("alert")
     await user.type(screen.getByLabelText(w.team.name, { exact: false }), "Studio Nord")
@@ -84,6 +85,35 @@ describe("teams", () => {
     await user.click(screen.getByRole("button", { name: w.startButton }))
     await waitFor(() => expect(api.shared!.page?.handle).toBe("studio-nord"))
     expect(await screen.findByRole("button", { name: w.tabs.offers })).toBeTruthy()
+  })
+
+  it("say whose bookings are on screen", async () => {
+    const api = await prepared()
+    const user = open(api, "/bookings/team/t1/offers")
+    expect(await screen.findByText(w.team.together("Ben"))).toBeTruthy()
+    const spaces = within(screen.getByRole("group", { name: w.team.which }))
+    expect(spaces.getByRole("button", { name: "Studio Nord" }).getAttribute("aria-current")).toBe("true")
+    expect(screen.queryByRole("button", { name: w.team.inviteFirst })).toBeNull()
+    await user.click(spaces.getByRole("button", { name: w.team.personal }))
+    expect(await screen.findByText(w.team.onlyYou)).toBeTruthy()
+    expect(location.pathname).toBe("/bookings/offers")
+    expect(spaces.getByRole("button", { name: w.team.personal }).getAttribute("aria-current")).toBe("true")
+    expect(spaces.getByRole("button", { name: "Studio Nord" }).getAttribute("aria-current")).toBeNull()
+  })
+
+  it("lead someone who is alone to the members", async () => {
+    const api = await prepared()
+    api.shared!.people = [PEOPLE[0]]
+    const user = open(api, "/bookings/team/t1/offers")
+    await user.click(await screen.findByRole("button", { name: w.team.inviteFirst }))
+    expect(location.pathname).toBe("/bookings/team/t1/people")
+    expect(await screen.findByRole("button", { name: w.team.invite })).toBeTruthy()
+  })
+
+  it("name the team in the editor of a booking type", async () => {
+    open(await prepared(), "/bookings/team/t1/offers/o1")
+    await screen.findAllByRole("heading", { name: "Beratung" })
+    expect(screen.getAllByText("Studio Nord").some((one) => one.closest("header"))).toBe(true)
   })
 
   it("share out a booking type by rules", async () => {
