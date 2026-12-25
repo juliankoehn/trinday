@@ -7,10 +7,16 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/signin.css">
 <script src="/signin.js" defer></script>
-<main id="link">
-  <img src="/icon.svg" alt="" width="56" height="56">
-  <h1 id="state" role="status" data-text="opening">Du wirst angemeldet …</h1>
-  <p id="why" data-text="wrongBrowser" hidden>Der Link gilt zehn Minuten, nur einmal und nur in dem Browser, in dem du ihn angefordert hast. Fordere dort einen neuen an.</p>
-  <a class="button" id="again" href="/" data-text="back" hidden>Trinday im Browser öffnen</a>
-</main>
+<div class="side">
+  <header><img src="/icon.svg" alt="" width="32" height="32">Trinday</header>
+  <main id="link">
+    <h1 id="state" role="status" data-text="opening">Du wirst angemeldet …</h1>
+    <p id="why" data-text="wrongBrowser" hidden>Der Link gilt zehn Minuten, nur einmal und nur in dem Browser, in dem du ihn angefordert hast. Fordere dort einen neuen an.</p>
+    <a class="button main" id="again" href="/" data-text="back" hidden>Trinday im Browser öffnen</a>
+  </main>
+  <footer id="legal" hidden>
+    <a href="https://trinday.com/datenschutz/" data-text="privacy">Datenschutz</a>
+    <a href="https://trinday.com/impressum/" data-text="imprint">Impressum</a>
+  </footer>
+</div>
 </html>

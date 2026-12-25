@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use app::sync::Provider;
 use app::{Error, Identity, Profile, Service, Store};
-use axum::extract::{Query, State};
+use axum::extract::{Query, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -87,8 +87,12 @@ pub(crate) fn go(to: &str, cookies: Vec<String>) -> Response {
     (StatusCode::SEE_OTHER, headers, AppendHeaders(cookies.into_iter().map(|cookie| (header::SET_COOKIE, cookie)))).into_response()
 }
 
-async fn sign_in(Extension(web): Extension<Arc<Web>>) -> Response {
-    let start = Start::new();
+/// With `?new` the page for signing in opens on signing up. Of all we send along, the service hands it only the state.
+async fn sign_in(Extension(web): Extension<Arc<Web>>, RawQuery(query): RawQuery) -> Response {
+    let mut start = Start::new();
+    if query.as_deref() == Some("new") {
+        start.state += "-new";
+    }
     match web.website.address(&start).await {
         Ok(url) => go(&url, vec![attempt(&format!("{}.{}", start.state, start.verifier), 900)]),
         Err(_) => go("/?signIn=unavailable", vec![]),

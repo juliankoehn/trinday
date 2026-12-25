@@ -13,6 +13,8 @@
     "family": "Familienkalender-App",
     "outlook": "Google mit Outlook",
     "calendly": "Calendly-Alternative",
+    "freelancer": "Für Freelancer",
+    "consultant": "Für Berater",
     "security": "Sicherheit",
     "processors": "Subprozessoren"
   },
@@ -203,10 +205,42 @@
           "Du siehst alles. In einem."
         ]
       ],
+      "app": {
+        "title": "Ein Kalender für deinen ganzen Tag.",
+        "text": "Trinday gleicht nicht nur ab. Es ist die Kalender-App, in der du planst, änderst und Termine vergibst. Im Browser, auf dem Handy, auf dem Mac und unter Linux.",
+        "choose": "Ansicht",
+        "views": [
+          [
+            "week",
+            "Woche",
+            "Familie, Arbeit und Kunde in einer Woche. Jede Farbe ist ein Kalender.",
+            "Die Wochenansicht von Trinday mit Terminen aus drei Kalendern"
+          ],
+          [
+            "month",
+            "Monat",
+            "Der ganze Monat auf einen Blick, über alle Konten hinweg.",
+            "Die Monatsansicht von Trinday"
+          ],
+          [
+            "event",
+            "Termin",
+            "Wiederholung, Erinnerung und Teilnehmer stellst du direkt am Termin ein.",
+            "Ein Termin in Trinday beim Bearbeiten"
+          ],
+          [
+            "hours",
+            "Verfügbarkeit",
+            "Du bestimmst für jeden Wochentag, wann Gäste buchen können.",
+            "Die Zeiten in Trinday, zu denen Gäste buchen können"
+          ]
+        ]
+      },
       "story": "Im Büro weiß niemand, dass du um drei die Kids abholst. Zu Hause weiß niemand, dass du um zehn präsentierst. Also planen alle über dich hinweg. Trinday sagt beiden Seiten Bescheid. Und dein Tag bekommt endlich Struktur.",
       "freelance": {
         "title": "Drei Konten. Ein Freelancer. Null Nachfragen.",
-        "text": "Dein Kalender, der deiner Firma und der deines Kunden wissen voneinander nur eins: wann du nicht kannst. Für wen du gerade arbeitest, bleibt deine Sache."
+        "text": "Dein Kalender, der deiner Firma und der deines Kunden wissen voneinander nur eins: wann du nicht kannst. Für wen du gerade arbeitest, bleibt deine Sache.",
+        "more": "Mehr für Freelancer"
       },
       "booking": {
         "title": "Schick einen Link statt fünf Mails.",
@@ -936,6 +970,177 @@
         "Rücken frei."
       ]
     },
+    "freelancer": {
+      "path": "/kalender-fuer-freelancer/",
+      "meta": "Kalender für Freelancer mit mehreren Kunden | Trinday",
+      "description": "Zwei Kunden, drei Konten, ein Tag: Trinday blockt deine Zeit in jedem Kundenkalender. Kein Kunde sieht, für wen du sonst arbeitest.",
+      "title": "Zwei Kunden. Ein Kalender. Keine Kollision.",
+      "lead": "Jeder Kunde gibt dir ein eigenes Konto, und jeder plant, als wärst du nur für ihn da. Trinday trägt in allen Kalendern ein, wann du schon vergeben bist. An wen, erfährt niemand.",
+      "columns": [
+        "Privat",
+        "Kunde Nord",
+        "Kunde Süd"
+      ],
+      "events": [
+        "Steuerberater",
+        "Sprint-Planung",
+        "Workshop"
+      ],
+      "day": {
+        "title": "Du siehst den ganzen Tag. Jeder Kunde nur seinen Teil.",
+        "text": "Bei dir laufen alle Konten in einer Ansicht zusammen, jedes in seiner Farbe. Du musst nicht mehr drei Kalender öffnen, bevor du einem Termin zusagst."
+      },
+      "how": {
+        "title": "Neuer Kunde? Drei Handgriffe.",
+        "steps": [
+          [
+            "Konto verbinden",
+            "Google, Microsoft 365, iCloud oder CalDAV. Du meldest dich mit dem Konto an, das dir der Kunde gegeben hat."
+          ],
+          [
+            "Blocken lassen",
+            "Du wählst, welche Kalender sich gegenseitig belegen. Andere sehen nur „Belegt“."
+          ],
+          [
+            "Projekt vorbei, Sync aus",
+            "Du beendest den Sync, und Trinday räumt die Blocker im Kalender des Kunden wieder weg."
+          ]
+        ]
+      },
+      "leads": {
+        "title": "Neue Anfragen landen in den Lücken.",
+        "text": "Setz deinen Buchungslink in die Mail oder ins Profil. Interessenten sehen nur Zeiten, die bei allen Kunden und zu Hause frei sind."
+      },
+      "cost": {
+        "title": "5 € im Monat, wenn es mehr als zwei Kalender sind.",
+        "text": "Zwei Kalender blocken sich kostenlos. Für beliebig viele gibt es Pro: 5 € netto im Monat bei jährlicher Zahlung, sonst 6 € netto und monatlich kündbar."
+      },
+      "questions": {
+        "title": "Was Freelancer fragen",
+        "list": [
+          [
+            "Erfährt ein Kunde, dass ich noch andere habe?",
+            "Er sieht, dass du zu bestimmten Zeiten belegt bist, mehr nicht. Titel, Ort, Notizen und Gäste bleiben bei dir, solange du den Titel nicht ausdrücklich mitgibst."
+          ],
+          [
+            "Kann ich jedes Kundenkonto verbinden?",
+            "Das entscheidet dein Kunde. Manche Firmen geben fremde Apps in Google oder Microsoft 365 erst nach Prüfung frei. Frag im Zweifel vorher die IT."
+          ],
+          [
+            "Muss mein Kunde etwas einrichten?",
+            "Wenn seine IT Apps freigeben muss, nur das. Sonst nichts, und er braucht auch kein Konto bei Trinday."
+          ],
+          [
+            "Kann ich einen Termin vom Blocken ausnehmen?",
+            "Ja. Stell ihn auf „frei“, dann bleibt die Zeit in den anderen Kalendern offen."
+          ],
+          [
+            "Erfasst Trinday Zeiten oder schreibt Rechnungen?",
+            "Nein. Trinday ist dein Kalender und deine Buchungsseite. Für Rechnungen nimmst du weiter dein eigenes Programm."
+          ]
+        ]
+      },
+      "end": [
+        "Kunde Nord steht.",
+        "Kunde Süd steht.",
+        "Feierabend auch."
+      ]
+    },
+    "consultant": {
+      "path": "/terminbuchung-fuer-berater/",
+      "meta": "Terminbuchung für Berater, mit Fahrzeit | Trinday",
+      "description": "Mandanten und Kunden buchen Erstgespräche und Termine vor Ort selbst. Trinday plant die Fahrt ein, fragt vorab nach und hält alle Kalender frei.",
+      "title": "Beraten statt Termine suchen.",
+      "lead": "Kunden buchen selbst, per Video oder vor Ort. Angeboten wird nur, was in all deinen Kalendern frei ist und wohin du auch rechtzeitig kommst.",
+      "offers": {
+        "title": "Für jedes Gespräch eigene Regeln.",
+        "head": [
+          "Dauer",
+          "Wo",
+          "Was du festlegst"
+        ],
+        "rows": [
+          [
+            "Erstgespräch",
+            "30 Minuten",
+            "Google Meet oder Microsoft Teams",
+            "Frage vorab: Worum geht es?"
+          ],
+          [
+            "Beratung vor Ort",
+            "2 Stunden",
+            "beim Kunden",
+            "mit Fahrzeit, höchstens eine am Tag"
+          ],
+          [
+            "Workshop",
+            "6 Stunden",
+            "beim Kunden",
+            "erst nach deiner Bestätigung, eine Woche Vorlauf"
+          ]
+        ],
+        "note": "Ein Beispiel. Titel, Dauer, Orte, Fragen und Grenzen stellst du für jede Buchungsart selbst ein. Mehrere Buchungsarten und Fahrzeiten gehören zu Pro."
+      },
+      "travel": {
+        "title": "Kein Termin, zu dem du zu spät kommst.",
+        "text": "Der Kunde gibt seinen Ort an, und Trinday rechnet vom Termin davor aus, ob du es schaffst. Was weiter weg ist als deine längste Anfahrt, lässt sich nicht buchen. In Deutschland, Österreich und der Schweiz, geschätzt aus den Postleitzahlen und ohne Verkehrslage."
+      },
+      "how": {
+        "title": "Vom Link zum vorbereiteten Gespräch.",
+        "steps": [
+          [
+            "Link verschicken",
+            "In der Mail, in der Signatur oder auf deiner Webseite. Jede Buchungsart hat ihren eigenen."
+          ],
+          [
+            "Antworten lesen",
+            "Was du vorab gefragt hast, steht im Termin. Du gehst nicht unvorbereitet hinein."
+          ],
+          [
+            "Änderungen laufen allein",
+            "Kunden verschieben oder sagen über ihre Mail ab. Die Zeit ist sofort wieder frei."
+          ]
+        ]
+      },
+      "quiet": {
+        "title": "Dein Kalender verrät keine Mandate.",
+        "text": "Wer bucht, sieht nur freie Zeiten und nie, warum eine fehlt. In deinen anderen Kalendern steht „Belegt“ statt des Kundennamens. Trinday wird in Deutschland betrieben, und der Code ist offen."
+      },
+      "team": {
+        "title": "Ihr beratet zu mehreren?",
+        "text": "Mit dem Team-Tarif bekommt ihr eine gemeinsame Buchungsseite. Anfragen gehen reihum, oder alle Nötigen sitzen mit am Tisch."
+      },
+      "questions": {
+        "title": "Was Berater fragen",
+        "list": [
+          [
+            "Brauchen meine Kunden ein Konto?",
+            "Nein. Name und E-Mail genügen."
+          ],
+          [
+            "Kann ich Anfragen erst prüfen?",
+            "Ja, je Buchungsart. Bis du bestätigst, bleibt die Zeit für den Kunden reserviert."
+          ],
+          [
+            "Kann ich Workshops nur an bestimmten Tagen anbieten?",
+            "Ja. Du legst mehrere Verfügbarkeiten an, zum Beispiel eine für Gespräche und eine für Tage beim Kunden, und wählst sie je Buchungsart."
+          ],
+          [
+            "Können Kunden bei der Buchung bezahlen?",
+            "Nein. Trinday vergibt Termine, die Rechnung schreibst du wie bisher."
+          ],
+          [
+            "Was kostet das?",
+            "Eine Buchungsart ist kostenlos. Mehrere, Fahrzeiten, Puffer und eigene Fragen gibt es mit Pro für 5 € netto im Monat bei jährlicher Zahlung."
+          ]
+        ]
+      },
+      "end": [
+        "Gebucht.",
+        "Hingefahren.",
+        "Gut beraten."
+      ]
+    },
     "security": {
       "path": "/sicherheit/",
       "meta": "Sicherheit: was Trinday schützt und was noch fehlt | Trinday",
@@ -1086,5 +1291,59 @@
       "back": "Zur Startseite"
     }
   },
-  "uses": "Anwendungen"
+  "uses": "Anwendungen",
+  "shots": {
+    "person": "Lena Berg",
+    "schedule": "Arbeitszeit",
+    "calendars": [
+      "Familie",
+      "Arbeit",
+      "Kunde"
+    ],
+    "accounts": [
+      "lena@icloud.example",
+      "lena@firma.example",
+      "l.berg@kunde.example"
+    ],
+    "events": [
+      "Team-Runde",
+      "Sprint-Planung",
+      "Schwimmkurs",
+      "Angebot schreiben",
+      "Workshop Konzept",
+      "Kids abholen",
+      "Quartalszahlen",
+      "Review",
+      "Elternabend",
+      "Präsentation",
+      "Kinderarzt",
+      "Vorstellungsgespräch",
+      "Statusrunde",
+      "Kindergeburtstag",
+      "Mittag mit Paul",
+      "Fußball",
+      "Essen bei Oma",
+      "Steuerberater",
+      "Kick-off",
+      "Strategie",
+      "Abnahme",
+      "Kino",
+      "Messe",
+      "Zahnarzt"
+    ],
+    "offers": [
+      [
+        "Erstgespräch",
+        "Kennenlernen und Fragen klären"
+      ],
+      [
+        "Beratung",
+        "Eine Stunde für dein Thema"
+      ],
+      [
+        "Termin vor Ort",
+        "Ich komme zu dir"
+      ]
+    ]
+  }
 }

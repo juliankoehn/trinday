@@ -7,11 +7,12 @@ export const SECTIONS = ["general", "place", "events", "integrations", "mirrors"
 export type Section = (typeof SECTIONS)[number]
 
 export const BOOKING_TABS = ["offers", "list", "hours", "page"] as const
-export type BookingTab = (typeof BOOKING_TABS)[number]
+export const TEAM_TABS = ["offers", "list", "people", "hours", "page"] as const
+export type BookingTab = (typeof TEAM_TABS)[number]
 export const OFFER_SECTIONS = ["setup", "times", "form", "after", "limits"] as const
 export type OfferSection = (typeof OFFER_SECTIONS)[number]
 /** `item` is the id of what is being edited, or "new". */
-export type BookingRoute = { area: "bookings"; tab: BookingTab; item?: string; /** Only for a booking type. */ section?: OfferSection }
+export type BookingRoute = { area: "bookings"; /** The id of a team, or "new". Without one it is about the user alone. */ team?: string; tab: BookingTab; item?: string; /** Only for a booking type. */ section?: OfferSection }
 
 /** What an address shows. Without a `view` it is the last one, and without a `day` it is today. */
 export type CalendarRoute = { area: "calendar"; view?: View; day?: string; /** Only for a number of days. */ count?: number }
@@ -27,16 +28,18 @@ const isDay = (text?: string) => {
 
 /** Anything unknown leads to the calendar. */
 export function parse(path: string): Route {
-  const [first, second, third, fourth] = path.split("/").filter(Boolean)
+  const [first, ...rest] = path.split("/").filter(Boolean)
+  const team = first === "bookings" && rest[0] === "team" ? rest[1] : undefined
+  const [second, third, fourth] = team ? rest.slice(2) : rest
   if (first === "settings") {
     const section = SECTIONS.find((name) => name === second) ?? "general"
     const integration = section === "integrations" ? CATALOG.find(({ id }) => id === third)?.id : undefined
     return { area: "settings", section, ...(integration && { integration }) }
   }
   if (first === "bookings") {
-    const tab = BOOKING_TABS.find((name) => name === second) ?? "offers"
+    const tab = (team ? TEAM_TABS : BOOKING_TABS).find((name) => name === second) ?? "offers"
     const section = tab === "offers" && third ? OFFER_SECTIONS.find((name) => name === fourth && name !== "setup") : undefined
-    return { area: "bookings", tab, ...((tab === "offers" || tab === "hours") && third && { item: third }), ...(section && { section }) }
+    return { area: "bookings", ...(team && { team }), tab, ...((tab === "offers" || tab === "hours") && third && { item: third }), ...(section && { section }) }
   }
   const day = isDay(second) ? { day: second } : {}
   const count = Number(first?.match(/^([1-9])-days$/)?.[1])
@@ -47,7 +50,7 @@ export function parse(path: string): Route {
 
 export function pathOf(route: Route): string {
   if (route.area === "settings") return ["/settings", route.section, route.integration].filter(Boolean).join("/")
-  if (route.area === "bookings") return ["/bookings", route.tab, route.item, route.item && route.section !== "setup" && route.section].filter(Boolean).join("/")
+  if (route.area === "bookings") return ["/bookings", route.team && `team/${route.team}`, route.tab, route.item, route.item && route.section !== "setup" && route.section].filter(Boolean).join("/")
   if (!route.view) return "/"
   const name = route.view === "days" ? `${route.count ?? 3}-days` : NAMES[route.view]
   return `/${[name, route.day].filter(Boolean).join("/")}`

@@ -262,6 +262,15 @@ footer div > a:not(.brand):hover { color: var(--ink); text-decoration: underline
 mark { padding: 1px 6px; border-radius: 5px; background: #fde6cf; color: #7d4208; }
 
 /* The menu folds early, because other languages need more room. */
+/* The app itself. All views lie on each other, and the chosen one is on top. */
+.two + .acts, .pair + .acts { margin-top: 28px; }
+.shots { display: grid; margin-top: 28px; }
+.shot { grid-area: 1 / 1; margin: 0; opacity: 0; visibility: hidden; transform: translateY(14px) scale(.985); transition: opacity .28s, transform .6s var(--out), visibility 0s .28s; }
+.shot:only-child { opacity: 1; visibility: visible; transform: none; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--lift); }
+.shot figcaption { margin-top: 24px; color: var(--mute); font-size: 17px; }
+.app:has([value="week"]:checked) [data-view="week"], .app:has([value="month"]:checked) [data-view="month"], .app:has([value="event"]:checked) [data-view="event"], .app:has([value="hours"]:checked) [data-view="hours"] { opacity: 1; visibility: visible; transform: none; transition: opacity .28s, transform .6s var(--out), visibility 0s; }
+
 @media (max-width: 1160px) {
   .top .wrap { height: 64px; gap: 14px; }
   .top .in, .tongue { display: none; }
@@ -292,6 +301,8 @@ mark { padding: 1px 6px; border-radius: 5px; background: #fde6cf; color: #7d4208
   footer .wrap > :first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {
+  .app .term { display: flex; }
+  .app .term label { flex: auto; padding-inline: 8px; font-size: 15px; text-align: center; }
   .pair { --h: 62px; --axis: 40px; --g: 6px; }
   .pair > .head { display: block; }
   .head svg { width: 22px; margin-bottom: 6px; }
@@ -312,6 +323,7 @@ mark { padding: 1px 6px; border-radius: 5px; background: #fde6cf; color: #7d4208
   th, td { padding: 13px 6px; font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .shot { transform: none; transition: none !important; }
   html { scroll-behavior: auto; }
   *, ::before, ::after { animation: none !important; transition-duration: .01ms !important; }
 }

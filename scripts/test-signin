@@ -99,11 +99,12 @@ def local(url): return url.replace(f"https://{SIGNIN}/", SITE + "/")
 
 def begin(client, redirect):
     session.cookies.clear()
-    verifier, state = b64(secrets.token_bytes(32)), b64(secrets.token_bytes(12))
+    verifier, state = b64(secrets.token_bytes(32)), b64(secrets.token_bytes(12)) + "-new"  # How our server marks people who come to sign up.
     answer = ask("GET", f"{REALM}/protocol/openid-connect/auth", params={"client_id": client, "redirect_uri": redirect, "response_type": "code", "scope": "openid profile email" + (" offline_access" if "desktop" in client else ""), "state": state, "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256", "prompt": "login", "audience": AUDIENCE})
     assert answer.status_code in (302, 303), answer.text
     page = urllib.parse.urlsplit(answer.headers["location"])
     is_(f"{client} is sent to our page", (page.netloc, page.path), (SIGNIN, f"{REALM}/authentication/login"))
+    is_("which can read the state", dict(urllib.parse.parse_qsl(page.query))["state"], state)
     answer = ask("GET", f"{REALM}/broker/google/login?{page.query}")  # What the page does.
     google = urllib.parse.urlsplit(answer.headers["location"])
     assert answer.headers["location"].startswith(GOOGLE), answer.headers["location"]
@@ -128,6 +129,7 @@ try:
     os.makedirs(f"{tmp}/config"); shutil.copytree("deploy/image", tmp, dirs_exist_ok=True)
     shutil.copy("apps/desktop/icons/icon.svg", f"{tmp}/signin/")
     os.makedirs(f"{tmp}/ui"); open(f"{tmp}/ui/index.html", "w").close(); open(f"{tmp}/empty", "w").close(); open(f"{tmp}/server", "w").close(); open(f"{tmp}/config/authorized_keys", "w").close()
+    with open(f"{tmp}/config/backup.pub", "w") as file: file.write(re.search(r"^TRINDAY_BACKUP_PUB=(.+)$", open("deploy/official.env").read(), re.M)[1])
     with open(f"{tmp}/Caddyfile", "a") as file: file.write(f"{GOOGLE} {{\n\treverse_proxy {HOST}:{server.server_port}\n}}\n")
     font = next(f for f in os.listdir("apps/ui/dist/assets") if f.startswith("hanken"))
     shutil.copy(f"apps/ui/dist/assets/{font}", f"{tmp}/signin/hanken-grotesk.woff2")

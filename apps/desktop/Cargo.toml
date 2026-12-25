@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 domain = { path = "../../crates/domain" }
-base64 = "0.22"
+base64 = "0.23"
 notify-rust = "4.19"
 oauth = { path = "../../crates/oauth" }
 reqwest = { version = "0.13", default-features = false }

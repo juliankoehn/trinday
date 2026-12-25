@@ -6,12 +6,13 @@ type Props = {
   label: string
   value: string
   items: { value: string; label: string; mark?: ReactNode }[]
+  disabled?: boolean
   onChange: (value: string) => void
 }
 
-export function Choice({ label, value, items, onChange }: Props) {
+export function Choice({ label, value, items, disabled, onChange }: Props) {
   return (
-    <Select items={items.map(({ value, label }) => ({ value, label }))} value={value} onValueChange={(next) => next && onChange(next as string)}>
+    <Select items={items.map(({ value, label }) => ({ value, label }))} value={value} disabled={disabled} onValueChange={(next) => next && onChange(next as string)}>
       <SelectTrigger aria-label={label} className="field gap-2 text-left">
         {items.find((item) => item.value === value)?.mark}
         <SelectValue className="flex-1 truncate" />

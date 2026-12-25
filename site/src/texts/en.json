@@ -13,6 +13,8 @@
     "family": "Family calendar app",
     "outlook": "Google with Outlook",
     "calendly": "Calendly alternative",
+    "freelancer": "For freelancers",
+    "consultant": "For consultants",
     "security": "Security",
     "processors": "Subprocessors"
   },
@@ -203,10 +205,42 @@
           "You see it all. In one place."
         ]
       ],
+      "app": {
+        "title": "One calendar for your whole day.",
+        "text": "Trinday does more than sync. It is the calendar app where you plan, change and share your time. In the browser, on your phone, on a Mac and on Linux.",
+        "choose": "View",
+        "views": [
+          [
+            "week",
+            "Week",
+            "Family, work and client in one week. Each colour is a calendar.",
+            "The week view of Trinday with events from three calendars"
+          ],
+          [
+            "month",
+            "Month",
+            "The whole month at a glance, across all accounts.",
+            "The month view of Trinday"
+          ],
+          [
+            "event",
+            "Event",
+            "Set repeats, reminders and guests right in the event.",
+            "An event being edited in Trinday"
+          ],
+          [
+            "hours",
+            "Availability",
+            "You decide for each weekday when guests can book.",
+            "The times in Trinday when guests can book"
+          ]
+        ]
+      },
       "story": "At the office, nobody knows you pick up the kids at three. At home, nobody knows you present at ten. So everyone plans right over you. Trinday tells both sides. And your day finally has a shape.",
       "freelance": {
         "title": "Three accounts. One freelancer. Zero back and forth.",
-        "text": "Your calendar, your company’s and your client’s know just one thing about each other: when you can’t. Who you’re working for is your business."
+        "text": "Your calendar, your company’s and your client’s know just one thing about each other: when you can’t. Who you’re working for is your business.",
+        "more": "More for freelancers"
       },
       "booking": {
         "title": "Send one link, not five emails.",
@@ -936,6 +970,177 @@
         "All clear."
       ]
     },
+    "freelancer": {
+      "path": "/en/scheduling-software-for-freelancers/",
+      "meta": "Scheduling software for freelancers with several clients | Trinday",
+      "description": "Two clients, three accounts, one day: Trinday blocks your time in every client calendar. No client sees who else you work for.",
+      "title": "Two clients. One calendar. No clashes.",
+      "lead": "Every client gives you another account, and each one plans as if you were theirs alone. Trinday tells all calendars when you are taken. By whom stays between you and Trinday.",
+      "columns": [
+        "Personal",
+        "Client North",
+        "Client South"
+      ],
+      "events": [
+        "Accountant",
+        "Sprint planning",
+        "Workshop"
+      ],
+      "day": {
+        "title": "You see the whole day. Each client sees their part.",
+        "text": "All your accounts come together in one view, each in its own colour. No more opening three calendars before you say yes to a meeting."
+      },
+      "how": {
+        "title": "New client? Three moves.",
+        "steps": [
+          [
+            "Connect the account",
+            "Google, Microsoft 365, iCloud or CalDAV. You sign in with the account your client gave you."
+          ],
+          [
+            "Let it block",
+            "You choose which calendars block each other. Others only see “Busy”."
+          ],
+          [
+            "Project over, sync off",
+            "You end the sync, and Trinday clears its blocks from the client’s calendar."
+          ]
+        ]
+      },
+      "leads": {
+        "title": "New enquiries go into the gaps.",
+        "text": "Put your booking link in an email or on your profile. Prospects only see times that are free with every client and at home."
+      },
+      "cost": {
+        "title": "€5 a month once you need more than two calendars.",
+        "text": "Two calendars block each other for free. Pro covers as many as you like: €5 a month plus VAT when paid yearly, or €6 plus VAT and cancel any month."
+      },
+      "questions": {
+        "title": "What freelancers ask",
+        "list": [
+          [
+            "Will a client find out that I have others?",
+            "They see that you are busy at certain times, nothing more. Title, place, notes and guests stay with you, unless you choose to pass on the title."
+          ],
+          [
+            "Can I connect any client account?",
+            "That is up to your client. Some companies review other apps before they allow them in Google or Microsoft 365. If in doubt, ask their IT first."
+          ],
+          [
+            "Does my client have to set anything up?",
+            "Only if their IT has to approve apps. Otherwise nothing, and they don’t need a Trinday account."
+          ],
+          [
+            "Can I keep an event from blocking?",
+            "Yes. Set it to “free”, and the time stays open in the other calendars."
+          ],
+          [
+            "Does Trinday track time or write invoices?",
+            "No. Trinday is your calendar and your booking page. Keep using your own tool for invoices."
+          ]
+        ]
+      },
+      "end": [
+        "Client North is set.",
+        "Client South is set.",
+        "So is your evening."
+      ]
+    },
+    "consultant": {
+      "path": "/en/consultant-scheduling-software/",
+      "meta": "Consultant scheduling software that plans the drive | Trinday",
+      "description": "Clients book first calls and on-site meetings themselves. Trinday plans the drive, asks your questions first and checks all your calendars.",
+      "title": "Consult more. Schedule less.",
+      "lead": "Clients book themselves, by video or on site. They are only offered times that are free in all your calendars and that you can get to.",
+      "offers": {
+        "title": "Every kind of meeting has its own rules.",
+        "head": [
+          "Length",
+          "Where",
+          "What you decide"
+        ],
+        "rows": [
+          [
+            "First call",
+            "30 minutes",
+            "Google Meet or Microsoft Teams",
+            "question first: what is it about?"
+          ],
+          [
+            "On-site consultation",
+            "2 hours",
+            "at the client’s",
+            "with travel time, one a day at most"
+          ],
+          [
+            "Workshop",
+            "6 hours",
+            "at the client’s",
+            "only once you confirm, a week’s notice"
+          ]
+        ],
+        "note": "An example. You set title, length, places, questions and limits for each booking type. Several booking types and travel times are part of Pro."
+      },
+      "travel": {
+        "title": "Never booked somewhere you can’t reach.",
+        "text": "The client enters their location, and Trinday works out from your previous meeting whether you can make it. Anything beyond your longest drive can’t be booked. Works in Germany, Austria and Switzerland, estimated from postcodes and without live traffic."
+      },
+      "how": {
+        "title": "From link to a meeting you’re ready for.",
+        "steps": [
+          [
+            "Send the link",
+            "In an email, your signature or on your website. Each booking type has its own."
+          ],
+          [
+            "Read the answers",
+            "What you asked beforehand is in the event, so you walk in prepared."
+          ],
+          [
+            "Changes run themselves",
+            "Clients reschedule or cancel from their email. The time is free again at once."
+          ]
+        ]
+      },
+      "quiet": {
+        "title": "Your calendar gives no client away.",
+        "text": "Whoever books only sees free times, and never why one is missing. Your other calendars say “Busy” instead of the client’s name. Trinday is run in Germany, and the code is open."
+      },
+      "team": {
+        "title": "More than one of you?",
+        "text": "The Team plan gives you a shared booking page. Enquiries take turns, or everyone who is needed joins."
+      },
+      "questions": {
+        "title": "What consultants ask",
+        "list": [
+          [
+            "Do my clients need an account?",
+            "No. A name and an email address are enough."
+          ],
+          [
+            "Can I check requests first?",
+            "Yes, for each booking type. The time stays reserved for the client until you confirm."
+          ],
+          [
+            "Can I offer workshops on certain days only?",
+            "Yes. You set up several sets of hours, for example one for calls and one for days on site, and pick one for each booking type."
+          ],
+          [
+            "Can clients pay when they book?",
+            "No. Trinday books the meeting, you send the invoice as before."
+          ],
+          [
+            "What does it cost?",
+            "One booking type is free. More of them, travel times, buffers and your own questions come with Pro, for €5 a month plus VAT when paid yearly."
+          ]
+        ]
+      },
+      "end": [
+        "Booked.",
+        "Reached.",
+        "Well advised."
+      ]
+    },
     "security": {
       "path": "/en/security/",
       "meta": "Security: what Trinday protects and what’s missing | Trinday",
@@ -1086,5 +1291,59 @@
       "back": "To the start page"
     }
   },
-  "uses": "Use cases"
+  "uses": "Use cases",
+  "shots": {
+    "person": "Lena Berg",
+    "schedule": "Working hours",
+    "calendars": [
+      "Family",
+      "Work",
+      "Client"
+    ],
+    "accounts": [
+      "lena@icloud.example",
+      "lena@company.example",
+      "l.berg@client.example"
+    ],
+    "events": [
+      "Team round",
+      "Sprint planning",
+      "Swimming class",
+      "Write proposal",
+      "Concept workshop",
+      "Pick up the kids",
+      "Quarterly numbers",
+      "Review",
+      "Parents' evening",
+      "Presentation",
+      "Pediatrician",
+      "Job interview",
+      "Status call",
+      "Birthday party",
+      "Lunch with Paul",
+      "Football",
+      "Dinner at Grandma's",
+      "Tax advisor",
+      "Kick-off",
+      "Strategy",
+      "Sign-off",
+      "Cinema",
+      "Trade fair",
+      "Dentist"
+    ],
+    "offers": [
+      [
+        "Intro call",
+        "Get to know each other"
+      ],
+      [
+        "Consulting",
+        "One hour for your topic"
+      ],
+      [
+        "On-site visit",
+        "I come to you"
+      ]
+    ]
+  }
 }

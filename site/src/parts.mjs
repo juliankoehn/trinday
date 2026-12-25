@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs"
 
 export const APP = "https://app.trinday.com"
+/** Opens on creating an account. Whoever is signed in already sees their calendar. */
+export const NEW = `${APP}/?new`
 export const CODE = "https://github.com/juliankoehn/trinday"
 export const LINUX = `${CODE}/releases/latest`
 const INSTALL = "curl -fsSL https://trinday.com/install.sh | sh"
@@ -85,16 +87,16 @@ export const parts = (t, lang) => {
 
   const strip = () => `<div class="works">${[["icloud", "iCloud"], ["googleCalendar", t.google], ["microsoft365", "Microsoft 365"], ["nextcloud", "Nextcloud"], ["caldav", "CalDAV"]].map(([brand, name]) => `<div>${mark(brand)}${name}</div>`).join("")}</div>`
 
-  const start = (more = "") => `<div class="acts"><a class="btn main" href="${APP}">${t.start}</a>${more}</div>`
+  const start = (more = "") => `<div class="acts"><a class="btn main" href="${NEW}">${t.start}</a>${more}</div>`
 
   const questions = ({ title, list }) => `<section class="wrap part ask"><h2>${title}</h2><div>${list.map(([question, answer]) => `<details><summary>${question}</summary><p>${answer}</p></details>`).join("")}</div></section>`
 
-  const end = (lines = t.end) => `<section class="wrap part end"><h2 class="bars">${lines.map((line, i) => `<span class="bar ${["fam", "job", "own"][i]}">${line}</span>`).join(" ")}</h2><div class="acts"><a class="btn main" href="${APP}">${t.start}</a><a class="btn" href="${LINUX}">${t.linux}</a><p class="fine">${t.noCard}</p></div><p class="fine shell">${t.terminal} <code>${INSTALL}</code></p></section>`
+  const end = (lines = t.end) => `<section class="wrap part end"><h2 class="bars">${lines.map((line, i) => `<span class="bar ${["fam", "job", "own"][i]}">${line}</span>`).join(" ")}</h2><div class="acts"><a class="btn main" href="${NEW}">${t.start}</a><a class="btn" href="${LINUX}">${t.linux}</a><p class="fine">${t.noCard}</p></div><p class="fine shell">${t.terminal} <code>${INSTALL}</code></p></section>`
 
   const plans = () => `<fieldset class="term" aria-label="${t.prices.term}"><label><input type="radio" name="term" value="month" checked>${t.prices.monthly}</label><label><input type="radio" name="term" value="year">${t.prices.yearly}</label></fieldset>
   <div class="plans">${t.prices.plans.map(([name, text, action, points], i) => {
     const [month, year] = PRICES[i], best = i === 1
-    return `<div class="plan${best ? " best" : ""}"><h3>${name}</h3><p>${text}</p><div class="cost"><b${month ? ` data-month="${month}" data-year="${year}"` : ""}>${fill(t.script.money, { n: month })}</b><span>${i === 2 ? t.prices.perPerson : month ? t.prices.perMonth : t.prices.forever}<br>${month ? t.script.month : t.prices.free}</span></div><a class="btn${best ? " main" : ""}" href="${APP}">${action}</a><ul class="ticks">${points.map((point) => `<li>${point}</li>`).join("")}</ul></div>`
+    return `<div class="plan${best ? " best" : ""}"><h3>${name}</h3><p>${text}</p><div class="cost"><b${month ? ` data-month="${month}" data-year="${year}"` : ""}>${fill(t.script.money, { n: month })}</b><span>${i === 2 ? t.prices.perPerson : month ? t.prices.perMonth : t.prices.forever}<br>${month ? t.script.month : t.prices.free}</span></div><a class="btn${best ? " main" : ""}" href="${NEW}">${action}</a><ul class="ticks">${points.map((point) => `<li>${point}</li>`).join("")}</ul></div>`
   }).join("")}</div>
   <p class="fine" style="margin-top:36px;max-width:none">${t.prices.net}</p>
   <div class="self"><div><h3>${t.prices.own}</h3><p style="margin-top:8px;color:var(--mute)">${t.prices.ownText}</p></div><a class="btn" href="${CODE}/blob/main/deploy/README.md">${t.prices.guide}</a></div>`

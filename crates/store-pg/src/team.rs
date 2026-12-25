@@ -21,7 +21,7 @@ fn word(role: Role) -> &'static str {
 }
 
 /// Everything after this happens in the team, and nobody else changes it before the end of the transaction.
-async fn enter(tx: &mut Tx, team: Uuid) -> Result<(), Error> {
+pub(crate) async fn enter(tx: &mut Tx, team: Uuid) -> Result<(), Error> {
     sqlx::query("select set_config('app.workspace_id', $1, true)").bind(team.to_string()).execute(&mut **tx).await.map_err(hide)?;
     let turn = sqlx::query("update workspace set revision = revision + 1 where id = $1 and kind = 'team'").bind(team).execute(&mut **tx).await.map_err(hide)?;
     if turn.rows_affected() == 1 { Ok(()) } else { Err(Error::NotFound) }

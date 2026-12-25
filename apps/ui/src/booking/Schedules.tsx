@@ -29,7 +29,7 @@ export function Schedules(part: Part) {
   if (schedule || item === "new") return <ScheduleForm key={item} {...part} schedule={schedule} />
   return (
     <>
-      <Top title={w.tabs.hours} text={w.hoursText} add={w.newSchedule} onAdd={() => onItem("new")} />
+      <Top title={w.tabs.hours} text={!setup.team ? w.hoursText : setup.schedules.length ? w.team.hoursText : w.team.noHours} add={w.newSchedule} onAdd={() => onItem("new")} />
       <ul className={TILES}>
         {setup.schedules.map((one) => (
           <li key={one.id} className={TILE}>
@@ -66,9 +66,11 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
     onItem(undefined, true)
   }
   async function remove() {
-    if (setup.offers.some((offer) => offer.scheduleId === edit.id)) return setError(w.scheduleUsed)
+    if (setup.offers.some((offer) => (offer.who ? offer.who.scheduleId : offer.scheduleId) === edit.id)) return setError(w.scheduleUsed)
     if (!(await confirm(w.deleteSchedule, w.deleteScheduleText(edit.name)))) return
-    if (await run({ action: "deleteSchedule", id: edit.id })) return setError(w.failed)
+    const failure = await run({ action: "deleteSchedule", id: edit.id })
+    // It can also be what one of their teams uses.
+    if (failure) return setError(failure === "invalid" ? w.scheduleUsed : w.failed)
     onItem(undefined, true)
   }
   return (
@@ -108,7 +110,7 @@ function ScheduleForm({ setup, run, onItem, onMessage, confirm, schedule }: Part
       </div>
       </div>
       </div>
-      <Foot error={error} busy={busy} onCancel={() => onItem(undefined, true)} onDelete={schedule && setup.schedules.length > 1 ? () => void remove() : undefined} />
+      <Foot error={error} busy={busy} onCancel={() => onItem(undefined, true)} onDelete={schedule && (setup.team || setup.schedules.length > 1) ? () => void remove() : undefined} />
     </form>
   )
 }

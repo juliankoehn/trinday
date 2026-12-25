@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::attempts::Attempts;
-use crate::booking::{Booking, Status, Visit};
+use crate::booking::{Booking, By, Status, Visit};
 use crate::words::{Pair, fill, words};
 use crate::{Error, Identity, Service, Store, sync::Provider};
 
@@ -95,8 +95,11 @@ pub struct Draft {
     pub sequence: i32,
     /// What they wrote and the user was not mailed yet.
     pub unsaid: Text,
-    pub by_guest: bool,
+    pub by: By,
+    /// The user, or the team.
     pub host: Text,
+    /// Who of the team it is with.
+    pub with: Option<Text>,
     pub host_tz: String,
     pub host_lang: Lang,
     /// Empty when the user wants no mail or no address is known.
@@ -352,10 +355,13 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
     };
     let open = matches!(now.status, Status::Accepted | Status::Pending);
     let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(now.start, now.end, &booking.visitor.tz))];
+    if let Some(person) = &draft.with {
+        facts.push((&w.with, person.expose().to_owned()));
+    }
     if !now.location.expose().is_empty() {
         facts.push((&w.place_name, now.location.expose().to_owned()));
     }
-    if !open && !draft.by_guest && !booking.reason.expose().is_empty() {
+    if !open && draft.by != By::Guest && !booking.reason.expose().is_empty() {
         facts.push((&w.reason, booking.reason.expose().to_owned()));
     }
     let event = format!("{title} · {host}");
@@ -396,6 +402,9 @@ fn host_letter(draft: &Draft, [subject, lead]: &Pair, when: (DateTime<Utc>, Date
     let (booking, visitor, w) = (&draft.booking, &draft.booking.visitor, words(&draft.host_lang));
     let (title, name) = (booking.title.expose(), visitor.name.expose());
     let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(when.0, when.1, &draft.host_tz)), (&w.guest, format!("{name} ({})", visitor.email.expose()))];
+    if draft.with.is_some() {
+        facts.push((&w.team, draft.host.expose().to_owned()));
+    }
     if !message.is_empty() {
         facts.push((&w.message, message.to_owned()));
     }
@@ -420,21 +429,24 @@ pub fn sign_in_letter(to: String, lang: &Lang, link: &str) -> Letter {
     Letter { to, from: "Trinday".into(), reply_to: None, id: format!("sign-in-{}", Uuid::new_v4()), subject: subject.clone(), text, html, invite: None }
 }
 
-/// Only about what the visitor did. The user knows what they did themselves.
+/// Only about what others did. The user knows what they did themselves.
 fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
-    if !draft.by_guest {
-        return None;
-    }
     let (booking, w) = (&draft.booking, words(&draft.host_lang));
     let pair = match (now.status, &draft.host_told) {
+        _ if draft.by == By::Host => return None,
+        (Status::Accepted, _) if draft.by == By::Team => &w.team_accepted,
+        (Status::Declined, Some(_)) if draft.by == By::Team => &w.team_declined,
+        (Status::Cancelled, Some(_)) if draft.by == By::Team => &w.team_cancelled,
         (Status::Pending, None) => &w.new_request,
         (Status::Pending, Some(_)) => &w.other_request,
         (Status::Accepted, None) => &w.new_booking,
         (Status::Accepted, Some(_)) => &w.guest_moved,
+        (Status::Cancelled, Some(_)) if !booking.passed_to.expose().is_empty() => &w.passed_on,
         (Status::Cancelled, Some(_)) => &w.guest_cancelled,
         _ => return None,
     };
-    let message = if now.status == Status::Cancelled { &booking.reason } else { &booking.visitor.notes };
+    let pair = &[pair[0].clone(), fill(&pair[1], &[("host", booking.passed_to.expose()), ("name", "{name}")])];
+    let message = if matches!(now.status, Status::Cancelled | Status::Declined) { &booking.reason } else { &booking.visitor.notes };
     host_letter(draft, pair, (now.start, now.end), message.expose(), None, Some((&w.bookings, format!("{site}/bookings"))))
 }
 

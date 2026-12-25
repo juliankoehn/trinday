@@ -32,7 +32,7 @@ export function Summary({ ticket, zone, title, over }: { ticket: Ticket; zone: s
       <ul className={`my-6 flex flex-col gap-2.5 rounded-xl bg-side p-4 ${counts ? "" : "text-mute line-through"}`}>
         <Fact icon="calendar"><strong className="font-semibold">{longDay(start)}</strong></Fact>
         <Fact icon="clock">{formatTime(start)}–{formatTime(end)} <span className="text-mute">({cityOf(zone)})</span></Fact>
-        <Fact icon="user">{ticket.title}, {ticket.host}</Fact>
+        <Fact icon="user">{[ticket.title, ticket.with, ticket.host].filter(Boolean).join(", ")}</Fact>
         {ticket.call && <Fact icon={signOfService(ticket.call)}>{w.callSoon(t.services[ticket.call])}</Fact>}
         {ticket.location && <Fact icon={signOfPlace(ticket.location)}>{link ? <a href={ticket.location} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{service ? t.joinWith(t.services[service]) : ticket.location}</a> : ticket.location}</Fact>}
       </ul>

@@ -13,6 +13,12 @@ export const pages = (t, lang) => {
 
   const { hero, captions, bits, quick } = p.home
   const bit = (i, show, wide = "") => `<div class="bit${wide}"><h3>${bits[i][0]}</h3><p>${bits[i][1]}</p><div class="show">${show}</div></div>`
+  // The app itself, one picture per view. A phone gets its own pictures, because the large ones are not readable there.
+  const picture = (view, alt) => `<picture><source media="(max-width: 640px)" srcset="/app/${lang}-phone-${view}.webp" width="780" height="1560"><img src="/app/${lang}-${view}.webp" width="2720" height="1700" alt="${alt}" loading="lazy" decoding="async"></picture>`
+  const app = () => `<section class="wrap part app"><div class="two"><h2>${p.home.app.title}</h2><p class="lead">${p.home.app.text}</p></div>
+<fieldset class="term" aria-label="${p.home.app.choose}">${p.home.app.views.map(([view, name], i) => `<label><input type="radio" name="view" value="${view}"${i ? "" : " checked"}>${name}</label>`).join("")}</fieldset>
+<div class="shots">${p.home.app.views.map(([view, , line, alt]) => `<figure class="shot" data-view="${view}">${picture(view, alt)}<figcaption>${line}</figcaption></figure>`).join("")}</div></section>`
+
   const home = `<section class="stage"><div class="scene">${world()}<div class="say">
 <div class="first"><h1>${hero.title}</h1>
 <p class="lead">${hero.lead}</p>
@@ -21,8 +27,9 @@ ${start(to("sync", hero.more))}
 ${captions.map(([title, text], i) => `<div class="cap${text ? "" : " last"}"><h2>${title}</h2>${text ? `<p class="lead">${text}</p>` : ""}</div>`).join("\n")}
 </div></div></section>
 <section class="wrap part">${strip()}</section>
+${app()}
 <section class="wrap part"><p class="story">${p.home.story}</p></section>
-${split(p.home.freelance, freelance())}
+${split(p.home.freelance, `${freelance()}<div class="acts">${to("freelancer", p.home.freelance.more)}</div>`)}
 ${proof()}
 ${split(p.home.booking, booking())}
 <section class="wrap part"><h2>${p.home.everyDay}</h2><div class="bits">
@@ -107,6 +114,25 @@ ${steps(p.calendly.how)}
 ${split(p.calendly.law)}
 ${questions(p.calendly.questions)}${end(p.calendly.end)}`
 
+  // The week is the only view here, so nothing has to be chosen.
+  const week = () => `<div class="shots"><figure class="shot">${picture("week", p.home.app.views[0][3])}</figure></div>`
+  const freelancer = `${intro(p.freelancer, start(to("prices", t.seePrices)))}
+<section class="wrap" style="padding-top:20px">${three(p.freelancer.columns, p.freelancer.events, [APPLE, OFFICE, GOOGLE])}</section>
+${steps(p.freelancer.how)}
+${split(p.freelancer.day, week())}
+${split(p.freelancer.leads, `<div class="acts">${to("booking", t.menuNames.booking)}</div>`)}
+${split(p.freelancer.cost)}
+${questions(p.freelancer.questions)}${end(p.freelancer.end)}`
+
+  const consultant = `${intro(p.consultant, start(to("prices", t.seePrices)))}
+<section class="wrap">${booking()}</section>
+${split(p.consultant.travel)}
+${facts(p.consultant.offers, p.consultant.offers.note)}
+${steps(p.consultant.how)}
+${split(p.consultant.quiet)}
+${split(p.consultant.team, `<div class="acts">${to("teams", t.menuNames.teams)}</div>`)}
+${questions(p.consultant.questions)}${end(p.consultant.end)}`
+
   // What we promise about safety, and what we cannot promise yet.
   const security = `${intro(p.security, `<div class="acts"><a class="btn main" href="#report">${p.security.report}</a><a class="btn" href="${CODE}">${t.code}</a></div>`)}
 ${steps(p.security.data)}
@@ -129,6 +155,6 @@ ${parts.map(([name, ...texts]) => `<h2>${name}</h2>${texts.map((text) => `<p>${m
   // An address that does not exist.
   const lost = `<div style="padding-bottom:var(--gap)">${intro(p.lost, `<div class="acts">${to("home", p.lost.back, " main")}${to("sync", t.menuNames.sync)}</div>`)}</div>`
 
-  const bodies = { home, sync, booking: book, teams, open, prices, family: forFamilies, outlook, calendly, security, processors, imprint: legal(p.imprint), privacy: legal(p.privacy), lost }
+  const bodies = { home, sync, booking: book, teams, open, prices, family: forFamilies, outlook, calendly, freelancer, consultant, security, processors, imprint: legal(p.imprint), privacy: legal(p.privacy), lost }
   return Object.entries(bodies).map(([key, body]) => ({ key, path: p[key].path, title: p[key].meta, text: p[key].description, body, unlisted: ["imprint", "privacy", "lost"].includes(key) }))
 }

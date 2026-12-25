@@ -61,6 +61,15 @@ describe("the app", () => {
     fireEvent.keyDown(document.body, { key: "Escape" })
     expect(location.pathname).toBe("/month")
   })
+  it("goes on to signing up when the website sends someone new", () => {
+    const leave = vi.fn()
+    history.replaceState(null, "", "/?new")
+    void website(leave).account!.signIn(true)
+    history.replaceState(null, "", "/")
+    void website(leave).account!.signIn(true)
+    expect(leave.mock.calls).toEqual([["/auth/sign-in?new", true], ["/auth/sign-in", true]])
+    sessionStorage.clear()
+  })
   it("comes back to the same page after signing in", () => {
     history.replaceState(null, "", "/month/2027-02-03")
     const leave = vi.fn()
