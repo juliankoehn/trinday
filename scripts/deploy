@@ -19,7 +19,8 @@ usage: scripts/deploy <command>
   update           have the server look for a new release now, not within ten minutes
   release          build a new image here and put it on the server
   secret [which]   enter the secret of the Google client people sign in with, or that of "calendar" (Google calendars),
-                   "microsoft" (Microsoft 365) or "mail" (the password of the mailbox)
+                   "microsoft" (Microsoft 365), "mail" (the password of the mailbox), "stripe" (its key)
+                   or "stripe-webhook" (what its messages are signed with)
   fetch            copy new backups and the encrypted master key to this computer
   restore <file>   put a backup in place of the data on the server
   status           show version, disk, health and the newest backup
@@ -143,6 +144,8 @@ case ${1:-} in
       calendar) secret=CALENDAR_GOOGLE_CLIENT_SECRET prompt="Client secret for Google calendars" ;;
       microsoft) secret=CALENDAR_MICROSOFT_CLIENT_SECRET prompt="Client secret for Microsoft 365 (the value, not its ID)" ;;
       mail) secret=CALENDAR_MAIL_PASSWORD prompt="Password of ${TRINDAY_MAIL_ADDRESS:?is not set in $settings}" ;;
+      stripe) secret=CALENDAR_STRIPE_KEY prompt="Restricted key of Stripe (rk_test_ or rk_live_)" ;;
+      stripe-webhook) secret=CALENDAR_STRIPE_WEBHOOK_SECRET prompt="Signing secret of the Stripe webhook (whsec_)" ;;
       *) usage ;;
     esac
     # Without IFS= spaces around a pasted one are dropped.

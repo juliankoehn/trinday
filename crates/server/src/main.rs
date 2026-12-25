@@ -73,10 +73,18 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     // Only our own service sells plans. Without this everything is free.
     let plans = env::var("CALENDAR_PLANS").is_ok_and(|on| on == "on");
     let service = if plans { service.with_plans() } else { service };
-    let service = match stripe_keys()? {
-        Some(keys) if plans && !site.is_empty() => service.with_cashier(Arc::new(Stripe::new(keys)?), &site),
-        Some(_) => return Err("selling plans with Stripe also needs CALENDAR_PLANS=on and CALENDAR_WEB_URL".into()),
-        None => service,
+    // A wrong key must not keep everyone from their calendar.
+    let service = match stripe_keys() {
+        Ok(Some(keys)) if plans && !site.is_empty() => service.with_cashier(Arc::new(Stripe::new(keys)?), &site),
+        Ok(Some(_)) => {
+            tracing::error!("nothing is sold: Stripe also needs CALENDAR_PLANS=on and CALENDAR_WEB_URL");
+            service
+        }
+        Err(problem) => {
+            tracing::error!("nothing is sold: {problem}");
+            service
+        }
+        Ok(None) => service,
     };
     let service = Arc::new(service);
     let mut links = None;

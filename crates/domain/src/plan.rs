@@ -58,7 +58,7 @@ impl Plan {
             (Self::Pro, Interval::Month) => 6_00,
             (Self::Pro, Interval::Year) => 60_00,
             (Self::Team, Interval::Month) => 12_00,
-            (Self::Team, Interval::Year) => 120_00,
+            (Self::Team, Interval::Year) => 12_000,
         }
     }
 }

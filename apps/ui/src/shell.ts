@@ -226,6 +226,14 @@ export function showOnMap(place: string) {
   else window.open(`https://www.openstreetmap.org/search?query=${encodeURIComponent(place)}`, "_blank", "noopener,noreferrer")
 }
 
+/** To a page of someone else, in place of this one. */
+export const goTo = (url: string) => location.assign(url)
+
+/** Paying happens in the browser. */
+export function openPlan(team?: string) {
+  if (tauri) void tauri.core.invoke("open_plan", { team }).catch(() => {})
+}
+
 /** Where people make a password for an app. */
 export const APPLE = "account.apple.com"
 /** The desktop app opens no links by itself, so its shell does it. */
