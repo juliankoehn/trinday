@@ -10,7 +10,7 @@ const read = (path) => readFileSync(at(path), "utf8")
 const SITE = "https://trinday.com"
 const NAV = ["sync", "booking", "teams", "open", "prices"]
 /** What people search for. Only the footer leads there. */
-const USES = ["family", "outlook", "calendly"]
+const USES = ["freelancer", "consultant", "family", "outlook", "calendly"]
 /** For everyone whose language is missing. */
 const FALLBACK = "en"
 
