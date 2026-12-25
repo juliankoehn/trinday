@@ -96,6 +96,7 @@ services:
       # FerrisKey hands its mail over there, and "open" lets people in who have no account yet.
       - CALENDAR_SIGNIN_MAIL_PORT=4881
       - CALENDAR_SIGNUP=${TRINDAY_SIGNUP}
+      - CALENDAR_TEAMS=${TRINDAY_TEAMS}
       - CALENDAR_MAIL_ADDRESS=${TRINDAY_MAIL_ADDRESS}
       - CALENDAR_SMTP_HOST=${TRINDAY_SMTP_HOST}
       - CALENDAR_IMAP_HOST=${TRINDAY_IMAP_HOST}
