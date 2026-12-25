@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.20](https://github.com/juliankoehn/trinday/compare/v0.1.19...v0.1.20) (2026-12-25)
+
+
+### Features
+
+* sell the Pro and Team plans through Stripe ([#82](https://github.com/juliankoehn/trinday/issues/82)) ([47d6347](https://github.com/juliankoehn/trinday/commit/47d634729d02f56b6ba0c17bc65f009410e51850))
+
 ## [0.1.19](https://github.com/juliankoehn/trinday/compare/v0.1.18...v0.1.19) (2026-12-25)
 
 
