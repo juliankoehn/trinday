@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.17](https://github.com/juliankoehn/trinday/compare/v0.1.16...v0.1.17) (2026-12-25)
+
+
+### Features
+
+* hand bookings of a team over, and leave a team with them ([#67](https://github.com/juliankoehn/trinday/issues/67)) ([02028af](https://github.com/juliankoehn/trinday/commit/02028afaa07cd0a3e268a6d409be2f695d62a232))
+* install the Mac app with the same line in the terminal ([#53](https://github.com/juliankoehn/trinday/issues/53)) ([543c952](https://github.com/juliankoehn/trinday/commit/543c952f0b70c3f10b714b106243d9121de1713d))
+* show what Trinday does next to signing in, and add a page for signing up ([#68](https://github.com/juliankoehn/trinday/issues/68)) ([c7fee0f](https://github.com/juliankoehn/trinday/commit/c7fee0ff699604994defdd86b9dd67f94bf26cf7))
+* switch teams on ([#71](https://github.com/juliankoehn/trinday/issues/71)) ([200729f](https://github.com/juliankoehn/trinday/commit/200729fa07d9852b39a3e696819844470073d7d3))
+
 ## [0.1.16](https://github.com/juliankoehn/trinday/compare/v0.1.15...v0.1.16) (2026-12-25)
 
 
