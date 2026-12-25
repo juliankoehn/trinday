@@ -86,7 +86,10 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
             tokio::spawn(service.clone().post_forever(postman.clone(), site.trim_end_matches('/').to_owned()));
             tokio::spawn(collect_forever(service.clone(), inbox));
         }
-        None => tracing::warn!("no mailbox is set, nobody gets mail about bookings"),
+        None => {
+            tracing::warn!("no mailbox is set, nobody gets mail about bookings");
+            tokio::spawn(service.clone().align_forever());
+        }
     }
     tokio::spawn(service.clone().sync_forever());
     let tidying = service.clone();

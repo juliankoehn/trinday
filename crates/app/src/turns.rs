@@ -768,8 +768,12 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let shop = self.store.shop(team).await?;
         let everyone = shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id());
         let turns = self.counter.all_turns(everyone.chain([team, from.workspace_id()])).await;
+        let lead = self.store.booking(from, id).await?.and_then(|booking| booking.lead_id);
         let given = self.hand_within(&shop, team, from, id, to, actor, false).await?.ok_or(Error::Stale)?;
         drop(turns);
+        if let Some(lead) = lead {
+            self.knows_beside(lead, actor).await?;
+        }
         self.spread(from).await;
         self.spread(given).await;
         Ok(())
@@ -930,6 +934,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                     let turns = self.counter.all_turns(everyone.chain([seat.team_id(), from.workspace_id()])).await;
                     let next = self.go_on(&shop, seat.team_id(), from, id, seat.user_id(), false).await?.ok_or(Error::Stale)?;
                     drop(turns);
+                    if let Some(lead) = booking.lead_id {
+                        self.knows_beside(lead, seat.user_id()).await?;
+                    }
                     self.spread_all([from, next].into_iter()).await;
                 }
                 Settle::Cancel { .. } => {

@@ -377,7 +377,8 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
             // Someone joined while we waited.
             touched = now;
         };
-        let (given, followed) = self.leave_behind(access, &teams).await?;
+        let (mut given, followed) = self.leave_behind(access, &teams).await?;
+        given.extend(self.let_go(booking::Visit::to(access.user_id(), access.workspace_id())).await?);
         let mut done = self.store.erase(access, &subject, deletes).await;
         for turn in 1..10 {
             // A change was saved at the same moment, here or in one of their teams.

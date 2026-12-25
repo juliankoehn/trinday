@@ -306,7 +306,9 @@ async fn post(tx: &mut Tx, ws: Uuid, event: Uuid, seconds: i32) -> Result<(), Er
     let post = sqlx::query(
         "insert into booking_job (workspace_id, booking_id, user_id, due_at)
          select b.workspace_id, b.id, coalesce(b.user_id, p.user_id), now() + $3 * interval '1 second' from booking b left join booking_page p using (workspace_id)
-         where b.workspace_id = $1 and b.event_id = $2 and b.status = 'accepted' and b.ends_at > now() and coalesce(b.user_id, p.user_id) is not null
+         where b.workspace_id = $1 and b.event_id = $2 and b.status = 'accepted' and coalesce(b.user_id, p.user_id) is not null
+           -- The others follow also when it moved to a time that is over.
+           and (b.ends_at > now() or b.lead_id is null and b.host_name <> '')
          on conflict (workspace_id, booking_id) do update set due_at = excluded.due_at, failures = 0",
     );
     post.bind(ws).bind(event).bind(seconds).execute(&mut **tx).await.map(drop).map_err(hide)

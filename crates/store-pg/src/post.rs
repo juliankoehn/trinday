@@ -3,7 +3,7 @@ use std::time::Duration;
 use app::Error;
 use app::booking::{By, Visit};
 use app::post::{Draft, Job, PostStore, Told};
-use domain::Answer;
+use domain::{Answer, When, moments};
 use sqlx::Row;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -24,11 +24,22 @@ impl PostStore for PgStore {
         Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4) }).collect())
     }
 
+    async fn unaligned(&self, most: i64) -> Result<Vec<Job>, Error> {
+        let find = sqlx::query("select user_id, workspace_id, booking_id, due_at, failures from booking_job where due_at <= now() and aligned_at is distinct from due_at order by due_at limit $1");
+        let rows = find.bind(most).fetch_all(&self.pool).await.map_err(hide)?;
+        Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4) }).collect())
+    }
+
+    async fn aligned(&self, job: &Job) -> Result<(), Error> {
+        let note = sqlx::query("update booking_job set aligned_at = due_at where workspace_id = $1 and booking_id = $2 and due_at = $3");
+        note.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
     async fn draft(&self, visit: Visit, booking: Uuid) -> Result<Option<Draft>, Error> {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let find = format!(
-            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, b.note_of, coalesce(e.location, '') as location, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, b.note_of, coalesce(e.location, '') as location, e.time as held, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
                coalesce(s.tz, (select h.tz from team_seat t join booking_schedule h on h.workspace_id = t.workspace_id and h.id = t.schedule_id where t.workspace_id = $1 and t.team_id = b.team_id), (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
              from booking b left join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = coalesce(b.user_id, p.user_id)
                left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
@@ -58,6 +69,11 @@ impl PostStore for PgStore {
             None if own.team_id.is_some() => (sender.unwrap_or_else(|| own.host_name.clone()), None),
             None => (text(&row, "host").map_err(hide)?, None),
         };
+        let in_calendar = match row.get::<Option<Json<When>>, _>("held").map(|held| held.0) {
+            Some(held @ When::Timed { .. }) => moments(&held) == Some((own.start, own.end)),
+            Some(When::AllDay { .. }) => true,
+            None => false,
+        };
         let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);
         Ok(Some(Draft {
             booking: own,
@@ -72,6 +88,7 @@ impl PostStore for PgStore {
             host,
             with,
             beside: vec![],
+            in_calendar,
             goes_on: false,
             host_tz: row.get("host_tz"),
             host_lang,

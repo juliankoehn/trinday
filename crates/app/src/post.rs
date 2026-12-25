@@ -122,6 +122,8 @@ pub struct Draft {
     pub with: Option<Text>,
     /// The others who are there. Whoever sends it fills that in.
     pub beside: Vec<Text>,
+    /// The event is there, at the time of the booking.
+    pub in_calendar: bool,
     /// Only follows the booking of someone else, and that one goes on.
     pub goes_on: bool,
     pub host_tz: String,
@@ -133,6 +135,9 @@ pub struct Draft {
 pub trait PostStore: Send + Sync + 'static {
     /// Takes some that are due, so nobody else does for a while.
     fn letters_due(&self, lease: Duration, most: i64) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
+    /// Those due that `aligned` was not said of yet, without taking them from whoever sends mail one day.
+    fn unaligned(&self, most: i64) -> impl Future<Output = Result<Vec<Job>, Error>> + Send;
+    fn aligned(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
     fn draft(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<Option<Draft>, Error>> + Send;
     fn told_guest(&self, visit: Visit, booking: Uuid, told: &Told, sequence: i32, arrived: bool) -> impl Future<Output = Result<(), Error>> + Send;
     fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> impl Future<Output = Result<(), Error>> + Send;
@@ -188,6 +193,33 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
     }
 
+    /// For a server without a mailbox. The others at an appointment follow whoever leads there too, and the mail waits.
+    pub async fn align_forever(self: Arc<Self>) {
+        loop {
+            if let Err(error) = self.align_due().await {
+                tracing::warn!(%error, "appointments of several people could not be kept the same");
+            }
+            let _ = timeout(Duration::from_secs(15), self.posting.notified()).await;
+        }
+    }
+    pub async fn align_due(&self) -> Result<(), Error> {
+        loop {
+            let jobs = self.store.unaligned(100).await?;
+            if jobs.is_empty() {
+                return Ok(());
+            }
+            for job in jobs {
+                match self.align(job.visit, job.booking).await {
+                    Ok(()) => self.store.aligned(&job).await?,
+                    Err(error) => {
+                        tracing::warn!(%error, "an appointment of several people could not be kept the same");
+                        self.store.letter_later(&job, Duration::from_secs(60)).await?;
+                    }
+                }
+            }
+        }
+    }
+
     pub async fn post_due(&self, post: &impl Post, site: &str) -> Result<(), Error> {
         loop {
             let jobs = self.store.letters_due(LEASE, 10).await?;
@@ -238,10 +270,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if let Some(lead) = draft.booking.lead_id {
             return self.deliver_beside(post, site, job, draft, lead).await;
         }
-        let beside: BTreeMap<Uuid, Text> = match draft.booking.team_id {
-            Some(_) => self.store.party(job.booking).await?.into_iter().map(|fellow| (fellow.visit.user_id(), fellow.name)).collect(),
-            None => BTreeMap::new(),
-        };
+        // Also when the team is gone. Those of a single person have no name of a host.
+        let beside = if draft.booking.host_name.expose().is_empty() { BTreeMap::new() } else { self.beside(job.booking).await? };
         draft.beside = beside.values().cloned().collect();
         let booking = &draft.booking;
         if booking.end >= Utc::now() {
@@ -284,6 +314,18 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             self.store.passed_on(job.visit, booking.id, words).await?;
         }
         Ok(None)
+    }
+
+    async fn beside(&self, lead: Uuid) -> Result<BTreeMap<Uuid, Text>, Error> {
+        Ok(self.store.party(lead).await?.into_iter().map(|fellow| (fellow.visit.user_id(), fellow.name)).collect())
+    }
+
+    /// Whoever leads and changed themselves who else is there needs no mail about it.
+    pub(crate) async fn knows_beside(&self, lead: Uuid, actor: Uuid) -> Result<(), Error> {
+        let Some(visit) = self.store.visit_about(lead).await?.filter(|visit| visit.user_id() == actor) else { return Ok(()) };
+        let _letter = self.counter.letter(lead).lock().await;
+        let Some(told) = self.store.draft(visit, lead).await?.and_then(|draft| draft.host_told) else { return Ok(()) };
+        self.store.told_host(visit, lead, &Told { beside: self.beside(lead).await?, ..told }).await
     }
 
     /// To someone who is there next to whoever leads. The guest hears everything from the latter.
@@ -548,9 +590,12 @@ fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
         (Status::Cancelled, Some(_)) => &w.guest_cancelled,
         _ => return None,
     };
-    let pair = &with_host(pair, booking.passed_to.expose());
+    let mut pair = with_host(pair, booking.passed_to.expose());
+    if now.status == Status::Accepted && draft.by == By::Team {
+        pair[1] = format!("{} {}", pair[1], if draft.in_calendar { &w.in_calendar } else { &w.not_in_calendar });
+    }
     let message = if matches!(now.status, Status::Cancelled | Status::Declined) { &booking.reason } else { &booking.visitor.notes };
-    host_letter(draft, pair, (now.start, now.end), message.expose(), None, Some((&w.bookings, format!("{site}/bookings"))))
+    host_letter(draft, &pair, (now.start, now.end), message.expose(), None, Some((&w.bookings, format!("{site}/bookings"))))
 }
 
 /// The name of the guest comes later.

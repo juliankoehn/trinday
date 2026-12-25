@@ -64,7 +64,9 @@ impl Step {
             // They have guests, details or more dates in it that must not get lost. The mail says when it is.
             Some(_) if fixed => None,
             Some(event) => {
-                let place = place.unwrap_or(&event.details.location);
+                let words = |place: &Text| place.expose().split_whitespace().collect::<Vec<_>>().join(" ");
+                // Some providers tidy up what they get. Writing it again would never end.
+                let place = place.filter(|place| words(place) != words(&event.details.location)).unwrap_or(&event.details.location);
                 if same && *place == event.details.location && domain::moments(&event.details.when) == Some((next.start, next.end)) {
                     return Ok(None);
                 }
@@ -189,7 +191,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             None => (visit, id),
         };
         let (turns, fellows) = self.hold(visit, lead).await?;
-        let Some(booking) = self.store.booking(visit, lead).await?.filter(|booking| !fellows.is_empty() && booking.end > Utc::now()) else { return Ok(()) };
+        let Some(booking) = self.store.booking(visit, lead).await?.filter(|_| !fellows.is_empty()) else { return Ok(()) };
+        // What is over for all of them stays as it was.
+        let mut ahead = booking.end > Utc::now();
+        for fellow in &fellows {
+            ahead = ahead || self.store.booking(fellow.visit, fellow.id).await?.is_some_and(|own| own.counts() && own.end > Utc::now());
+        }
+        if !ahead {
+            return Ok(());
+        }
         // An event that was deleted may come back for a while. The mail of whoever leads waits for that.
         if own.lead_id.is_some() && !booking.counts() {
             return Ok(());
@@ -200,6 +210,28 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         drop(turns);
         self.spread_all(steps.iter().map(|step| step.visit)).await;
         Ok(())
+    }
+
+    /// Before an account goes: whatever it still leads is off for the others, who would keep it for good.
+    pub(crate) async fn let_go(&self, visit: Visit) -> Result<Vec<Visit>, Error> {
+        let mut freed = vec![];
+        let ledger = self.store.ledger(visit, Utc::now(), false).await?;
+        for booking in ledger.bookings.iter().filter(|booking| booking.lead_id.is_none() && !booking.host_name.expose().is_empty()) {
+            let fellows = self.store.party(booking.id).await?;
+            let off = Booking { status: Status::Cancelled, ..booking.clone() };
+            for turn in 0..5 {
+                tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
+                let steps = self.bring_along(&fellows, &off, None, By::Team, None).await?;
+                match self.write(&steps).await {
+                    // A sync may touch the same booking at this moment.
+                    Err(Error::Stale) if turn < 4 => continue,
+                    done => done?,
+                }
+                freed.extend(steps.iter().map(|step| step.visit));
+                break;
+            }
+        }
+        Ok(freed)
     }
 
     pub(crate) async fn write(&self, steps: &[Step]) -> Result<(), Error> {

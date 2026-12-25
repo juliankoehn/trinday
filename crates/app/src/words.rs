@@ -58,6 +58,9 @@ pub(crate) struct Words {
     pub team_declined: Pair,
     pub team_cancelled: Pair,
     pub team_moved: Pair,
+    /// Come after what the team did.
+    pub in_calendar: String,
+    pub not_in_calendar: String,
     /// The others do it without them.
     pub team_freed: Pair,
     pub mate_joined: Pair,
