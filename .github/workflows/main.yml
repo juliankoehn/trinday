@@ -69,10 +69,11 @@ jobs:
     with:
       tag: ${{ inputs.tag || needs.release-please.outputs.tag }}
 
-  # Apart from the build like `publish`, for the same reason. Without the secrets of Apple it signs without a certificate.
+  # Apart from the build like `publish`, for the same reason. Only with a certificate from Apple, which the variable
+  # APPLE_SIGNING says: without one the build has signed the app already, and a second Mac is one more to wait for.
   sign-mac:
     needs: [release-please, mac]
-    if: ${{ !cancelled() && needs.mac.result == 'success' }}
+    if: ${{ !cancelled() && needs.mac.result == 'success' && vars.APPLE_SIGNING == 'on' }}
     runs-on: macos-15
     # Not `release`, which someone has to approve: once is enough, and that comes last.
     environment: apple
@@ -114,8 +115,10 @@ jobs:
 
   # Apart from the build, so that nothing the build downloads ever runs beside the key.
   publish:
-    needs: [release-please, package, sign-mac, image]
-    if: ${{ !cancelled() && needs.package.result == 'success' && needs.sign-mac.result == 'success' && needs.image.result == 'success' }}
+    needs: [release-please, package, mac, sign-mac, image]
+    if: >-
+      ${{ !cancelled() && needs.package.result == 'success' && needs.mac.result == 'success' && needs.image.result == 'success'
+      && needs.sign-mac.result == (vars.APPLE_SIGNING == 'on' && 'success' || 'skipped') }}
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -137,8 +140,10 @@ jobs:
           path: package
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: mac
+          name: ${{ vars.APPLE_SIGNING == 'on' && 'mac' || 'mac-build' }}
           path: mac
+      - if: vars.APPLE_SIGNING != 'on'
+        run: mv mac/Trinday.app.tar.gz "mac/Trinday_${TAG#v}_universal.app.tar.gz"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image

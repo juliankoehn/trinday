@@ -3,6 +3,7 @@
 #
 # Without a certificate the app is signed for no one in particular, which is enough to start it. macOS then blocks it when a
 # browser downloaded it, and asks again for the keychain after an update. With a paid account at Apple, set
+# the variable APPLE_SIGNING of the repository to `on`, and in its environment `apple` the secrets
 #   APPLE_CERTIFICATE           the "Developer ID Application" certificate with its key, a .p12 file in base64
 #   APPLE_CERTIFICATE_PASSWORD  the password of that file
 #   APPLE_API_KEY               the text of the .p8 file of a key for App Store Connect, with which Apple checks the app
