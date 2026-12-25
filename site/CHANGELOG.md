@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/juliankoehn/trinday/compare/site-v0.1.6...site-v0.1.7) (2026-12-25)
+
+
+### Bug Fixes
+
+* say on the home page what Trinday does with Google Calendar data ([#75](https://github.com/juliankoehn/trinday/issues/75)) ([d0101c5](https://github.com/juliankoehn/trinday/commit/d0101c5f9700df60e41d7caa506e0574b56614db))
+
 ## [0.1.6](https://github.com/juliankoehn/trinday/compare/site-v0.1.5...site-v0.1.6) (2026-12-25)
 
 
