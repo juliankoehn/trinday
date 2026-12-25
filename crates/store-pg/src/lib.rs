@@ -54,8 +54,8 @@ impl PgStore {
 fn hide(error: sqlx::Error) -> Error {
     match error {
         sqlx::Error::Database(db) if db.is_foreign_key_violation() => Error::NotFound,
-        // 40001: another transaction changed the same row first.
-        sqlx::Error::Database(db) if db.is_unique_violation() || db.code().as_deref() == Some("40001") => Error::Stale,
+        // 40001: another transaction changed the same row first. 40P01: two waited for each other.
+        sqlx::Error::Database(db) if db.is_unique_violation() || matches!(db.code().as_deref(), Some("40001" | "40P01")) => Error::Stale,
         sqlx::Error::Database(_) => Error::Storage("query failed"),
         sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => Error::Storage("database not reachable"),
         _ => Error::Storage("unexpected answer"),

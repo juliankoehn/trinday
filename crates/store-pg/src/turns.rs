@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use app::booking::{Booking, By, Entry, Visit};
 use app::post::Told;
 use app::team::{Role, Seat, Team};
-use app::turns::{Chosen, Colleague, Command, Face, Given, Person, Problem, Shared, Shop, Standing, TeamBooking, TeamPage, TeamSetup, TurnStore};
+use app::turns::{Chosen, Colleague, Command, Face, Given, Mate, Person, Problem, Shared, Shop, Standing, TeamBooking, TeamPage, TeamSetup, TurnStore};
 use app::{Error, sync::maker_of};
 use chrono::{DateTime, Utc};
 use domain::share::{MOST_HOSTS, Who};
@@ -25,9 +25,15 @@ pub(crate) async fn step_into(tx: &mut Tx, workspace: Uuid) -> Result<(), Error>
     sqlx::query("select set_config('app.workspace_id', $1, true)").bind(workspace.to_string()).execute(&mut **tx).await.map(drop).map_err(hide)
 }
 
+/// The same as whoever that workspace belongs to.
+pub(crate) async fn act_as(tx: &mut Tx, visit: Visit) -> Result<(), Error> {
+    sqlx::query("select set_config('app.user_id', $1, true)").bind(visit.user_id().to_string()).execute(&mut **tx).await.map_err(hide)?;
+    step_into(tx, visit.workspace_id()).await
+}
+
 async fn offers(tx: &mut Tx, team: Uuid) -> Result<Vec<Shared>, Error> {
     let rows = sqlx::query("select offer, who, since from team_offer where workspace_id = $1 order by created_at, id").bind(team).fetch_all(&mut **tx).await.map_err(hide)?;
-    let read = |row: &sqlx::postgres::PgRow| Ok(Shared { offer: row.try_get::<Json<Offer>, _>(0)?.0, who: row.try_get::<Json<Who>, _>(1)?.0, since: row.try_get::<Json<Since>, _>(2)?.0 });
+    let read = |row: &sqlx::postgres::PgRow| Ok(Shared { offer: row.try_get::<Json<Offer>, _>(0)?.0, who: row.try_get::<Json<Who>, _>(1)?.0, since: row.try_get::<Json<Since>, _>(2)?.0, team });
     rows.iter().map(read).collect::<Result<_, _>>().map_err(hide)
 }
 
@@ -123,11 +129,19 @@ impl TurnStore for PgStore {
             "select m.user_id, m.name, s.workspace_id from membership m left join team_seat s on s.team_id = m.workspace_id and s.user_id = m.user_id where m.workspace_id = $1 order by m.joined_at, m.user_id",
         );
         let members = members.bind(team).fetch_all(&mut *tx).await.map_err(hide)?;
-        let query = format!("select {BOOKING}, b.user_id, coalesce(m.name, b.host_name) as host from booking b left join membership m on m.workspace_id = $1 and m.user_id = b.user_id where b.team_id = $1 and ($2 or b.user_id = $3) order by b.starts_at, b.id");
+        // Administrators see every appointment once, from whoever leads it.
+        let query = format!(
+            "select {BOOKING}, b.user_id, coalesce(m.name, b.host_name) as host,
+               (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'hostId', x.user_id, 'host', coalesce(n.name, x.host_name)) order by x.lead_id is not null, x.given_at, x.id), '[]')
+                from booking x left join membership n on n.workspace_id = $1 and n.user_id = x.user_id
+                where x.team_id = $1 and x.id <> b.id and coalesce(x.lead_id, x.id) = coalesce(b.lead_id, b.id) and (x.status = 'pending' or x.status = 'accepted' and x.gone_at is null)) as mates
+             from booking b left join membership m on m.workspace_id = $1 and m.user_id = b.user_id
+             where b.team_id = $1 and (case when $2 then b.lead_id is null else b.user_id = $3 end) order by b.starts_at, b.id"
+        );
         let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(team).bind(admin).bind(user).fetch_all(&mut *tx).await.map_err(hide)?;
         let read = |row| {
             // Which event it is only concerns whoever has it.
-            Ok(TeamBooking { booking: Booking { event_id: None, ..to_booking(row)? }, host_id: row.try_get("user_id")?, host: text(row, "host")? })
+            Ok(TeamBooking { booking: Booking { event_id: None, ..to_booking(row)? }, host_id: row.try_get("user_id")?, host: text(row, "host")?, mates: row.try_get::<Json<Vec<Mate>>, _>("mates")?.0 })
         };
         let bookings = rows.iter().map(read).collect::<Result<_, sqlx::Error>>().map_err(hide)?;
         let mut people = vec![];
@@ -240,11 +254,11 @@ impl TurnStore for PgStore {
     async fn given(&self, team: Uuid, since: Option<DateTime<Utc>>) -> Result<Vec<Given>, Error> {
         let mut tx = self.begin(Uuid::nil(), team).await?;
         let all = sqlx::query(
-            "select id, user_id, team_offer_id, starts_at, given_at, visitor ->> 'email' as email from booking
+            "select id, user_id, team_offer_id, starts_at, given_at, lead_id, visitor ->> 'email' as email from booking
              where team_id = $1 and (status = 'pending' or status = 'accepted' and gone_at is null) and ($2::timestamptz is null or starts_at > $2)",
         );
         let rows = all.bind(team).bind(since).fetch_all(&mut *tx).await.map_err(hide)?;
-        rows.iter().map(|row| Ok(Given { id: row.get(0), host: row.get(1), offer: row.get(2), start: row.get(3), at: row.get(4), email: text(row, "email").map_err(hide)? })).collect()
+        rows.iter().map(|row| Ok(Given { id: row.get(0), host: row.get(1), offer: row.get(2), start: row.get(3), at: row.get(4), lead: row.get(5), email: text(row, "email").map_err(hide)? })).collect()
     }
 
     async fn holder(&self, team: Uuid, booking: Uuid) -> Result<Option<Visit>, Error> {
@@ -277,31 +291,48 @@ impl TurnStore for PgStore {
         let (note, nobodys) = (Uuid::new_v4(), format!("{}{}", Uuid::new_v4(), Uuid::new_v4()));
         sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2").bind(old).bind(booking.id).execute(&mut *tx).await.map_err(hide)?;
         let leave = sqlx::query(
-            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, unsaid = ''
+            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, lead_id = null, unsaid = ''
              where workspace_id = $1 and id = $2",
         );
         leave.bind(old).bind(booking.id).bind(note).bind(nobodys).bind(booking.host_name.expose()).bind(left == By::Guest).bind(left == By::Team).execute(&mut *tx).await.map_err(hide)?;
         plan(&mut tx, from, note).await?;
 
-        sqlx::query("select set_config('app.user_id', $1, true)").bind(to.user_id().to_string()).execute(&mut *tx).await.map_err(hide)?;
-        step_into(&mut tx, new).await?;
+        act_as(&mut tx, to).await?;
+        // Whoever was there too and leads it now has it only once.
+        let beside = sqlx::query("delete from booking b where b.workspace_id = $1 and b.lead_id = $2 returning (select e.id from event e where e.workspace_id = $1 and e.id = b.event_id and e.locked is null and e.rule is null), (select e.version from event e where e.workspace_id = $1 and e.id = b.event_id)");
+        for row in beside.bind(new).bind(booking.id).fetch_all(&mut *tx).await.map_err(hide)? {
+            let Some((id, version)) = row.get::<Option<Uuid>, _>(0).zip(row.get::<Option<i64>, _>(1)) else { continue };
+            delete_event(&mut tx, new, id, version).await?;
+            sync::meant(&mut tx, new, &[id], true).await?;
+            sync::touch(&mut tx, new, &[id], &[]).await?;
+        }
         still_in(&mut tx, booking, to).await?;
         let secret = seal(&self.user_key(&mut tx, to.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
         let take = sqlx::query(
-            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, told, sequence, undelivered, said, unsaid, last_mail, by_team)
-             values ($1, $2, $3, '', $4, $5, $6, $7, $8, $25, sha256(convert_to($9, 'UTF8')), $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $26)",
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, told, sequence, undelivered, said, unsaid, last_mail, by_team, lead_id)
+             values ($1, $2, $3, '', $4, $5, $6, $7, $8, $25, sha256(convert_to($9, 'UTF8')), $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $26, $27)",
         );
         let take = take.bind(new).bind(booking.id).bind(status_word(booking.status)).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret);
         let take = take.bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers)).bind(booking.call.map(Call::name)).bind(booking.team_id).bind(booking.offer_id).bind(to.user_id()).bind(booking.host_name.expose());
         // Older versions did not note whom the guest was told about.
         let told = row.get::<Option<Json<Told>>, _>("told").map(|Json(told)| Json(Told { host: told.host.or(Some(from.user_id())), ..told }));
-        let take = take.bind(told).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team);
+        let take = take.bind(told).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team).bind(booking.lead_id);
         take.execute(&mut *tx).await.map_err(hide)?;
         if let Some(event) = event {
             write_event(&mut tx, new, event).await?;
             sync::touch(&mut tx, new, &[event.id], &[event.calendar_id]).await?;
         }
         plan(&mut tx, to, booking.id).await?;
+        if let Some(lead) = booking.lead_id {
+            // The guest hears from whoever leads who else is there now.
+            sqlx::query("select set_config('app.answered', $1, true)").bind(lead.to_string()).execute(&mut *tx).await.map_err(hide)?;
+            let row = sqlx::query("select user_id, workspace_id from booking where id = $1 and user_id is not null").bind(lead).fetch_optional(&mut *tx).await.map_err(hide)?;
+            if let Some(row) = row {
+                let leads = Visit::to(row.get(0), row.get(1));
+                act_as(&mut tx, leads).await?;
+                plan(&mut tx, leads, lead).await?;
+            }
+        }
         tx.commit().await.map_err(hide)
     }
 

@@ -287,6 +287,80 @@ async fn guests_hear_of_it_when_an_account_goes() {
 }
 
 #[tokio::test]
+async fn everyone_who_is_there_hears_what_concerns_them() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    for token in &tokens {
+        sqlx::query("update app_user set email = $1 where subject = $2").bind(format!("{token}@example.org")).bind(token).execute(world.store.pool()).await.unwrap();
+    }
+    let ben = format!("{other}@example.org");
+    crew.save(json!({}), json!({ "everyone": false, "hosts": [{ "id": crew.ids[0], "always": true }, { "id": crew.ids[1], "always": true }] })).await;
+    world.sent().await;
+    let (_, booked) = crew.book_as("09:00", &common::host::key(), GUEST).await;
+    // To the guest, to Ada who leads, and to Ben.
+    let all = async || {
+        world.hurry().await;
+        let (rest, ada) = world.sent().await;
+        let (guest, ben): (Vec<_>, Vec<_>) = rest.into_iter().partition(|letter| letter.to != ben);
+        [guest, ada, ben]
+    };
+    let [guest, ada, own] = all().await;
+    assert_eq!((guest.len(), subjects(&ada), subjects(&own)), (1, vec!["Neue Buchung: Beratung · Gast"], vec!["Neue Buchung: Beratung · Gast"]));
+    assert!(guest[0].text.contains("Ada, Ben"), "{}", guest[0].text);
+    assert!(ada[0].text.contains("Auch dabei: Ben") && own[0].text.contains("Auch dabei: Ada"), "{} {}", ada[0].text, own[0].text);
+
+    // Ada drags the event, and Ben gets it at the new time.
+    let snapshot = crew.people[0].snapshot().await;
+    let mut event = snapshot["events"][0].clone();
+    let local = |time: &str| text(wednesday(time))[..16].to_owned();
+    event["when"] = json!({ "kind": "timed", "start": local("11:00"), "end": local("12:00"), "tz": "UTC" });
+    assert_eq!(crew.people[0].change(json!({ "events": { "upsert": [event] } })).await.0, 200);
+    let [guest, ada, own] = all().await;
+    assert_eq!((guest.len(), ada.len(), subjects(&own)), (1, 0, vec!["Verschoben: Beratung · Gast"]));
+    assert!(own[0].text.contains("11:00") && !own[0].text.contains('{'), "{}", own[0].text);
+    let held = crew.people[1].snapshot().await["events"][0].clone();
+    assert_eq!(held["when"]["start"].as_str().unwrap()[..16], local("11:00"));
+
+    // Ben cannot move it for the others.
+    let mut event = held.clone();
+    event["when"] = json!({ "kind": "timed", "start": local("14:00"), "end": local("15:00"), "tz": "UTC" });
+    assert_eq!(crew.people[1].change(json!({ "events": { "upsert": [event] } })).await.0, 200);
+    assert_eq!(all().await.map(|letters| letters.len()), [0, 0, 0]);
+    let held = crew.people[1].snapshot().await["events"][0].clone();
+    assert_eq!(held["when"]["start"].as_str().unwrap()[..16], local("11:00"));
+
+    // But Ben can stay away. Ada hears of it, and the guest only sees it.
+    let gone = json!({ "events": { "delete": [{ "id": held["id"], "version": held["version"] }] } });
+    assert_eq!(crew.people[1].change(gone).await.0, 200);
+    let [guest, ada, own] = all().await;
+    assert_eq!((guest.len(), subjects(&ada), own.len()), (0, vec!["Geändert: Beratung · Gast"], 0));
+    assert!(ada[0].text.contains("ist Ben nicht mehr dabei"), "{}", ada[0].text);
+    assert_eq!(crew.wish(&booked["key"], json!({ "action": "show" })).await.1["with"], "Ada");
+    assert_eq!(all().await.map(|letters| letters.len()), [0, 0, 0]);
+}
+
+#[tokio::test]
+async fn whoever_leads_deletes_the_event_for_all() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    crew.save(json!({}), json!({ "everyone": false, "hosts": [{ "id": crew.ids[0], "always": true }, { "id": crew.ids[1], "always": true }] })).await;
+    crew.book_as("09:00", &common::host::key(), GUEST).await;
+    world.sent().await;
+    let held = crew.people[0].snapshot().await["events"][0].clone();
+    let gone = json!({ "events": { "delete": [{ "id": held["id"], "version": held["version"] }] } });
+    assert_eq!(crew.people[0].change(gone).await.0, 200);
+    world.hurry().await;
+    let (rest, _) = world.sent().await;
+    assert!(rest.iter().any(|letter| letter.to == GUEST && letter.subject.starts_with("Cancelled")), "{:?}", subjects(&rest));
+    assert!(crew.people[1].titles().await.is_empty());
+    assert_eq!(world.waiting().await, 0);
+}
+
+#[tokio::test]
 async fn a_host_hears_what_the_team_decided_for_them() {
     let other = Uuid::new_v4().to_string();
     let world = World::with(std::slice::from_ref(&other)).await;

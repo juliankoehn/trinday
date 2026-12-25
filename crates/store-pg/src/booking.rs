@@ -1,4 +1,4 @@
-use app::booking::{Booking, BookingStore, By, Command, Door, Entry, Ledger, Page, Setup, Status, Visit, first_schedule};
+use app::booking::{Booking, BookingStore, By, Command, Door, Entry, Fellow, Ledger, Page, Setup, Status, Visit, first_schedule};
 use app::sync::maker_of;
 use app::{Access, Error};
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
@@ -9,11 +9,11 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::post::plan;
-use crate::turns::{still_in, table};
+use crate::turns::{act_as, still_in, table};
 use crate::vault::seal;
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
 
-pub(crate) const BOOKING: &str = "b.id, coalesce(b.offer_id, b.team_offer_id) as offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.call, b.answers, b.team_id, b.host_name, b.passed_to";
+pub(crate) const BOOKING: &str = "b.id, coalesce(b.offer_id, b.team_offer_id) as offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.call, b.answers, b.team_id, b.host_name, b.passed_to, b.lead_id";
 
 impl BookingStore for PgStore {
     async fn booking_setup(&self, access: Access) -> Result<Setup, Error> {
@@ -132,44 +132,62 @@ impl BookingStore for PgStore {
         row.as_ref().map(to_booking).transpose().map_err(hide)
     }
 
-    async fn enter(&self, visit: Visit, Entry { booking, key, event, gone, by }: Entry<'_>) -> Result<(), Error> {
-        let ws = visit.workspace_id();
-        let mut tx = self.begin(visit.user_id(), ws).await?;
+    async fn enter(&self, entries: &[(Visit, Entry<'_>)]) -> Result<(), Error> {
+        let Some((first, _)) = entries.first() else { return Ok(()) };
+        let mut tx = self.begin(first.user_id(), first.workspace_id()).await?;
+        for (visit, entry) in entries {
+            act_as(&mut tx, *visit).await?;
+            self.write_booking(&mut tx, *visit, entry).await?;
+        }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn party(&self, lead: Uuid) -> Result<Vec<Fellow>, Error> {
+        let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
+        sqlx::query("select set_config('app.lead', $1, true)").bind(lead.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        let rows = sqlx::query("select id, user_id, workspace_id, host_name from booking where lead_id = $1 and (status = 'pending' or status = 'accepted' and gone_at is null) order by given_at, id");
+        let rows = rows.bind(lead).fetch_all(&mut *tx).await.map_err(hide)?;
+        rows.iter().map(|row| Ok(Fellow { id: row.get(0), visit: Visit::to(row.get(1), row.get(2)), name: text(row, "host_name").map_err(hide)? })).collect()
+    }
+}
+
+impl PgStore {
+    async fn write_booking(&self, tx: &mut Tx, visit: Visit, Entry { booking, key, event, gone, by }: &Entry<'_>) -> Result<(), Error> {
+        let (ws, by) = (visit.workspace_id(), *by);
         let status = status_word(booking.status);
         if key.is_some() {
-            still_in(&mut tx, booking, visit).await?;
+            still_in(tx, booking, visit).await?;
         }
         let write = if key.is_some() {
-            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name) values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, sha256(convert_to($12, 'UTF8')), $13, $14, $15, $16, $17, $18, $19, $20, $21)"
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, by_team, lead_id, given_at) values ($1, $2, $3, $4, $5, $6, $7, $10, $11, $12, $8, sha256(convert_to($13, 'UTF8')), $14, $15, $16, $17, $18, $19, $20, $21, $22, $9, $23, clock_timestamp())"
         } else {
-            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, by_team = $9, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
+            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, by_team = $9, passed_to = $10, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
-        let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by == By::Guest);
+        let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by == By::Guest).bind(by == By::Team);
         if key.is_none() {
-            query = query.bind(by == By::Team);
+            query = query.bind(booking.passed_to.expose());
         }
         if let Some(key) = key {
-            let secret = seal(&self.user_key(&mut tx, visit.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
+            let secret = seal(&self.user_key(tx, visit.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
             let (own, shared) = if booking.team_id.is_some() { (None, booking.offer_id) } else { (booking.offer_id, None) };
             query = query.bind(own).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret).bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers)).bind(booking.call.map(Call::name));
-            query = query.bind(booking.team_id).bind(shared).bind(booking.team_id.map(|_| visit.user_id())).bind(booking.host_name.expose());
+            query = query.bind(booking.team_id).bind(shared).bind(booking.team_id.map(|_| visit.user_id())).bind(booking.host_name.expose()).bind(booking.lead_id);
         }
-        query.execute(&mut *tx).await.map_err(hide)?;
+        query.execute(&mut **tx).await.map_err(hide)?;
         let (mut events, mut calendars) = (vec![], vec![]);
         if let Some(event) = event {
-            write_event(&mut tx, ws, event).await?;
+            write_event(tx, ws, event).await?;
             events.push(event.id);
             calendars.push(event.calendar_id);
         }
         if let Some(gone) = gone {
-            delete_event(&mut tx, ws, gone.id, gone.version).await?;
-            sync::meant(&mut tx, ws, &[gone.id], true).await?;
+            delete_event(tx, ws, gone.id, gone.version).await?;
+            sync::meant(tx, ws, &[gone.id], true).await?;
             events.push(gone.id);
         }
-        sync::touch(&mut tx, ws, &events, &calendars).await?;
+        sync::touch(tx, ws, &events, &calendars).await?;
         // Last, so it does not wait like changes in the calendar.
-        plan(&mut tx, visit, booking.id).await?;
-        tx.commit().await.map_err(hide)
+        plan(tx, visit, booking.id).await
     }
 }
 
@@ -219,7 +237,7 @@ async fn bookings(tx: &mut Tx, ws: Uuid, since: Option<DateTime<Utc>>) -> Result
 }
 
 pub(crate) async fn requests(tx: &mut Tx, ws: Uuid) -> Result<i64, Error> {
-    let count = sqlx::query("select count(*) from booking where workspace_id = $1 and status = 'pending' and ends_at > now()").bind(ws);
+    let count = sqlx::query("select count(*) from booking where workspace_id = $1 and status = 'pending' and lead_id is null and ends_at > now()").bind(ws);
     Ok(count.fetch_one(&mut **tx).await.map_err(hide)?.get(0))
 }
 
@@ -256,6 +274,7 @@ pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
         team_id: row.try_get("team_id")?,
         host_name: text(row, "host_name")?,
         passed_to: text(row, "passed_to")?,
+        lead_id: row.try_get("lead_id")?,
     })
 }
 

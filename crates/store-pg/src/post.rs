@@ -71,6 +71,8 @@ impl PostStore for PgStore {
             by: if row.get("by_guest") { By::Guest } else if row.get("by_team") { By::Team } else { By::Host },
             host,
             with,
+            beside: vec![],
+            goes_on: false,
             host_tz: row.get("host_tz"),
             host_lang,
             host_email: row.get::<Option<&str>, _>("email").filter(|_| row.get("notify")).map(Into::into),
@@ -145,6 +147,12 @@ impl PostStore for PgStore {
         if noted.rows_affected() > 0 {
             plan(&mut tx, visit, booking).await?;
         }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn remind(&self, visit: Visit, booking: Uuid) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        plan(&mut tx, visit, booking).await?;
         tx.commit().await.map_err(hide)
     }
 

@@ -1,6 +1,7 @@
 //! Mail about bookings. Nothing is queued: next to each booking stands what the visitor and the user last heard,
 //! and when that is no longer true they get a mail. So it does not matter who changed it where.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,6 +77,9 @@ pub struct Told {
     /// Who of a team has it.
     #[serde(default)]
     pub host: Option<Uuid>,
+    /// Who else of the team is there, with their names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub beside: BTreeMap<Uuid, Text>,
 }
 impl Told {
     fn is_handed(&self, now: &Self) -> bool {
@@ -83,7 +87,11 @@ impl Told {
         self.host.zip(now.host).is_some_and(|(before, now)| before != now)
     }
     fn holds(&self, now: &Self) -> bool {
-        (self.status, self.start, self.end, &self.location) == (now.status, now.start, now.end, &now.location) && !self.is_handed(now)
+        (self.status, self.start, self.end, &self.location) == (now.status, now.start, now.end, &now.location) && !self.is_handed(now) && self.missing_in(now).is_empty()
+    }
+    /// Who `now` has beside whoever leads and this one has not. Whoever took the lead is no news.
+    fn missing_in<'a>(&self, now: &'a Self) -> Vec<&'a str> {
+        now.beside.iter().filter(|(id, _)| Some(**id) != self.host && !self.beside.contains_key(id)).map(|(_, name)| name.expose()).collect()
     }
 }
 
@@ -112,6 +120,10 @@ pub struct Draft {
     pub host: Text,
     /// Who of the team it is with.
     pub with: Option<Text>,
+    /// The others who are there. Whoever sends it fills that in.
+    pub beside: Vec<Text>,
+    /// Only follows the booking of someone else, and that one goes on.
+    pub goes_on: bool,
     pub host_tz: String,
     pub host_lang: Lang,
     /// Empty when the user wants no mail or no address is known.
@@ -133,6 +145,8 @@ pub trait PostStore: Send + Sync + 'static {
     fn answered(&self, visit: Visit, booking: Uuid, answer: Answer) -> impl Future<Output = Result<(), Error>> + Send;
     /// Keeps what they wrote and plans the mail about it, unless `mail` was the last one that did so.
     fn said(&self, visit: Visit, booking: Uuid, mail: Option<&str>, words: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Looks at this booking soon, whether there is something to say about it.
+    fn remind(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     /// Unless they wrote more meanwhile.
     fn passed_on(&self, visit: Visit, booking: Uuid, words: &str) -> impl Future<Output = Result<(), Error>> + Send;
 }
@@ -218,12 +232,21 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Whose mail still has to go out, if any.
     async fn deliver(&self, post: &impl Post, site: &str, job: &Job) -> Result<Option<Waiting>, Error> {
+        self.align(job.visit, job.booking).await?;
         let _letter = self.counter.letter(job.booking).lock().await;
-        let Some(draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(None) };
+        let Some(mut draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(None) };
+        if let Some(lead) = draft.booking.lead_id {
+            return self.deliver_beside(post, site, job, draft, lead).await;
+        }
+        let beside: BTreeMap<Uuid, Text> = match draft.booking.team_id {
+            Some(_) => self.store.party(job.booking).await?.into_iter().map(|fellow| (fellow.visit.user_id(), fellow.name)).collect(),
+            None => BTreeMap::new(),
+        };
+        draft.beside = beside.values().cloned().collect();
         let booking = &draft.booking;
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
-            let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()) };
+            let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()), beside };
             if !draft.told.as_ref().is_some_and(|told| told.holds(&now)) {
                 let mut sequence = draft.sequence + 1;
                 let mut arrived = !booking.undelivered;
@@ -241,7 +264,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                     self.tell(job.visit.workspace_id());
                 }
             }
-            let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start));
+            let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start) && told.beside.keys().eq(now.beside.keys()));
             if !same {
                 if let Some(letter) = to_host(&draft, &now, site) {
                     if self.hand_over(post, job.visit, letter, &self.letters.hosts).await == Err(Unsent::Later) {
@@ -259,6 +282,38 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 }
             }
             self.store.passed_on(job.visit, booking.id, words).await?;
+        }
+        Ok(None)
+    }
+
+    /// To someone who is there next to whoever leads. The guest hears everything from the latter.
+    async fn deliver_beside(&self, post: &impl Post, site: &str, job: &Job, mut draft: Draft, lead: Uuid) -> Result<Option<Waiting>, Error> {
+        let leads = self.store.visit_about(lead).await?;
+        let first = match leads {
+            Some(leads) => self.store.booking(leads, lead).await?.filter(Booking::counts),
+            None => None,
+        };
+        draft.goes_on = first.is_some();
+        if let Some(first) = &first {
+            let others = self.store.party(lead).await?.into_iter().filter(|fellow| fellow.id != job.booking).map(|fellow| fellow.name);
+            draft.beside = [first.host_name.clone()].into_iter().chain(others).collect();
+        }
+        let booking = &draft.booking;
+        // Only what is settled. Whoever leads answers requests.
+        if booking.end >= Utc::now() && booking.status != Status::Pending {
+            let now = Told { status: booking.status, start: booking.start, end: booking.end, location: draft.location.clone(), host: Some(job.visit.user_id()), beside: BTreeMap::new() };
+            if !draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start)) {
+                if let Some(letter) = to_host(&draft, &now, site) {
+                    if self.hand_over(post, job.visit, letter, &self.letters.hosts).await == Err(Unsent::Later) {
+                        return Ok(Some(Waiting::Host));
+                    }
+                }
+                self.store.told_host(job.visit, booking.id, &now).await?;
+            }
+        }
+        // Whoever leads hears that someone is no longer there.
+        if let (Some(leads), true, false) = (leads, draft.goes_on, booking.counts()) {
+            self.store.remind(leads, lead).await?;
         }
         Ok(None)
     }
@@ -359,10 +414,12 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
     let was = before.map(|told| told.status);
     let moved = before.is_some_and(|told| told.start != now.start || told.end != now.end);
     let handed = before.is_some_and(|told| told.is_handed(now));
+    let joined = before.is_some_and(|told| !told.missing_in(now).is_empty());
     let link = format!("{site}/b#{key}");
     let [subject, lead] = match (now.status, was) {
         (Status::Accepted, Some(Status::Accepted)) if moved => &w.moved,
         (Status::Accepted, Some(Status::Accepted)) if handed => &w.handed,
+        (Status::Accepted, Some(Status::Accepted)) if joined => &w.joined,
         (Status::Accepted, Some(Status::Accepted)) => &w.place,
         (Status::Accepted, _) => &w.confirmed,
         (Status::Pending, _) => &w.requested,
@@ -371,14 +428,14 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
         (Status::Cancelled, _) => return None,
     };
     // A request is still the same to them, whoever answers it.
-    if handed && now.status == Status::Pending && was == Some(Status::Pending) && !moved {
+    if (handed || joined) && now.status == Status::Pending && was == Some(Status::Pending) && !moved {
         return None;
     }
     let open = matches!(now.status, Status::Accepted | Status::Pending);
     let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(now.start, now.end, &booking.visitor.tz))];
     // Whoever only keeps the note of a cancelled one was never the person they had it with.
     if let Some(person) = draft.with.as_ref().filter(|_| open || !handed) {
-        facts.push((&w.with, person.expose().to_owned()));
+        facts.push((&w.with, all(Some(person), if open { &draft.beside } else { &[] })));
     }
     if !now.location.expose().is_empty() {
         facts.push((&w.place_name, now.location.expose().to_owned()));
@@ -420,12 +477,19 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
     })
 }
 
+fn all(first: Option<&Text>, others: &[Text]) -> String {
+    first.into_iter().chain(others).map(Text::expose).collect::<Vec<_>>().join(", ")
+}
+
 fn host_letter(draft: &Draft, [subject, lead]: &Pair, when: (DateTime<Utc>, DateTime<Utc>), message: &str, quote: Option<&str>, button: Option<(&str, String)>) -> Option<Letter> {
     let (booking, visitor, w) = (&draft.booking, &draft.booking.visitor, words(&draft.host_lang));
     let (title, name) = (booking.title.expose(), visitor.name.expose());
     let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(when.0, when.1, &draft.host_tz)), (&w.guest, format!("{name} ({})", visitor.email.expose()))];
     if draft.with.is_some() {
         facts.push((&w.team, draft.host.expose().to_owned()));
+    }
+    if booking.counts() && !draft.beside.is_empty() {
+        facts.push((&w.beside, all(None, &draft.beside)));
     }
     if !message.is_empty() {
         facts.push((&w.message, message.to_owned()));
@@ -454,12 +518,27 @@ pub fn sign_in_letter(to: String, lang: &Lang, link: &str) -> Letter {
 /// Only about what others did. The user knows what they did themselves.
 fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
     let (booking, w) = (&draft.booking, words(&draft.host_lang));
-    let pair = match (now.status, &draft.host_told) {
+    let told = draft.host_told.as_ref();
+    // Nothing else is new, whoever changed something before that.
+    if let Some(told) = told.filter(|told| now.status.counts() && (told.status, told.start) == (now.status, now.start)) {
+        let (joined, left) = (told.missing_in(now), now.missing_in(told));
+        // A request has nobody in the calendar yet.
+        let (pair, names) = match (now.status, joined.is_empty(), left.is_empty()) {
+            (Status::Accepted, false, _) => (&w.mate_joined, joined),
+            (Status::Accepted, true, false) => (&w.mate_left, left),
+            _ => return None,
+        };
+        return host_letter(draft, &with_host(pair, &names.join(", ")), (now.start, now.end), "", None, Some((&w.bookings, format!("{site}/bookings"))));
+    }
+    let follows = booking.lead_id.is_some();
+    let pair = match (now.status, told) {
         _ if draft.by == By::Host => return None,
         (Status::Accepted, None) if draft.by == By::Team => &w.team_gave,
+        (Status::Accepted, Some(_)) if draft.by == By::Team && follows => &w.team_moved,
         (Status::Accepted, _) if draft.by == By::Team => &w.team_accepted,
         (Status::Declined, Some(_)) if draft.by == By::Team => &w.team_declined,
         (Status::Cancelled, Some(_)) if draft.by == By::Team && !booking.passed_to.expose().is_empty() => &w.team_passed,
+        (Status::Cancelled, Some(_)) if draft.by == By::Team && follows && draft.goes_on => &w.team_freed,
         (Status::Cancelled, Some(_)) if draft.by == By::Team => &w.team_cancelled,
         (Status::Pending, None) => &w.new_request,
         (Status::Pending, Some(_)) => &w.other_request,
@@ -469,9 +548,14 @@ fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
         (Status::Cancelled, Some(_)) => &w.guest_cancelled,
         _ => return None,
     };
-    let pair = &[pair[0].clone(), fill(&pair[1], &[("host", booking.passed_to.expose()), ("name", "{name}")])];
+    let pair = &with_host(pair, booking.passed_to.expose());
     let message = if matches!(now.status, Status::Cancelled | Status::Declined) { &booking.reason } else { &booking.visitor.notes };
     host_letter(draft, pair, (now.start, now.end), message.expose(), None, Some((&w.bookings, format!("{site}/bookings"))))
+}
+
+/// The name of the guest comes later.
+fn with_host([subject, lead]: &Pair, host: &str) -> Pair {
+    [subject.clone(), fill(lead, &[("host", host), ("name", "{name}")])]
 }
 
 fn said_to_host(draft: &Draft, said: &str) -> Option<Letter> {

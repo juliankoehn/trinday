@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Agreed, Answer, Answered, Ask, Call, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots, taken, taken_at, valid_slug};
+use domain::{Agreed, Answer, Answered, Ask, Call, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots_among, taken, taken_at, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use crate::attempts::Attempts;
 use crate::turns::{Face, Standing};
+use crate::together::{Step, Swap, by_for};
 use crate::travel::{Spot, Stop, Ways, drive, locate};
 use crate::{Access, Error, Identity, Service, Store, Versioned, sync::Provider};
 
@@ -22,7 +23,7 @@ const WORKDAY: Hours = [9 * 60, 17 * 60];
 
 /// Stands for someone from outside who named a page or holds the secret of a booking. It opens nothing but `BookingStore`,
 /// so no calendar can be read with it.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Visit(Access);
 impl Visit {
     /// For the store, which found out whose page it is.
@@ -107,6 +108,20 @@ pub struct Booking {
     pub host_name: Text,
     /// Someone else of the team has it now, and this is only a note.
     pub passed_to: Text,
+    /// Someone else of the team leads this appointment and has the booking of the guest. This one follows it.
+    pub lead_id: Option<Uuid>,
+}
+/// Someone who is there next to whoever leads, with the booking they have for it.
+#[derive(Debug, Clone)]
+pub struct Fellow {
+    pub id: Uuid,
+    pub visit: Visit,
+    pub name: Text,
+}
+impl Status {
+    pub(crate) fn counts(self) -> bool {
+        matches!(self, Self::Pending | Self::Accepted)
+    }
 }
 impl Booking {
     pub(crate) fn new(offer: &Offer, visitor: Visitor, agreed: Agreed, start: DateTime<Utc>) -> Self {
@@ -130,6 +145,7 @@ impl Booking {
             team_id: None,
             host_name: Text::default(),
             passed_to: Text::default(),
+            lead_id: None,
         }
     }
     /// Stays when it moves. The user can have stretched the event over days, and then the offer counts.
@@ -137,7 +153,7 @@ impl Booking {
         u16::try_from((self.end - self.start).num_minutes()).ok().filter(|minutes| (5..=24 * 60).contains(minutes)).unwrap_or(offer.minutes)
     }
     pub(crate) fn counts(&self) -> bool {
-        matches!(self.status, Status::Pending | Status::Accepted)
+        self.status.counts()
     }
     pub(crate) fn is_ahead(&self, now: DateTime<Utc>) -> bool {
         self.counts() && self.start > now
@@ -374,8 +390,10 @@ pub trait BookingStore: Send + Sync + 'static {
     fn visit_with(&self, key: &str) -> impl Future<Output = Result<Option<(Visit, Uuid)>, Error>> + Send;
     fn ledger(&self, visit: Visit, now: DateTime<Utc>, all: bool) -> impl Future<Output = Result<Ledger, Error>> + Send;
     fn booking(&self, visit: Visit, id: Uuid) -> impl Future<Output = Result<Option<Booking>, Error>> + Send;
-    /// Completely or not at all.
-    fn enter(&self, visit: Visit, entry: Entry<'_>) -> impl Future<Output = Result<(), Error>> + Send;
+    /// All of them completely or not at all.
+    fn enter(&self, entries: &[(Visit, Entry<'_>)]) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Who else is at the appointment of a booking, in the order they came to it.
+    fn party(&self, lead: Uuid) -> impl Future<Output = Result<Vec<Fellow>, Error>> + Send;
 }
 
 /// Limits for people without an account.
@@ -431,6 +449,11 @@ impl Ledger {
     }
     fn open_offer_of(&self, booking: &Booking) -> Option<&Offer> {
         self.offer_of(booking).filter(|offer| offer.active && offer.calendar_id.is_some())
+    }
+    /// The offer for someone who is there next to whoever leads. Their calendar needs no link of its own.
+    pub(crate) fn offer_beside(&self, booking: &Booking) -> Option<Offer> {
+        let seat = self.seats.iter().find(|seat| Some(seat.face.team) == booking.team_id)?;
+        self.offer_of(booking).map(|offer| Offer { calendar_id: seat.calendar_id.filter(|_| !seat.signed_out), ..offer.clone() })
     }
     fn face_of(&self, booking: &Booking) -> Option<&Face> {
         self.seats.iter().map(|seat| &seat.face).find(|face| Some(face.team) == booking.team_id)
@@ -512,6 +535,12 @@ impl Ledger {
 
     /// `there` is where the way leads, if it counts. `except` is a booking that moves, so its own time counts as free.
     pub(crate) fn free(&self, offer: &Offer, minutes: u16, there: Option<&Spot>, except: Option<&Booking>, now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
+        self.free_among(offer, minutes, there, except, now, range, None)
+    }
+
+    /// The same, or which of the times `among` these.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn free_among(&self, offer: &Offer, minutes: u16, there: Option<&Spot>, except: Option<&Booking>, now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>), among: Option<&[DateTime<Utc>]>) -> Result<Vec<DateTime<Utc>>, Error> {
         let offer = &Offer { minutes, lengths: vec![], ..offer.clone() };
         // Someone can name any year, and series would be followed until then.
         let range = (range.0.max(now - TimeDelta::days(1)), range.1.min(now + TimeDelta::days(i64::from(offer.ahead) + 2)));
@@ -532,7 +561,7 @@ impl Ledger {
                 booked.push(booking.start);
             }
         }
-        let found = slots(offer, schedule, &busy, &booked, now, range).map_err(|_| Error::Invalid)?;
+        let found = slots_among(offer, schedule, &busy, &booked, now, range, among).map_err(|_| Error::Invalid)?;
         Ok(self.reachable(offer, minutes, there, except, now, range, found))
     }
 
@@ -619,7 +648,7 @@ pub(crate) fn agree(offer: &Offer, choices: &Choices, visitor: &mut Visitor) -> 
     Ok(agreed)
 }
 
-fn when(booking: &Booking, tz: &str) -> Result<When, Error> {
+pub(crate) fn when(booking: &Booking, tz: &str) -> Result<When, Error> {
     let local = |at: DateTime<Utc>| domain::convert(&at.format("%Y-%m-%dT%H:%M").to_string(), "UTC", tz).map_err(|_| Error::Invalid);
     let when = When::timed(&local(booking.start)?, &local(booking.end)?, tz);
     // In the hour that comes twice in autumn, local time can mean another moment.
@@ -673,9 +702,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Err(Error::Invalid);
         }
         match command {
-            Command::Accept { id } => self.decide(Visit(access), id, Status::Accepted, Text::default(), By::Host).await?,
-            Command::Decline { id, reason: why } => self.decide(Visit(access), id, Status::Declined, reason(why)?, By::Host).await?,
-            Command::Cancel { id, reason: why } => self.decide(Visit(access), id, Status::Cancelled, reason(why)?, By::Host).await?,
+            Command::Accept { id } => self.decide(Visit(access), id, Status::Accepted, Text::default(), By::Host, access.user_id).await?,
+            Command::Decline { id, reason: why } => self.decide(Visit(access), id, Status::Declined, reason(why)?, By::Host, access.user_id).await?,
+            Command::Cancel { id, reason: why } => self.decide(Visit(access), id, Status::Cancelled, reason(why)?, By::Host, access.user_id).await?,
             setup => {
                 let _turn = self.counter.turn(workspace_id).lock().await;
                 if let Command::SaveOffer { offer, .. } = &setup {
@@ -709,8 +738,12 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         })
     }
 
-    pub(crate) async fn decide(&self, visit: Visit, id: Uuid, status: Status, reason: Text, by: By) -> Result<(), Error> {
-        self.rebook(visit, id, by, |ledger, booking| {
+    pub(crate) async fn decide(&self, visit: Visit, id: Uuid, status: Status, reason: Text, by: By, actor: Uuid) -> Result<(), Error> {
+        self.rebook(visit, id, by, Some(actor), |ledger, booking| {
+            // Whoever leads decides for all of them.
+            if booking.lead_id.is_some() {
+                return Err(Error::Refused);
+            }
             let fits = if status == Status::Cancelled { booking.status == Status::Accepted && booking.end > Utc::now() } else { booking.status == Status::Pending };
             if !fits {
                 return Err(Error::Stale);
@@ -726,9 +759,25 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         .map(drop)
     }
 
-    /// Changes one booking and its event. Without an event afterwards the one from before goes.
-    pub(crate) async fn rebook(&self, visit: Visit, id: Uuid, by: By, change: impl Fn(&Ledger, &Booking) -> Result<(Booking, Option<Event>), Error>) -> Result<(Ledger, Booking), Error> {
-        let turn = self.counter.turn(visit.workspace_id()).lock().await;
+    /// Changes one booking and its event, also for everyone else who is there. Without an event afterwards the one from before goes.
+    pub(crate) async fn rebook(&self, visit: Visit, id: Uuid, by: By, actor: Option<Uuid>, change: impl Fn(&Ledger, &Booking) -> Result<(Booking, Option<Event>), Error>) -> Result<(Ledger, Booking), Error> {
+        let (turns, _) = self.hold(visit, id).await?;
+        let (ledger, next, touched) = self.rebook_within(visit, id, by, actor, None, change).await?;
+        drop(turns);
+        self.spread_all(touched.into_iter()).await;
+        Ok((ledger, next))
+    }
+
+    /// The same for a caller who keeps everyone else away. Says whose calendars changed.
+    pub(crate) async fn rebook_within(
+        &self,
+        visit: Visit,
+        id: Uuid,
+        by: By,
+        actor: Option<Uuid>,
+        swap: Option<Swap<'_>>,
+        change: impl Fn(&Ledger, &Booking) -> Result<(Booking, Option<Event>), Error>,
+    ) -> Result<(Ledger, Booking, Vec<Visit>), Error> {
         for _ in 0..3 {
             let mut ledger = self.store.ledger(visit, Utc::now(), true).await?;
             let booking = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?;
@@ -738,7 +787,22 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             let (next, event) = change(&ledger, &booking)?;
             let gone = if event.is_none() { ledger.event_of(&booking).map(|event| Versioned { id: event.id, version: event.version }) } else { None };
-            match self.store.enter(visit, Entry { booking: &next, key: None, event: event.as_ref(), gone, by }).await {
+            let mut fellows = self.store.party(id).await?;
+            let mut others = vec![];
+            if let Some(Swap { out, able, shared }) = &swap {
+                if let Some(at) = fellows.iter().position(|fellow| fellow.id == *out) {
+                    let left = fellows.swap_remove(at).visit;
+                    let own = self.store.booking(left, *out).await?.ok_or(Error::Stale)?;
+                    others.push(Step::leaving(left, &self.store.ledger(left, Utc::now(), false).await?, &own, able.name.clone(), by_for(by, actor, left.user_id())));
+                    let offer = able.beside(shared).ok_or(Error::Stale)?;
+                    let place = event.as_ref().map_or(&next.place, |event| &event.details.location).clone();
+                    others.push(Step::joining(able, &offer, &Booking { place, ..next.clone() }, by_for(by, actor, able.host.id))?);
+                }
+            }
+            others.extend(self.bring_along(&fellows, &next, event.as_ref(), by, actor).await?);
+            let mut steps = vec![Step { visit, booking: next.clone(), key: None, event: event.clone(), gone, by }];
+            steps.extend(others);
+            match self.write(&steps).await {
                 // A sync touched the event at this moment.
                 Err(Error::Stale) => {}
                 done => {
@@ -747,9 +811,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                         ledger.events.retain(|other| other.id != event.id);
                         ledger.events.push(event);
                     }
-                    drop(turn);
-                    self.spread(visit).await;
-                    return Ok((ledger, next));
+                    return Ok((ledger, next, steps.iter().map(|step| step.visit).collect()));
                 }
             }
         }
@@ -843,7 +905,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let mut ledger = self.store.ledger(visit, now, true).await?;
         if let Some((same, id)) = self.store.visit_with(&request.key).await? {
             let booking = self.store.booking(same, id).await?.filter(|_| same.workspace_id() == visit.workspace_id());
-            return Ok(ledger.ticket(&booking.ok_or(Error::Stale)?, self.mails));
+            return self.ticket(&ledger, &booking.ok_or(Error::Stale)?).await;
         }
         let offer = ledger.offer(slug)?;
         let agreed = agree(offer, &request.choices, &mut visitor)?;
@@ -864,45 +926,28 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let mut booking = Booking::new(offer, visitor, agreed, request.start);
         let event = if offer.confirm { None } else { Some(ledger.event_for(offer, &booking)?) };
         booking.event_id = event.as_ref().map(|event| event.id);
-        self.store.enter(visit, Entry { booking: &booking, key: Some(&request.key), event: event.as_ref(), gone: None, by: By::Guest }).await?;
+        self.store.enter(&[(visit, Entry { booking: &booking, key: Some(&request.key), event: event.as_ref(), gone: None, by: By::Guest })]).await?;
         drop(turn);
         ledger.events.extend(event);
         self.spread(visit).await;
-        Ok(ledger.ticket(&booking, self.mails))
+        self.ticket(&ledger, &booking).await
+    }
+
+    /// What the guest sees, with everyone who is there.
+    pub(crate) async fn ticket(&self, ledger: &Ledger, booking: &Booking) -> Result<Ticket, Error> {
+        let mut ticket = ledger.ticket(booking, self.mails);
+        if let Some(first) = ticket.with.take() {
+            ticket.with = Some(self.names(booking.id, first).await?);
+        }
+        Ok(ticket)
     }
 
     async fn guest_moves(&self, visit: Visit, id: Uuid, start: DateTime<Utc>) -> Result<(Ledger, Booking), Error> {
-        self.rebook(visit, id, By::Guest, |ledger, booking| {
-            let (now, offer) = (Utc::now(), ledger.open_offer_of(booking).cloned().ok_or(Error::NotFound)?);
-            let minutes = booking.minutes(&offer);
-            if !booking.is_ahead(now) || !ledger.is_free(&offer, minutes, ledger.spot_of(booking, &offer).as_ref(), Some(booking), now, start)? {
-                return Err(Error::Stale);
-            }
-            let mut next = Booking { start, end: start + TimeDelta::minutes(minutes.into()), ..booking.clone() };
-            // The user agreed to another time.
-            if offer.confirm {
-                next.status = Status::Pending;
-                next.event_id = None;
-                return Ok((next, None));
-            }
-            let event = match ledger.event_of(booking) {
-                Some(event) => {
-                    let tz = if let When::Timed { tz, .. } = &event.details.when { tz.as_str() } else { "UTC" };
-                    let details = Details { when: when(&next, tz)?, ..event.details.clone() };
-                    // A date of a series cannot be meant.
-                    Event { details, rule: None, exceptions: vec![], ..event.clone() }
-                }
-                None => ledger.event_for(&offer, &next)?,
-            };
-            next.event_id = Some(event.id);
-            next.status = Status::Accepted;
-            Ok((next, Some(event)))
-        })
-        .await
+        self.rebook(visit, id, By::Guest, None, |ledger, booking| moved(ledger, booking, start)).await
     }
 
     async fn guest_cancels(&self, visit: Visit, id: Uuid, why: Text) -> Result<(Ledger, Booking), Error> {
-        self.rebook(visit, id, By::Guest, |_, booking| {
+        self.rebook(visit, id, By::Guest, None, |_, booking| {
             if !booking.is_ahead(Utc::now()) {
                 return Err(Error::Stale);
             }
@@ -960,8 +1005,36 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 self.guest_cancels(visit, id, reason(why)?).await?
             }
         };
-        Ok(Reply::Ticket(Box::new(done.0.ticket(&done.1, self.mails))))
+        Ok(Reply::Ticket(Box::new(self.ticket(&done.0, &done.1).await?)))
     }
+}
+
+/// The booking at another time a guest chose, and its event.
+pub(crate) fn moved(ledger: &Ledger, booking: &Booking, start: DateTime<Utc>) -> Result<(Booking, Option<Event>), Error> {
+    let (now, offer) = (Utc::now(), ledger.open_offer_of(booking).cloned().ok_or(Error::NotFound)?);
+    let minutes = booking.minutes(&offer);
+    if !booking.is_ahead(now) || !ledger.is_free(&offer, minutes, ledger.spot_of(booking, &offer).as_ref(), Some(booking), now, start)? {
+        return Err(Error::Stale);
+    }
+    let mut next = Booking { start, end: start + TimeDelta::minutes(minutes.into()), ..booking.clone() };
+    // The user agreed to another time.
+    if offer.confirm {
+        next.status = Status::Pending;
+        next.event_id = None;
+        return Ok((next, None));
+    }
+    let event = match ledger.event_of(booking) {
+        Some(event) => {
+            let tz = if let When::Timed { tz, .. } = &event.details.when { tz.as_str() } else { "UTC" };
+            let details = Details { when: when(&next, tz)?, ..event.details.clone() };
+            // A date of a series cannot be meant.
+            Event { details, rule: None, exceptions: vec![], ..event.clone() }
+        }
+        None => ledger.event_for(&offer, &next)?,
+    };
+    next.event_id = Some(event.id);
+    next.status = Status::Accepted;
+    Ok((next, Some(event)))
 }
 
 /// What a new page starts with.
@@ -981,7 +1054,7 @@ mod tests {
         for hour in 22..28 {
             let start = "2026-10-24T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::hours(hour);
             let booking = Booking {
-                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, call: None, answers: vec![], team_id: None, host_name: "".into(), passed_to: "".into(),
+                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, call: None, answers: vec![], team_id: None, host_name: "".into(), passed_to: "".into(), lead_id: None,
             };
             assert_eq!(domain::moments(&when(&booking, "Europe/Berlin").unwrap()), Some((booking.start, booking.end)), "{hour}");
         }
