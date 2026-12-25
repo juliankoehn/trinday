@@ -17,13 +17,13 @@ export type TeamCommand =
   | { action: "leave"; open: Settle[] }
 
 /** What happens to a booking of someone who goes. Without `to` it goes to whoever's turn it is. */
-export type Settle = { action: "handOver"; id: string; to?: string } | { action: "cancel"; id: string }
+export type Settle = { action: "handOver"; id: string; to?: string } | { action: "cancel"; id: string } | { action: "goOn"; /** The others who are there do it alone. */ id: string }
 /** Who could take over a booking. */
-export type Takers = { id: string; /** Everyone who is free then. Only administrators learn it. */ people: { id: string; name: string }[]; /** Someone who takes part in the booking type is free. */ someone: boolean; /** The event was changed by hand, so it stays where it is. */ fixed: boolean }
+export type Takers = { id: string; /** Everyone who is free then. Only administrators learn it. */ people: { id: string; name: string }[]; /** Someone who takes part in the booking type is free. */ someone: boolean; /** The event was changed by hand, so it stays where it is. */ fixed: boolean; /** The others who are there can do it alone. */ goesOn: boolean }
 
 export type Priority = "high" | "normal" | "low"
 /** `share` is in percent. */
-export type Turn = { id: string; priority: Priority; share: number }
+export type Turn = { id: string; priority: Priority; share: number; /** Is there every time instead of taking turns. */ always?: boolean }
 /** Who takes the bookings of an offer, and by what rules. With `everyone`, `hosts` only has those who differ from the usual. */
 export type Who = { everyone: boolean; hosts: Turn[]; counted: "offer" | "team"; period: "recent" | "month" | "all"; moving: "keep" | "always" | "anew"; /** Hours of the team instead of those of each person. */ scheduleId: string | null }
 export type Problem = "hours" | "calendar" | "signIn"
@@ -42,7 +42,7 @@ export type TeamBookingCommand =
 export const NOBODYS = "00000000-0000-0000-0000-000000000000"
 const usual = (id: string): Turn => ({ id, priority: "normal", share: 100 })
 export const turnOf = (who: Who, id: string) => who.hosts.find((one) => one.id === id) ?? (who.everyone ? usual(id) : undefined)
-export const isUsual = ({ priority, share }: Turn) => priority === "normal" && share === 100
+export const isUsual = ({ priority, share, always }: Turn) => priority === "normal" && share === 100 && !always
 export const newWho = (people: Colleague[]): Who => ({ everyone: false, hosts: people.map(({ id }) => usual(id)), counted: "offer", period: "recent", moving: "keep", scheduleId: null })
 
 /** With one turn changed, or without that person. */

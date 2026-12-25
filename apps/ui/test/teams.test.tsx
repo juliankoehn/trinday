@@ -11,7 +11,7 @@ import { w } from "../src/booking/words"
 import { Summary } from "../src/book/Summary"
 import { Picker } from "../src/book/Picker"
 import { parse, pathOf } from "../src/route"
-import { t } from "../src/i18n"
+import { lang, t } from "../src/i18n"
 import type { Store } from "../src/store"
 import { FakeApi } from "./fake-api"
 
@@ -148,6 +148,26 @@ describe("teams", () => {
     expect(await screen.findByText(w.team.noCall(t.services.meet))).toBeTruthy()
   })
 
+  it("have people who are always there", async () => {
+    const api = await prepared()
+    api.shared!.offers = [{ offer: { ...offer, places: [{ id: "p", kind: "meet", text: "" }] }, who: newWho([PEOPLE[0], { ...PEOPLE[1], problems: [] }]) }]
+    api.shared!.people = [PEOPLE[0], { ...PEOPLE[1], problems: [] }]
+    const user = open(api, "/bookings/team/t1/offers/o1/times")
+    expect(await screen.findByText(w.team.whoText)).toBeTruthy()
+    await pick(user, w.team.partOf("Ben"), w.team.parts.always)
+    expect(screen.getByText(w.team.whoMixed)).toBeTruthy()
+    // Ben makes the link for both.
+    expect(screen.queryByText(w.team.noCall(t.services.meet))).toBeNull()
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${w.team.rules}`) }))
+    expect(screen.queryByRole("group", { name: "Ben" })).toBeNull()
+    expect(screen.getByRole("group", { name: "Ada" })).toBeTruthy()
+    await pick(user, w.team.partOf("Ada"), w.team.parts.always)
+    expect(screen.getByText(w.team.whoAlways)).toBeTruthy()
+    expect(screen.queryByRole("combobox", { name: w.team.moving })).toBeNull()
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.shared!.offers[0].who.hosts).toMatchObject([{ id: "u1", always: true }, { id: "u2", always: true }]))
+  })
+
   it("leave out someone who is gone when a booking type is saved", async () => {
     const api = await prepared()
     api.shared!.people = [PEOPLE[0]]
@@ -253,6 +273,46 @@ describe("teams", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     expect(sent(api)).toEqual({ action: "handOver", id: "b1", to: "u1" })
     expect(await screen.findByText(w.team.with("Ada"))).toBeTruthy()
+  })
+
+  it("hand over the place of one of several people", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [{ ...booked("b1", "Ada"), mates: [{ id: "b2", hostId: "u2", host: "Ben" }] }]
+    api.shared!.people = [...PEOPLE, { ...PEOPLE[0], id: "u3", name: "Cleo", you: false }]
+    api.free.b2 = { people: [{ id: "u3", name: "Cleo" }] }
+    const user = open(api, "/bookings/team/t1/list")
+    expect(await screen.findByText(w.team.with("Ada, Ben"))).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: w.team.handOver }))
+    expect(await screen.findByText(w.team.nobodyFree)).toBeTruthy()
+    await pick(user, w.team.givesAway, "Ben")
+    const dialog = screen.getByRole("dialog")
+    expect((await within(dialog).findByRole("combobox", { name: w.team.takesOver })).textContent).toContain("Cleo")
+    await user.click(within(dialog).getByRole("button", { name: w.team.handOver }))
+    await waitFor(() => expect(sent(api)).toEqual({ action: "handOver", id: "b2", to: "u3" }))
+  })
+
+  it("leave the answer to whoever leads", async () => {
+    const api = await prepared("member")
+    api.shared!.bookings = [booked("b2", "Ada", { status: "pending", leadId: "b1", mates: [{ id: "b1", hostId: "u2", host: "Ben" }] })]
+    open(api, "/bookings/team/t1/list")
+    expect(await screen.findByText(w.team.ledBy("Ben"))).toBeTruthy()
+    expect(screen.queryByRole("button", { name: w.accept })).toBeNull()
+    expect(screen.queryByRole("button", { name: w.decline })).toBeNull()
+  })
+
+  it("go on without someone who is removed", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [{ ...booked("b1", "Ada"), mates: [{ id: "b2", hostId: "u2", host: "Ben" }] }]
+    api.free.b2 = { goesOn: true }
+    const user = open(api, "/bookings/team/t1/people")
+    await user.click(await screen.findByRole("button", { name: w.team.removeNamed("Ben") }))
+    const dialog = await screen.findByRole("dialog", { name: w.team.removeTitle })
+    await user.click(await within(dialog).findByRole("combobox", { name: w.team.whatWith("Gast b1") }))
+    // Calling it off would do so for Ada too.
+    expect((await screen.findAllByRole("option")).map((one) => one.textContent)).toEqual([w.team.goOnWithout("Ben")])
+    await user.keyboard("{Escape}")
+    await user.click(within(dialog).getByRole("button", { name: w.team.remove }))
+    await waitFor(() => expect(sent(api)).toEqual({ action: "remove", id: "u2", open: [{ action: "goOn", id: "b2" }] }))
   })
 
   it("say when nobody else is free", async () => {
@@ -392,6 +452,16 @@ describe("the page of a team", () => {
     render(<Summary ticket={ticket} zone="UTC" title="x" over={false} />)
     expect(screen.getByText("Beratung, Ben, Studio Nord")).toBeTruthy()
   })
+  it("links to the privacy policy next to the button, if the server has one", async () => {
+    const free = { name: "Studio Nord", offer: { ...offer, travel: undefined }, slots: [] }
+    const { unmount } = render(<Picker load={async () => ({ ...free, privacy: { de: "https://example.org/datenschutz", en: "https://example.org/privacy" } })} start={soon(10)} onStart={() => {}} onBack={() => {}} />)
+    expect((await screen.findByRole("link", { name: w.privacyLink })).getAttribute("href")).toBe(`https://example.org/${lang === "de" ? "datenschutz" : "privacy"}`)
+    unmount()
+    render(<Picker load={async () => free} start={soon(10)} onStart={() => {}} onBack={() => {}} />)
+    expect(await screen.findByRole("button", { name: w.book })).toBeTruthy()
+    expect(screen.queryByRole("link", { name: w.privacyLink })).toBeNull()
+  })
+
   it("says when nobody can be booked", async () => {
     const load = async () => ({ name: "Studio Nord", offer: { ...offer, travel: undefined }, slots: [], nobody: true })
     render(<Picker load={load} onStart={() => {}} onBack={() => {}} />)

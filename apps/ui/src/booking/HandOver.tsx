@@ -1,10 +1,10 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog"
-import { useCallback, useEffect, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useState } from "react"
 import type { Failure } from "../api"
 import { viewTz } from "../dates"
 import { formatTime } from "../i18n"
 import { Choice } from "../parts/Choice"
-import type { Booking } from "./api"
+import type { Booking, Mate } from "./api"
 import { Alert, kindOf, popup, problemOf, useSubmit } from "./submit"
 import type { Member, Settle, Takers } from "./team"
 import { inTz, longDay, w } from "./words"
@@ -37,9 +37,14 @@ const when = (one: Booking) => {
   return `${longDay(start)}, ${formatTime(start)}`
 }
 
-/** Gives one booking to someone who is free then. */
-export function HandOver({ booking, ask, onHand, onClose }: { booking: Booking; ask: AskTakers; onHand: (to: string) => Promise<Failure | undefined>; onClose: () => void }) {
-  const { found, failed, retry } = useTakers(ask, [booking.id])
+/** Everyone who is there, whoever leads first. */
+export const partyOf = (one: Booking): Mate[] => [...(one.host ? [{ id: one.id, hostId: one.hostId ?? "", host: one.host }] : []), ...(one.mates ?? [])]
+
+/** Gives one booking to someone who is free then. With several people it is about one of them. */
+export function HandOver({ booking, ask, onHand, onClose }: { booking: Booking; ask: AskTakers; onHand: (id: string, to: string) => Promise<Failure | undefined>; onClose: () => void }) {
+  const party = partyOf(booking)
+  const [from, setFrom] = useState(booking.id)
+  const { found, failed, retry } = useTakers(ask, [from])
   const [picked, setPicked] = useState<string>()
   const { busy, error, submit } = useSubmit()
   const takers = found?.[0]
@@ -55,13 +60,14 @@ export function HandOver({ booking, ask, onHand, onClose }: { booking: Booking; 
           noValidate
           onSubmit={submit(async () => {
             if (!to) return
-            const failure = await onHand(to)
+            const failure = await onHand(from, to)
             if (!failure) return onClose() as undefined
             retry()
             return failure === "stale" ? w.team.changedMeanwhile : failure === "refused" ? w.lockedEvent : problemOf(failure)
           })}
         >
-          {!found ? <Loading failed={failed} retry={retry} /> : to ? <Choice label={w.team.takesOver} value={to} items={people.map(({ id, name }) => ({ value: id, label: name }))} onChange={setPicked} /> : <p>{!takers ? w.outdated : takers.fixed ? w.lockedEvent : w.team.nobodyFree}</p>}
+          {party.length > 1 && <Named label={w.team.givesAway}><Choice label={w.team.givesAway} value={from} items={party.map(({ id, host }) => ({ value: id, label: host }))} onChange={setFrom} /></Named>}
+          {!found ? <Loading failed={failed} retry={retry} /> : to ? <Named label={w.team.takesOver}><Choice label={w.team.takesOver} value={to} items={people.map(({ id, name }) => ({ value: id, label: name }))} onChange={setPicked} /></Named> : <p>{!takers ? w.outdated : takers.fixed ? w.lockedEvent : w.team.nobodyFree}</p>}
           <Alert text={error} />
           <div className="mt-4 flex justify-end gap-1.5"><DialogClose className="button">{w.cancel}</DialogClose>{(!found || to) && <button type="submit" disabled={busy || !to} className="button primary">{w.team.handOver}</button>}</div>
         </form>
@@ -70,6 +76,9 @@ export function HandOver({ booking, ask, onHand, onClose }: { booking: Booking; 
   )
 }
 
+const Named = ({ label, children }: { label: string; children: ReactNode }) => <div className="mb-3"><span className="mb-1 block font-medium">{label}</span>{children}</div>
+
+const GO_ON = "goOn"
 const TURN = "turn"
 const CANCEL = "cancel"
 
@@ -82,11 +91,13 @@ export function Farewell({ person, bookings, ask, onGo, onClose }: { person: Mem
     const takers = found?.find(({ id }) => id === booking.id)
     if (!takers) return []
     const items = [
+      ...(takers.goesOn ? [{ value: GO_ON, label: person.you ? w.team.goOnWithoutYou : w.team.goOnWithout(person.name) }] : []),
       ...(takers.someone ? [{ value: TURN, label: w.team.whoseTurn }] : []),
       ...takers.people.map(({ id, name }) => ({ value: id, label: name })),
-      { value: CANCEL, label: booking.status === "pending" ? w.decline : w.cancelBooking },
+      // Only whoever leads can call it off, and then it is off for all.
+      ...(booking.leadId ? [] : [{ value: CANCEL, label: booking.status === "pending" ? w.decline : w.cancelBooking }]),
     ]
-    return [{ booking, takers, items, value: items.find(({ value }) => value === picked[booking.id])?.value ?? items[0].value }]
+    return [{ booking, takers, items, value: items.find(({ value }) => value === picked[booking.id])?.value ?? items[0]?.value }]
   })
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -98,7 +109,7 @@ export function Farewell({ person, bookings, ask, onGo, onClose }: { person: Mem
           noValidate className="flex min-h-0 flex-col"
           onSubmit={submit(async () => {
             try {
-              await onGo(shown.filter(({ takers }) => !takers.fixed).map(({ booking: { id }, value }) => (value === CANCEL ? { action: "cancel", id } : { action: "handOver", id, ...(value !== TURN && { to: value }) })))
+              await onGo(shown.filter(({ takers }) => !takers.fixed).map(({ booking: { id }, value }) => (value === CANCEL ? { action: "cancel", id } : value === GO_ON ? { action: "goOn", id } : { action: "handOver", id, ...(value !== TURN && { to: value }) })))
             } catch (failure) {
               const kind = kindOf(failure)
               if (kind === "stale") retry()

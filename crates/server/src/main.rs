@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,6 +66,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     let (google, microsoft) = (google.map(Google::new).transpose()?, microsoft.map(Microsoft::new).transpose()?);
     let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google, microsoft });
     let service = if mail.is_some() { service.with_mail() } else { service };
+    let service = service.with_privacy(privacy(&env::var("CALENDAR_PRIVACY_URL").unwrap_or_default())?);
     // Hidden unless the owner of the server wants them.
     let service = if env::var("CALENDAR_TEAMS").is_ok_and(|on| on == "on") { service.with_teams() } else { service };
     // Only our own service sells plans. Without this everything is free.
@@ -108,6 +110,12 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     Ok(())
 }
 
+/// Such as `de=https://example.org/datenschutz,en=https://example.org/privacy`.
+fn privacy(text: &str) -> Result<BTreeMap<String, String>, Failure> {
+    let read = |one: &str| one.split_once('=').filter(|(_, link)| link.starts_with("https://")).map(|(lang, link)| (lang.trim().to_owned(), link.trim().to_owned()));
+    text.split(',').filter(|one| !one.trim().is_empty()).map(|one| read(one).ok_or_else(|| "CALENDAR_PRIVACY_URL needs a language and an https address for each, like en=https://example.org/privacy".into())).collect()
+}
+
 /// The mailbox that writes about bookings and gets the answers. `None` without an address or a password.
 fn mail() -> Result<Option<(Postman, Inbox)>, Failure> {
     let read = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
@@ -149,5 +157,20 @@ async fn stop() {
     match signal(SignalKind::terminate()) {
         Ok(mut terminate) => tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {} },
         Err(_) => drop(tokio::signal::ctrl_c().await),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::privacy;
+
+    #[test]
+    fn reads_where_the_privacy_policy_is() {
+        assert!(privacy("").unwrap().is_empty());
+        let both = privacy("de=https://example.org/a/, en=https://example.org/b?x=1").unwrap();
+        assert_eq!((both["de"].as_str(), both["en"].as_str()), ("https://example.org/a/", "https://example.org/b?x=1"));
+        for wrong in ["https://example.org", "de=javascript:alert(1)", "de=http://example.org"] {
+            assert!(privacy(wrong).is_err(), "{wrong}");
+        }
     }
 }

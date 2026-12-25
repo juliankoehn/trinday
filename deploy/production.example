@@ -33,6 +33,8 @@ TRINDAY_IMAP_HOST=
 TRINDAY_SIGNUP=
 # "on" lets people found teams that share booking pages.
 TRINDAY_TEAMS=
+# What guests can read about their data before they book, by language: de=https://example.org/datenschutz,en=https://example.org/privacy
+TRINDAY_PRIVACY_URL=
 # Where the server finds its updates. The releases of this repository are built for app.trinday.com, so leave it empty unless you publish your own.
 TRINDAY_UPDATES=
 # The public key they are signed with (minisign, the line without the comment).

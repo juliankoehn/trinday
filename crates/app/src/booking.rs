@@ -1,6 +1,6 @@
 //! Others book time with a user. They learn when the user is free and nothing else.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -262,6 +262,9 @@ pub struct Free {
     pub(crate) reach: Reach,
     /// Nobody of the team can be booked right now, whatever the time.
     pub(crate) nobody: bool,
+    /// Where it says what happens to what they fill in, by language.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) privacy: BTreeMap<String, String>,
 }
 
 /// What the place means for the times.
@@ -869,7 +872,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let slots = if reach == Reach::Unknown { vec![] } else { ledger.free(offer, minutes, there.as_ref(), None, now, range)? };
         // Someone close by on that day can still come.
         let reach = if reach == Reach::Far && !slots.is_empty() { Reach::Fine } else { reach };
-        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots, mail: self.mails, reach, nobody: false })
+        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots, mail: self.mails, reach, nobody: false, privacy: self.privacy.clone() })
     }
 
     /// What visitors would see of an offer that is not saved yet.

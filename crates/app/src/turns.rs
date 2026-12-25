@@ -508,7 +508,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         })?;
         let nobody = meeting.is_none();
         let (slots, reach) = meeting.map_or((vec![], Reach::Fine), |meeting| (meeting.slots, meeting.reach));
-        Ok(Free { name: shop.name.clone(), offer: Shown::new(&shared.offer), slots, mail: self.mails, reach, nobody })
+        Ok(Free { name: shop.name.clone(), offer: Shown::new(&shared.offer), slots, mail: self.mails, reach, nobody, privacy: self.privacy.clone() })
     }
 
     /// Whose turn it is among those who are free. `except` is a booking that moves or changes hands.

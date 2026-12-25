@@ -149,7 +149,7 @@ export class FakeApi implements Api {
   free: Record<string, Partial<Takers>> = {}
   async takers(_: string, team: string, of: string[]) {
     this.#inTeam(team)
-    return of.map((id) => ({ id, people: [], someone: false, fixed: false, ...this.free[id] }))
+    return of.map((id) => ({ id, people: [], someone: false, fixed: false, goesOn: false, ...this.free[id] }))
   }
   #inTeam(team: string) {
     this.#check()

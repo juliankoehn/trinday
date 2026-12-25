@@ -11,7 +11,7 @@ import { tauri } from "../shell"
 import { AddressInput, type Part, siteOf } from "./Bookings"
 import { isSlug, slugOf } from "./hours"
 import { Field } from "./Offers"
-import { Farewell, isOpen } from "./HandOver"
+import { Farewell, isOpen, partyOf } from "./HandOver"
 import { Alert, kindOf, popup, problemOf, useSubmit } from "./submit"
 import { type Chosen, invitationLink, type Member, type Role, type TeamCommand, type TeamView } from "./team"
 import { copyLink, w } from "./words"
@@ -161,7 +161,7 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onLef
       {me && <div className="mt-6"><button type="button" onClick={() => (alone ? onMessage(w.team.lastAdmin) : setGoing(me))} className="button bg-side">{w.team.leave}</button></div>}
       {going && (
         <Farewell
-          person={going} ask={takers} bookings={setup.bookings.filter((one) => one.hostId === going.id && isOpen(one))} onClose={() => setGoing(undefined)}
+          person={going} ask={takers} bookings={setup.bookings.filter(isOpen).flatMap((one) => partyOf(one).flatMap(({ id, hostId }) => (hostId !== going.id ? [] : id === one.id ? one : { ...one, id, leadId: one.id })))} onClose={() => setGoing(undefined)}
           onGo={async (open) => {
             const next = await manage(going.you ? { action: "leave", open } : { action: "remove", id: going.id, open })
             if (!going.you) setView(next)

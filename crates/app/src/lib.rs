@@ -276,6 +276,8 @@ pub struct Service<I, S, P> {
     /// Calls when someone may have to hear about a booking.
     posting: Notify,
     mails: bool,
+    /// Where guests can read what happens to their data, by language.
+    privacy: std::collections::BTreeMap<String, String>,
     /// Whether what people may use depends on their plan.
     plans: bool,
     teams: bool,
@@ -291,12 +293,17 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, plans: false, teams: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, privacy: Default::default(), plans: false, teams: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
     pub fn with_mail(self) -> Self {
         Self { mails: true, ..self }
+    }
+
+    /// Links to a privacy policy where guests book, by language.
+    pub fn with_privacy(self, privacy: std::collections::BTreeMap<String, String>) -> Self {
+        Self { privacy, ..self }
     }
 
     /// Lets people found teams.

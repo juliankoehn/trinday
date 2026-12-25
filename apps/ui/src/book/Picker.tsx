@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Choices, Place, Question, Shown, Visitor } from "../booking/api"
 import { hasPostcode } from "../booking/draft"
 import { inTz, longDay, w } from "../booking/words"
-import { formatTime, locale } from "../i18n"
+import { formatTime, lang, locale } from "../i18n"
 import { cityOf } from "../zones"
 import { type Free, PublicError, type Range, type Trouble, type Where } from "./api"
 import { Slots } from "./Slots"
@@ -72,6 +72,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const [where, setWhere] = useState<Where>()
   const [reach, setReach] = useState<Free["reach"]>()
   const [nobody, setNobody] = useState(false)
+  const [privacy, setPrivacy] = useState<string>()
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [busy, setBusy] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
@@ -84,7 +85,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const slots = useCallback(
     async (range: Range) => {
       const turn = ++latest.current
-      const { slots, reach, nobody, ...rest } = await load(range, minutes, asked).catch((error) => {
+      const { slots, reach, nobody, privacy = {}, ...rest } = await load(range, minutes, asked).catch((error) => {
         // The host may have taken this length or place away.
         if (kindOf(error) === "invalid" && turn === latest.current) {
           setPicked(undefined)
@@ -98,6 +99,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
         setLoaded(rest)
         setReach(reach)
         setNobody(Boolean(nobody))
+        setPrivacy(privacy[lang] ?? privacy.en ?? Object.values(privacy)[0])
       }
       return slots
     },
@@ -275,6 +277,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
               <button type="button" onClick={onBack} className="button h-10">{w.back}</button>
               <button type="submit" disabled={busy} className="button primary h-10 px-5">{busy ? w.booking : offer.confirm ? w.ask : w.book}</button>
             </div>
+            {privacy && <p className="mt-4 text-mute">{w.privacyNote} <a href={privacy} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">{w.privacyLink}</a></p>}
           </form>
         )}
       </div>
