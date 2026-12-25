@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/juliankoehn/trinday/compare/site-v0.1.3...site-v0.1.4) (2026-12-25)
+
+
+### Features
+
+* add pages for freelancers and consultants ([646d5e1](https://github.com/juliankoehn/trinday/commit/646d5e1364b2ee9a73fcca168af2bd8af2cc6b95))
+
 ## [0.1.3](https://github.com/juliankoehn/trinday/compare/site-v0.1.2...site-v0.1.3) (2026-12-24)
 
 
