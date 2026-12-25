@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.16](https://github.com/juliankoehn/trinday/compare/v0.1.15...v0.1.16) (2026-12-25)
+
+
+### Features
+
+* install the Linux app with one line in the terminal ([#51](https://github.com/juliankoehn/trinday/issues/51)) ([68d69d3](https://github.com/juliankoehn/trinday/commit/68d69d3a606cefca7e3a1df9a07ef69a63985401))
+* let a team take turns with its bookings ([#64](https://github.com/juliankoehn/trinday/issues/64)) ([251b880](https://github.com/juliankoehn/trinday/commit/251b8805d7754f3013887c520aeace9a77ac133f))
+* run the desktop app on macOS ([#52](https://github.com/juliankoehn/trinday/issues/52)) ([1e87795](https://github.com/juliankoehn/trinday/commit/1e87795325d883165b0fcc5dc17cf8259487a5b4))
+* seal the backups for a key that quantum computers cannot open ([#49](https://github.com/juliankoehn/trinday/issues/49)) ([1fc2796](https://github.com/juliankoehn/trinday/commit/1fc2796a57f99c90e73638d922e3c090f9a872b0))
+
+
+### Bug Fixes
+
+* bump base64 from 0.22.1 to 0.23.1 ([#59](https://github.com/juliankoehn/trinday/issues/59)) ([79ec96e](https://github.com/juliankoehn/trinday/commit/79ec96e171d24078b8a62ffe85951c776e9fc0e8))
+* bump getrandom from 0.3.4 to 0.4.4 ([#58](https://github.com/juliankoehn/trinday/issues/58)) ([7158dcf](https://github.com/juliankoehn/trinday/commit/7158dcff233cb22d827ce99ce3b6da0e7424d693))
+* bump sha2 from 0.10.9 to 0.11.3 ([#60](https://github.com/juliankoehn/trinday/issues/60)) ([6351305](https://github.com/juliankoehn/trinday/commit/635130591f45a9ea7407aeb665257431c84a3319))
+* seal the backups of the server for a key that quantum computers cannot open ([#55](https://github.com/juliankoehn/trinday/issues/55)) ([6aea3ed](https://github.com/juliankoehn/trinday/commit/6aea3eddaaa68136eed2b6fe4ad509cf1a4dca81))
+
 ## [0.1.15](https://github.com/juliankoehn/trinday/compare/v0.1.14...v0.1.15) (2026-12-24)
 
 
