@@ -83,7 +83,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
   return (
     <>
       {bought ? (
-        <Panel title={b.title} text={total(bought.interval, bought.seats)}>
+        <Panel title={b.title} text={`${name}, ${total(bought.interval, bought.seats)}`}>
           <div className="px-5 py-1 phone:px-4">
             {bought.failed && <p role="alert" className="border-b border-line py-3 text-danger">{b.unpaid}</p>}
             <Row title={bought.ending ? b.endsOn(dayOf(bought.until)) : b.nextOn(dayOf(bought.until))} text={bought.ending ? b.endsText : offer === "team" ? b.seatsText : undefined}>
