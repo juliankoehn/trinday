@@ -220,6 +220,7 @@ kind() { head -c 300 "$1" | grep -aoE '^-> [A-Za-z0-9]+' | cut -c4- | tr '\n' ' 
 opens() { age -d -i "$1" "$2" 2> /dev/null | head -c 5; }
 # Whether fetch lists it among those that only the key before opens.
 listed() { sed '1,/^only /d' "$tmp/fetched" | grep -cxF "$1" || true; }
+is_signin "the sign-in service is set up, so its tables no longer change"
 earlier=$(op backup)
 scripts/deploy fetch > "$tmp/fetched"
 is "the server still seals for the key before" "$(kind "$tmp/copies/$earlier")$(opens "$tmp/backup.key.old" "$tmp/copies/$earlier")" "X25519 PGDMP"
