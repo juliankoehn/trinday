@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
+import { ApiError } from "../src/api"
 import { App } from "../src/App"
 import type { ExportFile } from "../src/shell"
 import type { Offer, Ticket } from "../src/booking/api"
@@ -250,6 +251,22 @@ describe("teams", () => {
     await user.click(within(dialog).getByRole("button", { name: w.team.remove }))
     await waitFor(() => expect(sent(api)).toEqual({ action: "remove", id: "u2", open: [{ action: "handOver", id: "b1" }, { action: "cancel", id: "b2" }, { action: "cancel", id: "b3" }] }))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("show a booking that came in while someone is removed", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [booked("b1", "Ben")]
+    const user = open(api, "/bookings/team/t1/people")
+    await user.click(await screen.findByRole("button", { name: w.team.removeNamed("Ben") }))
+    const dialog = await screen.findByRole("dialog", { name: w.team.removeTitle })
+    await within(dialog).findByRole("combobox", { name: w.team.whatWith("Gast b1") })
+    api.shared!.bookings = [booked("b1", "Ben"), booked("b2", "Ben")]
+    api.team = async () => {
+      throw new ApiError("stale")
+    }
+    await user.click(within(dialog).getByRole("button", { name: w.team.remove }))
+    expect(await within(dialog).findByRole("combobox", { name: w.team.whatWith("Gast b2") })).toBeTruthy()
+    expect(within(dialog).getByText(w.team.changedMeanwhile)).toBeTruthy()
   })
 
   it("let a member leave, who does not learn who is free", async () => {

@@ -65,6 +65,16 @@ async fn an_administrator_hands_a_booking_over() {
 }
 
 #[tokio::test]
+async fn the_place_someone_entered_goes_along() {
+    let (api, tokens) = api_for(2).await;
+    let mut crew = Crew::open(&api, &tokens).await;
+    let booked = crew.give(0, "09:00").await;
+    crew.people[0].force("update event set location = 'Raum 5'").await;
+    assert_eq!(crew.hand(0, &booked["ticket"]["id"], 1).await, 200);
+    assert_eq!(crew.wish(&booked["key"], json!({ "action": "show" })).await.1["location"], "Raum 5");
+}
+
+#[tokio::test]
 async fn the_rules_for_guests_do_not_bind_the_team() {
     let (api, tokens) = api_for(2).await;
     let mut crew = Crew::open(&api, &tokens).await;
@@ -103,8 +113,8 @@ async fn nobody_is_removed_with_bookings_ahead() {
     let remove = |open: Value| json!({ "action": "remove", "id": crew.ids[1], "open": open });
     assert_eq!(crew.team(0, remove(json!([]))).await.0, 409);
     assert_eq!(crew.team(0, remove(json!([{ "action": "cancel", "id": first }]))).await.0, 409, "one is left");
-    assert_eq!(crew.list(0).await, pairs(&[("Ben", "cancelled"), ("Ben", "accepted"), ("Ada", "accepted")]));
-    // What was settled before, or belongs to someone else, does no harm.
+    assert_eq!(crew.list(0).await, pairs(&[("Ben", "accepted"), ("Ben", "accepted"), ("Ada", "accepted")]), "nothing is called off for that");
+    // What belongs to someone else does no harm.
     let open = json!([{ "action": "cancel", "id": first }, { "action": "cancel", "id": other }, { "action": "handOver", "id": second, "to": crew.ids[2] }]);
     let (status, view) = crew.team(0, remove(open)).await;
     assert_eq!((status, view["members"].as_array().map(Vec::len)), (200, Some(2)));

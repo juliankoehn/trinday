@@ -82,7 +82,7 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
         setFailed(false)
       } catch (error) {
         // Someone else changed it, so what is shown here is old.
-        if (error instanceof ApiError && error.kind === "refused") setAgain((again) => again + 1)
+        if (error instanceof ApiError && (error.kind === "refused" || error.kind === "stale")) setAgain((again) => again + 1)
         return error instanceof ApiError ? error.kind : "unavailable"
       }
     },
@@ -99,9 +99,16 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
   const takers = useCallback<AskTakers>((of) => store.takers(team!, of), [store, team])
   const go: Part["onGo"] = (to, done) => onRoute({ ...(team && { team }), ...to }, done)
   const manage: Parameters<typeof TeamPage>[0]["manage"] = async (next) => {
-    const view = await store.team(team!, next)
-    setAgain((again) => again + 1)
-    return view
+    const look = () => setAgain((again) => again + 1)
+    try {
+      const view = await store.team(team!, next)
+      // Whoever left would only learn that the team is gone.
+      if (next.action !== "leave") look()
+      return view
+    } catch (error) {
+      look()
+      throw error
+    }
   }
   const fixed = setup?.team?.team.role === "member"
   const tabs: readonly BookingTab[] = team ? (!setup ? [] : TEAM_TABS.filter((name) => (setup.page || name === "people" || name === "page") && !(fixed && (name === "hours" || name === "page")))) : setup?.page ? BOOKING_TABS : own?.teams ? ["offers", "hours"] : []

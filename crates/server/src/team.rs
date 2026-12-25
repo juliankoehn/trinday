@@ -41,7 +41,7 @@ pub(crate) async fn manage<I: Identity, S: Store, P: Provider>(
 ) -> Reply<Option<View>> {
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(service.manage_team(&token, workspace, team, command).await?))
+    Ok(Json(crate::complete(async move { service.manage_team(&token, workspace, team, command).await }).await?))
 }
 
 /// The secret comes in the body, because addresses end up in logs.
@@ -82,7 +82,7 @@ pub(crate) async fn set_up<I: Identity, S: Store, P: Provider>(
 ) -> Reply<Answer> {
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(Answer { site, setup: service.manage_team_booking(&token, workspace, team, command).await? }))
+    Ok(Json(Answer { site, setup: crate::complete(async move { service.manage_team_booking(&token, workspace, team, command).await }).await? }))
 }
 
 pub(crate) async fn preview<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path((workspace, team)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Result<Json<TeamSketch>, JsonRejection>) -> Reply<Free> {

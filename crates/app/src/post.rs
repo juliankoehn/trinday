@@ -218,20 +218,23 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Whose mail still has to go out, if any.
     async fn deliver(&self, post: &impl Post, site: &str, job: &Job) -> Result<Option<Waiting>, Error> {
+        let _letter = self.counter.letter(job.booking).lock().await;
         let Some(draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(None) };
         let booking = &draft.booking;
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
             let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()) };
             if !draft.told.as_ref().is_some_and(|told| told.holds(&now)) {
-                let sequence = draft.sequence + 1;
-                let mut arrived = true;
+                let mut sequence = draft.sequence + 1;
+                let mut arrived = !booking.undelivered;
                 if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
                     arrived = match self.hand_over(post, job.visit, letter, &self.letters.guests).await {
                         Ok(()) => true,
                         Err(Unsent::Refused) => false,
                         Err(Unsent::Later) => return Ok(Some(Waiting::Guest)),
                     };
+                } else {
+                    sequence = draft.sequence;
                 }
                 self.store.told_guest(job.visit, booking.id, &now, sequence, arrived).await?;
                 if !arrived {

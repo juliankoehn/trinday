@@ -47,12 +47,12 @@ pub(crate) async fn face_from(tx: &mut Tx, ws: Uuid, team: Uuid, user: Uuid) -> 
     Ok(found)
 }
 
-/// In which language a team writes, also to those who left it.
-pub(crate) async fn lang_from(tx: &mut Tx, ws: Uuid, team: Uuid) -> Result<Option<String>, Error> {
+/// The name of a team and the language it writes in, also for those who left it.
+pub(crate) async fn sender_from(tx: &mut Tx, ws: Uuid, team: Uuid) -> Result<Option<(domain::Text, Option<String>)>, Error> {
     step_into(tx, team).await?;
-    let row = sqlx::query("select lang from booking_page where workspace_id = $1").bind(team).fetch_optional(&mut **tx).await.map_err(hide)?;
+    let row = sqlx::query("select w.name, p.lang from workspace w left join booking_page p on p.workspace_id = w.id where w.id = $1 and w.kind = 'team'").bind(team).fetch_optional(&mut **tx).await.map_err(hide)?;
     step_into(tx, ws).await?;
-    Ok(row.map(|row| row.get(0)))
+    row.map(|row| Ok((text(&row, "name").map_err(hide)?, row.get("lang")))).transpose()
 }
 
 struct Chair {
@@ -293,7 +293,9 @@ impl TurnStore for PgStore {
         );
         let take = take.bind(new).bind(booking.id).bind(status_word(booking.status)).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret);
         let take = take.bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers)).bind(booking.call.map(Call::name)).bind(booking.team_id).bind(booking.offer_id).bind(to.user_id()).bind(booking.host_name.expose());
-        let take = take.bind(row.get::<Option<Json<Told>>, _>("told")).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team);
+        // Older versions did not note whom the guest was told about.
+        let told = row.get::<Option<Json<Told>>, _>("told").map(|Json(told)| Json(Told { host: told.host.or(Some(from.user_id())), ..told }));
+        let take = take.bind(told).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team);
         take.execute(&mut *tx).await.map_err(hide)?;
         if let Some(event) = event {
             write_event(&mut tx, new, event).await?;

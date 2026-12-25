@@ -226,18 +226,21 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Command::Leave { open } => Some((seat.user_id, open)),
             _ => None,
         };
-        if let Some((person, open)) = going.filter(|(_, open)| !open.is_empty()) {
+        if let Some((person, open)) = going.as_ref().filter(|(_, open)| !open.is_empty()) {
             // Known to fail, so nothing may be given away before.
             let members = self.store.team(seat).await?.members;
-            if !members.iter().any(|one| one.id == person) {
+            if !members.iter().any(|one| one.id == *person) {
                 return Err(Error::NotFound);
             }
-            if !members.iter().any(|one| one.id != person && one.role == Role::Admin) {
+            if !members.iter().any(|one| one.id != *person && one.role == Role::Admin) {
                 return Err(Error::Invalid);
             }
-            self.settle_open(seat, person, open).await?;
+            self.settle_open(seat, *person, open).await?;
         }
+        // Nobody gets another booking of the team while they go.
+        let turns = if going.is_some() { self.counter.all_turns([team].into_iter()).await } else { vec![] };
         self.store.change_team(seat, &command, &key, self.mails).await?;
+        drop(turns);
         if invites && self.mails {
             self.posting.notify_one();
         }

@@ -359,8 +359,16 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         let credentials = join_all(connections.iter().map(|connection| self.store.credential(access, connection.id, "disconnect"))).await;
         let deletes = self.identity.deletes();
         // Until the account is gone nobody books them any more.
-        let (teams, touched) = self.teams_left_behind(access).await?;
-        let turns = self.counter.all_turns(touched.into_iter()).await;
+        let (_, mut touched) = self.teams_left_behind(access).await?;
+        let (teams, turns) = loop {
+            let turns = self.counter.all_turns(touched.iter().copied()).await;
+            let (teams, now) = self.teams_left_behind(access).await?;
+            if now.is_subset(&touched) {
+                break (teams, turns);
+            }
+            // Someone joined while we waited.
+            touched = now;
+        };
         let given = self.leave_behind(access, &teams).await?;
         let mut done = self.store.erase(access, &subject, deletes).await;
         for turn in 1..10 {

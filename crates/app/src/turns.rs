@@ -303,6 +303,15 @@ fn as_booked(shared: &Shared, booking: &Booking) -> Shared {
     Shared { offer, ..shared.clone() }
 }
 
+/// The booking with the place its event has by now. The guest was told that one.
+fn as_held(ledger: &Ledger, booking: &Booking) -> Booking {
+    match ledger.event_of(booking).map(|event| &event.details.location) {
+        // That of a video call belongs to the event.
+        Some(place) if booking.call.is_none() && *place != booking.place => Booking { place: place.clone(), place_by_guest: false, ..booking.clone() },
+        _ => booking.clone(),
+    }
+}
+
 fn is_fixed(ledger: &Ledger, booking: &Booking) -> bool {
     ledger.event_of(booking).is_some_and(|event| event.locked.is_some() || event.rule.is_some())
 }
@@ -593,9 +602,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Err(Error::Refused);
         }
         (next.host_name, next.answer) = (able.name.clone(), None);
+        Booking { place: next.place, place_by_guest: next.place_by_guest, .. } = as_held(&before, booking);
         let event = if next.status == Status::Accepted { Some(able.ledger.event_for(offer, &next)?) } else { None };
         next.event_id = event.as_ref().map(|event| event.id);
         let gone = before.event_of(booking).filter(|_| !fixed).map(|event| Versioned { id: event.id, version: event.version });
+        let _letter = self.counter.letter(booking.id).lock().await;
         match self.store.pass(from, able.visit, key, Entry { booking: &next, key: None, event: event.as_ref(), gone, by }, left).await {
             Err(Error::NotFound) => return Err(Error::Stale),
             done => done?,
@@ -609,21 +620,22 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let shop = self.store.shop(team).await?;
         let everyone = shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id());
         let turns = self.counter.all_turns(everyone.chain([team, from.workspace_id()])).await;
-        let given = self.hand_within(&shop, team, from, id, to, actor, false).await?;
+        let given = self.hand_within(&shop, team, from, id, to, actor, false).await?.ok_or(Error::Stale)?;
         drop(turns);
         self.spread(from).await;
         self.spread(given).await;
         Ok(())
     }
 
-    /// The same for a caller who keeps everyone else away. Says who has it now.
+    /// The same for a caller who keeps everyone else away. Says who has it now, or nothing when nobody can take it.
     #[allow(clippy::too_many_arguments)]
-    async fn hand_within(&self, shop: &Shop, team: Uuid, from: Visit, id: Uuid, to: Option<Uuid>, actor: Uuid, anyway: bool) -> Result<Visit, Error> {
+    async fn hand_within(&self, shop: &Shop, team: Uuid, from: Visit, id: Uuid, to: Option<Uuid>, actor: Uuid, anyway: bool) -> Result<Option<Visit>, Error> {
         let booking = self.store.booking(from, id).await?.filter(|booking| booking.team_id == Some(team)).ok_or(Error::NotFound)?;
         if !booking.is_ahead(Utc::now()) {
-            return Err(Error::Stale);
+            return Ok(None);
         }
-        let shared = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id).ok_or(Error::Stale)?;
+        let booking = as_held(&self.store.ledger(from, Utc::now(), true).await?, &booking);
+        let Some(shared) = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id) else { return Ok(None) };
         let shared = &as_booked(shared, &booking);
         let turn = |person: &Person| match to {
             Some(to) => (to == person.id).then(|| Turn::usual(to)),
@@ -638,7 +650,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
         }
         let given = self.all_given(team, shared, booking.start).await?;
-        let chosen = self.whose_turn(team, shared, &ables, &free, booking.start, Some(id), &given).ok_or(Error::Stale)?;
+        let Some(chosen) = self.whose_turn(team, shared, &ables, &free, booking.start, Some(id), &given) else { return Ok(None) };
         let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
         let able = ables.swap_remove(place);
         let visit = able.visit;
@@ -646,7 +658,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let by = if to == Some(actor) { By::Host } else { By::Team };
         let left = if from.user_id() == actor { By::Host } else { By::Team };
         self.give(able, &offer, Gift { from, next: booking.clone(), booking: &booking, key: None, by, left, anyway }).await?;
-        Ok(visit)
+        Ok(Some(visit))
     }
 
     fn is_free_for(&self, able: &Able, shared: &Shared, team: Uuid, from: Visit, booking: &Booking) -> Result<bool, Error> {
@@ -676,10 +688,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 return Err(Error::Refused);
             }
             let Some(booking) = self.store.booking(from, id).await?.filter(|booking| booking.is_ahead(now)) else { continue };
-            let fixed = match ables.iter().find(|able| able.visit.workspace_id() == from.workspace_id()) {
-                Some(able) => is_fixed(&able.ledger, &booking),
-                None => is_fixed(&self.store.ledger(from, now, true).await?, &booking),
+            let read;
+            let ledger = match ables.iter().find(|able| able.visit.workspace_id() == from.workspace_id()) {
+                Some(able) => &able.ledger,
+                None => {
+                    read = self.store.ledger(from, now, true).await?;
+                    &read
+                }
             };
+            let (fixed, booking) = (is_fixed(ledger, &booking), as_held(ledger, &booking));
             let mut takers = Takers { id, people: vec![], someone: false, fixed };
             let shared = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id).map(|shared| as_booked(shared, &booking));
             if let Some(shared) = shared.filter(|_| !fixed) {
@@ -703,6 +720,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let named = open.iter().any(|one| matches!(one, Settle::HandOver { to: Some(_), .. }));
         if named && seat.role() != Role::Admin {
             return Err(Error::Refused);
+        }
+        // Nothing may be given away or called off when it would not be enough.
+        let settled = |id: &Uuid| open.iter().any(|(Settle::HandOver { id: one, .. } | Settle::Cancel { id: one })| one == id);
+        for id in self.store.open_of(seat.team_id(), person).await?.iter().filter(|id| !settled(id)) {
+            let Some(from) = self.store.holder(seat.team_id(), *id).await? else { continue };
+            let Some(booking) = self.store.booking(from, *id).await? else { continue };
+            if !is_fixed(&self.store.ledger(from, Utc::now(), true).await?, &booking) {
+                return Err(Error::Stale);
+            }
         }
         for one in open {
             let (Settle::HandOver { id, .. } | Settle::Cancel { id }) = one;
@@ -733,23 +759,45 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         Ok((teams, touched))
     }
 
+    /// Calls a booking off and gives what is left of it to someone who stays.
+    async fn call_off(&self, from: Visit, id: Uuid, heir: Visit, name: Text) -> Result<(), Error> {
+        let Some(booking) = self.store.booking(from, id).await? else { return Ok(()) };
+        let next = Booking { status: Status::Cancelled, event_id: None, host_name: name, ..booking };
+        let _letter = self.counter.letter(id).lock().await;
+        self.store.pass(from, heir, None, Entry { booking: &next, key: None, event: None, gone: None, by: By::Team }, By::Host).await
+    }
+
     /// Nothing may keep an account from going, so what nobody can take is called off. Someone else keeps that booking, or the
     /// mail to the guest would go with the account. Says who has something new.
     pub(crate) async fn leave_behind(&self, access: Access, teams: &[(Uuid, Shop, Visit)]) -> Result<Vec<Visit>, Error> {
         let (from, mut given) = (Visit::to(access.user_id(), access.workspace_id()), vec![]);
         for (team, shop, heir) in teams {
             for id in self.store.open_of(*team, access.user_id()).await? {
-                match self.hand_within(shop, *team, from, id, None, access.user_id(), true).await {
-                    Ok(visit) => given.push(visit),
-                    Err(_) => {
-                        let Some(booking) = self.store.booking(from, id).await? else { continue };
-                        let next = Booking { status: Status::Cancelled, event_id: None, ..booking };
-                        let entry = Entry { booking: &next, key: None, event: None, gone: None, by: By::Team };
-                        match self.store.pass(from, *heir, None, entry, By::Host).await {
-                            Ok(()) => given.push(*heir),
-                            Err(error) => tracing::warn!(%error, "a booking of a team could not be called off"),
-                        }
+                let mut done = Ok(None);
+                for turn in 0..5 {
+                    // A sync may touch the same booking at this moment.
+                    tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
+                    done = self.hand_within(shop, *team, from, id, None, access.user_id(), true).await;
+                    if done.is_ok() {
+                        break;
                     }
+                }
+                if let Ok(Some(visit)) = done {
+                    given.push(visit);
+                    continue;
+                }
+                let name = shop.people.iter().find(|person| person.id == heir.user_id()).map(|person| person.name.clone()).unwrap_or_default();
+                let mut done = Ok(());
+                for turn in 0..5 {
+                    tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
+                    done = self.call_off(from, id, *heir, name.clone()).await;
+                    if done.is_ok() {
+                        break;
+                    }
+                }
+                match done {
+                    Ok(()) => given.push(*heir),
+                    Err(error) => tracing::warn!(%error, "a booking of a team could not be called off"),
                 }
             }
         }

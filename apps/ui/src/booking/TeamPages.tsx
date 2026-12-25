@@ -163,9 +163,8 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onLef
         <Farewell
           person={going} ask={takers} bookings={setup.bookings.filter((one) => one.hostId === going.id && isOpen(one))} onClose={() => setGoing(undefined)}
           onGo={async (open) => {
-            // Asking about the team again would only say that it is gone.
-            if (going.you) await store.team(team.id, { action: "leave", open })
-            else setView(await manage({ action: "remove", id: going.id, open }))
+            const next = await manage(going.you ? { action: "leave", open } : { action: "remove", id: going.id, open })
+            if (!going.you) setView(next)
             setGoing(undefined)
             if (going.you) onLeft()
           }}

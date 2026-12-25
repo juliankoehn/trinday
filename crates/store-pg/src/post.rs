@@ -9,7 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, to_booking};
-use crate::turns::{face_from, lang_from};
+use crate::turns::{face_from, sender_from};
 use crate::vault::open;
 use crate::{PgStore, Tx, hide, text};
 
@@ -47,14 +47,15 @@ impl PostStore for PgStore {
             None => None,
         };
         let page: Option<String> = row.get("lang");
-        let page = match (page, own.team_id.or(row.get("note_of"))) {
-            (None, Some(team)) => lang_from(&mut tx, ws, team).await?,
-            (page, _) => page,
+        let sender = match own.team_id.or(row.get("note_of")) {
+            Some(team) => sender_from(&mut tx, ws, team).await?,
+            None => None,
         };
-        let host_lang = lang(page.as_deref().unwrap_or("en"));
+        let (sender, spoken) = sender.unzip();
+        let host_lang = lang(page.or(spoken.flatten()).as_deref().unwrap_or("en"));
         let (host, with) = match team {
             Some(face) => (face.name, Some(face.person)),
-            None if own.team_id.is_some() => (own.host_name.clone(), None),
+            None if own.team_id.is_some() => (sender.unwrap_or_else(|| own.host_name.clone()), None),
             None => (text(&row, "host").map_err(hide)?, None),
         };
         let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);
