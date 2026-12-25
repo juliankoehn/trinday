@@ -104,6 +104,7 @@ async fn paying_makes_prices_and_vat_only_once() {
     assert!(taxes[0].contains("percentage=19") && taxes[0].contains("inclusive=false"));
     let pages = asked(&fake, "POST /v1/checkout/sessions ");
     assert!(pages[1].contains("quantity%5D=3") && pages[1].contains("default_tax_rates"));
+    assert!(pages[1].contains("managed_payments%5Benabled%5D=false"), "Stripe is not the seller");
     assert_eq!(asked(&fake, "POST /v1/checkout/sessions/cs_old/expire").len(), 2, "nobody pays twice");
 }
 

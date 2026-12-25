@@ -77,7 +77,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     let service = match stripe_keys() {
         Ok(Some(keys)) if plans && !site.is_empty() => service.with_cashier(Arc::new(Stripe::new(keys)?), &site),
         Ok(Some(_)) => {
-            tracing::error!("nothing is sold: Stripe also needs CALENDAR_PLANS=on and CALENDAR_WEB_URL");
+            tracing::warn!("nothing is sold yet: Stripe also needs CALENDAR_PLANS=on and CALENDAR_WEB_URL");
             service
         }
         Err(problem) => {

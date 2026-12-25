@@ -318,6 +318,8 @@ impl Cashier for Stripe {
                 ("line_items[0][price]", &price),
                 ("line_items[0][quantity]", &seats),
                 ("subscription_data[default_tax_rates][0]", tax),
+                // New accounts have it on. Then Stripe would be the seller and not whoever runs this server.
+                ("managed_payments[enabled]", "false"),
                 ("success_url", back),
                 ("cancel_url", away),
             ]);
