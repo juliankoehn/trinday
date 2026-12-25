@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/juliankoehn/trinday/compare/site-v0.1.4...site-v0.1.5) (2026-12-25)
+
+
+### Features
+
+* show what Trinday does next to signing in, and add a page for signing up ([#68](https://github.com/juliankoehn/trinday/issues/68)) ([c7fee0f](https://github.com/juliankoehn/trinday/commit/c7fee0ff699604994defdd86b9dd67f94bf26cf7))
+
 ## [0.1.4](https://github.com/juliankoehn/trinday/compare/site-v0.1.3...site-v0.1.4) (2026-12-25)
 
 
