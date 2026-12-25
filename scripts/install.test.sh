@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs site/src/assets/install.sh against the newest release, whole and damaged. Installs nothing: apt and sudo are stand-ins.
+# Runs the Linux part of site/src/assets/install.sh against the newest release, whole and damaged. Installs nothing: apt and sudo are stand-ins.
 set -u
 cd "$(dirname "$0")/.." || exit
 script=$PWD/site/src/assets/install.sh
@@ -49,7 +49,7 @@ try "stops when there is no package" 1 0 JSON="$work/none.json"
 
 try "refuses ARM" 1 0 MACHINE=arm64
 try "refuses an old system" 1 0 LIBC=2.36-9+deb12u10
-try "refuses a Mac" 1 0 SYSTEM=Darwin
+try "refuses other systems" 1 0 SYSTEM=FreeBSD
 grep -q https://app.trinday.com "$work/out"; check "names the web app" $? 0
 
 head -c -5 "$script" > "$work/half"; : > "$work/log"

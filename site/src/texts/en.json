@@ -23,7 +23,7 @@
   "signIn": "Sign in",
   "start": "Start for free",
   "linux": "Get it for Linux",
-  "terminal": "For Ubuntu and Debian, also in the terminal:",
+  "terminal": "For Mac, Ubuntu and Debian, in the terminal:",
   "noCard": "No credit card needed.",
   "about": "The calendar that has your back. Made and hosted in Germany.",
   "product": "Product",
@@ -134,7 +134,7 @@
           "All your calendars in one view",
           "Two calendars block each other",
           "A booking page with one event type",
-          "Browser and Linux"
+          "Browser, Mac and Linux"
         ]
       ],
       [
@@ -207,7 +207,7 @@
       ],
       "app": {
         "title": "One calendar for your whole day.",
-        "text": "Trinday does more than sync. It is the calendar app where you plan, change and share your time. In the browser, on your phone and on Linux.",
+        "text": "Trinday does more than sync. It is the calendar app where you plan, change and share your time. In the browser, on your phone, on a Mac and on Linux.",
         "choose": "View",
         "views": [
           [
@@ -258,7 +258,7 @@
         ],
         [
           "Works without a signal",
-          "The Linux app carries on offline and catches up later."
+          "The app for Mac and Linux carries on offline and catches up later."
         ],
         [
           "Other cities, same column",
@@ -631,7 +631,7 @@
         [
           "Connected services",
           "If you connect a calendar or sign in with Google, we exchange data directly with the provider you chose. These providers are themselves responsible for their processing. Their privacy notices apply, such as those of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and <a href=\"https://www.apple.com/legal/privacy/\">Apple</a>.",
-          "The Linux app gets updates from GitHub and, if you sign in with Google, loads your profile picture from Google. If you open the place of an event on the map, the link leads to OpenStreetMap. Each of these transfers your IP address. The basis is our contract with you (Art. 6(1)(b) GDPR)."
+          "The app for Mac and Linux gets updates from GitHub and, if you sign in with Google, loads your profile picture from Google. If you open the place of an event on the map, the link leads to OpenStreetMap. Each of these transfers your IP address. The basis is our contract with you (Art. 6(1)(b) GDPR)."
         ],
         [
           "Who receives data",
@@ -712,7 +712,7 @@
           ],
           [
             "Is there a phone app?",
-            "Not yet. Trinday runs in the browser, on your phone too, and as an app for Linux. You still see your events in Apple’s or Google’s calendar alongside it."
+            "Not yet. Trinday runs in the browser, on your phone too, and as an app for Mac and Linux. You still see your events in Apple’s or Google’s calendar alongside it."
           ],
           [
             "Does every family event block my time?",

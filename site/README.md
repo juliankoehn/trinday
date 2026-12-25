@@ -46,7 +46,7 @@ Titles and descriptions for search engines are `meta` and `description` of each 
 
 ## install.sh
 
-`src/assets/install.sh` installs the desktop app. It holds the public key that the app checks its updates with; if that key ever changes in `apps/desktop/tauri.package.json`, change it there too. `scripts/install.test.sh` tries it with the newest release and with damaged ones, without installing anything. When the package is built on a newer Ubuntu, raise the version of glibc that the script asks for.
+`src/assets/install.sh` installs the desktop app. It holds the public key that the app checks its updates with; if that key ever changes in `apps/desktop/tauri.package.json`, change it there too. `scripts/install.test.sh` tries it with the newest release and with damaged ones, without installing anything, and `scripts/install-mac.test.sh` tries the Mac part on a runner. `MAC_KEY` belongs to the secret `INSTALLER_KEY` in the environment `release`; to replace it, change both and publish a release and the website. When the package is built on a newer Ubuntu, raise the version of glibc that the script asks for.
 
 ## Publishing
 
