@@ -241,6 +241,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let turns = if going.is_some() { self.counter.all_turns([team].into_iter()).await } else { vec![] };
         self.store.change_team(seat, &command, &key, self.mails).await?;
         drop(turns);
+        self.settling.notify_one();
         if invites && self.mails {
             self.posting.notify_one();
         }
@@ -268,7 +269,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             joined = self.store.join_team(access, key, &name).await;
         }
-        self.store.team(self.seat(access, joined?).await?).await
+        let joined = joined?;
+        self.settling.notify_one();
+        self.store.team(self.seat(access, joined).await?).await
     }
 
     pub(crate) async fn seat(&self, access: Access, team_id: Uuid) -> Result<Seat, Error> {

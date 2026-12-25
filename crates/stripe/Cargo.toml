@@ -1,0 +1,22 @@
+[package]
+name = "stripe"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+app = { path = "../app" }
+aws-lc-rs = "1"
+chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
+domain = { path = "../domain" }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+reqwest = { version = "0.13", features = ["form", "json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync"] }
+tracing = "0.1"
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }

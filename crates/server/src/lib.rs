@@ -1,5 +1,6 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
+mod billing;
 mod booking;
 mod ferriskey;
 mod grant;
@@ -74,6 +75,8 @@ pub enum Endpoint {
     Booking,
     Preview,
     Plan,
+    Billing,
+    TeamBilling,
     Teams,
     Team,
     TeamBooking,
@@ -83,7 +86,7 @@ pub enum Endpoint {
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 17] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::TeamTakers, Self::Invitation];
+    pub const ALL: [Self; 19] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Billing, Self::TeamBilling, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::TeamTakers, Self::Invitation];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -98,6 +101,8 @@ impl Endpoint {
             Self::Booking => "/api/workspaces/{workspace}/booking",
             Self::Preview => "/api/workspaces/{workspace}/booking/preview",
             Self::Plan => "/api/workspaces/{workspace}/plan",
+            Self::Billing => "/api/workspaces/{workspace}/billing",
+            Self::TeamBilling => "/api/workspaces/{workspace}/teams/{team}/billing",
             Self::Teams => "/api/workspaces/{workspace}/teams",
             Self::Team => "/api/workspaces/{workspace}/teams/{team}",
             Self::TeamBooking => "/api/workspaces/{workspace}/teams/{team}/booking",
@@ -120,6 +125,8 @@ impl Endpoint {
             Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
             Self::Preview => post(booking::preview::<I, S, P>),
             Self::Plan => get(plan::<I, S, P>),
+            Self::Billing => get(billing::show::<I, S, P>).post(billing::manage::<I, S, P>),
+            Self::TeamBilling => get(billing::show_team::<I, S, P>).post(billing::manage_team::<I, S, P>),
             Self::Teams => get(team::list::<I, S, P>).post(team::found::<I, S, P>),
             Self::Team => get(team::show::<I, S, P>).post(team::manage::<I, S, P>),
             Self::TeamBooking => get(team::setup::<I, S, P>).post(team::set_up::<I, S, P>),
@@ -143,6 +150,7 @@ pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .route("/health", get(health::<I, S, P>))
         .merge(booking::router())
+        .merge(billing::router())
         .layer(Extension(booking::Site(site)))
         .merge(sign_in)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))

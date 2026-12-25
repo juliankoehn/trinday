@@ -1,0 +1,138 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use app::Error;
+use app::billing::{Account, BillingStore, Bought, Due, Payer, State, Subscription};
+use app::team::Seat;
+use chrono::{DateTime, Utc};
+use domain::{Interval, Plan};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::{PgStore, Tx, hide};
+
+/// What a workspace may use by itself: given, tried or paid.
+pub(crate) async fn plan(tx: &mut Tx, workspace: Uuid) -> Result<Plan, Error> {
+    let find = sqlx::query("select w.plan, w.kind, coalesce(greatest(b.trial_until, b.paid_until) > now(), false) from workspace w left join billing b on b.workspace_id = w.id where w.id = $1");
+    let row = find.bind(workspace).fetch_optional(&mut **tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
+    let given = match row.get::<&str, _>(0) {
+        "personal" => Plan::Personal,
+        "pro" => Plan::Pro,
+        "team" => Plan::Team,
+        _ => return Err(Error::Storage("unknown plan")),
+    };
+    let own = match (row.get(2), row.get::<&str, _>(1)) {
+        (false, _) => Plan::Personal,
+        (true, "team") => Plan::Team,
+        (true, _) => Plan::Pro,
+    };
+    Ok(given.max(own))
+}
+
+impl BillingStore for PgStore {
+    async fn team_plan(&self, seat: Seat) -> Result<Plan, Error> {
+        let mut tx = self.begin(seat.user_id(), seat.team_id()).await?;
+        plan(&mut tx, seat.team_id()).await
+    }
+
+    async fn account(&self, payer: Payer) -> Result<Option<Account>, Error> {
+        let ws = payer.workspace_id();
+        let mut tx = self.begin(payer.user_id(), ws).await?;
+        let find = sqlx::query(
+            "select w.kind = 'team' as team, w.plan <> 'personal' as given, b.trial_until, b.customer, b.subscription is not null as bought, b.yearly, b.seats, b.period_end, b.ending, b.failed,
+               (select count(*) from membership where workspace_id = $1) as people, exists (select 1 from app_user where id = $2 and tried_at is not null) as tried
+             from workspace w left join billing b on b.workspace_id = w.id where w.id = $1",
+        );
+        let Some(row) = find.bind(ws).bind(payer.user_id()).fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(None) };
+        let bought = row.get::<bool, _>("bought").then(|| Bought {
+            interval: if row.get("yearly") { Interval::Year } else { Interval::Month },
+            seats: row.get("seats"),
+            until: row.get("period_end"),
+            ending: row.get("ending"),
+            failed: row.get("failed"),
+        });
+        Ok(Some(Account { team: row.get("team"), plan: plan(&mut tx, ws).await?, given: row.get("given"), trial_until: row.get("trial_until"), tried: row.get("tried"), customer: row.get("customer"), bought, people: row.get("people") }))
+    }
+
+    async fn start_trial(&self, payer: Payer, days: i32) -> Result<(), Error> {
+        let mut tx = self.begin(payer.user_id(), payer.workspace_id()).await?;
+        let first = sqlx::query("update app_user set tried_at = now() where id = $1 and tried_at is null").bind(payer.user_id()).execute(&mut *tx).await.map_err(hide)?;
+        let start = sqlx::query("insert into billing (workspace_id, trial_until) values ($1, now() + $2 * interval '1 day') on conflict (workspace_id) do update set trial_until = excluded.trial_until where billing.trial_until is null");
+        let start = start.bind(payer.workspace_id()).bind(days).execute(&mut *tx).await.map_err(hide)?;
+        if (first.rows_affected(), start.rows_affected()) != (1, 1) {
+            return Err(Error::Stale);
+        }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn keep_customer(&self, payer: Payer, customer: &str) -> Result<(), Error> {
+        let mut tx = self.begin(payer.user_id(), payer.workspace_id()).await?;
+        let keep = sqlx::query("insert into billing (workspace_id, customer) values ($1, $2) on conflict (workspace_id) do update set customer = excluded.customer");
+        keep.bind(payer.workspace_id()).bind(customer).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn keep_subscription(&self, payer: Payer, subscription: Option<&Subscription>, again: Option<DateTime<Utc>>) -> Result<(), Error> {
+        let ws = payer.workspace_id();
+        let mut tx = self.begin(payer.user_id(), ws).await?;
+        let keep = sqlx::query("update billing set subscription = $2, yearly = $3, seats = $4, period_end = $5, ending = $6, failed = $7, paid_until = $8 where workspace_id = $1");
+        let keep = keep
+            .bind(ws)
+            .bind(subscription.map(|one| &one.id))
+            .bind(subscription.is_some_and(|one| one.interval == Interval::Year))
+            .bind(subscription.map_or(0, |one| one.seats))
+            .bind(subscription.map(|one| one.end))
+            .bind(subscription.is_some_and(|one| one.ending))
+            .bind(subscription.is_some_and(|one| one.state != State::Paid))
+            .bind(subscription.and_then(Subscription::good_until));
+        keep.execute(&mut *tx).await.map_err(hide)?;
+        // Those for later were for the same question.
+        sqlx::query("delete from billing_job where workspace_id = $1 and due_at > now()").bind(ws).execute(&mut *tx).await.map_err(hide)?;
+        if let Some(again) = again {
+            sqlx::query("insert into billing_job (workspace_id, due_at) values ($1, $2)").bind(ws).bind(again).execute(&mut *tx).await.map_err(hide)?;
+        }
+        tx.commit().await.map_err(hide)
+    }
+
+    async fn compare_customer(&self, customer: &str) -> Result<bool, Error> {
+        let mut tx = self.begin(Uuid::nil(), Uuid::nil()).await?;
+        sqlx::query("select set_config('app.customer', $1, true)").bind(customer).execute(&mut *tx).await.map_err(hide)?;
+        let add = sqlx::query("insert into billing_job (workspace_id) select workspace_id from billing where customer = $1").bind(customer).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)?;
+        Ok(add.rows_affected() > 0)
+    }
+
+    async fn billing_due(&self, most: i64) -> Result<Vec<Due>, Error> {
+        let rows = sqlx::query("select id, workspace_id, failures from billing_job where due_at <= now() order by due_at limit $1").bind(most).fetch_all(&self.pool).await.map_err(hide)?;
+        let mut all = BTreeMap::<Uuid, Due>::new();
+        for row in &rows {
+            let workspace = row.get(1);
+            let due = all.entry(workspace).or_insert_with(|| Due { workspace, jobs: vec![], failures: 0 });
+            due.jobs.push(row.get(0));
+            due.failures = due.failures.max(row.get(2));
+        }
+        Ok(all.into_values().collect())
+    }
+
+    async fn billing_done(&self, due: &Due, pause: Option<Duration>) -> Result<(), Error> {
+        // Only what was seen. Whatever came meanwhile stays due.
+        let done = match pause {
+            None => sqlx::query("delete from billing_job where id = any($1)").bind(&due.jobs),
+            Some(pause) => sqlx::query("update billing_job set due_at = now() + $2 * interval '1 second', failures = failures + 1 where id = any($1)").bind(&due.jobs).bind(pause.as_secs() as i32),
+        };
+        done.execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
+    async fn customers_to_forget(&self, most: i64) -> Result<Vec<(String, i32)>, Error> {
+        let rows = sqlx::query("select customer, failures from billing_ending where due_at <= now() order by due_at limit $1").bind(most).fetch_all(&self.pool).await.map_err(hide)?;
+        Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+    }
+
+    async fn customer_forgotten(&self, customer: &str, pause: Option<Duration>) -> Result<(), Error> {
+        let done = match pause {
+            None => sqlx::query("delete from billing_ending where customer = $1").bind(customer),
+            Some(pause) => sqlx::query("update billing_ending set due_at = now() + $2 * interval '1 second', failures = failures + 1 where customer = $1").bind(customer).bind(pause.as_secs() as i32),
+        };
+        done.execute(&self.pool).await.map(drop).map_err(hide)
+    }
+}

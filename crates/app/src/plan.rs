@@ -7,6 +7,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::sync::Provider;
+use crate::team::Seat;
 use crate::{Access, Error, Identity, Service, Store};
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -32,6 +33,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
         let plan = self.store.plan(access).await?;
         Ok(Included { plan: Some(plan), set: plan.set() })
+    }
+
+    /// A team needs a plan of its own, whatever its members have.
+    pub(crate) async fn may_offer_together(&self, seat: Seat, offer: &Offer) -> Result<(), Error> {
+        if !self.plans || !offer.active || self.store.team_plan(seat).await? == Plan::Team { Ok(()) } else { Err(Error::Plan) }
     }
 
     /// An offer nobody can book is not held against the user. Call it while holding the turn of the workspace.

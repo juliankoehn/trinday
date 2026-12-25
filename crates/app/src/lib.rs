@@ -1,6 +1,7 @@
 //! Use cases and the one permission check. Identity and storage are traits.
 
 mod attempts;
+pub mod billing;
 pub mod booking;
 pub mod mirror;
 pub mod plan;
@@ -216,7 +217,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + team::TeamStore + turns::TurnStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + billing::BillingStore + team::TeamStore + turns::TurnStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
@@ -227,6 +228,7 @@ pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore +
     fn speak(&self, user_id: Uuid, lang: &Lang, chosen: bool) -> impl Future<Output = Result<bool, Error>> + Send;
     /// Only true for a workspace of their own, never for a team.
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
+    /// The best of their own and those of their teams.
     fn plan(&self, access: Access) -> impl Future<Output = Result<domain::Plan, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
@@ -281,6 +283,13 @@ pub struct Service<I, S, P> {
     /// Whether what people may use depends on their plan.
     plans: bool,
     teams: bool,
+    /// Who takes the money. Nobody on most servers.
+    till: Option<billing::Till>,
+    paying: attempts::Attempts<Uuid>,
+    /// Calls when something may have changed what someone pays for.
+    settling: Notify,
+    /// Held while the payment service is asked and the answer saved. Enough as long as one server does it.
+    billing: Mutex<()>,
     /// Calls when an account may have become due.
     wake: Notify,
     /// Workspace and id of each saved change set. Enough as long as one server does all the writing.
@@ -293,7 +302,7 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, privacy: Default::default(), plans: false, teams: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, privacy: Default::default(), plans: false, teams: false, till: None, paying: attempts::Attempts::new(40), settling: Notify::new(), billing: Mutex::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
@@ -398,6 +407,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
                 tracing::warn!(%error, "someone will not hear who is no longer there");
             }
         }
+        self.settling.notify_one();
         // Other windows ask again and learn that the account is gone.
         let _ = self.changes.send((workspace_id, Uuid::nil()));
         join_all(credentials.into_iter().map(|credential| self.leave(credential.ok()))).await;

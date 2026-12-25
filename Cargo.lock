@@ -4272,6 +4272,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "store-pg",
+ "stripe",
  "tokio",
  "tower",
  "tracing",
@@ -4721,6 +4722,23 @@ dependencies = [
  "unicode-bidi",
  "unicode-normalization",
  "unicode-properties",
+]
+
+[[package]]
+name = "stripe"
+version = "0.0.0"
+dependencies = [
+ "app",
+ "aws-lc-rs",
+ "axum",
+ "chrono",
+ "domain",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
