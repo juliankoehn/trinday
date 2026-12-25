@@ -9,7 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, to_booking};
-use crate::turns::face_from;
+use crate::turns::{face_from, sender_from};
 use crate::vault::open;
 use crate::{PgStore, Tx, hide, text};
 
@@ -28,7 +28,7 @@ impl PostStore for PgStore {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let find = format!(
-            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, coalesce(e.location, '') as location, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, b.note_of, coalesce(e.location, '') as location, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
                coalesce(s.tz, (select h.tz from team_seat t join booking_schedule h on h.workspace_id = t.workspace_id and h.id = t.schedule_id where t.workspace_id = $1 and t.team_id = b.team_id), (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
              from booking b left join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = coalesce(b.user_id, p.user_id)
                left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
@@ -47,10 +47,15 @@ impl PostStore for PgStore {
             None => None,
         };
         let page: Option<String> = row.get("lang");
-        let host_lang = lang(page.as_deref().or(team.as_ref().and_then(|(_, lang)| lang.as_deref())).unwrap_or("en"));
+        let sender = match own.team_id.or(row.get("note_of")) {
+            Some(team) => sender_from(&mut tx, ws, team).await?,
+            None => None,
+        };
+        let (sender, spoken) = sender.unzip();
+        let host_lang = lang(page.or(spoken.flatten()).as_deref().unwrap_or("en"));
         let (host, with) = match team {
-            Some((face, _)) => (face.name, Some(face.person)),
-            None if own.team_id.is_some() => (own.host_name.clone(), None),
+            Some(face) => (face.name, Some(face.person)),
+            None if own.team_id.is_some() => (sender.unwrap_or_else(|| own.host_name.clone()), None),
             None => (text(&row, "host").map_err(hide)?, None),
         };
         let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);

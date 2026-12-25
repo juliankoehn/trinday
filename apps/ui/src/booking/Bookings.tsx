@@ -2,13 +2,16 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ApiError, type Failure } from "../api"
 import { viewTz } from "../dates"
+import { plain, teamFile } from "../export"
 import { formatTime, locale } from "../i18n"
 import { Sign, signOfPlace } from "../parts/brands"
 import { Icon, type IconName } from "../parts/icons"
 import { Choice } from "../parts/Choice"
 import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection, TEAM_TABS } from "../route"
+import type { ExportFile } from "../shell"
 import type { State, Store } from "../store"
 import type { Booking, BookingCommand, Setup } from "./api"
+import { type AskTakers, HandOver, isOpen } from "./HandOver"
 import { isSlug, slugOf } from "./hours"
 import { OfferEditor } from "./OfferEditor"
 import { Offers } from "./Offers"
@@ -23,13 +26,13 @@ const AGREED = "✓"
 type Where = { team?: string; tab: BookingTab; item?: string; section?: OfferSection }
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
-export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
+export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; /** Who of the team could take over bookings. */ takers: AskTakers; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
-type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void } & Pick<Part, "onMessage" | "confirm">
+type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void; /** Saves to the downloads of the user, and says how it went. */ onSave?: (folder: string, files: ExportFile[]) => Promise<void> } & Pick<Part, "onMessage" | "confirm">
 
 const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone", people: "people" }
 
-export function Bookings({ state, home, store, route, name, onRoute, onMessage, confirm }: Props) {
+export function Bookings({ state, home, store, route, name, onRoute, onSave, onMessage, confirm }: Props) {
   const [own, setOwn] = useState<Setup>()
   const [teams, setTeams] = useState<Team[]>([])
   const [shared, setShared] = useState<TeamSetup>()
@@ -79,7 +82,7 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
         setFailed(false)
       } catch (error) {
         // Someone else changed it, so what is shown here is old.
-        if (error instanceof ApiError && error.kind === "refused") setAgain((again) => again + 1)
+        if (error instanceof ApiError && (error.kind === "refused" || error.kind === "stale")) setAgain((again) => again + 1)
         return error instanceof ApiError ? error.kind : "unavailable"
       }
     },
@@ -93,11 +96,19 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
     })
   const run: Run = (next) => (shared && team ? command(teamCommand(next, shared)) : attempt(async () => setOwn(await store.booking(next))))
   const preview = useCallback<Store["preview"]>((offer, range) => (team ? store.teamPreview(team, sharedOf(offer), range) : store.preview(offer, range)), [store, team])
+  const takers = useCallback<AskTakers>((of) => store.takers(team!, of), [store, team])
   const go: Part["onGo"] = (to, done) => onRoute({ ...(team && { team }), ...to }, done)
   const manage: Parameters<typeof TeamPage>[0]["manage"] = async (next) => {
-    const view = await store.team(team!, next)
-    setAgain((again) => again + 1)
-    return view
+    const look = () => setAgain((again) => again + 1)
+    try {
+      const view = await store.team(team!, next)
+      // Whoever left would only learn that the team is gone.
+      if (next.action !== "leave") look()
+      return view
+    } catch (error) {
+      look()
+      throw error
+    }
   }
   const fixed = setup?.team?.team.role === "member"
   const tabs: readonly BookingTab[] = team ? (!setup ? [] : TEAM_TABS.filter((name) => (setup.page || name === "people" || name === "page") && !(fixed && (name === "hours" || name === "page")))) : setup?.page ? BOOKING_TABS : own?.teams ? ["offers", "hours"] : []
@@ -110,7 +121,7 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
   if (tab !== "offers" || !route.item) editor.current = undefined
   else if (found && editor.current?.item !== place) editor.current = { item: place, key: ++count.current }
   const item = found ?? (route.item && `${team ?? ""}/${route.item}` === editor.current?.item ? route.item : undefined)
-  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => go({ tab, item: id }, done), onGo: go, preview, onMessage, confirm }
+  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => go({ tab, item: id }, done), onGo: go, preview, takers, onMessage, confirm }
   const editing = part?.setup.page && !fixed && tab === "offers" && item
   return (
     <>
@@ -145,7 +156,13 @@ export function Bookings({ state, home, store, route, name, onRoute, onMessage, 
           {part && !editing && (
             // The bookings themselves can still be read.
             <fieldset disabled={!online} hidden={!online && !(part.setup.page && tab === "list")} className="contents">
-              {team ? <OfTeam {...part} tab={tab} fixed={fixed} people={own && <People {...part} store={store} own={own} manage={manage} onSit={(seat) => command({ action: "sit", ...seat })} onHours={() => onRoute({ tab: "hours", item: "new" })} />} page={<TeamPage key={team} {...part} manage={manage} />} /> : tab === "hours" && own?.teams && !part.setup.page ? <Schedules {...part} /> : !part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
+              {team ? <OfTeam {...part} tab={tab} fixed={fixed} people={own && <People {...part} store={store} own={own} manage={manage} onSit={(seat) => command({ action: "sit", ...seat })} onHours={() => onRoute({ tab: "hours", item: "new" })} onLeft={() => {
+                onMessage(w.team.left)
+                onRoute({ tab: "offers" }, true)
+              }} />} page={<TeamPage key={team} {...part} manage={manage} onExport={onSave && (async () => {
+                const [view, setup] = await Promise.all([store.team(team), store.teamBooking(team)])
+                await onSave(w.team.exportFolder(plain(view.name), inTz(new Date().toISOString(), viewTz()).slice(0, 10)), [teamFile(view, setup, new Date())])
+              })} />} /> : tab === "hours" && own?.teams && !part.setup.page ? <Schedules {...part} /> : !part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
             </fieldset>
           )}
         </div>
@@ -207,7 +224,10 @@ export function AddressInput({ label, prefix, value, onChange }: { label: string
   )
 }
 
-function List({ setup, run, onMessage }: Part) {
+function List({ setup, run, takers, onMessage }: Part) {
+  const [handing, setHanding] = useState<Booking>()
+  const canHand = (one: Booking) => setup.team?.team.role === "admin" && one.offerId !== null && isOpen(one)
+  const hand = (one: Booking) => canHand(one) && <button type="button" onClick={() => setHanding(one)} className="button bg-side">{w.team.handOver}</button>
   const [asking, setAsking] = useState<{ booking: Booking; action: "decline" | "cancel" }>()
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState(false)
@@ -253,12 +273,13 @@ function List({ setup, run, onMessage }: Part) {
                   </div>
                 </div>
                 {one.status === "pending" && ahead(one) && (
-                  <div className="flex shrink-0 justify-end gap-1.5 @5xl:w-48">
+                  <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">
+                    {hand(one)}
                     <button type="button" onClick={() => ask(one, "decline")} className="button bg-side">{w.decline}</button>
                     <button type="button" disabled={busy} onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
                   </div>
                 )}
-                {one.status === "accepted" && ahead(one) && <div className="flex shrink-0 justify-end @5xl:w-48"><button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button></div>}
+                {one.status === "accepted" && ahead(one) && <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">{hand(one)}<button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button></div>}
                 {!ahead(one) && <span className="w-48 shrink-0 not-@5xl:hidden" />}
               </li>
             )
@@ -272,6 +293,7 @@ function List({ setup, run, onMessage }: Part) {
       {group(w.requests, requests)}
       {group(w.upcoming, upcoming)}
       {group(w.past, past)}
+      {handing && <HandOver booking={handing} ask={takers} onHand={(to) => run({ action: "handOver", id: handing.id, to })} onClose={() => setHanding(undefined)} />}
       <AlertDialog open={asking !== undefined} onOpenChange={(open) => !open && setAsking(undefined)}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-96 max-w-[calc(100vw-2rem)] p-5">

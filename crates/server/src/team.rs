@@ -5,7 +5,7 @@ use std::sync::Arc;
 use app::sync::Provider;
 use app::team::{Command, Founding, Team, View};
 use app::booking::Free;
-use app::turns::{self, TeamSetup, TeamSketch};
+use app::turns::{self, Takers, TeamSetup, TeamSketch};
 use app::{Error, Identity, Service, Store};
 use axum::{Extension, Json};
 use axum::extract::rejection::JsonRejection;
@@ -41,7 +41,7 @@ pub(crate) async fn manage<I: Identity, S: Store, P: Provider>(
 ) -> Reply<Option<View>> {
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(service.manage_team(&token, workspace, team, command).await?))
+    Ok(Json(crate::complete(async move { service.manage_team(&token, workspace, team, command).await }).await?))
 }
 
 /// The secret comes in the body, because addresses end up in logs.
@@ -82,11 +82,23 @@ pub(crate) async fn set_up<I: Identity, S: Store, P: Provider>(
 ) -> Reply<Answer> {
     let token = token(&headers)?;
     let Json(command) = body.map_err(|_| Error::Invalid)?;
-    Ok(Json(Answer { site, setup: service.manage_team_booking(&token, workspace, team, command).await? }))
+    Ok(Json(Answer { site, setup: crate::complete(async move { service.manage_team_booking(&token, workspace, team, command).await }).await? }))
 }
 
 pub(crate) async fn preview<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path((workspace, team)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Result<Json<TeamSketch>, JsonRejection>) -> Reply<Free> {
     let token = token(&headers)?;
     let Json(sketch) = body.map_err(|_| Error::Invalid)?;
     Ok(Json(service.team_preview(&token, workspace, team, sketch).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Asked {
+    of: Vec<Uuid>,
+}
+
+pub(crate) async fn takers<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path((workspace, team)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Result<Json<Asked>, JsonRejection>) -> Reply<Vec<Takers>> {
+    let token = token(&headers)?;
+    let Json(Asked { of }) = body.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.team_takers(&token, workspace, team, of).await?))
 }

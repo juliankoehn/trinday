@@ -39,7 +39,7 @@ export type Page = { handle: string; name: string; ignored: string[]; /** Mail a
 export type Visitor = { name: string; email: string; notes: string; tz: string; lang?: string }
 export type Status = "pending" | "accepted" | "declined" | "cancelled"
 /** Times are UTC. */
-export type Booking = { id: string; offerId: string | null; title: string; visitor: Visitor; status: Status; reason: string; start: string; end: string; eventId: string | null; /** Our mail does not arrive. */ undelivered: boolean; /** From their calendar. */ answer: "open" | "accepted" | "tentative" | "declined" | null; /** What they last wrote back. */ said: string; place: string; placeByGuest: boolean; answers: { question: string; answer: string }[]; /** Of a booking that a team gave to someone. */ teamId?: string | null; host?: string; /** Who has it now, when it moved on to someone else of the team. */ passedTo?: string }
+export type Booking = { id: string; offerId: string | null; title: string; visitor: Visitor; status: Status; reason: string; start: string; end: string; eventId: string | null; /** Our mail does not arrive. */ undelivered: boolean; /** From their calendar. */ answer: "open" | "accepted" | "tentative" | "declined" | null; /** What they last wrote back. */ said: string; place: string; placeByGuest: boolean; answers: { question: string; answer: string }[]; /** Of a booking that a team gave to someone. */ teamId?: string | null; hostId?: string; host?: string; /** Who has it now, when it moved on to someone else of the team. */ passedTo?: string }
 export type Setup = { /** Where the public pages are, without a slash at the end. Empty during development. */ site: string; page: Page | null; schedules: Schedule[]; offers: Offer[]; bookings: Booking[]; /** Whether mail is sent, and where the user gets it. */ mail: boolean; email: string | null; /** Whether this server has teams. */ teams?: boolean; /** Only while it is the one of a team. */ team?: TeamSetup }
 
 export type BookingCommand =
@@ -48,6 +48,7 @@ export type BookingCommand =
   | { action: "saveOffer"; offer: Offer; /** Fails with `refused` when it is no longer like this. */ was?: Offer }
   | { action: "deleteSchedule" | "deleteOffer" | "accept"; id: string }
   | { action: "decline" | "cancel"; id: string; reason: string }
+  | { action: "handOver"; /** Only of a team. */ id: string; to: string }
 
 /** What visitors get to see. */
 export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[]; /** The times depend on the place, so it is asked for first. */ travel?: boolean }

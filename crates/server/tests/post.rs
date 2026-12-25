@@ -190,6 +190,103 @@ async fn both_hosts_hear_when_a_booking_of_a_team_changes_hands() {
 }
 
 #[tokio::test]
+async fn everyone_hears_when_the_team_hands_a_booking_over() {
+    let (other, third) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let world = World::with(&[other.clone(), third.clone()]).await;
+    let tokens = [world.token.clone(), other.clone(), third.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    for token in &tokens {
+        sqlx::query("update app_user set email = $1 where subject = $2").bind(format!("{token}@example.org")).bind(token).execute(world.store.pool()).await.unwrap();
+    }
+    let (ben, cleo) = (format!("{other}@example.org"), format!("{third}@example.org"));
+    crew.save(json!({}), json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }] })).await;
+    let (_, booked) = crew.book_as("09:00", &common::host::key(), GUEST).await;
+    let id = id(&booked["ticket"]);
+    let first = world.sent().await;
+    let all = async || {
+        let (rest, own) = world.sent().await;
+        rest.into_iter().chain(own).collect::<Vec<_>>()
+    };
+    let invited = first.0.iter().chain(&first.1).find(|letter| letter.to == GUEST).unwrap();
+    let line = |text: &str, name: &str| text.lines().find(|line| line.starts_with(name)).unwrap().to_owned();
+
+    // As an older version left it.
+    crew.people[1].force("update booking set told = told - 'host'").await;
+    assert_eq!(crew.command(0, json!({ "action": "handOver", "id": id, "to": crew.ids[2] })).await.0, 200);
+    let mails = all().await;
+    let to = |address: &str| mails.iter().filter(|letter| letter.to == address).collect::<Vec<_>>();
+    let ([guest], [old], [new]) = (&to(GUEST)[..], &to(&ben)[..], &to(&cleo)[..]) else { panic!("{:?}", subjects(&mails)) };
+    assert_eq!(mails.len(), 3, "whoever did it knows");
+    assert!(guest.subject.starts_with("Changed") && guest.text.contains("Someone else") && guest.text.contains("Cleo") && !guest.text.contains("Ben"), "{}", guest.text);
+    let ((_, before), (method, after)) = (ics(invited), ics(guest));
+    assert_eq!((method, line(&after, "UID"), line(&after, "DTSTART")), ("REQUEST", line(&before, "UID"), line(&before, "DTSTART")));
+    assert!(after.contains("SEQUENCE:2\r\n"));
+    assert!(old.subject.starts_with("Abgegeben") && old.text.contains("an Cleo übergeben") && !old.text.contains('{'), "{}", old.text);
+    assert!(new.subject.starts_with("Für dich eingetragen") && new.text.contains("Gast"), "{}", new.text);
+
+    // Another name for the same person is no news.
+    assert_eq!(crew.people[2].at("POST", &format!("teams/{}", crew.team), Some(json!({ "action": "callMe", "name": "Cleopatra" }))).await.0, 200);
+    crew.people[2].force(&format!("insert into booking_job (workspace_id, booking_id, user_id) select workspace_id, id, user_id from booking where id = '{id}' on conflict do nothing")).await;
+    assert!(all().await.is_empty());
+
+    // The answer in the mail program and the link lead to the new one.
+    let declined = reply(id, "DECLINED", GUEST).replace("SEQUENCE:1", "SEQUENCE:2");
+    assert!(world.receive(Incoming { calendar: Some(declined), ..answer(id) }).await);
+    assert!(crew.people[2].titles().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_team_calls_off_what_someone_leaves_behind() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    crew.save(json!({}), json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }] })).await;
+    let (_, booked) = crew.book_as("09:00", &common::host::key(), GUEST).await;
+    world.sent().await;
+    let remove = json!({ "action": "remove", "id": crew.ids[1], "open": [{ "action": "cancel", "id": booked["ticket"]["id"] }] });
+    assert_eq!(crew.people[0].at("POST", &format!("teams/{}", crew.team), Some(remove)).await.0, 200);
+    let (rest, own) = world.sent().await;
+    let guest = rest.iter().chain(&own).find(|letter| letter.to == GUEST).unwrap();
+    assert!(guest.from.starts_with("Studio Nord") && !guest.text.contains("Ben"), "{} {}", guest.from, guest.text);
+}
+
+#[tokio::test]
+async fn a_request_handed_over_stays_undelivered() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    crew.save(json!({ "confirm": true }), json!({ "everyone": false, "hosts": [{ "id": crew.ids[0] }] })).await;
+    let (_, booked) = crew.book_as("09:00", &common::host::key(), GUEST).await;
+    world.sent().await;
+    crew.people[0].force("update booking set undelivered = true").await;
+    assert_eq!(crew.command(0, json!({ "action": "handOver", "id": booked["ticket"]["id"], "to": crew.ids[1] })).await.0, 200);
+    let (rest, own) = world.sent().await;
+    assert!(!rest.iter().chain(&own).any(|letter| letter.to == GUEST));
+    let setup = crew.setup(0).await;
+    assert_eq!((&setup["bookings"][0]["host"], &setup["bookings"][0]["undelivered"]), (&json!("Ben"), &json!(true)));
+}
+
+#[tokio::test]
+async fn guests_hear_of_it_when_an_account_goes() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other.clone()];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    crew.save(json!({}), json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }] })).await;
+    crew.book_as("09:00", &common::host::key(), GUEST).await;
+    world.sent().await;
+    // Nobody else takes part, so it is called off. The mail must not go with the account.
+    assert_eq!(crew.people[1].at("DELETE", "account", None).await.0, 200);
+    let (rest, own) = world.sent().await;
+    let mails: Vec<_> = rest.into_iter().chain(own).collect();
+    let [guest] = &mails[..] else { panic!("{:?}", subjects(&mails)) };
+    assert!(guest.to == GUEST && guest.subject.starts_with("Cancelled") && !guest.text.contains("Ada"), "{}", guest.text);
+    assert_eq!(ics(guest).0, "CANCEL");
+}
+
+#[tokio::test]
 async fn a_host_hears_what_the_team_decided_for_them() {
     let other = Uuid::new_v4().to_string();
     let world = World::with(std::slice::from_ref(&other)).await;

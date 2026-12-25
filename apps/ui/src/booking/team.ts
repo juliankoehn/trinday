@@ -12,7 +12,14 @@ export type TeamCommand =
   | { action: "rename" | "callMe"; name: string }
   | { action: "invite"; email: string; role: Role; lang: string }
   | { action: "setRole"; id: string; role: Role }
-  | { action: "withdraw" | "remove"; id: string }
+  | { action: "withdraw"; id: string }
+  | { action: "remove"; id: string; open: Settle[] }
+  | { action: "leave"; open: Settle[] }
+
+/** What happens to a booking of someone who goes. Without `to` it goes to whoever's turn it is. */
+export type Settle = { action: "handOver"; id: string; to?: string } | { action: "cancel"; id: string }
+/** Who could take over a booking. */
+export type Takers = { id: string; /** Everyone who is free then. Only administrators learn it. */ people: { id: string; name: string }[]; /** Someone who takes part in the booking type is free. */ someone: boolean; /** The event was changed by hand, so it stays where it is. */ fixed: boolean }
 
 export type Priority = "high" | "normal" | "low"
 /** `share` is in percent. */

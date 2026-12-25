@@ -1,4 +1,5 @@
 import type { Setup } from "./booking/api"
+import type { TeamSetup, TeamView } from "./booking/team"
 import { type CalendarEvent, icalOf } from "./core"
 import type { Account, ExportFile } from "./shell"
 import type { Connection } from "./api"
@@ -7,8 +8,12 @@ import type { Data } from "./store"
 const LONGEST_NAME = 60
 
 /** File systems and other programs dislike some characters. */
-const plain = (name: string) =>
+export const plain = (name: string) =>
   [...name.replace(/[/\\:*?"<>|\p{Cc}]/gu, "-").replace(/^[.\s]+/, "")].slice(0, LONGEST_NAME).join("").trim() || "calendar"
+
+/** Everything of a team that its administrators see. */
+export const teamFile = ({ id, name, members, invitations }: TeamView, { page, schedules, offers, bookings }: TeamSetup, at: Date): ExportFile =>
+  ({ name: "team.json", text: JSON.stringify({ exportedAt: at.toISOString(), id, name, members: members.map(({ you: _, ...one }) => one), invitations, page, schedules, offers, bookings }, null, 2) })
 
 /** One iCalendar file for each calendar, and a file with everything exactly as it is stored. `failed` events are only in the latter. */
 export function exportFiles({ calendars, events, connections = [] }: Data & { connections?: Connection[] }, account: Account | undefined, at: Date, booking?: Setup): { files: ExportFile[]; failed: number } {

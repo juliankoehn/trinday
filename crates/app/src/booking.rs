@@ -387,8 +387,14 @@ pub(crate) struct Counter {
     /// One is held while someone books, so nobody else gets the same time. Few users share one.
     /// Enough as long as one server does all the writing.
     turns: [Mutex<()>; 64],
+    /// One is held while a mail about a booking is on its way or while it goes to someone else, so what was told stays right.
+    letters: [Mutex<()>; 64],
 }
 impl Counter {
+    /// Take it after the turns, never before.
+    pub(crate) fn letter(&self, booking: Uuid) -> &Mutex<()> {
+        &self.letters[self.place(booking)]
+    }
     pub(crate) fn turn(&self, workspace: Uuid) -> &Mutex<()> {
         &self.turns[self.place(workspace)]
     }
@@ -407,7 +413,7 @@ impl Counter {
 }
 impl Default for Counter {
     fn default() -> Self {
-        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()) }
+        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()), letters: std::array::from_fn(|_| Mutex::default()) }
     }
 }
 

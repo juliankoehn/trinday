@@ -1,6 +1,6 @@
 import type { Free, Range, Where } from "./book/api"
 import type { BookingCommand, Offer, Setup } from "./booking/api"
-import type { Shared, Team, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "./booking/team"
+import type { Shared, Takers, Team, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "./booking/team"
 import type { CalendarEvent } from "./core"
 import { locale } from "./i18n"
 import { tauri, webAccount } from "./shell"
@@ -80,6 +80,8 @@ export type Api = {
   foundTeam(workspace: string, name: string, own: string): Promise<TeamView>
   /** Without a command it only reads. */
   team(workspace: string, team: string, command?: TeamCommand): Promise<TeamView>
+  /** Who could take over these bookings of a team. */
+  takers(workspace: string, team: string, of: string[]): Promise<Takers[]>
   /** The team an invitation is from. */
   invitation(workspace: string, key: string): Promise<{ team: string }>
   join(workspace: string, key: string, name: string): Promise<TeamView>
@@ -197,9 +199,10 @@ export const api: Api = {
   preview: (workspace, offer, range) => call("POST", `/api/workspaces/${workspace}/booking/preview`, { offer, range }),
   teams: (workspace) => call("GET", `/api/workspaces/${workspace}/teams`),
   foundTeam: (workspace, name, own) => call("POST", `/api/workspaces/${workspace}/teams`, { name, own }),
-  team: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/teams/${team}`, command),
+  team: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/teams/${team}`, command, /* Each booking takes a moment. */ command && "open" in command ? 120_000 : undefined),
   invitation: (workspace, key) => call("POST", `/api/workspaces/${workspace}/invitation`, { key }),
   join: (workspace, key, name) => call("POST", `/api/workspaces/${workspace}/invitation`, { key, name }),
+  takers: (workspace, team, of) => call("POST", `/api/workspaces/${workspace}/teams/${team}/booking/takers`, { of }),
   teamBooking: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/teams/${team}/booking`, command),
   teamPreview: (workspace, team, shared, range) => call("POST", `/api/workspaces/${workspace}/teams/${team}/booking/preview`, { shared, range }),
   erase: (workspace, anyway) => call("DELETE", `/api/workspaces/${workspace}/account${anyway ? "?anyway=true" : ""}`),

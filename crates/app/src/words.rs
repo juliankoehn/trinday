@@ -36,6 +36,8 @@ pub(crate) struct Words {
     pub confirmed: Pair,
     pub moved: Pair,
     pub place: Pair,
+    /// Someone else of the team has it now.
+    pub handed: Pair,
     pub requested: Pair,
     pub declined: Pair,
     pub cancelled: Pair,
@@ -48,6 +50,8 @@ pub(crate) struct Words {
     pub guest_cancelled: Pair,
     pub guest_wrote: Pair,
     pub passed_on: Pair,
+    pub team_gave: Pair,
+    pub team_passed: Pair,
     pub team_accepted: Pair,
     pub team_declined: Pair,
     pub team_cancelled: Pair,

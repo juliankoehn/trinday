@@ -73,6 +73,18 @@ pub struct Told {
     pub end: DateTime<Utc>,
     #[serde(default)]
     pub location: Text,
+    /// Who of a team has it.
+    #[serde(default)]
+    pub host: Option<Uuid>,
+}
+impl Told {
+    fn is_handed(&self, now: &Self) -> bool {
+        // Without a team nobody else can have it.
+        self.host.zip(now.host).is_some_and(|(before, now)| before != now)
+    }
+    fn holds(&self, now: &Self) -> bool {
+        (self.status, self.start, self.end, &self.location) == (now.status, now.start, now.end, &now.location) && !self.is_handed(now)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -206,20 +218,23 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Whose mail still has to go out, if any.
     async fn deliver(&self, post: &impl Post, site: &str, job: &Job) -> Result<Option<Waiting>, Error> {
+        let _letter = self.counter.letter(job.booking).lock().await;
         let Some(draft) = self.store.draft(job.visit, job.booking).await? else { return Ok(None) };
         let booking = &draft.booking;
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
-            let now = Told { status: booking.status, start: booking.start, end: booking.end, location };
-            if draft.told.as_ref() != Some(&now) {
-                let sequence = draft.sequence + 1;
-                let mut arrived = true;
+            let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()) };
+            if !draft.told.as_ref().is_some_and(|told| told.holds(&now)) {
+                let mut sequence = draft.sequence + 1;
+                let mut arrived = !booking.undelivered;
                 if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
                     arrived = match self.hand_over(post, job.visit, letter, &self.letters.guests).await {
                         Ok(()) => true,
                         Err(Unsent::Refused) => false,
                         Err(Unsent::Later) => return Ok(Some(Waiting::Guest)),
                     };
+                } else {
+                    sequence = draft.sequence;
                 }
                 self.store.told_guest(job.visit, booking.id, &now, sequence, arrived).await?;
                 if !arrived {
@@ -343,9 +358,11 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
     let (title, host) = (booking.title.expose(), draft.host.expose());
     let was = before.map(|told| told.status);
     let moved = before.is_some_and(|told| told.start != now.start || told.end != now.end);
+    let handed = before.is_some_and(|told| told.is_handed(now));
     let link = format!("{site}/b#{key}");
     let [subject, lead] = match (now.status, was) {
         (Status::Accepted, Some(Status::Accepted)) if moved => &w.moved,
+        (Status::Accepted, Some(Status::Accepted)) if handed => &w.handed,
         (Status::Accepted, Some(Status::Accepted)) => &w.place,
         (Status::Accepted, _) => &w.confirmed,
         (Status::Pending, _) => &w.requested,
@@ -353,9 +370,14 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
         (Status::Cancelled, Some(Status::Accepted | Status::Pending)) => &w.cancelled,
         (Status::Cancelled, _) => return None,
     };
+    // A request is still the same to them, whoever answers it.
+    if handed && now.status == Status::Pending && was == Some(Status::Pending) && !moved {
+        return None;
+    }
     let open = matches!(now.status, Status::Accepted | Status::Pending);
     let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(now.start, now.end, &booking.visitor.tz))];
-    if let Some(person) = &draft.with {
+    // Whoever only keeps the note of a cancelled one was never the person they had it with.
+    if let Some(person) = draft.with.as_ref().filter(|_| open || !handed) {
         facts.push((&w.with, person.expose().to_owned()));
     }
     if !now.location.expose().is_empty() {
@@ -434,8 +456,10 @@ fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
     let (booking, w) = (&draft.booking, words(&draft.host_lang));
     let pair = match (now.status, &draft.host_told) {
         _ if draft.by == By::Host => return None,
+        (Status::Accepted, None) if draft.by == By::Team => &w.team_gave,
         (Status::Accepted, _) if draft.by == By::Team => &w.team_accepted,
         (Status::Declined, Some(_)) if draft.by == By::Team => &w.team_declined,
+        (Status::Cancelled, Some(_)) if draft.by == By::Team && !booking.passed_to.expose().is_empty() => &w.team_passed,
         (Status::Cancelled, Some(_)) if draft.by == By::Team => &w.team_cancelled,
         (Status::Pending, None) => &w.new_request,
         (Status::Pending, Some(_)) => &w.other_request,

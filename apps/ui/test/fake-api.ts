@@ -1,7 +1,7 @@
 import { type Api, ApiError, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
-import type { Shared, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
+import type { Shared, Takers, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
 import type { CalendarEvent } from "../src/core"
 import type { Disk, Saved } from "../src/disk"
 
@@ -145,6 +145,12 @@ export class FakeApi implements Api {
   shared?: TeamSetup
   teamCommands: (TeamCommand | TeamBookingCommand)[] = []
   teamPreviews: Shared[] = []
+  /** Who is free for a booking. */
+  free: Record<string, Partial<Takers>> = {}
+  async takers(_: string, team: string, of: string[]) {
+    this.#inTeam(team)
+    return of.map((id) => ({ id, people: [], someone: false, fixed: false, ...this.free[id] }))
+  }
   #inTeam(team: string) {
     this.#check()
     if (!this.view || !this.shared || this.view.id !== team) throw new ApiError("notFound")
@@ -167,6 +173,7 @@ export class FakeApi implements Api {
     if (command?.action === "rename") view.name = shared.team.name = command.name
     if (command?.action === "invite") view.invitations.push({ id: "i1", email: command.email, role: command.role, expires: "2027-01-01T00:00:00Z", undelivered: false })
     if (command?.action === "withdraw") view.invitations = view.invitations.filter(({ id }) => id !== command.id)
+    if (command?.action === "leave") this.view = this.shared = undefined
     if (command?.action === "remove") {
       view.members = view.members.filter(({ id }) => id !== command.id)
       shared.people = shared.people.filter(({ id }) => id !== command.id)
@@ -198,6 +205,11 @@ export class FakeApi implements Api {
     }
     if (command?.action === "deleteOffer") shared.offers = shared.offers.filter(({ offer }) => offer.id !== command.id)
     if (command?.action === "saveSchedule") shared.schedules = [...shared.schedules.filter(({ id }) => id !== command.schedule.id), command.schedule]
+    if (command?.action === "handOver") {
+      const to = shared.people.find(({ id }) => id === command.to)
+      if (!to) throw new ApiError("stale")
+      shared.bookings = shared.bookings.map((one) => (one.id === command.id ? { ...one, hostId: to.id, host: to.name } : one))
+    }
     if (command?.action === "accept") shared.bookings = shared.bookings.map((one) => (one.id === command.id ? { ...one, status: "accepted" } : one))
     return structuredClone(shared)
   }

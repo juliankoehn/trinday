@@ -358,6 +358,18 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         }
         let credentials = join_all(connections.iter().map(|connection| self.store.credential(access, connection.id, "disconnect"))).await;
         let deletes = self.identity.deletes();
+        // Until the account is gone nobody books them any more.
+        let (_, mut touched) = self.teams_left_behind(access).await?;
+        let (teams, turns) = loop {
+            let turns = self.counter.all_turns(touched.iter().copied()).await;
+            let (teams, now) = self.teams_left_behind(access).await?;
+            if now.is_subset(&touched) {
+                break (teams, turns);
+            }
+            // Someone joined while we waited.
+            touched = now;
+        };
+        let given = self.leave_behind(access, &teams).await?;
         let mut done = self.store.erase(access, &subject, deletes).await;
         for turn in 1..10 {
             // A change was saved at the same moment, here or in one of their teams.
@@ -366,6 +378,10 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
             done = self.store.erase(access, &subject, deletes).await;
+        }
+        drop(turns);
+        for visit in given {
+            self.spread(visit).await;
         }
         done?;
         // Other windows ask again and learn that the account is gone.
