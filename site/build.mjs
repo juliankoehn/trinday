@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto"
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { pages } from "./src/pages.mjs"
-import { APP, CODE, LINUX, logo } from "./src/parts.mjs"
+import { APP, CODE, LINUX, NEW, logo } from "./src/parts.mjs"
 import { HEIGHT, WIDTH, headline } from "./src/preview.mjs"
 
 const at = (path) => new URL(path, import.meta.url)
@@ -89,7 +89,7 @@ ${facts(lang, t, page)}<script type="module" src="${stamp("main.js")}"></script>
 <body>
 <header class="top"><div class="wrap">${brand}
 <nav aria-label="${t.menu}">${NAV.map(link).join("")}</nav>
-<details class="tongue"><summary aria-label="${t.languages}">${lang.toUpperCase()}</summary><div>${others}</div></details><a class="in" href="${APP}">${t.signIn}</a><a class="btn main" href="${APP}">${t.start}</a>
+<details class="tongue"><summary aria-label="${t.languages}">${lang.toUpperCase()}</summary><div>${others}</div></details><a class="in" href="${APP}">${t.signIn}</a><a class="btn main" href="${NEW}">${t.start}</a>
 <button class="burger" type="button" aria-label="${t.burger}" aria-expanded="false"><svg width="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.500 5h11M2.500 11h11"/></svg></button></div></header>
 <main>${body}</main>
 <footer><div class="wrap"><div>${brand}<p>${t.about}</p></div>
