@@ -30,7 +30,7 @@ const HOURS = [15, 10, 12.5, 9, 16, 14, 9, 9, 16.5]
 const air = (t) => AIR.map(([i, x, y, size, a, b, c]) => `<div class="air ${KINDS[i]}" style="left:${x}px;top:${y}px;transform:perspective(1100px) rotateX(${a}deg) rotateY(${b}deg) rotateZ(${c}deg) scale(${size})"><b>${t.events[i]}</b>${clock(HOURS[i])}</div>`).join("")
 
 /** The part of a page that each preview shows, how large, and the page if it is another one. */
-const SHOWN = { sync: [".pair", 1], family: [".pair", 1], outlook: [".pair", 1], booking: [".book", .82], calendly: [".book", .82], teams: [".crew", 1.15], prices: [".plans", .8], open: [".code", 1.5], security: [".sides", .92, "home"], processors: [".facts", .8] }
+const SHOWN = { sync: [".pair", 1], family: [".pair", 1], outlook: [".pair", 1], booking: [".book", .82], calendly: [".book", .82], freelancer: [".pair", 1], consultant: [".book", .82], teams: [".crew", 1.15], prices: [".plans", .8], open: [".code", 1.5], security: [".sides", .92, "home"], processors: [".facts", .8] }
 
 const preview = (t, all, key) => {
   const [part, size, from = key] = SHOWN[key] ?? []

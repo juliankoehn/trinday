@@ -263,8 +263,10 @@ mark { padding: 1px 6px; border-radius: 5px; background: #fde6cf; color: #7d4208
 
 /* The menu folds early, because other languages need more room. */
 /* The app itself. All views lie on each other, and the chosen one is on top. */
+.two + .acts, .pair + .acts { margin-top: 28px; }
 .shots { display: grid; margin-top: 28px; }
 .shot { grid-area: 1 / 1; margin: 0; opacity: 0; visibility: hidden; transform: translateY(14px) scale(.985); transition: opacity .28s, transform .6s var(--out), visibility 0s .28s; }
+.shot:only-child { opacity: 1; visibility: visible; transform: none; }
 .shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--lift); }
 .shot figcaption { margin-top: 24px; color: var(--mute); font-size: 17px; }
 .app:has([value="week"]:checked) [data-view="week"], .app:has([value="month"]:checked) [data-view="month"], .app:has([value="event"]:checked) [data-view="event"], .app:has([value="hours"]:checked) [data-view="hours"] { opacity: 1; visibility: visible; transform: none; transition: opacity .28s, transform .6s var(--out), visibility 0s; }
