@@ -10,8 +10,9 @@ use domain::{Call, Choices, Lang, Offer, PlaceKind, Schedule, Text, Visitor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::booking::{Booking, By, Entry, Free, Ledger, MOST_AHEAD, Range, Reach, Shown, Status, Ticket, Visit, Welcome, agree, reason};
+use crate::booking::{Booking, By, Entry, Fellow, Free, Ledger, MOST_AHEAD, Range, Reach, Shown, Status, Ticket, Visit, Welcome, agree, moved, reason};
 use crate::sync::{Provider, maker_of};
+use crate::together::{Meeting, Step, Swap, by_for, meet};
 use crate::team::{Role, Seat, Team};
 use crate::travel::{Spot, locate};
 use crate::{Access, Error, Identity, Service, Store, Versioned};
@@ -25,6 +26,9 @@ pub struct Shared {
     /// Since when each of them takes part. Only the store writes it.
     #[serde(skip)]
     pub since: BTreeMap<Uuid, DateTime<Utc>>,
+    /// Whose offer it is. Not part of what is saved either.
+    #[serde(skip)]
+    pub team: Uuid,
 }
 
 /// How a team looks to its guests.
@@ -52,10 +56,15 @@ pub struct Standing {
 }
 impl Standing {
     /// The offer as it is with this member. Without a calendar nobody can book it.
-    pub fn bind(&self, Shared { offer, who, .. }: &Shared) -> Offer {
-        let able = offer.places.iter().filter_map(|place| place.kind.call()).all(|call| self.provider.as_deref() == Some(maker_of(call)));
+    pub fn bind(&self, shared: &Shared) -> Offer {
+        let able = shared.offer.places.iter().filter_map(|place| place.kind.call()).all(|call| self.provider.as_deref() == Some(maker_of(call)));
+        let offer = self.bind_beside(shared);
+        Offer { calendar_id: offer.calendar_id.filter(|_| able), ..offer }
+    }
+    /// The same for someone who is there next to whoever leads. The link of a call comes from the latter.
+    fn bind_beside(&self, Shared { offer, who, .. }: &Shared) -> Offer {
         let schedule = who.schedule_id.or(self.schedule_id);
-        Offer { schedule_id: schedule.unwrap_or_default(), calendar_id: self.calendar_id.filter(|_| able && schedule.is_some() && !self.signed_out), ..offer.clone() }
+        Offer { schedule_id: schedule.unwrap_or_default(), calendar_id: self.calendar_id.filter(|_| schedule.is_some() && !self.signed_out), ..offer.clone() }
     }
 }
 
@@ -83,6 +92,8 @@ pub struct Given {
     pub offer: Option<Uuid>,
     pub start: DateTime<Utc>,
     pub at: DateTime<Utc>,
+    /// The booking this one follows. Together they are one appointment.
+    pub lead: Option<Uuid>,
     pub email: Text,
 }
 
@@ -127,6 +138,17 @@ pub struct Chosen {
 pub struct TeamBooking {
     #[serde(flatten)]
     pub booking: Booking,
+    pub host_id: Uuid,
+    pub host: Text,
+    /// Who else is there.
+    pub mates: Vec<Mate>,
+}
+
+/// Someone else at the same appointment, with the booking they have for it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mate {
+    pub id: Uuid,
     pub host_id: Uuid,
     pub host: Text,
 }
@@ -174,6 +196,14 @@ pub enum Settle {
     /// Without a name it goes to whoever's turn it is.
     HandOver { id: Uuid, #[serde(default)] to: Option<Uuid> },
     Cancel { id: Uuid },
+    /// The others who are there do it without them.
+    GoOn { id: Uuid },
+}
+impl Settle {
+    fn id(&self) -> Uuid {
+        let (Self::HandOver { id, .. } | Self::Cancel { id } | Self::GoOn { id }) = self;
+        *id
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -184,6 +214,7 @@ pub struct Taker {
 
 /// Who could take over a booking.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Takers {
     pub id: Uuid,
     /// Everyone who is free then. Only for administrators.
@@ -192,6 +223,8 @@ pub struct Takers {
     pub someone: bool,
     /// Whoever has it changed the event, so only they can take it apart.
     pub fixed: bool,
+    /// Whether the others who are there can do it without whoever has it.
+    pub goes_on: bool,
 }
 
 /// An offer that is not saved yet.
@@ -237,16 +270,32 @@ struct Gift<'a> {
 }
 
 /// Someone who takes part in an offer.
-struct Able {
+struct Part {
     host: Host,
     visit: Visit,
     name: Text,
-    ledger: Ledger,
+    /// Is there every time instead of taking turns.
+    always: bool,
+}
+/// The same with all that decides when they are free.
+pub(crate) struct Able {
+    pub host: Host,
+    pub visit: Visit,
+    pub name: Text,
+    pub always: bool,
+    pub ledger: Ledger,
 }
 impl Able {
+    /// The same for someone who is there next to whoever leads.
+    pub(crate) fn beside(&self, shared: &Shared) -> Option<Offer> {
+        Some(self.ledger.seats.iter().find(|seat| seat.face.team == shared.team)?.bind_beside(shared)).filter(|offer| offer.calendar_id.is_some())
+    }
+    fn offer_as(&self, shared: &Shared, leads: bool) -> Option<Offer> {
+        if leads { self.offer(shared) } else { self.beside(shared) }
+    }
     /// Nothing when they cannot be booked at all.
-    fn offer(&self, shared: &Shared, team: Uuid) -> Option<Offer> {
-        let seat = self.ledger.seats.iter().find(|seat| seat.face.team == team)?;
+    pub(crate) fn offer(&self, shared: &Shared) -> Option<Offer> {
+        let seat = self.ledger.seats.iter().find(|seat| seat.face.team == shared.team)?;
         Some(seat.bind(shared)).filter(|offer| offer.calendar_id.is_some())
     }
 }
@@ -255,14 +304,23 @@ impl Shop {
     fn offer(&self, slug: &str) -> Result<&Shared, Error> {
         self.offers.iter().find(|shared| shared.offer.active && shared.offer.slug == slug).ok_or(Error::NotFound)
     }
-    /// Who takes turns, in the order that decides when nothing else does.
-    fn hosts(&self, shared: &Shared) -> Vec<(Host, Visit, Text)> {
-        self.people.iter().filter_map(|person| self.host(shared, person, shared.who.turn(person.id)?)).take(MOST_HOSTS).collect()
+    /// Who takes part, in the order that decides when nothing else does. Those who are there every time come first.
+    fn hosts(&self, shared: &Shared) -> Vec<Part> {
+        let mut all: Vec<Part> = self.people.iter().filter_map(|person| self.host(shared, person, shared.who.turn(person.id)?)).collect();
+        all.sort_by_key(|part| !part.always);
+        all.truncate(MOST_HOSTS);
+        all
     }
-    fn host(&self, shared: &Shared, person: &Person, turn: Turn) -> Option<(Host, Visit, Text)> {
+    fn host(&self, shared: &Shared, person: &Person, turn: Turn) -> Option<Part> {
         // Who left and came back starts anew.
         let since = shared.since.get(&person.id).map_or(person.since, |since| *since.max(&person.since));
-        Some((Host { id: person.id, priority: turn.priority, share: turn.share, since }, person.visit?, person.name.clone()))
+        let host = Host { id: person.id, priority: turn.priority, share: turn.share, since };
+        Some(Part { host, visit: person.visit?, name: person.name.clone(), always: turn.always })
+    }
+    /// Whether everyone who has to be there can be booked: all who are there every time, and one of the others if there are any.
+    fn is_complete(&self, shared: &Shared) -> bool {
+        let (always, turning): (Vec<_>, Vec<_>) = self.people.iter().filter_map(|person| Some((shared.who.turn(person.id)?.always, person.visit.is_some()))).partition(|(always, _)| *always);
+        always.iter().all(|(_, seated)| *seated) && (turning.is_empty() || turning.iter().any(|(_, seated)| *seated))
     }
 }
 
@@ -312,8 +370,13 @@ fn as_held(ledger: &Ledger, booking: &Booking) -> Booking {
     }
 }
 
-fn is_fixed(ledger: &Ledger, booking: &Booking) -> bool {
+pub(crate) fn is_fixed(ledger: &Ledger, booking: &Booking) -> bool {
     ledger.event_of(booking).is_some_and(|event| event.locked.is_some() || event.rule.is_some())
+}
+
+/// Whether someone who is there too can take the lead. Their own event goes then, so nothing of theirs may be in it.
+fn can_lead(able: &Able, lead: Uuid) -> bool {
+    !able.ledger.bookings.iter().any(|own| own.lead_id == Some(lead) && is_fixed(&able.ledger, own))
 }
 
 impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
@@ -378,7 +441,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 if seat.role() != Role::Admin && !own {
                     return Err(Error::Refused);
                 }
-                self.decide(holder.ok_or(Error::NotFound)?, id, status, why, if own { By::Host } else { By::Team }).await?;
+                self.decide(holder.ok_or(Error::NotFound)?, id, status, why, if own { By::Host } else { By::Team }, seat.user_id()).await?;
             }
             None => self.store.set_team_up(seat, workspace, &command).await?,
         }
@@ -392,12 +455,12 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if seat.role() != Role::Admin {
             return Err(Error::Refused);
         }
-        shared.offer.active = true;
+        (shared.offer.active, shared.team) = (true, team);
         if shared.offer.validate().is_err() || !shared.who.is_valid() {
             return Err(Error::Invalid);
         }
         let shop = self.store.shop(team).await?;
-        self.shared_times(&shop, team, &shared, &range, Utc::now(), Some(seat.user_id())).await
+        self.shared_times(&shop, &shared, &range, Utc::now(), Some(seat.user_id())).await
     }
 
     pub(crate) async fn team_welcome(&self, team: Uuid) -> Result<Welcome, Error> {
@@ -407,56 +470,58 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     pub(crate) async fn team_free(&self, team: Uuid, slug: &str, range: &Range, now: DateTime<Utc>) -> Result<Free, Error> {
         let shop = self.store.shop(team).await?;
-        self.shared_times(&shop, team, shop.offer(slug)?, range, now, None).await
+        self.shared_times(&shop, shop.offer(slug)?, range, now, None).await
     }
 
     /// Everyone who takes part, with all that decides when they are free.
     async fn ables(&self, shop: &Shop, shared: &Shared, now: DateTime<Utc>) -> Result<Vec<Able>, Error> {
         self.seated(shop.hosts(shared), now).await
     }
-    async fn seated(&self, hosts: Vec<(Host, Visit, Text)>, now: DateTime<Utc>) -> Result<Vec<Able>, Error> {
+    async fn seated(&self, parts: Vec<Part>, now: DateTime<Utc>) -> Result<Vec<Able>, Error> {
         let mut all = vec![];
-        for (host, visit, name) in hosts {
-            all.push(Able { host, visit, name, ledger: self.store.ledger(visit, now, true).await? });
+        for Part { host, visit, name, always } in parts {
+            all.push(Able { host, visit, name, always, ledger: self.store.ledger(visit, now, true).await? });
         }
         Ok(all)
     }
 
-    /// When at least one of them is free. Nobody learns who.
-    async fn shared_times(&self, shop: &Shop, team: Uuid, shared: &Shared, asked: &Range, now: DateTime<Utc>, asks: Option<Uuid>) -> Result<Free, Error> {
+    /// When enough of them are free. Nobody learns who.
+    async fn shared_times(&self, shop: &Shop, shared: &Shared, asked: &Range, now: DateTime<Utc>, asks: Option<Uuid>) -> Result<Free, Error> {
         let minutes = shared.offer.length(asked.minutes).map_err(|_| Error::Invalid)?;
         let range = asked.checked()?;
-        let (mut slots, mut reached, mut nobody) = (BTreeSet::new(), None::<Reach>, true);
-        for mut able in self.ables(shop, shared, now).await? {
-            let Some(mut offer) = able.offer(shared, team) else { continue };
-            nobody = false;
-            if asks.is_some_and(|asks| asks != able.host.id) {
-                offer.travel = None;
-            }
+        let mut ables = if shop.is_complete(shared) { self.ables(shop, shared, now).await? } else { vec![] };
+        for able in &mut ables {
             // The breaks of a draft also count around what is booked already.
+            let Some(offer) = able.beside(shared) else { continue };
             for saved in able.ledger.shared.iter_mut().filter(|saved| saved.id == offer.id) {
                 *saved = offer.clone();
             }
-            let (reach, there) = able.ledger.reach(&offer, asked.place, &asked.detail)?;
-            let found = if reach == Reach::Unknown { vec![] } else { able.ledger.free(&offer, minutes, there.as_ref(), None, now, range)? };
-            let reach = if reach == Reach::Far && !found.is_empty() { Reach::Fine } else { reach };
-            reached = Some(reached.map_or(reach, |before| before.min(reach)));
-            slots.extend(found);
         }
-        Ok(Free { name: shop.name.clone(), offer: Shown::new(&shared.offer), slots: slots.into_iter().collect(), mail: self.mails, reach: reached.unwrap_or(Reach::Fine), nobody })
+        let meeting = meet(&ables, |able, leads, among| {
+            let Some(mut offer) = able.offer_as(shared, leads) else { return Ok(None) };
+            if asks.is_some_and(|asks| asks != able.host.id) {
+                offer.travel = None;
+            }
+            let (reach, there) = able.ledger.reach(&offer, asked.place, &asked.detail)?;
+            let found = if reach == Reach::Unknown { vec![] } else { able.ledger.free_among(&offer, minutes, there.as_ref(), None, now, range, among)? };
+            Ok(Some((if reach == Reach::Far && !found.is_empty() { Reach::Fine } else { reach }, found)))
+        })?;
+        let nobody = meeting.is_none();
+        let (slots, reach) = meeting.map_or((vec![], Reach::Fine), |meeting| (meeting.slots, meeting.reach));
+        Ok(Free { name: shop.name.clone(), offer: Shown::new(&shared.offer), slots, mail: self.mails, reach, nobody, privacy: self.privacy.clone() })
     }
 
-    /// Whose turn it is among those who are free.
-    fn whose_turn(&self, team: Uuid, shared: &Shared, ables: &[Able], free: &[Uuid], start: DateTime<Utc>, except: Option<Uuid>, given: &[Given]) -> Option<Uuid> {
+    /// Whose turn it is among those who are free. `except` is a booking that moves or changes hands.
+    fn whose_turn(&self, shared: &Shared, ables: &[Able], free: &[Uuid], start: DateTime<Utc>, except: Option<Uuid>, given: &[Given]) -> Option<Uuid> {
         let now = Utc::now();
         // One zone for all of them, or the month would depend on whose turn it is.
         let tz = ables.iter().find_map(|able| {
-            let offer = able.offer(shared, team)?;
+            let offer = able.beside(shared)?;
             able.ledger.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).map(|schedule| schedule.tz.clone())
         });
         let tz = tz.unwrap_or_else(|| "UTC".into());
-        let taken: Vec<Taken> = given.iter().filter(|one| Some(one.id) != except && counts(shared, one, start, now, &tz)).map(|one| Taken { host: one.host, at: one.at }).collect();
-        let hosts: Vec<Host> = ables.iter().map(|able| able.host).collect();
+        let taken: Vec<Taken> = given.iter().filter(|one| except.is_none_or(|except| one.id != except && one.lead != Some(except)) && counts(shared, one, start, now, &tz)).map(|one| Taken { host: one.host, at: one.at }).collect();
+        let hosts: Vec<Host> = ables.iter().filter(|able| !able.always).map(|able| able.host).collect();
         share::next(&hosts, free, &taken)
     }
 
@@ -474,98 +539,181 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let shop = self.store.shop(team).await?;
         let shared = shop.offer(slug)?;
         // From here on nobody else gives away the time of any of them, also not on their own page or with another team.
-        let turns = self.counter.all_turns(shop.hosts(shared).iter().map(|(_, visit, _)| visit.workspace_id()).chain([team])).await;
+        let turns = self.counter.all_turns(shop.hosts(shared).iter().map(|part| part.visit.workspace_id()).chain([team])).await;
         let now = Utc::now();
         if let Some((visit, id)) = self.store.visit_with(key).await? {
             let ledger = self.store.ledger(visit, now, true).await?;
             let booking = self.store.booking(visit, id).await?.filter(|booking| booking.team_id == Some(team));
-            return Ok(ledger.ticket(&booking.ok_or(Error::Stale)?, self.mails));
+            return self.ticket(&ledger, &booking.ok_or(Error::Stale)?).await;
         }
         let agreed = agree(&shared.offer, choices, &mut visitor)?;
-        let mut ables = self.ables(&shop, shared, now).await?;
-        let mut free = vec![];
-        for able in &ables {
-            let Some(offer) = able.offer(shared, team) else { continue };
+        let ables = if shop.is_complete(shared) { self.ables(&shop, shared, now).await? } else { vec![] };
+        let end = start.checked_add_signed(TimeDelta::minutes(1)).ok_or(Error::Stale)?;
+        let meeting = meet(&ables, |able, leads, among| {
+            let Some(offer) = able.offer_as(shared, leads) else { return Ok(None) };
             let (reach, there) = able.ledger.reach(&offer, choices.place, &choices.detail)?;
             match reach {
-                Reach::Unasked => return Err(Error::Invalid),
-                Reach::Unknown => {}
-                _ if able.ledger.is_free(&offer, agreed.minutes, there.as_ref(), None, now, start)? => free.push(able.host.id),
-                _ => {}
+                Reach::Unasked => Err(Error::Invalid),
+                Reach::Unknown => Ok(Some((reach, vec![]))),
+                _ => Ok(Some((reach, able.ledger.free_among(&offer, agreed.minutes, there.as_ref(), None, now, (start, end), among)?))),
             }
-        }
-        if free.is_empty() {
-            return Err(Error::Stale);
-        }
+        })?;
+        let meeting = meeting.filter(|meeting| meeting.slots.contains(&start)).ok_or(Error::Stale)?;
         let given = self.all_given(team, shared, start).await?;
-        let ahead: Vec<_> = given.iter().filter(|one| one.start > now && one.email == visitor.email).collect();
+        let ahead: Vec<_> = given.iter().filter(|one| one.lead.is_none() && one.start > now && one.email == visitor.email).collect();
         let same = ahead.iter().filter(|one| one.offer == Some(shared.offer.id)).count();
         if ahead.len() >= MOST_AHEAD || shared.offer.per_guest.is_some_and(|most| same >= most.into()) {
             return Err(Error::Refused);
         }
         self.counter.pages.take(team)?;
-        let chosen = self.whose_turn(team, shared, &ables, &free, start, None, &given).ok_or(Error::Stale)?;
-        let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
-        let mut able = ables.swap_remove(place);
-        let offer = able.offer(shared, team).ok_or(Error::Stale)?;
-        let mut booking = Booking { team_id: Some(team), host_name: able.name.clone(), ..Booking::new(&offer, visitor, agreed, start) };
-        let event = if offer.confirm { None } else { Some(able.ledger.event_for(&offer, &booking)?) };
+        let (host, beside) = self.those_who_come(shared, &ables, &meeting, start, None, &given)?;
+        let offer = host.offer(shared).ok_or(Error::Stale)?;
+        let mut booking = Booking { team_id: Some(team), host_name: host.name.clone(), ..Booking::new(&offer, visitor, agreed, start) };
+        let event = if offer.confirm { None } else { Some(host.ledger.event_for(&offer, &booking)?) };
         booking.event_id = event.as_ref().map(|event| event.id);
-        let entry = Entry { booking: &booking, key: Some(key), event: event.as_ref(), gone: None, by: By::Guest };
-        match self.store.enter(able.visit, entry).await {
-            // They just left the team, or took their calendar away.
+        let mut steps = vec![Step { visit: host.visit, booking: booking.clone(), key: Some(key.to_owned()), event, gone: None, by: By::Guest }];
+        for able in beside {
+            steps.push(Step::joining(able, &able.beside(shared).ok_or(Error::Stale)?, &booking, By::Guest)?);
+        }
+        match self.write(&steps).await {
+            // Someone just left the team, or took their calendar away.
             Err(Error::NotFound) => return Err(Error::Stale),
             done => done?,
         }
         drop(turns);
-        able.ledger.events.extend(event);
-        self.spread(able.visit).await;
-        Ok(able.ledger.ticket(&booking, self.mails))
+        self.spread_all(steps.iter().map(|step| step.visit)).await;
+        let ledger = self.store.ledger(host.visit, now, false).await?;
+        self.ticket(&ledger, &booking).await
+    }
+
+    /// Whoever leads, and who else is there: all who always are, and the one whose turn it is.
+    fn those_who_come<'a>(&self, shared: &Shared, ables: &'a [Able], meeting: &Meeting<'a>, start: DateTime<Utc>, except: Option<Uuid>, given: &[Given]) -> Result<(&'a Able, Vec<&'a Able>), Error> {
+        let turning = if ables.iter().all(|able| able.always) {
+            None
+        } else {
+            let chosen = self.whose_turn(shared, ables, &meeting.turning, start, except, given).ok_or(Error::Stale)?;
+            Some(ables.iter().find(|able| able.host.id == chosen).ok_or(Error::Stale)?)
+        };
+        match meeting.lead {
+            Some(lead) => Ok((lead, meeting.beside.iter().copied().chain(turning).collect())),
+            None => Ok((turning.ok_or(Error::Stale)?, vec![])),
+        }
     }
 
     /// Those of a team who could take a booking of theirs, and the booking itself. Whoever has it comes with them.
     async fn takers<'a>(&self, shop: &'a Shop, visit: Visit, booking: &Booking) -> Result<(&'a Shared, Vec<Able>), Error> {
         let shared = shop.offers.iter().find(|shared| shared.offer.active && Some(shared.offer.id) == booking.offer_id).ok_or(Error::NotFound)?;
-        if shared.who.moving != Moving::Always {
-            return Ok((shared, self.ables(shop, shared, Utc::now()).await?));
+        let own = shared.who.turn(visit.user_id());
+        // Someone who is always there has nobody to change with.
+        if shared.who.moving != Moving::Always && own.is_none_or(|turn| !turn.always) {
+            let turning = shop.hosts(shared).into_iter().filter(|part| !part.always).collect();
+            return Ok((shared, self.seated(turning, Utc::now()).await?));
         }
         // Also when they no longer take new ones.
         let holder = shop.people.iter().find(|person| person.visit.is_some_and(|own| own.workspace_id() == visit.workspace_id()));
-        let holder = holder.and_then(|person| shop.host(shared, person, shared.who.turn(person.id).unwrap_or_else(|| Turn::usual(person.id))));
+        let holder = holder.and_then(|person| shop.host(shared, person, Turn { always: false, ..shared.who.turn(person.id).unwrap_or_else(|| Turn::usual(person.id)) }));
         Ok((shared, self.seated(holder.into_iter().collect(), Utc::now()).await?))
     }
 
-    /// Who of them is free then. The time of the booking itself is free for whoever has it.
-    fn free_for(&self, able: &Able, shared: &Shared, team: Uuid, visit: Visit, booking: &Booking, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
-        let Some(offer) = able.offer(shared, team) else { return Ok(vec![]) };
-        let own = able.visit.workspace_id() == visit.workspace_id();
-        let there = able.ledger.spot_of(booking, &offer);
-        able.ledger.free(&offer, booking.minutes(&offer), there.as_ref(), own.then_some(booking), Utc::now(), range)
+    /// When they can have a booking of the team, as whoever leads it or not. What they have of it already counts as free. Nothing for
+    /// someone who cannot be booked.
+    fn free_for(&self, able: &Able, shared: &Shared, booking: &Booking, range: (DateTime<Utc>, DateTime<Utc>), leads: bool, among: Option<&[DateTime<Utc>]>) -> Result<Option<Vec<DateTime<Utc>>>, Error> {
+        let Some(offer) = able.offer_as(shared, leads) else { return Ok(None) };
+        let lead = booking.lead_id.unwrap_or(booking.id);
+        let own = able.ledger.bookings.iter().find(|one| one.counts() && (one.id == lead || one.lead_id == Some(lead)));
+        let there = able.ledger.spot_of(own.unwrap_or(booking), &offer);
+        able.ledger.free_among(&offer, booking.minutes(&offer), there.as_ref(), own, Utc::now(), range, among).map(Some)
+    }
+
+    /// Those who have a booking together, whoever leads first, and those who could take the place of the one by turns, who comes along
+    /// with them. Nobody when whoever leads cannot be booked any more.
+    async fn circle<'a>(&self, shop: &Shop, shared: &Shared, visit: Visit, fellows: &'a [Fellow]) -> Result<(Vec<Able>, Option<&'a Fellow>), Error> {
+        let turning = fellows.iter().find(|fellow| {
+            let known = shop.people.iter().any(|person| person.id == fellow.visit.user_id() && person.visit.is_some());
+            known && shared.who.moving != Moving::Always && !shared.who.turn(fellow.visit.user_id()).is_some_and(|turn| turn.always)
+        });
+        let is_turning = |id| turning.is_some_and(|fellow| fellow.visit.user_id() == id);
+        let mut parts = vec![];
+        for person in &shop.people {
+            let inside = person.id == visit.user_id() || fellows.iter().any(|fellow| fellow.visit.user_id() == person.id);
+            let turn = shared.who.turn(person.id);
+            let always = inside && !is_turning(person.id);
+            let could = turning.is_some() && turn.is_some_and(|turn| !turn.always);
+            if always || is_turning(person.id) || could {
+                parts.extend(shop.host(shared, person, Turn { always, ..turn.unwrap_or_else(|| Turn::usual(person.id)) }));
+            }
+        }
+        parts.sort_by_key(|part| (part.host.id != visit.user_id(), !part.always));
+        let ables = self.seated(parts, Utc::now()).await?;
+        let leads = ables.first().is_some_and(|able| able.host.id == visit.user_id() && able.offer(shared).is_some());
+        Ok((if leads { ables } else { vec![] }, turning))
     }
 
     pub(crate) async fn team_slots(&self, team: Uuid, visit: Visit, id: Uuid, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Vec<DateTime<Utc>>, Error> {
         let booking = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?;
         let shop = self.store.shop(team).await?;
         let (shared, ables) = self.takers(&shop, visit, &booking).await?;
+        let fellows = self.store.party(id).await?;
+        if !fellows.is_empty() {
+            let (ables, _) = self.circle(&shop, shared, visit, &fellows).await?;
+            return Ok(self.meeting_for(&ables, shared, &booking, range)?.map_or(vec![], |meeting| meeting.slots));
+        }
         let mut slots = BTreeSet::new();
         for able in &ables {
-            slots.extend(self.free_for(able, shared, team, visit, &booking, range)?);
+            slots.extend(self.free_for(able, shared, &booking, range, true, None)?.unwrap_or_default());
         }
         Ok(slots.into_iter().collect())
+    }
+
+    fn meeting_for<'a>(&self, ables: &'a [Able], shared: &Shared, booking: &Booking, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Option<Meeting<'a>>, Error> {
+        meet(ables, |able, leads, among| Ok(self.free_for(able, shared, booking, range, leads, among)?.map(|slots| (Reach::Fine, slots))))
+    }
+
+    /// Moves it for all who are there. The one by turns may be another one afterwards, if the rules say so. The caller keeps everyone
+    /// else away.
+    async fn move_all(&self, shop: &Shop, shared: &Shared, visit: Visit, booking: &Booking, fellows: &[Fellow], start: DateTime<Utc>) -> Result<(Ledger, Booking, Vec<Visit>), Error> {
+        let (ables, turning) = self.circle(shop, shared, visit, fellows).await?;
+        let end = start.checked_add_signed(TimeDelta::minutes(1)).ok_or(Error::Stale)?;
+        let meeting = self.meeting_for(&ables, shared, booking, (start, end))?.filter(|meeting| meeting.slots.contains(&start)).ok_or(Error::Stale)?;
+        let swap = match turning {
+            Some(fellow) => {
+                let now = fellow.visit.user_id();
+                let stays = meeting.turning.contains(&now) && shared.who.moving != Moving::Anew;
+                let given = self.all_given(shared.team, shared, start).await?;
+                let next = if stays { Some(now) } else { self.whose_turn(shared, &ables, &meeting.turning, start, Some(booking.id), &given) };
+                let next = next.ok_or(Error::Stale)?;
+                ables.iter().find(|able| able.host.id == next && next != now).map(|able| Swap { out: fellow.id, able, shared })
+            }
+            None => None,
+        };
+        match self.rebook_within(visit, booking.id, By::Guest, None, swap, |ledger, booking| moved(ledger, booking, start)).await {
+            // Whoever takes it just left the team.
+            Err(Error::NotFound) => Err(Error::Stale),
+            done => done,
+        }
     }
 
     /// Gives it to someone else when the rules say so. Nothing when it stays with whoever has it.
     pub(crate) async fn team_move(&self, team: Uuid, visit: Visit, id: Uuid, start: DateTime<Utc>, key: &str) -> Result<Option<(Ledger, Booking)>, Error> {
         let shop = self.store.shop(team).await?;
         let everyone = shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id());
-        let turns = self.counter.all_turns(everyone.chain([team, visit.workspace_id()])).await;
+        let there = self.store.party(id).await?.into_iter().map(|fellow| fellow.visit.workspace_id());
+        let turns = self.counter.all_turns(everyone.chain(there).chain([team, visit.workspace_id()])).await;
         let booking = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?;
+        let fellows = self.store.party(id).await?;
+        if !fellows.is_empty() {
+            let shared = shop.offers.iter().find(|shared| shared.offer.active && Some(shared.offer.id) == booking.offer_id).ok_or(Error::NotFound)?;
+            let (ledger, next, touched) = self.move_all(&shop, shared, visit, &booking, &fellows, start).await?;
+            drop(turns);
+            self.spread_all(touched.into_iter()).await;
+            return Ok(Some((ledger, next)));
+        }
         let (shared, mut ables) = self.takers(&shop, visit, &booking).await?;
         let now = Utc::now();
         let end = start.checked_add_signed(TimeDelta::minutes(1)).ok_or(Error::Stale)?;
         let mut free = vec![];
         for able in &ables {
-            if self.free_for(able, shared, team, visit, &booking, (start, end))?.contains(&start) {
+            if self.free_for(able, shared, &booking, (start, end), true, None)?.is_some_and(|slots| slots.contains(&start)) {
                 free.push(able.host.id);
             }
         }
@@ -574,7 +722,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Err(Error::Stale);
         }
         let stays = holder.is_some_and(|holder| free.contains(&holder)) && shared.who.moving != Moving::Anew;
-        let chosen = if stays { holder } else { self.whose_turn(team, shared, &ables, &free, start, Some(id), &self.all_given(team, shared, start).await?) };
+        let chosen = if stays { holder } else { self.whose_turn(shared, &ables, &free, start, Some(id), &self.all_given(team, shared, start).await?) };
         let chosen = chosen.ok_or(Error::Stale)?;
         if holder == Some(chosen) {
             return Ok(None);
@@ -582,7 +730,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
         let able = ables.swap_remove(place);
         let to = able.visit;
-        let offer = able.offer(shared, team).ok_or(Error::Stale)?;
+        let offer = able.offer(shared).ok_or(Error::Stale)?;
         let end = start + TimeDelta::minutes(booking.minutes(&offer).into());
         let status = if offer.confirm { Status::Pending } else { Status::Accepted };
         let next = Booking { start, end, status, ..booking.clone() };
@@ -620,8 +768,12 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let shop = self.store.shop(team).await?;
         let everyone = shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id());
         let turns = self.counter.all_turns(everyone.chain([team, from.workspace_id()])).await;
+        let lead = self.store.booking(from, id).await?.and_then(|booking| booking.lead_id);
         let given = self.hand_within(&shop, team, from, id, to, actor, false).await?.ok_or(Error::Stale)?;
         drop(turns);
+        if let Some(lead) = lead {
+            self.knows_beside(lead, actor).await?;
+        }
         self.spread(from).await;
         self.spread(given).await;
         Ok(())
@@ -639,31 +791,68 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let shared = &as_booked(shared, &booking);
         let turn = |person: &Person| match to {
             Some(to) => (to == person.id).then(|| Turn::usual(to)),
-            None => shared.who.turn(person.id),
+            // Those who are always there take no turns.
+            None => shared.who.turn(person.id).filter(|turn| !turn.always),
         };
-        let others = shop.people.iter().filter(|person| person.id != from.user_id());
+        let lead = booking.lead_id.unwrap_or(id);
+        let there = self.all_there(from, lead, booking.lead_id.is_some()).await?;
+        let others = shop.people.iter().filter(|person| !there.contains(&person.id));
         let mut ables = self.seated(others.filter_map(|person| shop.host(shared, person, turn(person)?)).collect(), Utc::now()).await?;
         let mut free = vec![];
         for able in &ables {
-            if self.is_free_for(able, shared, team, from, &booking)? {
+            if self.is_free_for(able, shared, &booking)? {
                 free.push(able.host.id);
             }
         }
         let given = self.all_given(team, shared, booking.start).await?;
-        let Some(chosen) = self.whose_turn(team, shared, &ables, &free, booking.start, Some(id), &given) else { return Ok(None) };
+        let Some(chosen) = self.whose_turn(shared, &ables, &free, booking.start, Some(lead), &given) else { return Ok(None) };
         let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
         let able = ables.swap_remove(place);
         let visit = able.visit;
-        let offer = able.offer(shared, team).ok_or(Error::Stale)?;
+        let offer = able.offer_as(shared, booking.lead_id.is_none()).ok_or(Error::Stale)?;
         let by = if to == Some(actor) { By::Host } else { By::Team };
         let left = if from.user_id() == actor { By::Host } else { By::Team };
         self.give(able, &offer, Gift { from, next: booking.clone(), booking: &booking, key: None, by, left, anyway }).await?;
         Ok(Some(visit))
     }
 
-    fn is_free_for(&self, able: &Able, shared: &Shared, team: Uuid, from: Visit, booking: &Booking) -> Result<bool, Error> {
+    /// Everyone who has an appointment of the team together with `from`.
+    async fn all_there(&self, from: Visit, lead: Uuid, follows: bool) -> Result<BTreeSet<Uuid>, Error> {
+        let leads = if follows { self.store.visit_about(lead).await? } else { None };
+        Ok(self.store.party(lead).await?.iter().map(|fellow| fellow.visit).chain(leads).chain([from]).map(|visit| visit.user_id()).collect())
+    }
+
+    /// Lets the others go on without one of them. Whoever leads gives that to the first who can. Says who has something new by that, and
+    /// nothing when there is nobody. The caller keeps everyone else away.
+    async fn go_on(&self, shop: &Shop, team: Uuid, from: Visit, id: Uuid, actor: Uuid, anyway: bool) -> Result<Option<Visit>, Error> {
+        let booking = self.store.booking(from, id).await?.filter(|booking| booking.team_id == Some(team)).ok_or(Error::NotFound)?;
+        if !booking.is_ahead(Utc::now()) {
+            return Ok(None);
+        }
+        let left = by_for(By::Team, Some(actor), from.user_id());
+        if booking.lead_id.is_some() {
+            let ledger = self.store.ledger(from, Utc::now(), false).await?;
+            self.write(&[Step::leaving(from, &ledger, &booking, Text::default(), left)]).await?;
+            return Ok(Some(from));
+        }
+        let Some(shared) = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id) else { return Ok(None) };
+        let shared = &as_booked(shared, &booking);
+        for fellow in self.store.party(id).await? {
+            let person = shop.people.iter().find(|person| person.id == fellow.visit.user_id());
+            let Some(part) = person.and_then(|person| shop.host(shared, person, Turn::usual(person.id))) else { continue };
+            for able in self.seated(vec![part], Utc::now()).await? {
+                let Some(offer) = able.offer(shared).filter(|_| can_lead(&able, id)) else { continue };
+                let (visit, by) = (able.visit, by_for(By::Team, Some(actor), able.host.id));
+                self.give(able, &offer, Gift { from, next: booking.clone(), booking: &booking, key: None, by, left, anyway }).await?;
+                return Ok(Some(visit));
+            }
+        }
+        Ok(None)
+    }
+
+    fn is_free_for(&self, able: &Able, shared: &Shared, booking: &Booking) -> Result<bool, Error> {
         let range = (booking.start, booking.start + TimeDelta::minutes(1));
-        Ok(self.free_for(able, shared, team, from, booking, range)?.contains(&booking.start))
+        Ok(self.free_for(able, shared, booking, range, booking.lead_id.is_none(), None)?.is_some_and(|slots| slots.contains(&booking.start)))
     }
 
     /// Who could take over these bookings. Members only ask about their own, and never learn who it would be.
@@ -679,7 +868,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         for person in &shop.people {
             let Some(visit) = person.visit else { continue };
             let host = Host { id: person.id, priority: Default::default(), share: 100, since: person.since };
-            ables.push(Able { host, visit, name: person.name.clone(), ledger: self.store.ledger(visit, now, true).await? });
+            ables.push(Able { host, visit, name: person.name.clone(), always: false, ledger: self.store.ledger(visit, now, true).await? });
         }
         let mut all = vec![];
         for id in of {
@@ -697,12 +886,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 }
             };
             let (fixed, booking) = (is_fixed(ledger, &booking), as_held(ledger, &booking));
-            let mut takers = Takers { id, people: vec![], someone: false, fixed };
+            let mut takers = Takers { id, people: vec![], someone: false, fixed, goes_on: booking.lead_id.is_some() && !fixed };
+            let there = self.all_there(from, booking.lead_id.unwrap_or(id), booking.lead_id.is_some()).await?;
             let shared = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id).map(|shared| as_booked(shared, &booking));
             if let Some(shared) = shared.filter(|_| !fixed) {
-                for able in ables.iter().filter(|able| able.host.id != from.user_id()) {
-                    if self.is_free_for(able, &shared, team, from, &booking)? {
-                        takers.someone |= shared.who.turn(able.host.id).is_some();
+                for able in &ables {
+                    if there.contains(&able.host.id) {
+                        takers.goes_on |= able.host.id != from.user_id() && able.offer(&shared).is_some() && can_lead(able, id);
+                    } else if self.is_free_for(able, &shared, &booking)? {
+                        takers.someone |= shared.who.turn(able.host.id).is_some_and(|turn| !turn.always);
                         takers.people.extend(admin.then(|| Taker { id: able.host.id, name: able.name.clone() }));
                     }
                 }
@@ -722,7 +914,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Err(Error::Refused);
         }
         // Nothing may be given away or called off when it would not be enough.
-        let settled = |id: &Uuid| open.iter().any(|(Settle::HandOver { id: one, .. } | Settle::Cancel { id: one })| one == id);
+        let settled = |id: &Uuid| open.iter().any(|one| one.id() == *id);
         for id in self.store.open_of(seat.team_id(), person).await?.iter().filter(|id| !settled(id)) {
             let Some(from) = self.store.holder(seat.team_id(), *id).await? else { continue };
             let Some(booking) = self.store.booking(from, *id).await? else { continue };
@@ -731,15 +923,26 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
         }
         for one in open {
-            let (Settle::HandOver { id, .. } | Settle::Cancel { id }) = one;
-            let Some(from) = self.store.holder(seat.team_id(), *id).await?.filter(|holder| holder.user_id() == person) else { continue };
-            let Some(booking) = self.store.booking(from, *id).await?.filter(|booking| booking.is_ahead(Utc::now())) else { continue };
+            let id = one.id();
+            let Some(from) = self.store.holder(seat.team_id(), id).await?.filter(|holder| holder.user_id() == person) else { continue };
+            let Some(booking) = self.store.booking(from, id).await?.filter(|booking| booking.is_ahead(Utc::now())) else { continue };
             match one {
-                Settle::HandOver { to, .. } => self.hand(seat.team_id(), from, *id, *to, seat.user_id()).await?,
+                Settle::HandOver { to, .. } => self.hand(seat.team_id(), from, id, *to, seat.user_id()).await?,
+                Settle::GoOn { .. } => {
+                    let shop = self.store.shop(seat.team_id()).await?;
+                    let everyone = shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id());
+                    let turns = self.counter.all_turns(everyone.chain([seat.team_id(), from.workspace_id()])).await;
+                    let next = self.go_on(&shop, seat.team_id(), from, id, seat.user_id(), false).await?.ok_or(Error::Stale)?;
+                    drop(turns);
+                    if let Some(lead) = booking.lead_id {
+                        self.knows_beside(lead, seat.user_id()).await?;
+                    }
+                    self.spread_all([from, next].into_iter()).await;
+                }
                 Settle::Cancel { .. } => {
                     let status = if booking.status == Status::Pending { Status::Declined } else { Status::Cancelled };
                     let by = if person == seat.user_id() { By::Host } else { By::Team };
-                    self.decide(from, *id, status, Text::default(), by).await?;
+                    self.decide(from, id, status, Text::default(), by, seat.user_id()).await?;
                 }
             }
         }
@@ -768,16 +971,26 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     /// Nothing may keep an account from going, so what nobody can take is called off. Someone else keeps that booking, or the
-    /// mail to the guest would go with the account. Says who has something new.
-    pub(crate) async fn leave_behind(&self, access: Access, teams: &[(Uuid, Shop, Visit)]) -> Result<Vec<Visit>, Error> {
-        let (from, mut given) = (Visit::to(access.user_id(), access.workspace_id()), vec![]);
+    /// mail to the guest would go with the account. Says who has something new, and which bookings only lose someone who was there too.
+    pub(crate) async fn leave_behind(&self, access: Access, teams: &[(Uuid, Shop, Visit)]) -> Result<(Vec<Visit>, Vec<(Visit, Uuid)>), Error> {
+        let (from, mut given, mut followed) = (Visit::to(access.user_id(), access.workspace_id()), vec![], vec![]);
         for (team, shop, heir) in teams {
             for id in self.store.open_of(*team, access.user_id()).await? {
+                // What only follows someone else's goes with the account, and the others go on.
+                if let Some(lead) = self.store.booking(from, id).await?.and_then(|booking| booking.lead_id) {
+                    if let Some(leads) = self.store.visit_about(lead).await? {
+                        followed.push((leads, lead));
+                    }
+                    continue;
+                }
                 let mut done = Ok(None);
                 for turn in 0..5 {
                     // A sync may touch the same booking at this moment.
                     tokio::time::sleep(std::time::Duration::from_millis(20 * turn)).await;
-                    done = self.hand_within(shop, *team, from, id, None, access.user_id(), true).await;
+                    done = self.go_on(shop, *team, from, id, access.user_id(), true).await;
+                    if matches!(done, Ok(None)) {
+                        done = self.hand_within(shop, *team, from, id, None, access.user_id(), true).await;
+                    }
                     if done.is_ok() {
                         break;
                     }
@@ -801,6 +1014,6 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 }
             }
         }
-        Ok(given)
+        Ok((given, followed))
     }
 }

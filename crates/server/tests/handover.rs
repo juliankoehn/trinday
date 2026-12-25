@@ -44,7 +44,7 @@ async fn an_administrator_hands_a_booking_over() {
     crew.people[1].busy("08:30", "09:30").await;
 
     let (status, takers) = crew.takers(0, &[id]).await;
-    assert_eq!((status, &takers), (200, &json!([{ "id": id, "people": [{ "id": crew.ids[2], "name": "Cleo" }], "someone": true, "fixed": false }])));
+    assert_eq!((status, &takers), (200, &json!([{ "id": id, "people": [{ "id": crew.ids[2], "name": "Cleo" }], "someone": true, "fixed": false, "goesOn": false }])));
     assert_eq!(crew.hand(1, id, 2).await, 403, "members do not decide that");
     assert_eq!(crew.hand(0, id, 1).await, 409, "not free");
     assert_eq!(crew.hand(0, id, 0).await, 409, "has it already");
@@ -128,7 +128,7 @@ async fn members_leave_without_learning_who_is_free() {
     let mut crew = Crew::open(&api, &tokens).await;
     let own = crew.give(1, "09:00").await["ticket"]["id"].clone();
     let other = crew.give(0, "10:00").await["ticket"]["id"].clone();
-    assert_eq!(crew.takers(1, &[&own]).await, (200, json!([{ "id": own, "people": [], "someone": true, "fixed": false }])));
+    assert_eq!(crew.takers(1, &[&own]).await, (200, json!([{ "id": own, "people": [], "someone": true, "fixed": false, "goesOn": false }])));
     assert_eq!(crew.takers(1, &[&other]).await.0, 403);
     let leave = |open: Value| json!({ "action": "leave", "open": open });
     assert_eq!(crew.team(1, json!({ "action": "leave" })).await.0, 409);

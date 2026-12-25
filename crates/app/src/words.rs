@@ -38,6 +38,8 @@ pub(crate) struct Words {
     pub place: Pair,
     /// Someone else of the team has it now.
     pub handed: Pair,
+    /// Someone else is there too.
+    pub joined: Pair,
     pub requested: Pair,
     pub declined: Pair,
     pub cancelled: Pair,
@@ -55,7 +57,16 @@ pub(crate) struct Words {
     pub team_accepted: Pair,
     pub team_declined: Pair,
     pub team_cancelled: Pair,
+    pub team_moved: Pair,
+    /// Come after what the team did.
+    pub in_calendar: String,
+    pub not_in_calendar: String,
+    /// The others do it without them.
+    pub team_freed: Pair,
+    pub mate_joined: Pair,
+    pub mate_left: Pair,
     pub with: String,
+    pub beside: String,
     pub team: String,
     pub declined_but_kept: String,
     pub invited: Pair,

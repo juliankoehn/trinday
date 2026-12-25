@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use common::{all_day, timed};
-use domain::{Choices, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Text, Visitor, slots, taken};
+use domain::{Choices, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Text, Visitor, slots, slots_among, taken};
 use uuid::Uuid;
 
 fn utc(text: &str) -> DateTime<Utc> {
@@ -39,6 +39,19 @@ fn offers_the_hours_of_the_week() {
     let half = Offer { step: 30, ..offer() };
     assert_eq!(free(&half, &schedule(), &[], "2026-03-06T00:00", "2026-03-07T00:00"), ["06T08:00", "06T08:30", "06T09:00", "06T09:30", "06T10:00"]);
     assert_eq!(free(&offer(), &schedule(), &[], "2026-03-06T08:30", "2026-03-06T10:00"), ["06T09:00"], "only starts inside the range");
+}
+
+#[test]
+fn hours_that_begin_at_another_minute_still_meet() {
+    let mut late = schedule();
+    late.weekly[4] = vec![[570, 690]];
+    let range = (utc("2026-03-06T00:00"), utc("2026-03-07T00:00"));
+    let asked = slots(&offer(), &schedule(), &[], &[], utc("2026-03-01T00:00"), range).unwrap();
+    let among = |busy: &[_], booked: &[_], offer: &Offer| show(slots_among(offer, &late, busy, booked, utc("2026-03-01T00:00"), range, Some(&asked)).unwrap());
+    // From half past nine to half past eleven.
+    assert_eq!(among(&[], &[], &offer()), ["06T09:00"]);
+    assert!(among(&[(utc("2026-03-06T09:30"), utc("2026-03-06T09:45"))], &[], &offer()).is_empty());
+    assert!(among(&[], &[utc("2026-03-06T10:00")], &Offer { per_day: Some(1), ..offer() }).is_empty(), "limits count too");
 }
 
 #[test]

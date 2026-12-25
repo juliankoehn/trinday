@@ -1,7 +1,7 @@
 import type { Choices, Shown, Ticket, Visitor } from "../booking/api"
 
 export type Range = { from: string; to: string }
-export type Free = { name: string; offer: Shown; slots: string[]; /** What the place means for the times. */ reach?: "fine" | "unasked" | "unknown" | "far"; /** None of the team can be booked. */ nobody?: boolean }
+export type Free = { name: string; offer: Shown; slots: string[]; /** What the place means for the times. */ reach?: "fine" | "unasked" | "unknown" | "far"; /** None of the team can be booked. */ nobody?: boolean; /** Where it says what happens to what they fill in, by language. */ privacy?: Record<string, string> }
 /** One of the places, and the address when the visitor says where. */
 export type Where = { place?: string; detail?: string }
 export type PublicApi = {

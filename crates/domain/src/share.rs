@@ -43,10 +43,13 @@ pub struct Turn {
     pub priority: Priority,
     #[serde(default = "full")]
     pub share: u16,
+    /// Takes part in every booking instead of taking turns.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
 }
 impl Turn {
     pub fn usual(id: Uuid) -> Self {
-        Self { id, priority: Priority::Normal, share: full() }
+        Self { id, priority: Priority::Normal, share: full(), always: false }
     }
 }
 fn full() -> u16 {
@@ -273,16 +276,24 @@ mod tests {
 
     #[test]
     fn everyone_takes_part_unless_only_some_do() {
-        let half = Turn { id: A, priority: Priority::High, share: 50 };
+        let half = Turn { id: A, priority: Priority::High, share: 50, always: false };
         let some = Who { hosts: vec![half], ..Who::default() };
         assert_eq!((some.turn(A), some.turn(B)), (Some(half), None));
         let all = Who { everyone: true, ..some.clone() };
-        assert_eq!((all.turn(A), all.turn(B)), (Some(half), Some(Turn { id: B, priority: Priority::Normal, share: 100 })));
+        assert_eq!((all.turn(A), all.turn(B)), (Some(half), Some(Turn::usual(B))));
         assert!(some.is_valid() && all.is_valid());
         assert!(!Who { hosts: vec![half, half], ..Who::default() }.is_valid(), "nobody twice");
         assert!(!Who { hosts: vec![Turn { share: 5, ..half }], ..Who::default() }.is_valid());
         let many = |count| Who { hosts: (0..count).map(|n| Turn { id: Uuid::from_u128(n), ..half }).collect(), ..Who::default() };
         assert!(many(MOST_HOSTS as u128).is_valid() && !many(MOST_HOSTS as u128 + 1).is_valid());
+    }
+
+    #[test]
+    fn only_those_always_there_are_noted_as_such() {
+        let there = Turn { always: true, ..Turn::usual(A) };
+        assert_eq!(serde_json::from_str::<Turn>(&serde_json::to_string(&there).unwrap()).unwrap(), there);
+        // An older server still reads all others.
+        assert!(!serde_json::to_string(&Turn::usual(A)).unwrap().contains("always"));
     }
 
     #[test]

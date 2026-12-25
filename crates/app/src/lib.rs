@@ -7,6 +7,7 @@ pub mod plan;
 pub mod post;
 pub mod sync;
 pub mod team;
+mod together;
 pub mod turns;
 mod travel;
 mod words;
@@ -139,7 +140,7 @@ pub struct Snapshot {
     pub requests: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Versioned {
     pub id: Uuid,
     pub version: i64,
@@ -275,6 +276,8 @@ pub struct Service<I, S, P> {
     /// Calls when someone may have to hear about a booking.
     posting: Notify,
     mails: bool,
+    /// Where guests can read what happens to their data, by language.
+    privacy: std::collections::BTreeMap<String, String>,
     /// Whether what people may use depends on their plan.
     plans: bool,
     teams: bool,
@@ -290,12 +293,17 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, plans: false, teams: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, privacy: Default::default(), plans: false, teams: false, wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
     pub fn with_mail(self) -> Self {
         Self { mails: true, ..self }
+    }
+
+    /// Links to a privacy policy where guests book, by language.
+    pub fn with_privacy(self, privacy: std::collections::BTreeMap<String, String>) -> Self {
+        Self { privacy, ..self }
     }
 
     /// Lets people found teams.
@@ -369,7 +377,8 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
             // Someone joined while we waited.
             touched = now;
         };
-        let given = self.leave_behind(access, &teams).await?;
+        let (mut given, followed) = self.leave_behind(access, &teams).await?;
+        given.extend(self.let_go(booking::Visit::to(access.user_id(), access.workspace_id())).await?);
         let mut done = self.store.erase(access, &subject, deletes).await;
         for turn in 1..10 {
             // A change was saved at the same moment, here or in one of their teams.
@@ -384,6 +393,11 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
             self.spread(visit).await;
         }
         done?;
+        for (visit, lead) in followed {
+            if let Err(error) = self.store.remind(visit, lead).await {
+                tracing::warn!(%error, "someone will not hear who is no longer there");
+            }
+        }
         // Other windows ask again and learn that the account is gone.
         let _ = self.changes.send((workspace_id, Uuid::nil()));
         join_all(credentials.into_iter().map(|credential| self.leave(credential.ok()))).await;

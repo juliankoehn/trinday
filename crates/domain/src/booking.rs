@@ -447,7 +447,12 @@ pub fn taken_at(event: &Event, tz: &str, from: DateTime<Utc>, until: DateTime<Ut
 }
 
 /// Every moment in the range at which the offer can start, in order. `booked` are the starts of its bookings so far.
-pub fn slots(offer: &Offer, schedule: &Schedule, busy: &[Moments], booked: &[DateTime<Utc>], now: DateTime<Utc>, (from, to): Moments) -> Result<Vec<DateTime<Utc>>, Error> {
+pub fn slots(offer: &Offer, schedule: &Schedule, busy: &[Moments], booked: &[DateTime<Utc>], now: DateTime<Utc>, range: Moments) -> Result<Vec<DateTime<Utc>>, Error> {
+    slots_among(offer, schedule, busy, booked, now, range, None)
+}
+
+/// The same, or which of `among` would do. Hours that begin at another minute do not matter then.
+pub fn slots_among(offer: &Offer, schedule: &Schedule, busy: &[Moments], booked: &[DateTime<Utc>], now: DateTime<Utc>, (from, to): Moments, among: Option<&[DateTime<Utc>]>) -> Result<Vec<DateTime<Utc>>, Error> {
     let zone: Tz = schedule.tz.parse().map_err(|_| Error::UnknownZone)?;
     let minutes = |n: u16| TimeDelta::minutes(n.into());
     let day_of = |at: DateTime<Utc>| to_local(at, zone).date();
@@ -469,13 +474,15 @@ pub fn slots(offer: &Offer, schedule: &Schedule, busy: &[Moments], booked: &[Dat
         let hours = schedule.days.get(&day).unwrap_or(&schedule.weekly[day.weekday().num_days_from_monday() as usize]);
         for [open, close] in hours {
             let clock = |n: u16| to_utc(day.and_time(NaiveTime::MIN) + minutes(n), zone);
-            let (mut start, close) = (clock(*open), clock(*close));
-            while start + minutes(offer.minutes) <= close {
-                let (first, last) = (start - minutes(offer.before), start + minutes(offer.minutes) + minutes(offer.after));
-                if start >= earliest && start < to && !busy.iter().any(|(begin, end)| *begin < last && *end > first) {
-                    found.push(start);
-                }
-                start += minutes(offer.step);
+            let (open, close) = (clock(*open), clock(*close));
+            let fits = |start: &DateTime<Utc>| *start >= open && *start + minutes(offer.minutes) <= close;
+            let is_free = |start: &DateTime<Utc>| {
+                let (first, last) = (*start - minutes(offer.before), *start + minutes(offer.minutes) + minutes(offer.after));
+                *start >= earliest && *start < to && !busy.iter().any(|(begin, end)| *begin < last && *end > first)
+            };
+            match among {
+                Some(among) => found.extend(among.iter().copied().filter(fits).filter(is_free)),
+                None => found.extend(std::iter::successors(Some(open), |start| Some(*start + minutes(offer.step))).take_while(fits).filter(is_free)),
             }
         }
     }

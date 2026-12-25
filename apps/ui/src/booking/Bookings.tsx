@@ -10,7 +10,7 @@ import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection, TE
 import type { ExportFile } from "../shell"
 import type { State, Store } from "../store"
 import type { Booking, BookingCommand, Setup } from "./api"
-import { type AskTakers, HandOver, isOpen } from "./HandOver"
+import { type AskTakers, HandOver, isOpen, partyOf } from "./HandOver"
 import { isSlug, slugOf } from "./hours"
 import { OfferEditor } from "./OfferEditor"
 import { Offers } from "./Offers"
@@ -257,7 +257,7 @@ function List({ setup, run, takers, onMessage }: Part) {
                   <div>
                   <div className="truncate font-medium">{one.title}</div>
                   <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
-                  {one.host && <div className="text-mute">{w.team.with(one.host)}</div>}
+                  {one.host && <div className="text-mute">{w.team.with(partyOf(one).map(({ host }) => host).join(", "))}</div>}
                   {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Sign name={signOfPlace(one.place)} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
                   </div>
                   <div className="max-w-160">
@@ -265,19 +265,20 @@ function List({ setup, run, takers, onMessage }: Part) {
                   {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
                   {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{one.passedTo ? w.team.passedTo(one.passedTo) : [w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
                   {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-1 text-mute">{w.answers[one.answer]}</p>}
+                  {one.leadId && isOpen(one) && <p className="mt-1 text-mute">{one.mates?.[0] ? w.team.ledBy(one.mates[0].host) : w.team.ledByOther}</p>}
                   {one.said && <p className="mt-1 whitespace-pre-wrap wrap-anywhere"><span className="text-mute">{w.wrote}: </span>{one.said}</p>}
                   {one.undelivered && <p className="mt-1 text-danger">{w.undelivered}</p>}
                   </div>
                 </div>
-                {one.status === "pending" && ahead(one) && (
+                {one.status === "pending" && ahead(one) && !one.leadId && (
                   <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">
                     {hand(one)}
                     <button type="button" onClick={() => ask(one, "decline")} className="button bg-side">{w.decline}</button>
                     <button type="button" disabled={busy} onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
                   </div>
                 )}
-                {one.status === "accepted" && ahead(one) && <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">{hand(one)}<button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button></div>}
-                {!ahead(one) && <span className="w-48 shrink-0 not-@5xl:hidden" />}
+                {one.status === "accepted" && ahead(one) && !one.leadId && <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">{hand(one)}<button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button></div>}
+                {(!ahead(one) || one.leadId) && <span className="w-48 shrink-0 not-@5xl:hidden" />}
               </li>
             )
           })}
@@ -290,7 +291,7 @@ function List({ setup, run, takers, onMessage }: Part) {
       {group(w.requests, requests)}
       {group(w.upcoming, upcoming)}
       {group(w.past, past)}
-      {handing && <HandOver booking={handing} ask={takers} onHand={(to) => run({ action: "handOver", id: handing.id, to })} onClose={() => setHanding(undefined)} />}
+      {handing && <HandOver booking={handing} ask={takers} onHand={(id, to) => run({ action: "handOver", id, to })} onClose={() => setHanding(undefined)} />}
       <AlertDialog open={asking !== undefined} onOpenChange={(open) => !open && setAsking(undefined)}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />
         <AlertDialogContent className="popup fixed inset-0 z-40 m-auto h-fit w-96 max-w-[calc(100vw-2rem)] p-5">
