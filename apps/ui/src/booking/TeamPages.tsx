@@ -11,8 +11,9 @@ import { tauri } from "../shell"
 import { AddressInput, type Part, siteOf } from "./Bookings"
 import { isSlug, slugOf } from "./hours"
 import { Field } from "./Offers"
+import { Farewell, isOpen } from "./HandOver"
 import { Alert, kindOf, popup, problemOf, useSubmit } from "./submit"
-import { type Chosen, invitationLink, type Role, type TeamCommand, type TeamView } from "./team"
+import { type Chosen, invitationLink, type Member, type Role, type TeamCommand, type TeamView } from "./team"
 import { copyLink, w } from "./words"
 
 const ROLES: Role[] = ["admin", "member"]
@@ -44,7 +45,7 @@ export function NewTeam({ store, name, onFounded }: { store: Store; name?: strin
 }
 
 /** The address of the team, and what it is called. */
-export function TeamPage({ setup, run, manage, onMessage }: Part & { manage: (command: TeamCommand) => Promise<TeamView> }) {
+export function TeamPage({ setup, run, manage, onExport, onMessage }: Part & { manage: (command: TeamCommand) => Promise<TeamView>; onExport?: () => Promise<void> }) {
   const { team, page } = setup.team!
   const [name, setName] = useState(team.name)
   /** What the form started from. Someone else may give it a new name meanwhile. */
@@ -79,17 +80,19 @@ export function TeamPage({ setup, run, manage, onMessage }: Part & { manage: (co
       <Field label={w.handle} text={!page || handle === page.handle ? w.handleText : w.handleChanged}><AddressInput label={w.handle} prefix={`${siteOf(setup)}/b/`} value={handle} onChange={setHandle} /></Field>
       <Alert text={error} />
       <button type="submit" disabled={busy} className="button primary mt-3">{page ? w.save : w.startButton}</button>
+      {onExport && <div className="mt-8 border-t border-line"><Row title={w.team.export} text={w.team.exportText}><button type="button" onClick={() => void onExport().catch(() => onMessage(w.failed))} className="button bg-side">{w.team.exportButton}</button></Row></div>}
     </form>
   )
 }
 
-type PeopleProps = Part & { store: Store; own: Setup; onSit: (seat: Chosen) => Promise<Failure | undefined>; manage: (command: TeamCommand) => Promise<TeamView>; onHours: () => void }
+type PeopleProps = Part & { store: Store; own: Setup; onSit: (seat: Chosen) => Promise<Failure | undefined>; manage: (command: TeamCommand) => Promise<TeamView>; onHours: () => void; onLeft: () => void }
 
-export function People({ setup, state, own, store, onSit, manage, onHours, onMessage, confirm }: PeopleProps) {
+export function People({ setup, state, own, store, onSit, manage, onHours, onLeft, takers, onMessage }: PeopleProps) {
   const { team, people, seat } = setup.team!
   const admin = team.role === "admin"
   const [view, setView] = useState<TeamView>()
   const [sitting, setSitting] = useState(false)
+  const [going, setGoing] = useState<Member>()
   // Someone joined, left or got another role whenever the people of the setup change too.
   useEffect(() => {
     let current = true
@@ -110,6 +113,8 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
     setSitting(false)
   }
   const writable = [...state.calendars.values()].filter((one) => !one.readOnly)
+  const me = view?.members.find(({ you }) => you)
+  const alone = me?.role === "admin" && !view!.members.some(({ you, role }) => !you && role === "admin")
   const hours = own.schedules.some(({ id }) => id === seat.scheduleId)
   const target = writable.some(({ id }) => id === seat.calendarId)
   return (
@@ -139,9 +144,7 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
               {(admin || one.you) && <div className={`w-56 phone:flex-1 ${problems.length ? "text-danger" : "text-mute"}`}>{problems.length ? problems.map((problem) => w.team.problems[problem]).join(" ") : w.team.bookable}</div>}
               {admin ? <span className="w-36"><Choice label={w.team.roleOf(one.name)} value={one.role} items={roles()} onChange={(role) => role !== one.role && void change({ action: "setRole", id: one.id, role: role as Role })} /></span> : <span className="w-36 text-mute">{w.team.roles[one.role]}</span>}
               {admin && !one.you && (
-                <button type="button" aria-label={w.team.removeNamed(one.name)} title={w.team.removeNamed(one.name)} className="icon-button" onClick={async () => {
-                  if (await confirm(w.team.removeTitle, w.team.removeText(one.name), w.team.remove)) void change({ action: "remove", id: one.id })
-                }}><Icon name="trash" /></button>
+                <button type="button" aria-label={w.team.removeNamed(one.name)} title={w.team.removeNamed(one.name)} className="icon-button" onClick={() => setGoing(one)}><Icon name="trash" /></button>
               )}
               {admin && one.you && <span className="w-7.5 phone:hidden" />}
             </li>
@@ -155,6 +158,19 @@ export function People({ setup, state, own, store, onSit, manage, onHours, onMes
           </li>
         ))}
       </ul>
+      {me && <div className="mt-6"><button type="button" onClick={() => (alone ? onMessage(w.team.lastAdmin) : setGoing(me))} className="button bg-side">{w.team.leave}</button></div>}
+      {going && (
+        <Farewell
+          person={going} ask={takers} bookings={setup.bookings.filter((one) => one.hostId === going.id && isOpen(one))} onClose={() => setGoing(undefined)}
+          onGo={async (open) => {
+            // Asking about the team again would only say that it is gone.
+            if (going.you) await store.team(team.id, { action: "leave", open })
+            else setView(await manage({ action: "remove", id: going.id, open }))
+            setGoing(undefined)
+            if (going.you) onLeft()
+          }}
+        />
+      )}
     </>
   )
 }

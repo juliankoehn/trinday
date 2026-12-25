@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { App } from "../src/App"
+import type { ExportFile } from "../src/shell"
 import type { Offer, Ticket } from "../src/booking/api"
 import { forEveryone, keepInvitation, newWho, type Role, turnOf, withTurn } from "../src/booking/team"
 import { JoinTeam } from "../src/booking/JoinTeam"
@@ -162,7 +163,9 @@ describe("teams", () => {
     await pick(user, w.team.roleOf("Ben"), w.team.roles.admin)
     await waitFor(() => expect(api.view!.members[1].role).toBe("admin"))
     await user.click(screen.getByRole("button", { name: w.team.removeNamed("Ben") }))
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: w.team.remove }))
+    const farewell = await screen.findByRole("dialog", { name: w.team.removeTitle })
+    await waitFor(() => expect(within(farewell).getByRole<HTMLButtonElement>("button", { name: w.team.remove }).disabled).toBe(false))
+    await user.click(within(farewell).getByRole("button", { name: w.team.remove }))
     await waitFor(() => expect(api.view!.members).toHaveLength(1))
   })
 
@@ -201,6 +204,91 @@ describe("teams", () => {
     expect(await screen.findByText(w.team.with("Ben"))).toBeTruthy()
     await user.click(screen.getByRole("button", { name: w.accept }))
     await waitFor(() => expect(api.shared!.bookings[0].status).toBe("accepted"))
+  })
+
+  const booked = (id: string, host: "Ada" | "Ben", rest = {}) => ({ id, offerId: "o1", title: "Beratung", visitor: { ...visitor, name: `Gast ${id}` }, status: "accepted" as const, reason: "", start: soon(10), end: soon(11), eventId: null, undelivered: false, answer: null, said: "", place: "", placeByGuest: false, answers: [], teamId: "t1", host, hostId: host === "Ada" ? "u1" : "u2", ...rest })
+  const sent = (api: FakeApi) => api.teamCommands.at(-1)
+
+  it("hand a booking over to someone who is free", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [booked("b1", "Ben"), booked("b2", "Ben", { start: "2020-01-01T10:00:00Z", end: "2020-01-01T11:00:00Z" }), booked("b3", "Ben", { offerId: null })]
+    api.free.b1 = { people: [{ id: "u1", name: "Ada" }] }
+    const user = open(api, "/bookings/team/t1/list")
+    // Not the one that is over, nor the one whose booking type is gone.
+    await user.click(await screen.findByRole("button", { name: w.team.handOver }))
+    const dialog = await screen.findByRole("dialog", { name: w.team.handOverTitle })
+    expect((await within(dialog).findByRole("combobox", { name: w.team.takesOver })).textContent).toContain("Ada")
+    await user.click(within(dialog).getByRole("button", { name: w.team.handOver }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(sent(api)).toEqual({ action: "handOver", id: "b1", to: "u1" })
+    expect(await screen.findByText(w.team.with("Ada"))).toBeTruthy()
+  })
+
+  it("say when nobody else is free", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [booked("b1", "Ben")]
+    const user = open(api, "/bookings/team/t1/list")
+    await user.click(await screen.findByRole("button", { name: w.team.handOver }))
+    expect(await screen.findByText(w.team.nobodyFree)).toBeTruthy()
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: w.team.handOver })).toBeNull()
+  })
+
+  it("ask what happens to the bookings of someone who is removed", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [booked("b1", "Ben"), booked("b2", "Ben"), booked("b3", "Ben"), booked("b4", "Ben"), booked("b5", "Ada")]
+    api.free = { b1: { someone: true, people: [{ id: "u1", name: "Ada" }] }, b2: { people: [{ id: "u1", name: "Ada" }] }, b4: { fixed: true } }
+    const user = open(api, "/bookings/team/t1/people")
+    await user.click(await screen.findByRole("button", { name: w.team.removeNamed("Ben") }))
+    const dialog = await screen.findByRole("dialog", { name: w.team.removeTitle })
+    const choice = async (id: string) => (await within(dialog).findByRole("combobox", { name: w.team.whatWith(`Gast ${id}`) })).textContent
+    expect(await choice("b1")).toContain(w.team.whoseTurn)
+    expect(await choice("b2")).toContain("Ada")
+    expect(await choice("b3")).toContain(w.cancelBooking)
+    expect(within(dialog).getByText(w.team.staysWith("Ben"))).toBeTruthy()
+    expect(within(dialog).queryByText(/Gast b5/)).toBeNull()
+    await pick(user, w.team.whatWith("Gast b2"), w.cancelBooking)
+    await user.click(within(dialog).getByRole("button", { name: w.team.remove }))
+    await waitFor(() => expect(sent(api)).toEqual({ action: "remove", id: "u2", open: [{ action: "handOver", id: "b1" }, { action: "cancel", id: "b2" }, { action: "cancel", id: "b3" }] }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("let a member leave, who does not learn who is free", async () => {
+    const api = await prepared("member")
+    api.shared!.bookings = [booked("b1", "Ada")]
+    api.free.b1 = { someone: true }
+    const user = open(api, "/bookings/team/t1/people")
+    await user.click(await screen.findByRole("button", { name: w.team.leave }))
+    const dialog = await screen.findByRole("dialog", { name: w.team.leaveTitle })
+    await user.click(await within(dialog).findByRole("combobox", { name: w.team.whatWith("Gast b1") }))
+    expect((await screen.findAllByRole("option")).map((one) => one.textContent)).toEqual([w.team.whoseTurn, w.cancelBooking])
+    await user.keyboard("{Escape}")
+    await user.click(within(dialog).getByRole("button", { name: w.team.leave }))
+    expect(await screen.findByText(w.team.left)).toBeTruthy()
+    expect(sent(api)).toEqual({ action: "leave", open: [{ action: "handOver", id: "b1" }] })
+    expect(location.pathname).toBe("/bookings/offers")
+    expect(screen.queryByText(w.team.gone)).toBeNull()
+  })
+
+  it("keep whoever is the last to manage them", async () => {
+    const api = await prepared()
+    const user = open(api, "/bookings/team/t1/people")
+    await user.click(await screen.findByRole("button", { name: w.team.leave }))
+    expect(await screen.findByText(w.team.lastAdmin)).toBeTruthy()
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("can be exported by whoever manages them", async () => {
+    const api = await prepared()
+    api.shared!.bookings = [booked("b1", "Ben")]
+    const saved: [string, ExportFile[]][] = []
+    history.replaceState(null, "", "/bookings/team/t1/page")
+    render(<App api={api} shell={{ exports: { save: async (folder, files) => void saved.push([folder, files]) } }} />)
+    await userEvent.setup().click(await screen.findByRole("button", { name: w.team.exportButton }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    const [[folder, [file]]] = saved
+    expect([folder.startsWith("Studio Nord 20"), file.name]).toEqual([true, "team.json"])
+    const all = JSON.parse(file.text)
+    expect([all.members.map(({ name }: { name: string }) => name), all.offers.length, all.bookings[0].visitor.email]).toEqual([["Ada", "Ben"], 1, "gast@example.com"])
   })
 
   it("say in the own list who took a booking over", async () => {

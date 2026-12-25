@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::attempts::Attempts;
 use crate::post::{Letter, Post, Unsent, write};
+use crate::turns::Settle;
 use crate::words::{fill, words};
 use crate::{Access, Error, Identity, Service, Store, sync::Provider};
 
@@ -84,13 +85,14 @@ pub enum Command {
     SetRole { id: Uuid, role: Role },
     /// How the others see whoever asks.
     CallMe { name: Text },
-    Remove { id: Uuid },
-    Leave {},
+    /// Nobody goes while bookings of the team are left with them. `open` says what happens to those.
+    Remove { id: Uuid, #[serde(default)] open: Vec<Settle> },
+    Leave { #[serde(default)] open: Vec<Settle> },
     Delete {},
 }
 impl Command {
     fn is_for_everyone(&self) -> bool {
-        matches!(self, Self::CallMe { .. } | Self::Leave {})
+        matches!(self, Self::CallMe { .. } | Self::Leave { .. })
     }
 }
 
@@ -136,7 +138,7 @@ pub trait TeamStore: Send + Sync + 'static {
     fn role(&self, access: Access, team: Uuid) -> impl Future<Output = Result<Option<Role>, Error>> + Send;
     fn team(&self, seat: Seat) -> impl Future<Output = Result<View, Error>> + Send;
     /// Fails with `Stale` when the role in `seat` is no longer true or someone else changes the team right now, and with
-    /// `Invalid` when nobody would be left to administer it. `key` is the secret of a new invitation; `mail`: someone has to send it.
+    /// `Invalid` when nobody would be left to administer it. Nobody goes with bookings of the team ahead: that is `Stale` too. `key` is the secret of a new invitation; `mail`: someone has to send it.
     fn change_team(&self, seat: Seat, command: &Command, key: &str, mail: bool) -> impl Future<Output = Result<(), Error>> + Send;
     /// The team an invitation leads to.
     fn invitation(&self, access: Access, key: &str) -> impl Future<Output = Result<Text, Error>> + Send;
@@ -218,6 +220,22 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if let Command::Invite { email, .. } = &command {
             self.inviting.users.take(seat.user_id)?;
             self.inviting.addresses.take(email.expose().to_owned())?;
+        }
+        let going = match &command {
+            Command::Remove { id, open } => Some((*id, open)),
+            Command::Leave { open } => Some((seat.user_id, open)),
+            _ => None,
+        };
+        if let Some((person, open)) = going.filter(|(_, open)| !open.is_empty()) {
+            // Known to fail, so nothing may be given away before.
+            let members = self.store.team(seat).await?.members;
+            if !members.iter().any(|one| one.id == person) {
+                return Err(Error::NotFound);
+            }
+            if !members.iter().any(|one| one.id != person && one.role == Role::Admin) {
+                return Err(Error::Invalid);
+            }
+            self.settle_open(seat, person, open).await?;
         }
         self.store.change_team(seat, &command, &key, self.mails).await?;
         if invites && self.mails {

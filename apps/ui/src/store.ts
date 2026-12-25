@@ -330,6 +330,9 @@ export class Store {
   team(team: string, command?: TeamCommand) {
     return this.#api.team(this.#workspace!, team, command)
   }
+  takers(team: string, of: string[]) {
+    return this.#api.takers(this.#workspace!, team, of)
+  }
   invitation(key: string) {
     return this.#api.invitation(this.#workspace!, key)
   }

@@ -14,7 +14,7 @@ use crate::booking::{Booking, By, Entry, Free, Ledger, MOST_AHEAD, Range, Reach,
 use crate::sync::{Provider, maker_of};
 use crate::team::{Role, Seat, Team};
 use crate::travel::{Spot, locate};
-use crate::{Error, Identity, Service, Store, Versioned};
+use crate::{Access, Error, Identity, Service, Store, Versioned};
 
 /// An offer of a team.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +163,35 @@ pub enum Command {
     Accept { id: Uuid },
     Decline { id: Uuid, #[serde(default)] reason: Text },
     Cancel { id: Uuid, #[serde(default)] reason: Text },
+    /// To someone who is free then.
+    HandOver { id: Uuid, to: Uuid },
+}
+
+/// What happens to a booking of someone who goes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Settle {
+    /// Without a name it goes to whoever's turn it is.
+    HandOver { id: Uuid, #[serde(default)] to: Option<Uuid> },
+    Cancel { id: Uuid },
+}
+
+#[derive(Debug, Serialize)]
+pub struct Taker {
+    pub id: Uuid,
+    pub name: Text,
+}
+
+/// Who could take over a booking.
+#[derive(Debug, Serialize)]
+pub struct Takers {
+    pub id: Uuid,
+    /// Everyone who is free then. Only for administrators.
+    pub people: Vec<Taker>,
+    /// Whether someone who takes part in the offer is free.
+    pub someone: bool,
+    /// Whoever has it changed the event, so only they can take it apart.
+    pub fixed: bool,
 }
 
 /// An offer that is not saved yet.
@@ -183,8 +212,28 @@ pub trait TurnStore: Send + Sync + 'static {
     fn given(&self, team: Uuid, since: Option<DateTime<Utc>>) -> impl Future<Output = Result<Vec<Given>, Error>> + Send;
     /// Who has a booking of the team.
     fn holder(&self, team: Uuid, booking: Uuid) -> impl Future<Output = Result<Option<Visit>, Error>> + Send;
-    /// Gives a booking to someone else, with its secret. Whoever had it keeps a note. Completely or not at all.
-    fn pass(&self, from: Visit, to: Visit, key: &str, entry: Entry<'_>) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Gives a booking to someone else, with its secret. Whoever had it keeps a note, and `left` says who took it from them.
+    /// Completely or not at all. Without a `key` the kept one goes along.
+    fn pass(&self, from: Visit, to: Visit, key: Option<&str>, entry: Entry<'_>, left: By) -> impl Future<Output = Result<(), Error>> + Send;
+    /// The bookings of the team that someone still has ahead.
+    fn open_of(&self, team: Uuid, user: Uuid) -> impl Future<Output = Result<Vec<Uuid>, Error>> + Send;
+    /// Who looks after the team once `user` is gone. Nothing when nobody is left.
+    fn heir(&self, team: Uuid, user: Uuid) -> impl Future<Output = Result<Option<Visit>, Error>> + Send;
+}
+
+/// Most bookings settled at once.
+const MOST_SETTLED: usize = 500;
+
+/// A booking on its way to someone else.
+struct Gift<'a> {
+    from: Visit,
+    booking: &'a Booking,
+    next: Booking,
+    key: Option<&'a str>,
+    by: By,
+    left: By,
+    /// Also when the event was changed by hand.
+    anyway: bool,
 }
 
 /// Someone who takes part in an offer.
@@ -247,6 +296,17 @@ fn counts(shared: &Shared, one: &Given, start: DateTime<Utc>, now: DateTime<Utc>
     }
 }
 
+/// The offer as it was booked. Its rules are for guests: the team may also give away what starts soon or is no longer offered.
+fn as_booked(shared: &Shared, booking: &Booking) -> Shared {
+    let minutes = (booking.end - booking.start).num_minutes().clamp(1, u16::MAX.into()) as u16;
+    let offer = Offer { active: true, minutes, lengths: vec![], step: 1, notice: 0, ahead: u16::MAX, first_day: None, last_day: None, per_day: None, per_week: None, ..shared.offer.clone() };
+    Shared { offer, ..shared.clone() }
+}
+
+fn is_fixed(ledger: &Ledger, booking: &Booking) -> bool {
+    ledger.event_of(booking).is_some_and(|event| event.locked.is_some() || event.rule.is_some())
+}
+
 impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     async fn at_the_table(&self, token: &str, workspace: Uuid, team: Uuid) -> Result<Seat, Error> {
         let access = self.authorize(token, workspace).await?;
@@ -290,6 +350,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             if !offers.iter().filter(|shared| shared.who.schedule_id == Some(schedule.id)).all(|shared| ways_known(shared, Some(schedule))) {
                 return Err(Error::Invalid);
             }
+        }
+        if let Command::HandOver { id, to } = &command {
+            let holder = self.store.holder(team, *id).await?.ok_or(Error::NotFound)?;
+            self.hand(team, holder, *id, Some(*to), seat.user_id()).await?;
+            return Ok(TeamSetup { mail: self.mails, ..self.store.team_setup(seat, workspace).await? });
         }
         let decision = match &command {
             Command::Accept { id } => Some((*id, Status::Accepted, Text::default())),
@@ -505,27 +570,189 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if holder == Some(chosen) {
             return Ok(None);
         }
-        let before = self.store.ledger(visit, now, true).await?;
+        let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
+        let able = ables.swap_remove(place);
+        let to = able.visit;
+        let offer = able.offer(shared, team).ok_or(Error::Stale)?;
+        let end = start + TimeDelta::minutes(booking.minutes(&offer).into());
+        let status = if offer.confirm { Status::Pending } else { Status::Accepted };
+        let next = Booking { start, end, status, ..booking.clone() };
+        let done = self.give(able, &offer, Gift { from: visit, booking: &booking, next, key: Some(key), by: By::Guest, left: By::Guest, anyway: false }).await?;
+        drop(turns);
+        self.spread(visit).await;
+        self.spread(to).await;
+        Ok(Some(done))
+    }
+
+    /// The part that is the same whoever decides. The caller keeps everyone else away from both calendars.
+    async fn give(&self, mut able: Able, offer: &Offer, Gift { from, booking, mut next, key, by, left, anyway }: Gift<'_>) -> Result<(Ledger, Booking), Error> {
+        let before = self.store.ledger(from, Utc::now(), true).await?;
         // Whoever changed it has guests, details or more dates in it that must not get lost.
-        if before.event_of(&booking).is_some_and(|event| event.locked.is_some() || event.rule.is_some()) {
+        let fixed = is_fixed(&before, booking);
+        if fixed && !anyway {
             return Err(Error::Refused);
         }
-        let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
-        let mut able = ables.swap_remove(place);
-        let offer = able.offer(shared, team).ok_or(Error::Stale)?;
-        let mut next = Booking { start, end: start + TimeDelta::minutes(booking.minutes(&offer).into()), host_name: able.name.clone(), answer: None, ..booking.clone() };
-        next.status = if offer.confirm { Status::Pending } else { Status::Accepted };
-        let event = if offer.confirm { None } else { Some(able.ledger.event_for(&offer, &next)?) };
+        (next.host_name, next.answer) = (able.name.clone(), None);
+        let event = if next.status == Status::Accepted { Some(able.ledger.event_for(offer, &next)?) } else { None };
         next.event_id = event.as_ref().map(|event| event.id);
-        let gone = before.event_of(&booking).map(|event| Versioned { id: event.id, version: event.version });
-        match self.store.pass(visit, able.visit, key, Entry { booking: &next, key: None, event: event.as_ref(), gone, by: By::Guest }).await {
+        let gone = before.event_of(booking).filter(|_| !fixed).map(|event| Versioned { id: event.id, version: event.version });
+        match self.store.pass(from, able.visit, key, Entry { booking: &next, key: None, event: event.as_ref(), gone, by }, left).await {
             Err(Error::NotFound) => return Err(Error::Stale),
             done => done?,
         }
-        drop(turns);
         able.ledger.events.extend(event);
-        self.spread(visit).await;
-        self.spread(able.visit).await;
-        Ok(Some((able.ledger, next)))
+        Ok((able.ledger, next))
+    }
+
+    /// Gives a booking away at the same time, to someone who is free then. `actor` hears nothing about what they did.
+    async fn hand(&self, team: Uuid, from: Visit, id: Uuid, to: Option<Uuid>, actor: Uuid) -> Result<(), Error> {
+        let shop = self.store.shop(team).await?;
+        let everyone = shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id());
+        let turns = self.counter.all_turns(everyone.chain([team, from.workspace_id()])).await;
+        let given = self.hand_within(&shop, team, from, id, to, actor, false).await?;
+        drop(turns);
+        self.spread(from).await;
+        self.spread(given).await;
+        Ok(())
+    }
+
+    /// The same for a caller who keeps everyone else away. Says who has it now.
+    #[allow(clippy::too_many_arguments)]
+    async fn hand_within(&self, shop: &Shop, team: Uuid, from: Visit, id: Uuid, to: Option<Uuid>, actor: Uuid, anyway: bool) -> Result<Visit, Error> {
+        let booking = self.store.booking(from, id).await?.filter(|booking| booking.team_id == Some(team)).ok_or(Error::NotFound)?;
+        if !booking.is_ahead(Utc::now()) {
+            return Err(Error::Stale);
+        }
+        let shared = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id).ok_or(Error::Stale)?;
+        let shared = &as_booked(shared, &booking);
+        let turn = |person: &Person| match to {
+            Some(to) => (to == person.id).then(|| Turn::usual(to)),
+            None => shared.who.turn(person.id),
+        };
+        let others = shop.people.iter().filter(|person| person.id != from.user_id());
+        let mut ables = self.seated(others.filter_map(|person| shop.host(shared, person, turn(person)?)).collect(), Utc::now()).await?;
+        let mut free = vec![];
+        for able in &ables {
+            if self.is_free_for(able, shared, team, from, &booking)? {
+                free.push(able.host.id);
+            }
+        }
+        let given = self.all_given(team, shared, booking.start).await?;
+        let chosen = self.whose_turn(team, shared, &ables, &free, booking.start, Some(id), &given).ok_or(Error::Stale)?;
+        let place = ables.iter().position(|able| able.host.id == chosen).ok_or(Error::Stale)?;
+        let able = ables.swap_remove(place);
+        let visit = able.visit;
+        let offer = able.offer(shared, team).ok_or(Error::Stale)?;
+        let by = if to == Some(actor) { By::Host } else { By::Team };
+        let left = if from.user_id() == actor { By::Host } else { By::Team };
+        self.give(able, &offer, Gift { from, next: booking.clone(), booking: &booking, key: None, by, left, anyway }).await?;
+        Ok(visit)
+    }
+
+    fn is_free_for(&self, able: &Able, shared: &Shared, team: Uuid, from: Visit, booking: &Booking) -> Result<bool, Error> {
+        let range = (booking.start, booking.start + TimeDelta::minutes(1));
+        Ok(self.free_for(able, shared, team, from, booking, range)?.contains(&booking.start))
+    }
+
+    /// Who could take over these bookings. Members only ask about their own, and never learn who it would be.
+    pub async fn team_takers(&self, token: &str, workspace: Uuid, team: Uuid, of: Vec<Uuid>) -> Result<Vec<Takers>, Error> {
+        let seat = self.at_the_table(token, workspace, team).await?;
+        if of.len() > MOST_SETTLED {
+            return Err(Error::TooMany);
+        }
+        self.counter.spots.take(seat.user_id().to_string())?;
+        let (now, admin) = (Utc::now(), seat.role() == Role::Admin);
+        let shop = self.store.shop(team).await?;
+        let mut ables = vec![];
+        for person in &shop.people {
+            let Some(visit) = person.visit else { continue };
+            let host = Host { id: person.id, priority: Default::default(), share: 100, since: person.since };
+            ables.push(Able { host, visit, name: person.name.clone(), ledger: self.store.ledger(visit, now, true).await? });
+        }
+        let mut all = vec![];
+        for id in of {
+            let Some(from) = self.store.holder(team, id).await? else { continue };
+            if !admin && from.user_id() != seat.user_id() {
+                return Err(Error::Refused);
+            }
+            let Some(booking) = self.store.booking(from, id).await?.filter(|booking| booking.is_ahead(now)) else { continue };
+            let fixed = match ables.iter().find(|able| able.visit.workspace_id() == from.workspace_id()) {
+                Some(able) => is_fixed(&able.ledger, &booking),
+                None => is_fixed(&self.store.ledger(from, now, true).await?, &booking),
+            };
+            let mut takers = Takers { id, people: vec![], someone: false, fixed };
+            let shared = shop.offers.iter().find(|shared| Some(shared.offer.id) == booking.offer_id).map(|shared| as_booked(shared, &booking));
+            if let Some(shared) = shared.filter(|_| !fixed) {
+                for able in ables.iter().filter(|able| able.host.id != from.user_id()) {
+                    if self.is_free_for(able, &shared, team, from, &booking)? {
+                        takers.someone |= shared.who.turn(able.host.id).is_some();
+                        takers.people.extend(admin.then(|| Taker { id: able.host.id, name: able.name.clone() }));
+                    }
+                }
+            }
+            all.push(takers);
+        }
+        Ok(all)
+    }
+
+    /// Does what was chosen for the bookings of someone who goes. What is no longer theirs or ahead needs nothing.
+    pub(crate) async fn settle_open(&self, seat: Seat, person: Uuid, open: &[Settle]) -> Result<(), Error> {
+        if open.len() > MOST_SETTLED {
+            return Err(Error::TooMany);
+        }
+        let named = open.iter().any(|one| matches!(one, Settle::HandOver { to: Some(_), .. }));
+        if named && seat.role() != Role::Admin {
+            return Err(Error::Refused);
+        }
+        for one in open {
+            let (Settle::HandOver { id, .. } | Settle::Cancel { id }) = one;
+            let Some(from) = self.store.holder(seat.team_id(), *id).await?.filter(|holder| holder.user_id() == person) else { continue };
+            let Some(booking) = self.store.booking(from, *id).await?.filter(|booking| booking.is_ahead(Utc::now())) else { continue };
+            match one {
+                Settle::HandOver { to, .. } => self.hand(seat.team_id(), from, *id, *to, seat.user_id()).await?,
+                Settle::Cancel { .. } => {
+                    let status = if booking.status == Status::Pending { Status::Declined } else { Status::Cancelled };
+                    let by = if person == seat.user_id() { By::Host } else { By::Team };
+                    self.decide(from, *id, status, Text::default(), by).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The teams of an account that is about to go, and everyone whose calendar changes with it.
+    pub(crate) async fn teams_left_behind(&self, access: Access) -> Result<(Vec<(Uuid, Shop, Visit)>, BTreeSet<Uuid>), Error> {
+        let (mut teams, mut touched) = (vec![], BTreeSet::from([access.workspace_id()]));
+        for team in self.store.teams(access).await? {
+            // Without anyone else the team goes too.
+            let Some(heir) = self.store.heir(team.id, access.user_id()).await? else { continue };
+            let shop = self.store.shop(team.id).await?;
+            touched.extend(shop.people.iter().filter_map(|person| person.visit).map(|visit| visit.workspace_id()).chain([team.id, heir.workspace_id()]));
+            teams.push((team.id, shop, heir));
+        }
+        Ok((teams, touched))
+    }
+
+    /// Nothing may keep an account from going, so what nobody can take is called off. Someone else keeps that booking, or the
+    /// mail to the guest would go with the account. Says who has something new.
+    pub(crate) async fn leave_behind(&self, access: Access, teams: &[(Uuid, Shop, Visit)]) -> Result<Vec<Visit>, Error> {
+        let (from, mut given) = (Visit::to(access.user_id(), access.workspace_id()), vec![]);
+        for (team, shop, heir) in teams {
+            for id in self.store.open_of(*team, access.user_id()).await? {
+                match self.hand_within(shop, *team, from, id, None, access.user_id(), true).await {
+                    Ok(visit) => given.push(visit),
+                    Err(_) => {
+                        let Some(booking) = self.store.booking(from, id).await? else { continue };
+                        let next = Booking { status: Status::Cancelled, event_id: None, ..booking };
+                        let entry = Entry { booking: &next, key: None, event: None, gone: None, by: By::Team };
+                        match self.store.pass(from, *heir, None, entry, By::Host).await {
+                            Ok(()) => given.push(*heir),
+                            Err(error) => tracing::warn!(%error, "a booking of a team could not be called off"),
+                        }
+                    }
+                }
+            }
+        }
+        Ok(given)
     }
 }

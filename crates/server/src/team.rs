@@ -5,7 +5,7 @@ use std::sync::Arc;
 use app::sync::Provider;
 use app::team::{Command, Founding, Team, View};
 use app::booking::Free;
-use app::turns::{self, TeamSetup, TeamSketch};
+use app::turns::{self, Takers, TeamSetup, TeamSketch};
 use app::{Error, Identity, Service, Store};
 use axum::{Extension, Json};
 use axum::extract::rejection::JsonRejection;
@@ -89,4 +89,16 @@ pub(crate) async fn preview<I: Identity, S: Store, P: Provider>(State(service): 
     let token = token(&headers)?;
     let Json(sketch) = body.map_err(|_| Error::Invalid)?;
     Ok(Json(service.team_preview(&token, workspace, team, sketch).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Asked {
+    of: Vec<Uuid>,
+}
+
+pub(crate) async fn takers<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path((workspace, team)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Result<Json<Asked>, JsonRejection>) -> Reply<Vec<Takers>> {
+    let token = token(&headers)?;
+    let Json(Asked { of }) = body.map_err(|_| Error::Invalid)?;
+    Ok(Json(service.team_takers(&token, workspace, team, of).await?))
 }

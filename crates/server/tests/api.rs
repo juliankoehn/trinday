@@ -54,6 +54,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
                 let offer = json!({ "id": Uuid::new_v4(), "slug": "a", "title": "a", "description": "", "minutes": 30, "step": 30, "before": 0, "after": 0, "notice": 0, "ahead": 9, "confirm": false, "active": true, "scheduleId": Uuid::nil(), "calendarId": null });
                 vec![("POST", Some(json!({ "shared": { "offer": offer, "who": { "everyone": true } }, "range": { "from": "2030-01-01T00:00:00Z", "to": "2030-01-02T00:00:00Z" } })))]
             }
+            Endpoint::TeamTakers => vec![("POST", Some(json!({ "of": [] })))],
             Endpoint::Team => vec![("GET", None), ("POST", Some(json!({ "action": "leave" })))],
             Endpoint::Invitation => vec![("POST", Some(json!({ "key": "a" })))],
             Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
@@ -69,7 +70,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             assert_eq!(send(&api, Some(&b), method, &path, body).await, (StatusCode::NOT_FOUND, json!({ "error": "notFound" })));
         }
         let method = match endpoint {
-            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror | Endpoint::Preview | Endpoint::TeamPreview | Endpoint::Invitation => "POST",
+            Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror | Endpoint::Preview | Endpoint::TeamPreview | Endpoint::TeamTakers | Endpoint::Invitation => "POST",
             Endpoint::Account => "DELETE",
             _ => "GET",
         };

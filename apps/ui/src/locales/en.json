@@ -1097,7 +1097,26 @@
       "joined": "Welcome to the team. Now choose your availability and a calendar.",
       "invitationGone": "This invitation is no longer valid. Please ask for a new one.",
       "with": "With {name}",
-      "passedTo": "Taken over by {name}"
+      "passedTo": "Taken over by {name}",
+      "handOver": "Hand over",
+      "handOverTitle": "Hand this booking over?",
+      "handOverText": "The time and the booking link stay the same. The guest is told who takes over.",
+      "takesOver": "Taken over by",
+      "nobodyFree": "Nobody else is free at that time.",
+      "changedMeanwhile": "Something has changed in the meantime. Please look again.",
+      "whoseTurn": "Whoever's turn it is",
+      "whatWith": "Booking of {name}",
+      "openText": "First decide what happens to the upcoming bookings.",
+      "staysYours": "Stays in your calendar",
+      "staysWith": "Stays with {name}",
+      "leave": "Leave team",
+      "leaveTitle": "Leave the team?",
+      "leaveText": "You can no longer be booked through the team after that.",
+      "left": "You have left the team.",
+      "export": "Data of the team",
+      "exportText": "Members, booking types, hours and all bookings as a JSON file.",
+      "exportButton": "Export",
+      "exportFolder": "{name} {day}"
     }
   },
   "catalog": {

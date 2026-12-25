@@ -1018,6 +1018,10 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
         <BookingArea
           key={state.owner} state={state} home={homeOf()?.id} store={store} route={route} name={user?.name ?? undefined}
           onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
+          onSave={shell?.exports && (async (folder, files) => {
+            const saved = await shell.exports!.save(folder, files).then(() => true, () => false)
+            toaster(saved ? t.exported(0) : t.exportFailed, saved ? shell.exports!.show && { action: { label: t.openFolder, onAction: shell.exports!.show } } : undefined)
+          })}
         />
       )}
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {

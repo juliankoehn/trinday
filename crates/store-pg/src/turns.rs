@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use app::booking::{Booking, Entry, Visit};
+use app::booking::{Booking, By, Entry, Visit};
 use app::post::Told;
 use app::team::{Role, Seat, Team};
 use app::turns::{Chosen, Colleague, Command, Face, Given, Person, Problem, Shared, Shop, Standing, TeamBooking, TeamPage, TeamSetup, TurnStore};
@@ -14,14 +14,14 @@ use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, save_schedule, schedules, status_word, to_booking};
 use crate::post::plan;
-use crate::team::enter;
-use crate::vault::seal;
+use crate::team::{enter, open_of};
+use crate::vault::{open, seal};
 use crate::{PgStore, Tx, delete_event, hide, sync, text, write_event};
 
 type Since = BTreeMap<Uuid, DateTime<Utc>>;
 
 /// Everything after this happens in that workspace.
-async fn step_into(tx: &mut Tx, workspace: Uuid) -> Result<(), Error> {
+pub(crate) async fn step_into(tx: &mut Tx, workspace: Uuid) -> Result<(), Error> {
     sqlx::query("select set_config('app.workspace_id', $1, true)").bind(workspace.to_string()).execute(&mut **tx).await.map(drop).map_err(hide)
 }
 
@@ -32,19 +32,27 @@ async fn offers(tx: &mut Tx, team: Uuid) -> Result<Vec<Shared>, Error> {
 }
 
 /// How the team looks, seen from inside of it. Nothing for someone who does not belong to it.
-async fn face(tx: &mut Tx, team: Uuid, user: Uuid) -> Result<Option<(Face, Option<String>)>, Error> {
-    let find = sqlx::query("select w.name, m.name as person, p.handle, p.lang from membership m join workspace w on w.id = m.workspace_id left join booking_page p on p.workspace_id = w.id where m.workspace_id = $1 and m.user_id = $2 and w.kind = 'team'");
+async fn face(tx: &mut Tx, team: Uuid, user: Uuid) -> Result<Option<Face>, Error> {
+    let find = sqlx::query("select w.name, m.name as person, p.handle from membership m join workspace w on w.id = m.workspace_id left join booking_page p on p.workspace_id = w.id where m.workspace_id = $1 and m.user_id = $2 and w.kind = 'team'");
     let Some(row) = find.bind(team).bind(user).fetch_optional(&mut **tx).await.map_err(hide)? else { return Ok(None) };
     let face = Face { team, name: text(&row, "name").map_err(hide)?, handle: row.get::<Option<String>, _>("handle").unwrap_or_default(), person: text(&row, "person").map_err(hide)? };
-    Ok(Some((face, row.get("lang"))))
+    Ok(Some(face))
 }
 
 /// The team of a booking, from the workspace it lies in.
-pub(crate) async fn face_from(tx: &mut Tx, ws: Uuid, team: Uuid, user: Uuid) -> Result<Option<(Face, Option<String>)>, Error> {
+pub(crate) async fn face_from(tx: &mut Tx, ws: Uuid, team: Uuid, user: Uuid) -> Result<Option<Face>, Error> {
     step_into(tx, team).await?;
     let found = face(tx, team, user).await?;
     step_into(tx, ws).await?;
     Ok(found)
+}
+
+/// In which language a team writes, also to those who left it.
+pub(crate) async fn lang_from(tx: &mut Tx, ws: Uuid, team: Uuid) -> Result<Option<String>, Error> {
+    step_into(tx, team).await?;
+    let row = sqlx::query("select lang from booking_page where workspace_id = $1").bind(team).fetch_optional(&mut **tx).await.map_err(hide)?;
+    step_into(tx, ws).await?;
+    Ok(row.map(|row| row.get(0)))
 }
 
 struct Chair {
@@ -75,7 +83,7 @@ pub(crate) async fn table(tx: &mut Tx, ws: Uuid, user: Uuid) -> Result<(Vec<Stan
     let (mut seats, mut shared, mut hours) = (vec![], vec![], vec![]);
     for chair in chairs(tx, ws).await? {
         step_into(tx, chair.team).await?;
-        if let Some((face, _)) = face(tx, chair.team, user).await? {
+        if let Some(face) = face(tx, chair.team, user).await? {
             let seat = Standing { face, schedule_id: chair.schedule, calendar_id: chair.calendar, provider: chair.provider, signed_out: chair.signed_out };
             shared.extend(offers(tx, chair.team).await?.iter().map(|one| seat.bind(one)));
             hours.extend(schedules(tx, chair.team).await?);
@@ -214,7 +222,7 @@ impl TurnStore for PgStore {
             Command::DeleteOffer { id } => {
                 sqlx::query("delete from team_offer where workspace_id = $1 and id = $2").bind(team).bind(id).execute(&mut *tx).await.map_err(hide)?;
             }
-            Command::Sit { .. } | Command::Accept { .. } | Command::Decline { .. } | Command::Cancel { .. } => return Err(Error::Invalid),
+            Command::Sit { .. } | Command::Accept { .. } | Command::Decline { .. } | Command::Cancel { .. } | Command::HandOver { .. } => return Err(Error::Invalid),
         }
         tx.commit().await.map_err(hide)
     }
@@ -245,10 +253,20 @@ impl TurnStore for PgStore {
         Ok(row.map(|row| Visit::to(row.get(0), row.get(1))))
     }
 
-    async fn pass(&self, from: Visit, to: Visit, key: &str, Entry { booking, event, gone, .. }: Entry<'_>) -> Result<(), Error> {
+    async fn pass(&self, from: Visit, to: Visit, key: Option<&str>, Entry { booking, event, gone, by, .. }: Entry<'_>, left: By) -> Result<(), Error> {
         let (old, new) = (from.workspace_id(), to.workspace_id());
         let mut tx = self.begin(from.user_id(), old).await?;
         let row = sqlx::query("select secret, told, sequence, undelivered, said, unsaid, last_mail, key = sha256(convert_to($3, 'UTF8')) as held from booking where workspace_id = $1 and id = $2");
+        let kept = match key {
+            Some(key) => key.to_owned(),
+            None => {
+                let kept = sqlx::query("select secret from booking where workspace_id = $1 and id = $2").bind(old).bind(booking.id).fetch_optional(&mut *tx).await.map_err(hide)?.ok_or(Error::Stale)?;
+                let kept = kept.get::<Option<Vec<u8>>, _>(0).ok_or(Error::Storage("a booking has no secret"))?;
+                let kept = open(&self.user_key(&mut tx, from.user_id()).await?, booking.id.as_bytes(), &kept).and_then(|key| String::from_utf8(key).ok());
+                kept.ok_or(Error::Storage("the secret of a booking cannot be opened"))?
+            }
+        };
+        let key = kept.as_str();
         let row = row.bind(old).bind(booking.id).bind(key).fetch_optional(&mut *tx).await.map_err(hide)?.filter(|row| row.get("held")).ok_or(Error::Stale)?;
         if let Some(gone) = gone {
             delete_event(&mut tx, old, gone.id, gone.version).await?;
@@ -259,10 +277,10 @@ impl TurnStore for PgStore {
         let (note, nobodys) = (Uuid::new_v4(), format!("{}{}", Uuid::new_v4(), Uuid::new_v4()));
         sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2").bind(old).bind(booking.id).execute(&mut *tx).await.map_err(hide)?;
         let leave = sqlx::query(
-            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = true, by_team = false, passed_to = $5, team_id = null, unsaid = ''
+            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, unsaid = ''
              where workspace_id = $1 and id = $2",
         );
-        leave.bind(old).bind(booking.id).bind(note).bind(nobodys).bind(booking.host_name.expose()).execute(&mut *tx).await.map_err(hide)?;
+        leave.bind(old).bind(booking.id).bind(note).bind(nobodys).bind(booking.host_name.expose()).bind(left == By::Guest).bind(left == By::Team).execute(&mut *tx).await.map_err(hide)?;
         plan(&mut tx, from, note).await?;
 
         sqlx::query("select set_config('app.user_id', $1, true)").bind(to.user_id().to_string()).execute(&mut *tx).await.map_err(hide)?;
@@ -270,12 +288,12 @@ impl TurnStore for PgStore {
         still_in(&mut tx, booking, to).await?;
         let secret = seal(&self.user_key(&mut tx, to.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
         let take = sqlx::query(
-            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, told, sequence, undelivered, said, unsaid, last_mail)
-             values ($1, $2, $3, '', $4, $5, $6, $7, $8, true, sha256(convert_to($9, 'UTF8')), $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)",
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, told, sequence, undelivered, said, unsaid, last_mail, by_team)
+             values ($1, $2, $3, '', $4, $5, $6, $7, $8, $25, sha256(convert_to($9, 'UTF8')), $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $26)",
         );
         let take = take.bind(new).bind(booking.id).bind(status_word(booking.status)).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret);
         let take = take.bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers)).bind(booking.call.map(Call::name)).bind(booking.team_id).bind(booking.offer_id).bind(to.user_id()).bind(booking.host_name.expose());
-        let take = take.bind(row.get::<Option<Json<Told>>, _>("told")).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail"));
+        let take = take.bind(row.get::<Option<Json<Told>>, _>("told")).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team);
         take.execute(&mut *tx).await.map_err(hide)?;
         if let Some(event) = event {
             write_event(&mut tx, new, event).await?;
@@ -283,6 +301,21 @@ impl TurnStore for PgStore {
         }
         plan(&mut tx, to, booking.id).await?;
         tx.commit().await.map_err(hide)
+    }
+
+    async fn open_of(&self, team: Uuid, user: Uuid) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin(Uuid::nil(), team).await?;
+        Ok(open_of(&mut tx, team, user).await?.into_iter().map(|(id, ..)| id).collect())
+    }
+
+    async fn heir(&self, team: Uuid, user: Uuid) -> Result<Option<Visit>, Error> {
+        let mut tx = self.begin(Uuid::nil(), team).await?;
+        // The one `abandon` makes an administrator, if there is none.
+        let next = sqlx::query("select user_id from membership where workspace_id = $1 and user_id <> $2 order by role = 'admin' desc, joined_at, user_id limit 1").bind(team).bind(user);
+        let Some(next) = next.fetch_optional(&mut *tx).await.map_err(hide)?.map(|row| row.get::<Uuid, _>(0)) else { return Ok(None) };
+        sqlx::query("select set_config('app.user_id', $1, true)").bind(next.to_string()).execute(&mut *tx).await.map_err(hide)?;
+        let own = sqlx::query("select workspace_id from membership where user_id = $1 and not team").bind(next).fetch_optional(&mut *tx).await.map_err(hide)?;
+        Ok(own.map(|row| Visit::to(next, row.get(0))))
     }
 }
 

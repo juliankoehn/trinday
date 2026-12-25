@@ -7,6 +7,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::booking::lang;
+use crate::turns::step_into;
 use crate::vault::{open, seal};
 use crate::{PgStore, Tx, hide, text};
 
@@ -45,6 +46,27 @@ async fn remove(tx: &mut Tx, team: Uuid, user: Uuid) -> Result<(), Error> {
     }
     withdraw_all_of(tx, team, user).await?;
     administered(tx, team).await
+}
+
+/// Fails while someone still has bookings of the team ahead. An event they changed by hand stays theirs. Ends in the team.
+async fn nothing_open(tx: &mut Tx, team: Uuid, user: Uuid) -> Result<(), Error> {
+    // Nobody gives them another one from here on, see `still_in`.
+    sqlx::query("select 1 from membership where workspace_id = $1 and user_id = $2 for update").bind(team).bind(user).execute(&mut **tx).await.map_err(hide)?;
+    for (own, event) in open_of(tx, team, user).await?.into_iter().map(|(_, own, event)| (own, event)) {
+        step_into(tx, own).await?;
+        let kept = sqlx::query("select 1 from event where workspace_id = $1 and id = $2 and (locked is not null or rule is not null)").bind(own).bind(event);
+        let kept = kept.fetch_optional(&mut **tx).await.map_err(hide)?;
+        step_into(tx, team).await?;
+        kept.ok_or(Error::Stale)?;
+    }
+    Ok(())
+}
+
+/// The bookings of a team that someone still has ahead, with their workspace and the event. Call it in the team.
+pub(crate) async fn open_of(tx: &mut Tx, team: Uuid, user: Uuid) -> Result<Vec<(Uuid, Uuid, Option<Uuid>)>, Error> {
+    let open = sqlx::query("select id, workspace_id, event_id from booking where team_id = $1 and user_id = $2 and starts_at > now() and (status = 'pending' or status = 'accepted' and gone_at is null) order by starts_at, id");
+    let rows = open.bind(team).bind(user).fetch_all(&mut **tx).await.map_err(hide)?;
+    Ok(rows.iter().map(|row| (row.get(0), row.get(1), row.get(2))).collect())
 }
 
 /// Before an account goes. Its teams go on with whoever is left, or go too. Ends outside of any team.
@@ -178,8 +200,14 @@ impl TeamStore for PgStore {
                 }
                 administered(&mut tx, team).await?;
             }
-            Command::Remove { id } => remove(&mut tx, team, *id).await?,
-            Command::Leave {} => remove(&mut tx, team, user).await?,
+            Command::Remove { id, .. } => {
+                nothing_open(&mut tx, team, *id).await?;
+                remove(&mut tx, team, *id).await?;
+            }
+            Command::Leave { .. } => {
+                nothing_open(&mut tx, team, user).await?;
+                remove(&mut tx, team, user).await?;
+            }
             Command::Delete {} => {
                 sqlx::query("delete from workspace where id = $1").bind(team).execute(&mut *tx).await.map_err(hide)?;
             }
