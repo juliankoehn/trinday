@@ -65,7 +65,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     let (google, microsoft) = (google.map(Google::new).transpose()?, microsoft.map(Microsoft::new).transpose()?);
     let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google, microsoft });
     let service = if mail.is_some() { service.with_mail() } else { service };
-    // Hidden until people can also leave a team and hand over what they have.
+    // Hidden unless the owner of the server wants them.
     let service = if env::var("CALENDAR_TEAMS").is_ok_and(|on| on == "on") { service.with_teams() } else { service };
     // Only our own service sells plans. Without this everything is free.
     let service = Arc::new(if env::var("CALENDAR_PLANS").is_ok_and(|on| on == "on") { service.with_plans() } else { service });
