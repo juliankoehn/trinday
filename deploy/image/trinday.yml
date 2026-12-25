@@ -21,10 +21,10 @@ onboot:
   - name: dhcpcd-once
     image: linuxkit/dhcpcd:90b68ee3ed01e747b2bfc88cde1941c3420d271c
     command: ["/sbin/dhcpcd", "--nobackground", "-f", "/dhcpcd.conf", "-1"]
-  # The volume is the second disk. It is formatted only while it has no partition table.
+  # Formats the one disk without a partition table, which is a new volume. No name of a disk here: they change between starts.
   - name: format
     image: linuxkit/format:f63474a52d61d03e7a67c5e899c491b3b2b8e5d2
-    command: ["/usr/bin/format", "-label", "TRINDAY", "/dev/sdb"]
+    command: ["/usr/bin/format", "-label", "TRINDAY"]
   - name: mount
     image: linuxkit/mount:518c5fc8a838bfe34d24f91fac2cb7855e7a9545
     command: ["/usr/bin/mountie", "-label", "TRINDAY", "/var/data"]
