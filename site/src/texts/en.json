@@ -326,6 +326,10 @@
             "iCloud, Google Calendar, Microsoft 365, Nextcloud and other calendars that speak CalDAV."
           ],
           [
+            "What does Trinday do with my Google Calendar?",
+            "It reads your list of calendars so you can choose which ones to show. It reads your events to display them, and saves what you add, change or delete back to Google. If you want, it blocks the same time in your other calendars. We don’t sell this data, don’t use it for advertising and don’t train AI with it."
+          ],
+          [
             "Can I take my data with me?",
             "Yes. You can export everything and delete your account yourself at any time."
           ]

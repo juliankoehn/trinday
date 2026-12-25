@@ -326,6 +326,10 @@
             "iCloud, Google Kalender, Microsoft 365, Nextcloud und andere Kalender, die CalDAV sprechen."
           ],
           [
+            "Was macht Trinday mit meinem Google Kalender?",
+            "Es liest die Liste deiner Kalender, damit du auswählst, welche du sehen willst. Es liest deine Termine, um sie anzuzeigen, und speichert bei Google, was du anlegst, änderst oder löschst. Auf Wunsch blockt es dieselbe Zeit in deinen anderen Kalendern. Wir verkaufen diese Daten nicht, nutzen sie nicht für Werbung und trainieren damit keine KI."
+          ],
+          [
             "Komme ich mit meinen Daten wieder heraus?",
             "Ja. Du kannst alles exportieren und dein Konto jederzeit selbst löschen."
           ]
