@@ -149,7 +149,8 @@ export function website(leave = (to: string, replace?: boolean) => (replace ? lo
       picture: async () => null,
       signIn: (direct = false) => {
         sessionStorage.setItem("back", location.pathname)
-        leave("/auth/sign-in", direct)
+        // The buttons of the website for new people lead to /?new.
+        leave(new URLSearchParams(location.search).has("new") ? "/auth/sign-in?new" : "/auth/sign-in", direct)
         return new Promise(() => {})
       },
       cancel: () => {},

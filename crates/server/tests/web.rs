@@ -54,7 +54,10 @@ fn to(headers: &HeaderMap) -> &str {
 
 /// The way to the sign-in service. Returns the cookie of the attempt and its state.
 async fn start(api: &Router, provider: &Provider) -> (String, String) {
-    let (status, headers, _) = ask(api, "GET", "/auth/sign-in", "", Some("none")).await;
+    start_at(api, provider, "/auth/sign-in").await
+}
+async fn start_at(api: &Router, provider: &Provider, path: &str) -> (String, String) {
+    let (status, headers, _) = ask(api, "GET", path, "", Some("none")).await;
     assert_eq!(status, 303);
     let url = reqwest::Url::parse(to(&headers)).unwrap();
     let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -101,6 +104,19 @@ async fn a_browser_signs_in_uses_the_api_and_signs_out() {
     for path in ["/api/session", "/auth/account", snapshot.as_str()] {
         assert_eq!(ask(&api, "GET", path, &session, OWN).await.0, 401, "{path}");
     }
+}
+
+#[tokio::test]
+async fn whoever_comes_to_sign_up_is_marked_and_gets_in() {
+    let provider = Provider::start().await;
+    let api = site(&provider).await;
+    assert!(!start(&api, &provider).await.1.ends_with("-new"));
+    let (attempt, state) = start_at(&api, &provider, "/auth/sign-in?new").await;
+    assert!(state.ends_with("-new") && state.len() > 40, "{state}");
+    let id = format!("x.{}.x", common::provider::encode(&json!({ "sub": "x", "name": "Ada", "email": "ada@example.com" })));
+    *provider.tokens.lock().unwrap() = json!({ "access_token": provider.token(|_| ()), "id_token": id, "expires_in": 3600 });
+    let (status, headers, _) = ask(&api, "GET", &format!("/auth/callback?code=one&state={state}"), &attempt, Some("cross-site")).await;
+    assert_eq!((status.as_u16(), to(&headers)), (303, "/"));
 }
 
 #[tokio::test]

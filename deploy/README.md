@@ -77,7 +77,9 @@ FerrisKey sets itself up at the first start (`deploy/image/ops/signin`). People 
 
 The link needs the mailbox of step 6. FerrisKey makes and checks it, but hands its mail to our server on the same computer (port 4881), which writes its own mail in the language of the person and sends it. FerrisKey never gets the password of the mailbox. Without a mailbox the page offers only Google.
 
-People without an account get a link only with `TRINDAY_SIGNUP=open`. Then anyone can sign up, so it is off unless you set it. Accounts that nobody ever used are removed after two days.
+Signing up is signing in for the first time, on the same page with other words. `https://<TRINDAY_APP>/?new` opens it. Without `TRINDAY_SIGNUP=open` it offers new people only Google.
+
+People without an account get a link only with `TRINDAY_SIGNUP=open`. It is off unless you set it. Signing in with Google makes an account for anyone either way. Accounts that nobody ever used are removed after two days.
 
 FerrisKey keeps the IP address of each sign-in. It refuses a second Google account with the same mail address.
 

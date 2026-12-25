@@ -7,10 +7,16 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/signin.css">
 <script src="/signin.js" defer></script>
-<main>
-  <img src="/icon.svg" alt="" width="56" height="56">
-  <h1 data-text="failed">Die Anmeldung hat nicht geklappt</h1>
-  <p data-text="again">Sie wurde abgebrochen oder hat zu lange gedauert. Bitte geh zurück zu Trinday und melde dich noch einmal an.</p>
-  <a class="button" href="/" data-text="back">Trinday im Browser öffnen</a>
-</main>
+<div class="side">
+  <header><img src="/icon.svg" alt="" width="32" height="32">Trinday</header>
+  <main>
+    <h1 data-text="failed">Die Anmeldung hat nicht geklappt</h1>
+    <p data-text="again">Sie wurde abgebrochen oder hat zu lange gedauert. Bitte geh zurück zu Trinday und melde dich noch einmal an.</p>
+    <a class="button main" href="/" data-text="back">Trinday im Browser öffnen</a>
+  </main>
+  <footer id="legal" hidden>
+    <a href="https://trinday.com/datenschutz/" data-text="privacy">Datenschutz</a>
+    <a href="https://trinday.com/impressum/" data-text="imprint">Impressum</a>
+  </footer>
+</div>
 </html>
