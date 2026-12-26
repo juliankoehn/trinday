@@ -121,10 +121,10 @@ impl PostStore for PgStore {
         .await
     }
 
-    async fn companion_reminded(&self, visit: Visit, booking: Uuid, email: &Text, at: DateTime<Utc>) -> Result<(), Error> {
+    async fn companion_reminded(&self, visit: Visit, booking: Uuid, email: &Text, at: DateTime<Utc>, done: bool) -> Result<(), Error> {
         self.change_companions(visit, booking, |all| {
             for one in all.iter_mut().filter(|one| one.email == *email) {
-                one.reminded = Some(at);
+                if done { (one.reminded, one.missed) = (Some(at), None) } else { one.missed = Some(at) }
             }
         })
         .await

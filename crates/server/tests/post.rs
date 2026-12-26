@@ -946,6 +946,26 @@ async fn the_guest_changes_whom_they_bring() {
 }
 
 #[tokio::test]
+async fn whom_the_guest_brings_does_not_hide_who_changed_the_booking() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.save(json!({ "companions": 1, "confirm": true })).await;
+    let (_, booked) = host.choose("10:00", json!({})).await;
+    world.sent().await;
+    let bring = json!({ "action": "bring", "companions": [{ "name": "Kim", "email": "kim@example.com" }] });
+    // Before any mail about the yes went out.
+    host.ask(json!({ "action": "accept", "id": booked["ticket"]["id"] })).await;
+    assert_eq!(host.wish(&booked["key"], bring).await.0, 200);
+    world.hurry().await;
+    let (guests, own) = world.sent().await;
+    let mut to: Vec<_> = guests.iter().map(|letter| letter.to.as_str()).collect();
+    to.sort();
+    assert_eq!(to, [GUEST, "kim@example.com"]);
+    let subjects: Vec<_> = own.iter().map(|letter| letter.subject.split(':').next().unwrap()).collect();
+    assert_eq!(subjects, ["Teilnehmer geändert"], "the user said yes themself");
+}
+
+#[tokio::test]
 async fn others_the_guest_brings_stay_when_someone_else_takes_over() {
     let other = Uuid::new_v4().to_string();
     let world = World::with(std::slice::from_ref(&other)).await;

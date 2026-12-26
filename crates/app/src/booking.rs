@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
+use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use domain::{Agreed, Answer, Answered, Ask, Call, Choices, Companion, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots_among, taken, taken_at, valid_slug};
@@ -432,6 +433,8 @@ pub(crate) struct Counter {
     pub(crate) spots: Attempts<String>,
     pub(crate) tries: Attempts<String>,
     pub(crate) pages: Attempts<Uuid>,
+    /// Changes of those a guest brings and everyone new among them, by booking. Each of them means a mail.
+    pub(crate) brought: Attempts<Uuid>,
     /// One is held while someone books, so nobody else gets the same time. Few users share one.
     /// Enough as long as one server does all the writing.
     turns: [Mutex<()>; 64],
@@ -461,7 +464,7 @@ impl Counter {
 }
 impl Default for Counter {
     fn default() -> Self {
-        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()), letters: std::array::from_fn(|_| Mutex::default()) }
+        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), brought: Attempts::within(Duration::from_secs(24 * 3600), 30), turns: std::array::from_fn(|_| Mutex::default()), letters: std::array::from_fn(|_| Mutex::default()) }
     }
 }
 
@@ -706,15 +709,16 @@ fn lines_of(companions: &[Companion]) -> Vec<String> {
 pub(crate) fn with_companions(notes: &Text, visitor: &Visitor, companions: &[Companion]) -> Text {
     let mut lines: Vec<String> = notes.expose().lines().map(str::to_owned).collect();
     let mut place = None;
-    for old in lines_of(&visitor.companions).into_iter().map(harmless) {
-        if let Some(at) = lines.iter().position(|line| *line == old) {
+    for old in lines_of(&visitor.companions) {
+        if let Some(at) = lines.iter().position(|line| *line == old || *line == harmless(old.clone())) {
             lines.remove(at);
             place = place.or(Some(at));
         }
     }
     let place = place.or_else(|| lines.iter().position(|line| line == visitor.email.expose()).map(|at| at + 1)).unwrap_or(lines.len());
-    lines.splice(place..place, lines_of(companions));
-    harmless(lines.join("\n")).as_str().into()
+    // Only what a stranger wrote now. A link of the user stays one.
+    lines.splice(place..place, lines_of(companions).into_iter().map(harmless));
+    lines.join("\n").as_str().into()
 }
 
 /// Otherwise the app would offer to join a call that a stranger wants the user in.
@@ -1042,6 +1046,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     async fn guest_brings(&self, visit: Visit, id: Uuid, companions: &[Companion]) -> Result<(Ledger, Booking), Error> {
         let companions = Companion::all(companions).map_err(|_| Error::Invalid)?;
+        let known = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?.visitor.companions;
+        for _ in 0..=companions.iter().filter(|one| !known.iter().any(|before| before.email == one.email)).count() {
+            self.counter.brought.take(id)?;
+        }
         self.rebook(visit, id, By::Guest, None, |ledger, booking| {
             if !booking.is_ahead(Utc::now()) {
                 return Err(Error::Stale);
@@ -1059,7 +1067,12 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             if let Some(event) = &event {
                 domain::validate(event).map_err(|_| Error::Invalid)?;
             }
-            Ok((Booking { visitor: Visitor { companions: companions.clone(), ..booking.visitor.clone() }, ..booking.clone() }, event))
+            let next = Booking { visitor: Visitor { companions: companions.clone(), ..booking.visitor.clone() }, ..booking.clone() };
+            // Otherwise the user could not accept it later.
+            if let (None, Some(offer)) = (&event, ledger.open_offer_of(booking)) {
+                ledger.event_for(offer, &next)?;
+            }
+            Ok((next, event))
         })
         .await
     }
@@ -1172,6 +1185,8 @@ mod tests {
         assert_eq!(change(notes, vec![one("kim"), one("bo")], &[one("bo"), one("lu")]), "Gast\ngast@example.com\nbo, bo@example.com\nlu, lu@example.com\nMein Vermerk");
         assert_eq!(change("Gast\ngast@example.com\nMein Vermerk", vec![], &[one("lu")]), "Gast\ngast@example.com\nlu, lu@example.com\nMein Vermerk");
         assert_eq!(change("Neu geschrieben", vec![one("kim")], &[]), "Neu geschrieben");
+        let link = "https://example.org/a\nhttps://zoom.us/j/123456789";
+        assert_eq!(change(link, vec![], &[one("https://zoom.us/j/1 ")]), format!("{link}\nzoom.us/j/1 , zoom.us/j/1 @example.com"), "only the link of the stranger");
     }
 
     #[test]

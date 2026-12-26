@@ -167,7 +167,10 @@ impl PgStore {
         let write = if key.is_some() {
             "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, by_team, lead_id, given_at) values ($1, $2, $3, $4, $5, $6, $7, $10, $11, $12, $8, sha256(convert_to($13, 'UTF8')), $14, $15, $16, $17, $18, $19, $20, $21, $22, $9, $23, clock_timestamp())"
         } else {
-            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, by_team = $9, passed_to = $10, visitor = $11, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
+            // Whom the guest brings is no change of the appointment, so whoever made the last one stays.
+            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7,
+               by_guest = case when visitor->'companions' is distinct from $11::jsonb->'companions' and (status, starts_at, ends_at) = ($3, $5, $6) then by_guest else $8 end,
+               by_team = case when visitor->'companions' is distinct from $11::jsonb->'companions' and (status, starts_at, ends_at) = ($3, $5, $6) then by_team else $9 end, passed_to = $10, visitor = $11, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
         let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by == By::Guest).bind(by == By::Team);
         if key.is_none() {

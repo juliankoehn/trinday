@@ -115,6 +115,9 @@ pub struct Heard {
     /// The time of the last reminder.
     #[serde(default)]
     pub reminded: Option<DateTime<Utc>>,
+    /// The time of one that still has to get out.
+    #[serde(default)]
+    pub missed: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy)]
@@ -174,7 +177,8 @@ pub trait PostStore: Send + Sync + 'static {
     fn told_companion(&self, visit: Visit, booking: Uuid, heard: &Heard) -> impl Future<Output = Result<(), Error>> + Send;
     /// Without an answer our mail did not reach them.
     fn companion_answered(&self, visit: Visit, booking: Uuid, email: &Text, answer: Option<Answer>) -> impl Future<Output = Result<(), Error>> + Send;
-    fn companion_reminded(&self, visit: Visit, booking: Uuid, email: &Text, at: DateTime<Utc>) -> impl Future<Output = Result<(), Error>> + Send;
+    /// The reminder planned for `at` is `done`, or has to be tried again.
+    fn companion_reminded(&self, visit: Visit, booking: Uuid, email: &Text, at: DateTime<Utc>, done: bool) -> impl Future<Output = Result<(), Error>> + Send;
     fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> impl Future<Output = Result<(), Error>> + Send;
     /// Counts from now on, whatever happens to the rest of the job.
     fn remind_guest_at(&self, job: &Job, at: Option<DateTime<Utc>>) -> impl Future<Output = Result<(), Error>> + Send;
@@ -322,7 +326,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let (mut later, mut unreminded) = (None, false);
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
-            let companions = booking.visitor.companions.iter().map(|one| one.email.clone()).collect();
+            let mut companions: Vec<Text> = booking.visitor.companions.iter().map(|one| one.email.clone()).collect();
+            companions.sort_by(|a, b| a.expose().cmp(b.expose()));
             let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()), beside, companions, at: Some(Utc::now()) };
             if !draft.told.as_ref().is_some_and(|told| told.holds(&now)) {
                 heard = now.at;
@@ -419,7 +424,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 Some(heard) => Told { start: heard.told.start, end: heard.told.end, ..now.clone() },
                 None => now.clone(),
             };
-            let heard = Heard { email: email.clone(), told, sequence, undelivered: sent.is_err(), answer: None, reminded: before.and_then(|heard| heard.reminded) };
+            // With the same time, their answer to it and what is planned for it stay.
+            let same = before.filter(|heard| (heard.told.status, heard.told.start, heard.told.end) == (told.status, told.start, told.end));
+            let told = Told { at: same.map_or(told.at, |heard| heard.told.at), ..told };
+            let heard = Heard { email: email.clone(), told, sequence, undelivered: sent.is_err(), answer: same.and_then(|heard| heard.answer), reminded: before.and_then(|heard| heard.reminded), missed: same.and_then(|heard| heard.missed) };
             self.store.told_companion(job.visit, draft.booking.id, &heard).await?;
             self.tell(page);
         }
@@ -429,10 +437,13 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Apart from the guest, so that trouble with one of them never reminds another one twice.
     async fn remind_companions(&self, post: &impl Post, job: &Job, draft: &Draft, now: &Told) -> Result<bool, Error> {
         let (page, clock, mut done) = (job.visit.workspace_id(), Utc::now(), true);
-        // Later than that it says nothing they can still use.
-        let Some(due) = moments(draft, job.remind_at).into_iter().filter(|at| *at <= clock && *at > clock - TimeDelta::hours(2)).max() else { return Ok(true) };
+        if now.status != Status::Accepted || now.start <= clock {
+            return Ok(true);
+        }
+        let planned = job.remind_at.filter(|at| *at <= clock && moments(draft, job.remind_at).contains(at));
         let now = for_companions(draft, now);
         for heard in draft.companions.iter().filter(|heard| !heard.undelivered && heard.answer != Some(Answer::Declined) && is_brought(draft, &heard.email)) {
+            let Some(due) = planned.max(heard.missed) else { continue };
             let knows = heard.told.status == Status::Accepted && heard.told.start == now.start && heard.told.at.is_some_and(|at| at + TimeDelta::hours(1) < due);
             if !knows || heard.reminded.is_some_and(|at| at >= due) {
                 continue;
@@ -441,12 +452,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             let to = heard.email.expose().to_owned();
             let room = companions.has_room(&to) && crowds.has_room(&page) && crowd.has_room(&());
             let sent = if room { post.send(remind_companion(draft, &heard.email, &now, post.address())).await } else { Err(Unsent::Later) };
-            if sent == Err(Unsent::Later) {
+            let again = sent == Err(Unsent::Later) && job.failures < MOST_FAILURES;
+            self.store.companion_reminded(job.visit, draft.booking.id, &heard.email, due, !again).await?;
+            if again {
                 done = false;
                 continue;
             }
-            let _ = (companions.take(to), crowds.take(page), crowd.take(()));
-            self.store.companion_reminded(job.visit, draft.booking.id, &heard.email, due).await?;
+            if sent != Err(Unsent::Later) {
+                let _ = (companions.take(to), crowds.take(page), crowd.take(()));
+            }
             if sent == Err(Unsent::Refused) {
                 self.store.companion_answered(job.visit, draft.booking.id, &heard.email, None).await?;
                 self.tell(page);
@@ -708,9 +722,14 @@ fn is_brought(draft: &Draft, email: &Text) -> bool {
     draft.booking.visitor.companions.iter().any(|one| one.email == *email)
 }
 
+/// The place is still the one the guest wrote, perhaps with something added.
+fn has_own_place(draft: &Draft) -> bool {
+    let words = |place: &Text| place.expose().split_whitespace().collect::<Vec<_>>().join(" ");
+    draft.booking.place_by_guest && (draft.held_place.expose().is_empty() || words(&draft.held_place).contains(&words(&draft.booking.place)))
+}
 /// What is true by now, with the place those the guest brings may see.
 fn for_companions(draft: &Draft, now: &Told) -> Told {
-    let location = match draft.booking.place_by_guest {
+    let location = match has_own_place(draft) {
         true if now.status == Status::Accepted => plain_place(draft.held_place.expose()).as_str().into(),
         true => Text::default(),
         false => now.location.clone(),
@@ -722,19 +741,12 @@ fn for_companions(draft: &Draft, now: &Told) -> Told {
 /// like an address.
 fn plain_place(place: &str) -> String {
     let place = place.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut calls = false;
-    let (mut run, mut first) = (0, ' ');
-    for (at, c) in place.char_indices() {
-        if c.is_ascii_digit() {
-            if run == 0 {
-                first = if place[..at].ends_with('+') { '0' } else { c };
-            }
-            run += 1;
-            calls |= run >= if first == '0' { 7 } else { 10 };
-        } else if !" -/().".contains(c) {
-            run = 0;
-        }
-    }
+    // Whatever stands between the digits, only letters end a number. One with a 0 or a + in front can be called sooner.
+    let calls = place.split(char::is_alphabetic).any(|part| {
+        let digits = |part: &str| part.chars().filter(|c| c.is_numeric()).count();
+        let from = part.char_indices().filter(|(at, c)| *c == '+' || *c == '0' && !part[..*at].ends_with(char::is_numeric)).map(|(at, _)| at).next();
+        digits(part) >= 10 || from.is_some_and(|at| digits(&part[at..]) >= 7) || part.chars().any(|c| c.is_numeric() && !c.is_ascii())
+    });
     if calls || place.chars().count() > 150 || !place.chars().any(char::is_alphabetic) || place.contains(['@', '。', '．', '｡']) || place.contains("://") {
         return String::new();
     }
@@ -808,7 +820,7 @@ fn to_companion(draft: &Draft, email: &Text, before: Option<&Told>, now: &Told, 
     })
 }
 fn place_for(draft: &Draft, place: &Text) -> String {
-    if draft.booking.place_by_guest { format!("{} ({})", place.expose(), words(&draft.booking.visitor.lang).from_guest) } else { place.expose().to_owned() }
+    if has_own_place(draft) { format!("{} ({})", place.expose(), words(&draft.booking.visitor.lang).from_guest) } else { place.expose().to_owned() }
 }
 
 /// Tells who of those the guest brings a mail went to, without their address. Stays the same for years (FNV-1a).
@@ -954,6 +966,8 @@ fn to_host(draft: &Draft, now: &Told, site: &str) -> Option<Letter> {
     }
     let follows = booking.lead_id.is_some();
     let pair = match (now.status, told) {
+        // The guest changed whom they bring before the user did something.
+        _ if draft.by == By::Host && now.status.counts() && told.is_some_and(|told| told.companions != now.companions) => &w.guest_brings,
         _ if draft.by == By::Host => return None,
         (Status::Accepted, None) if draft.by == By::Team => &w.team_gave,
         (Status::Accepted, Some(_)) if draft.by == By::Team && follows => &w.team_moved,
@@ -1397,6 +1411,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_place_of_the_host_is_not_said_to_be_from_the_guest() {
+        let (world, _) = crowd(Status::Pending).await;
+        {
+            let mut kept = world.store.0.lock().unwrap();
+            (kept.booking.place, kept.booking.place_by_guest) = ("Werkstr. 5".into(), true);
+            kept.location = "https://meet.example.com/x".into();
+        }
+        let letters = world.becomes(Status::Accepted).await;
+        assert!(letters[0].text.contains("https://meet.example.com/x") && !letters[0].text.contains("entered by"), "{}", letters[0].text);
+    }
+
+    #[tokio::test]
+    async fn an_answer_stays_while_the_time_does() {
+        let (world, _) = crowd(Status::Accepted).await;
+        world.service.receive(world.reply("DECLINED", KIM, 1)).await.unwrap();
+        world.store.0.lock().unwrap().location = "Raum 4".into();
+        assert_eq!(told(&world.to_companions().await)[0], (KIM, "Changed: Gespräch", Some("REQUEST")));
+        assert_eq!(world.store.0.lock().unwrap().companions[0].answer, Some(Answer::Declined));
+    }
+
     #[test]
     fn a_place_a_stranger_wrote_is_only_an_address() {
         for (place, plain) in [
@@ -1407,6 +1442,10 @@ mod tests {
             ("Ruf an: 0900 123 456, Kiel", ""),
             ("Kiel +49 (431) 1234", ""),
             ("0431 5555", ""),
+            ("Ruf 0900–123,456", ""),
+            ("Ruf ０９００ １２３", ""),
+            ("Str. 5, 04107 Leipzig", "Str. 5, 04107 Leipzig"),
+            ("Haus 12-14, 24118 Kiel", "Haus 12-14, 24118 Kiel"),
             ("a@example.com", ""),
             ("https://evil.example", ""),
         ] {
@@ -1465,6 +1504,8 @@ mod tests {
         assert!(others[0].text.contains("Karte mitbringen") && !others[0].text.contains("/b#"));
         assert!(world.waits());
         *world.out.deaf.lock().unwrap() = None;
+        // Also when the offer is gone by now.
+        world.store.0.lock().unwrap().reminders = None;
         world.hurry();
         let (guest, others) = world.sent().await;
         assert_eq!((guest.len(), told(&others)), (0, vec![(KIM, "Reminder: Gespräch", None)]));
