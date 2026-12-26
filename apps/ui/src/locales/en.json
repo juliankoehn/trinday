@@ -498,6 +498,8 @@
   "providerAway": "iCloud cannot be reached right now. Try again later.",
   "tooManyTries": "Too many tries. Wait ten minutes, then try again.",
   "connectFailed": "That did not work. Check your connection and try again.",
+  "connectPrivacy": "What we do with your calendar data:",
+  "privacyPolicy": "Privacy policy",
   "grantStart": "Connect with {name}",
   "grantOutside": "It goes on in the browser. Once you are done there, the account appears here.",
   "grantDenied": "You did not allow access. Nothing was connected.",

@@ -12,7 +12,7 @@ mod providers;
 mod team;
 mod web;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::{Stream, stream};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -240,12 +240,22 @@ struct Known {
     chosen: bool,
 }
 
+#[derive(Serialize)]
+struct Opened<'a> {
+    #[serde(flatten)]
+    session: app::Session,
+    /// Where the privacy policy is, by language.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    privacy: &'a BTreeMap<String, String>,
+}
+
 async fn session<I: Identity, S: Store, P: Provider>(
     State(service): State<Arc<Service<I, S, P>>>,
     Query(known): Query<Known>,
     headers: HeaderMap,
-) -> Reply<app::Session> {
-    Ok(Json(service.session(&token(&headers)?, known.workspace, known.lang.as_ref(), known.chosen).await?))
+) -> Result<Response, Failure> {
+    let session = service.session(&token(&headers)?, known.workspace, known.lang.as_ref(), known.chosen).await?;
+    Ok(Json(Opened { session, privacy: service.privacy() }).into_response())
 }
 
 async fn erase<I: Identity, S: Store, P: Provider>(

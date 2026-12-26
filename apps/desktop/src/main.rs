@@ -156,6 +156,17 @@ fn open_apple() -> Result<(), String> {
     browse("https://account.apple.com")
 }
 
+/// Opens the privacy policy of the server, which only the server knows.
+#[tauri::command]
+fn open_policy(url: String) -> Result<(), String> {
+    browse(is_page(&url).then_some(&url).ok_or("not a page")?)
+}
+
+/// Never a file, a program or an option of the command that opens it.
+fn is_page(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric())) && url.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// Opens the page of the website where an account at this provider is connected.
 #[tauri::command]
 fn connect_calendar(provider: String) -> Result<(), String> {
@@ -285,7 +296,7 @@ fn main() {
         .manage(update::Ready::default())
         .invoke_handler(tauri::generate_handler![
             account::account, account::cancel_sign_in, account::picture, account::sign_in, account::sign_out,
-            api, background, connect_calendar, export::export, export::show_export, join, open_apple, open_plan, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
+            api, background, connect_calendar, export::export, export::show_export, join, open_apple, open_plan, open_policy, plan, quit, show_on_map, tray, update::fetch_update, update::install_update,
             update::updates, watch
         ])
         .manage(Background { on: AtomicBool::new(false), explained: AtomicBool::new(false) })
@@ -326,5 +337,13 @@ mod tests {
     #[test]
     fn a_place_cannot_leave_the_search() {
         assert_eq!(super::map_of("Zoo 1&x=#/ü"), "https://www.openstreetmap.org/search?query=Zoo%201%26x%3D%23%2F%C3%BC");
+    }
+
+    #[test]
+    fn only_a_page_opens_as_a_policy() {
+        assert!(super::is_page("https://example.com/privacy/"));
+        for other in ["http://example.com", "file:///etc/passwd", "--help", "https://", "https:///x", "https://-x", "https://example.com/ x"] {
+            assert!(!super::is_page(other), "{other}");
+        }
     }
 }

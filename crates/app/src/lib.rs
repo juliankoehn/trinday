@@ -316,7 +316,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
         Self { mails: true, ..self }
     }
 
-    /// Links to a privacy policy where guests book, by language.
+    /// Links to a privacy policy where guests book and where people connect a calendar, by language.
     pub fn with_privacy(self, privacy: std::collections::BTreeMap<String, String>) -> Self {
         Self { privacy, ..self }
     }
@@ -324,6 +324,10 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     /// Links to the terms people agree to when they buy a plan, by language.
     pub fn with_terms(self, terms: std::collections::BTreeMap<String, String>) -> Self {
         Self { terms, ..self }
+    }
+
+    pub fn privacy(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.privacy
     }
 
     /// Lets people found teams.

@@ -32,6 +32,8 @@ export type State = Data & {
   mirrors: Mirror[]
   /** Bookings that wait for the user. Not kept on the device. */
   requests: number
+  /** Where the privacy policy of this server is, by language. Known once it answered. */
+  privacy: Record<string, string>
   /** `signedOut`: what is on the device stays usable. `otherAccount`: someone else signed in while actions still wait. `erased`: the account is gone, so this copy has to go. */
   status: "loading" | "ready" | "offline" | "signedOut" | "otherAccount" | "erased"
   /** Actions the server has not confirmed yet, without those in `issues`. */
@@ -201,6 +203,7 @@ export class Store {
   #connections: Connection[] = []
   #mirrors: Mirror[] = []
   #requests = 0
+  #privacy: Record<string, string> = {}
   #queue: Step[] = []
   #undo: Step[] = []
   #busy = false
@@ -220,7 +223,7 @@ export class Store {
   #saving?: Promise<void>
   #dirty = false
   #listeners = new Set<() => void>()
-  #state: State = { ...EMPTY, connections: [], mirrors: [], requests: 0, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
+  #state: State = { ...EMPTY, connections: [], mirrors: [], requests: 0, privacy: {}, status: "loading", waiting: 0, waitingEvents: new Set(), issues: [], canUndo: false, atRisk: false, owner: 0 }
 
   constructor(api: Api, disk?: Disk, retryMs = 3000) {
     this.#api = api
@@ -475,6 +478,7 @@ export class Store {
       connections: this.#foreign ? [] : this.#connections,
       mirrors: this.#foreign ? [] : this.#mirrors,
       requests: this.#foreign ? 0 : this.#requests,
+      privacy: this.#privacy,
       status: this.#foreign ? "otherAccount" : status,
       waiting: this.#queue.length - issues.length,
       waitingEvents: new Set(this.#queue.flatMap((step) => [...step.events.keys()])),
@@ -568,11 +572,12 @@ export class Store {
       else this.#foreign = false
     }
     if (this.#state.status === "loading") this.#publish("loading")
-    const { workspaceId } = await this.#api.session(this.#workspace)
+    const { workspaceId, privacy = {} } = await this.#api.session(this.#workspace)
     if (session !== this.#session) return
     if (this.#workspace && this.#workspace !== workspaceId) this.#leave()
     this.#foreign = false
     this.#workspace = workspaceId
+    this.#privacy = privacy
     this.#account = account ?? this.#account
     this.#signedIn = true
     this.#reload = true

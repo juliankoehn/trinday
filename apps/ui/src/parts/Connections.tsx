@@ -3,8 +3,8 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { ApiError, type Connection, type Login } from "../api"
 import { viewTz } from "../core"
 import { dayOf, now } from "../dates"
-import { format, formatTime, t } from "../i18n"
-import { type Grants, isGranted, takeGrant } from "../shell"
+import { format, formatTime, lang, t } from "../i18n"
+import { type Grants, isGranted, openPolicy, takeGrant } from "../shell"
 import type { State, Store } from "../store"
 import { nameOf } from "../catalog"
 import { CalendarSwitches } from "./CalendarSwitches"
@@ -210,6 +210,7 @@ export function Connections({ provider, state, store, grants, guide, onMessage }
   useEffect(() => void store.refresh(), [store])
   const connections = state.connections.filter((one) => one.provider === provider)
   const title = t.connectTo(nameOf(provider))
+  const policy = state.privacy[lang] ?? state.privacy.en ?? Object.values(state.privacy)[0]
   async function disconnect(connection: Connection, anyway: boolean) {
     setBusy(true)
     try {
@@ -236,6 +237,7 @@ export function Connections({ provider, state, store, grants, guide, onMessage }
             <h3 className="mb-3 font-semibold">{title}</h3>
             {!online && <p className="mb-3 text-mute">{t.deleteAccountOffline}</p>}
             {guide}
+            {policy && <p className="mb-5 max-w-130 leading-relaxed text-mute">{t.connectPrivacy} <a href={policy} target="_blank" rel="noopener noreferrer" onClick={(event) => openPolicy(event, policy)} className="underline underline-offset-2 hover:text-ink">{t.privacyPolicy}</a></p>}
             {GRANTED.includes(provider) ? (
               <GrantButton provider={provider} disabled={!online} store={store} grants={grants} onConnected={() => {
                 setAdding(false)

@@ -102,3 +102,16 @@ async fn two_calendars_can_copy_to_each_other() {
     assert_eq!(copy(&user, z, &[]).await.0, 200);
     assert_eq!(copy(&user, z, &[x]).await, needs_plan());
 }
+
+#[tokio::test]
+async fn the_app_learns_where_the_privacy_policy_is() {
+    let a = uuid::Uuid::new_v4().to_string();
+    let service = |identity| async { app::Service::new(identity, store_pg::PgStore::connect(&database(), common::master()).await.unwrap(), common::nowhere()) };
+    let identity = || server::DevIdentity::new([(a.clone(), a.clone())]);
+    let known = service(identity()).await.with_privacy([("en".to_owned(), "https://example.com/privacy/".to_owned())].into());
+    let (_, session) = send(&server::router(std::sync::Arc::new(known)), Some(&a), "GET", "/api/session", None).await;
+    assert_eq!(session["privacy"]["en"], "https://example.com/privacy/");
+    assert!(session["workspaceId"].is_string());
+    let (_, session) = send(&server::router(std::sync::Arc::new(service(identity()).await)), Some(&a), "GET", "/api/session", None).await;
+    assert!(session.get("privacy").is_none());
+}

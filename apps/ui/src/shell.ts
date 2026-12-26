@@ -256,3 +256,8 @@ export function openApple(event: { preventDefault: () => void }) {
   event.preventDefault()
   void tauri.core.invoke("open_apple").catch(() => {})
 }
+export function openPolicy(event: { preventDefault: () => void }, url: string) {
+  if (!tauri) return
+  event.preventDefault()
+  void tauri.core.invoke("open_policy", { url }).catch(() => {})
+}
