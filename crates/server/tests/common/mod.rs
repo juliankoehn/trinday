@@ -18,7 +18,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 pub fn database() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("run through scripts/test-server")
+    let url = std::env::var("TEST_DATABASE_URL").expect("run through scripts/test-server");
+    // Nobody misses this data after a power cut, so no test waits for the disk.
+    format!("{url}{}options=-c%20synchronous_commit%3Doff", if url.contains('?') { '&' } else { '?' })
 }
 
 pub fn master() -> MasterKey {

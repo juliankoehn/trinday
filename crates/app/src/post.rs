@@ -645,6 +645,169 @@ pub(crate) fn write(lang: &Lang, lead: &str, facts: &[(&str, String)], quote: Op
 mod tests {
     use super::*;
 
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    use crate::mock::Mock;
+    use crate::sync::{Credential, Fault, Found, Listing, Look, Place};
+    use crate::{Login, Subject};
+
+    const GUEST: &str = "gast@example.com";
+    const HOST: &str = "ada@example.org";
+
+    struct Nobody;
+    impl Identity for Nobody {
+        async fn verify(&self, _: &str) -> Result<Login, Error> {
+            panic!("nobody signs in")
+        }
+        fn deletes(&self) -> bool {
+            false
+        }
+        async fn delete(&self, _: &Subject) -> Result<(), Error> {
+            panic!("nobody leaves")
+        }
+    }
+    impl Provider for Nobody {
+        fn login(&self, _: &str, _: &str, _: &str) -> Option<(String, String)> {
+            None
+        }
+        async fn find(&self, _: &Credential, _: Option<&str>) -> Result<Found, Fault> {
+            Err(Fault::Missing)
+        }
+        async fn list(&self, _: &Place, _: &str, _: Option<&str>) -> Result<Listing, Fault> {
+            Err(Fault::Missing)
+        }
+        async fn fetch(&self, _: &Place, _: &str, _: &[String]) -> Result<Vec<Look>, Fault> {
+            Err(Fault::Missing)
+        }
+        async fn put(&self, _: &Place, _: &str, _: &str, _: Option<&str>) -> Result<(), Fault> {
+            Err(Fault::Missing)
+        }
+        async fn delete(&self, _: &Place, _: &str, _: Option<&str>) -> Result<(), Fault> {
+            Err(Fault::Missing)
+        }
+    }
+
+    #[derive(Default)]
+    struct Outbox {
+        letters: Mutex<Vec<Letter>>,
+        /// 1 for later, 2 for refused.
+        fault: AtomicU8,
+    }
+    impl Post for Outbox {
+        fn address(&self) -> &str {
+            "termine@trinday.test"
+        }
+        async fn send(&self, letter: Letter) -> Result<(), Unsent> {
+            match self.fault.load(Ordering::Relaxed) {
+                1 => return Err(Unsent::Later),
+                2 => return Err(Unsent::Refused),
+                _ => {}
+            }
+            self.letters.lock().unwrap().push(letter);
+            Ok(())
+        }
+    }
+
+    struct World {
+        service: Service<Nobody, Mock, Nobody>,
+        store: Mock,
+        out: Outbox,
+        booking: Uuid,
+    }
+    impl World {
+        fn new() -> Self {
+            let store = Mock::booked(GUEST, HOST);
+            let booking = store.0.lock().unwrap().booking.id;
+            Self { service: Service::new(Nobody, store.clone(), Nobody).with_mail(), store, out: Outbox::default(), booking }
+        }
+        fn hurry(&self) {
+            self.store.0.lock().unwrap().job = Some((Utc::now(), 0));
+        }
+        fn waits(&self) -> bool {
+            self.store.0.lock().unwrap().job.is_some()
+        }
+        /// What went out since the last time: to the guest, and to the host.
+        async fn sent(&self) -> (Vec<Letter>, Vec<Letter>) {
+            self.service.post_due(&self.out, "https://app.test").await.unwrap();
+            std::mem::take(&mut *self.out.letters.lock().unwrap()).into_iter().partition(|letter| letter.to == GUEST)
+        }
+        fn mail(&self) -> Incoming {
+            Incoming { id: None, from: GUEST.into(), about: vec![self.booking], automatic: false, bounce: false, calendar: None, text: String::new() }
+        }
+        fn reply(&self, answer: &str, from: &str, sequence: i32) -> Incoming {
+            let calendar = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:{}\r\nSEQUENCE:{sequence}\r\nATTENDEE;PARTSTAT={answer}:mailto:{from}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                uid(self.booking)
+            );
+            Incoming { from: from.into(), calendar: Some(calendar), ..self.mail() }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_guest_can_answer() {
+        let world = World::new();
+        world.sent().await;
+        // The mock knows no way to cancel, so an accepted no would fail here.
+        assert_eq!(world.service.receive(world.reply("DECLINED", "other@example.com", 1)).await, Ok(false));
+        assert_eq!(world.service.receive(Incoming { about: vec![Uuid::new_v4()], ..world.mail() }).await, Ok(false));
+        assert_eq!(world.service.receive(Incoming { calendar: Some("BEGIN:VCALENDAR".into()), about: vec![], ..world.mail() }).await, Ok(false));
+        // A yes is only noted.
+        assert_eq!(world.service.receive(world.reply("ACCEPTED", GUEST, 1)).await, Ok(true));
+        assert_eq!(world.store.0.lock().unwrap().booking.answer, Some(Answer::Accepted));
+        assert!(!world.waits());
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_an_older_time_does_not_count() {
+        let world = World::new();
+        world.sent().await;
+        world.store.0.lock().unwrap().booking.end += chrono::TimeDelta::hours(1);
+        world.hurry();
+        assert_eq!(world.sent().await.0.len(), 1);
+        assert_eq!(world.service.receive(world.reply("DECLINED", GUEST, 1)).await, Ok(true));
+        assert_eq!(world.service.receive(world.reply("ACCEPTED", GUEST, 1)).await, Ok(true));
+        assert_eq!(world.store.0.lock().unwrap().booking.answer, None);
+        assert_eq!(world.service.receive(world.reply("ACCEPTED", GUEST, 2)).await, Ok(true));
+        assert_eq!(world.store.0.lock().unwrap().booking.answer, Some(Answer::Accepted));
+    }
+
+    #[tokio::test]
+    async fn too_many_mails_wait_instead_of_getting_lost() {
+        let world = World::new();
+        // Mail that does not get out uses nothing up.
+        world.out.fault.store(1, Ordering::Relaxed);
+        for _ in 0..5 {
+            world.hurry();
+            world.sent().await;
+        }
+        world.out.fault.store(0, Ordering::Relaxed);
+        let mut sent = 0;
+        for n in 0..31 {
+            world.store.0.lock().unwrap().location = format!("Raum {n}").as_str().into();
+            world.hurry();
+            sent += world.sent().await.0.len();
+        }
+        assert_eq!((sent, world.waits()), (30, true));
+        assert!(!world.store.0.lock().unwrap().booking.undelivered);
+    }
+
+    #[tokio::test]
+    async fn a_lost_mail_to_the_host_says_nothing_about_the_guest() {
+        for (told, undelivered) in [(true, false), (false, true)] {
+            let world = World::new();
+            if told {
+                world.sent().await;
+                assert_eq!(world.service.receive(Incoming { text: "Hallo".into(), ..world.mail() }).await, Ok(true));
+            }
+            world.out.fault.store(1, Ordering::Relaxed);
+            world.store.0.lock().unwrap().job = Some((Utc::now(), MOST_FAILURES));
+            world.sent().await;
+            assert!(!world.waits(), "it was given up");
+            assert_eq!(world.store.0.lock().unwrap().booking.undelivered, undelivered);
+        }
+    }
+
     #[test]
     fn keeps_only_what_they_wrote_themselves() {
         assert_eq!(own_words("Kann ich jemanden mitbringen?\n\nAm Mi., 24. Dez. 2026 um 12:00 schrieb Ada über Trinday\n<termine@example.org>:\n\n> Hallo,\n> dein Termin"), "Kann ich jemanden mitbringen?");

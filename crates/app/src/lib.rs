@@ -5,6 +5,8 @@ pub mod billing;
 pub mod booking;
 pub mod ending;
 pub mod mirror;
+#[cfg(test)]
+mod mock;
 pub mod plan;
 pub mod post;
 pub mod sync;
