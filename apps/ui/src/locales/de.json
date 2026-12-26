@@ -1361,5 +1361,25 @@
         "Kein Konto nötig"
       ]
     }
+  },
+  "welcome": {
+    "skip": "Einrichtung überspringen",
+    "progress": "Einrichtung",
+    "back": "Zurück",
+    "steps": {
+      "calendars": "Kalender verbinden",
+      "events": "Neue Termine",
+      "page": "Buchungsseite"
+    },
+    "calendars": "Willkommen! Welche Kalender nutzt du?",
+    "calendarsText": "Verbinde deine Konten, dann siehst du alle Termine in einer Ansicht. Weitere kannst du jederzeit hinzufügen.",
+    "allAccounts": "Alle Kalender",
+    "without": "Ohne Konto weiter",
+    "events": "So starten neue Termine",
+    "eventsText": "Trinday trägt das bei jedem neuen Termin für dich ein. Du kannst es dort jedes Mal ändern.",
+    "pageReady": "Deine Buchungsseite ist angelegt",
+    "pageReadyText": "Leg jetzt fest, was andere bei dir buchen können. Danach kannst du den Link verschicken.",
+    "firstOffer": "Erste Buchungsart anlegen",
+    "toCalendar": "Zum Kalender"
   }
 }

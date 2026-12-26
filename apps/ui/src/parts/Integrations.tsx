@@ -92,7 +92,7 @@ function linked(text: string) {
   )
 }
 
-const Steps = ({ items }: { items: string[] }) => (
+export const Steps = ({ items }: { items: string[] }) => (
   <ol className="mb-5 flex max-w-130 flex-col gap-2.5 leading-relaxed">
     {items.map((item, index) => (
       <li key={item} className="flex gap-3"><span aria-hidden="true" className="grid size-5.5 shrink-0 place-items-center rounded-full bg-hover text-xs font-semibold">{index + 1}</span><span className="min-w-0">{linked(item)}</span></li>

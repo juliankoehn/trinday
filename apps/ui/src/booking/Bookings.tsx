@@ -198,7 +198,7 @@ function OfTeam({ tab, fixed, people, page, plan, ...part }: Part & { tab: Booki
 
 export const siteOf = ({ site }: Setup) => site || location.origin
 
-function Start({ setup, state, run, name: known, onStarted }: Part & { name?: string; onStarted: () => void }) {
+export function Start({ setup, state, run, name: known, onStarted }: Pick<Part, "setup" | "state" | "run"> & { name?: string; onStarted: () => void }) {
   const [name, setName] = useState(known ?? "")
   const [typed, setHandle] = useState<string>()
   const [error, setError] = useState<string>()
