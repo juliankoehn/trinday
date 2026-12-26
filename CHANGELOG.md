@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.24](https://github.com/juliankoehn/trinday/compare/v0.1.23...v0.1.24) (2026-12-26)
+
+
+### Features
+
+* link the privacy policy where people connect a calendar ([#100](https://github.com/juliankoehn/trinday/issues/100)) ([6aa01a0](https://github.com/juliankoehn/trinday/commit/6aa01a06e44330a75afb58d49ad6512e56258b91))
+
 ## [0.1.23](https://github.com/juliankoehn/trinday/compare/v0.1.22...v0.1.23) (2026-12-26)
 
 
