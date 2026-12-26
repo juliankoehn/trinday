@@ -4,5 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 scripts/build-core release
 # A warning can mean that styles were dropped, which nobody sees in development.
-warnings=$(pnpm exec vite build --config apps/ui/vite.config.ts --logLevel warn 2>&1) || { echo "$warnings" >&2; exit 1; }
-[ -z "$warnings" ] || { echo "$warnings" >&2; exit 1; }
+for config in vite.config.ts vite.embed.ts; do
+  warnings=$(pnpm exec vite build --config "apps/ui/$config" --logLevel warn 2>&1) || { echo "$warnings" >&2; exit 1; }
+  [ -z "$warnings" ] || { echo "$warnings" >&2; exit 1; }
+done

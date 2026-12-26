@@ -43,6 +43,8 @@ export function Welcome({ step, state, store, grants, from, name, events, onStep
   const at = WELCOME.indexOf(step)
   const provider = step === "calendars" ? CATALOG.find(({ id }) => id === open) : undefined
   const connected = state.connections.length > 0
+  const head = useRef<HTMLHeadingElement>(null)
+  useEffect(() => head.current?.focus(), [provider])
   const next = WELCOME[at + 1]
   return (
     <main className="h-full overflow-y-auto bg-paper">
@@ -81,7 +83,7 @@ export function Welcome({ step, state, store, grants, from, name, events, onStep
           {provider && (
             <>
               <button type="button" onClick={() => setOpen(undefined)} className="button -ml-2 mb-3 px-2 font-medium text-mute"><Icon name="left" />{t.welcome.allAccounts}</button>
-              <div className="mb-5 flex items-center gap-3.5"><Brand name={provider.id} large /><h1 className="text-xl font-semibold tracking-tight">{provider.name}</h1></div>
+              <div className="mb-5 flex items-center gap-3.5"><Brand name={provider.id} large /><h1 ref={head} tabIndex={-1} className="text-xl font-semibold tracking-tight outline-0">{provider.name}</h1></div>
               <Connections provider={provider.id} state={state} store={store} grants={grants} guide={<Steps items={provider.steps} />} onMessage={onMessage} />
             </>
           )}

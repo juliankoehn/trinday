@@ -1,4 +1,4 @@
-import { type Api, ApiError, type BillingCommand, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login, type PlanChoice } from "./api"
+import { type Api, ApiError, type BillingCommand, type BrandCommand, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login, type PlanChoice } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Range, Where } from "./book/api"
 import type { BookingCommand, Offer } from "./booking/api"
@@ -322,6 +322,10 @@ export class Store {
   /** Everything about being booked. It stays on the server. */
   preview(offer: Offer, range: Range & Where & { minutes?: number }) {
     return this.#api.preview(this.#workspace!, offer, range)
+  }
+  /** How the page of the user, or of a team, looks. Without a command it only reads. */
+  brand(team?: string, command?: BrandCommand) {
+    return this.#api.brand(this.#workspace!, team, command)
   }
   async booking(command?: BookingCommand) {
     const setup = await this.#api.booking(this.#workspace!, command)

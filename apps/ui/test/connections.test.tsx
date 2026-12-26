@@ -422,7 +422,7 @@ test("the website goes to the provider that was picked", async () => {
 })
 
 test("the plan is shown only where there are plans", async () => {
-  api.plan = { plan: "personal", set: { buffers: false, travel: false, questions: false, teams: false, syncedCalendars: 2, offers: 1 } }
+  api.plan = { plan: "personal", set: { buffers: false, travel: false, questions: false, teams: false, brand: false, syncedCalendars: 2, offers: 1 } }
   show()
   await accounts()
   await user.click(await button("Plan"))

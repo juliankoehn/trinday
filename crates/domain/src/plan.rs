@@ -40,6 +40,8 @@ pub struct Set {
     pub travel: bool,
     pub questions: bool,
     pub teams: bool,
+    /// A look of their own for the booking page.
+    pub brand: bool,
     /// Calendars that take part in copying events. None is without a limit.
     pub synced_calendars: Option<u16>,
     pub offers: Option<u16>,
@@ -48,7 +50,7 @@ pub struct Set {
 impl Plan {
     pub const fn set(self) -> Set {
         match self {
-            Self::Personal => Set { buffers: false, travel: false, questions: false, teams: false, synced_calendars: Some(2), offers: Some(1) },
+            Self::Personal => Set { buffers: false, travel: false, questions: false, teams: false, brand: false, synced_calendars: Some(2), offers: Some(1) },
             Self::Pro => Set { teams: false, ..Set::FULL },
             Self::Team => Set::FULL,
         }
@@ -68,7 +70,7 @@ impl Plan {
 
 impl Set {
     /// Also what a server without billing gives everyone.
-    pub const FULL: Set = Set { buffers: true, travel: true, questions: true, teams: true, synced_calendars: None, offers: None };
+    pub const FULL: Set = Set { buffers: true, travel: true, questions: true, teams: true, brand: true, synced_calendars: None, offers: None };
 
     /// The best of both, for people with a plan of their own who are in a team as well.
     pub fn and(self, other: Set) -> Set {
@@ -78,6 +80,7 @@ impl Set {
             travel: self.travel || other.travel,
             questions: self.questions || other.questions,
             teams: self.teams || other.teams,
+            brand: self.brand || other.brand,
             synced_calendars: most(self.synced_calendars, other.synced_calendars),
             offers: most(self.offers, other.offers),
         }

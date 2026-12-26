@@ -35,6 +35,7 @@ export function PlanSettings({ included: { plan, set }, children }: { included: 
     [t.planBuffers, set.buffers],
     [t.planTravel, set.travel],
     [t.planQuestions, set.questions],
+    [t.planBrand, set.brand],
     [t.planTeams, set.teams],
   ]
   return (

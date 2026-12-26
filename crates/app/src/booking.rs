@@ -10,6 +10,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use crate::attempts::Attempts;
+use crate::brand::Brand;
 use crate::turns::{Face, Standing};
 use crate::together::{Step, Swap, by_for};
 use crate::travel::{Spot, Stop, Ways, drive, locate};
@@ -35,6 +36,9 @@ impl Visit {
     }
     pub fn workspace_id(&self) -> Uuid {
         self.0.workspace_id
+    }
+    pub(crate) fn access(&self) -> Access {
+        self.0
     }
 }
 
@@ -251,12 +255,16 @@ impl Shown {
 #[derive(Debug, Serialize)]
 pub struct Welcome {
     pub(crate) name: Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) brand: Option<Brand>,
     pub(crate) offers: Vec<Shown>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Free {
     pub(crate) name: Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) brand: Option<Brand>,
     pub(crate) offer: Shown,
     pub(crate) slots: Vec<DateTime<Utc>>,
     /// Whether whoever books gets a mail.
@@ -328,6 +336,8 @@ pub struct Ticket {
     id: Uuid,
     /// The user, or the team.
     host: Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brand: Option<Brand>,
     /// Who of the team it is with.
     #[serde(skip_serializing_if = "Option::is_none")]
     with: Option<Text>,
@@ -618,6 +628,7 @@ impl Ledger {
         Ticket {
             id: booking.id,
             host: face.map_or(if of_team { &booking.host_name } else { &self.page.name }, |face| &face.name).clone(),
+            brand: None,
             with: face.map(|face| face.person.clone()),
             title: booking.title.clone(),
             location: location.unwrap_or_default(),
@@ -833,7 +844,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         self.posting.notify_one();
     }
 
-    async fn visit(&self, from: &str, handle: &str) -> Result<Door, Error> {
+    pub(crate) async fn visit(&self, from: &str, handle: &str) -> Result<Door, Error> {
         self.counter.looks.take(from.to_owned())?;
         if !valid_slug(handle) {
             return Err(Error::NotFound);
@@ -849,7 +860,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         };
         let mut ledger = self.store.ledger(visit, Utc::now(), false).await?;
         self.pause(visit, &mut ledger).await?;
-        Ok(Welcome { name: ledger.page.name.clone(), offers: ledger.open().filter(|offer| !ledger.paused.contains(&offer.id)).map(Shown::new).collect() })
+        Ok(Welcome { name: ledger.page.name.clone(), brand: self.shown_brand(Door::Person(visit)).await?, offers: ledger.open().filter(|offer| !ledger.paused.contains(&offer.id)).map(Shown::new).collect() })
     }
 
     pub async fn free(&self, from: &str, handle: &str, slug: &str, range: Range) -> Result<Free, Error> {
@@ -867,17 +878,18 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         };
         let mut ledger = self.store.ledger(visit, now, true).await?;
         self.pause(visit, &mut ledger).await?;
+        let brand = self.shown_brand(Door::Person(visit)).await?;
         let offer = ledger.offer(slug)?;
         let minutes = offer.length(picked).map_err(|_| Error::Invalid)?;
         if ledger.paused.contains(&offer.id) {
-            return Ok(self.nobody_there(ledger.page.name.clone(), offer));
+            return Ok(Free { brand, ..self.nobody_there(ledger.page.name.clone(), offer) });
         }
-        self.times(&ledger, offer, minutes, (place, &detail), now, range)
+        Ok(Free { brand, ..self.times(&ledger, offer, minutes, (place, &detail), now, range)? })
     }
 
     /// Why is none of the guest's business.
     pub(crate) fn nobody_there(&self, name: Text, offer: &Offer) -> Free {
-        Free { name, offer: Shown::new(offer), slots: vec![], mail: self.mails, reach: Reach::Fine, nobody: true, privacy: self.privacy.clone() }
+        Free { name, brand: None, offer: Shown::new(offer), slots: vec![], mail: self.mails, reach: Reach::Fine, nobody: true, privacy: self.privacy.clone() }
     }
 
     fn times(&self, ledger: &Ledger, offer: &Offer, minutes: u16, (place, detail): (Option<Uuid>, &Text), now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Free, Error> {
@@ -885,7 +897,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let slots = if reach == Reach::Unknown { vec![] } else { ledger.free(offer, minutes, there.as_ref(), None, now, range)? };
         // Someone close by on that day can still come.
         let reach = if reach == Reach::Far && !slots.is_empty() { Reach::Fine } else { reach };
-        Ok(Free { name: ledger.page.name.clone(), offer: Shown::new(offer), slots, mail: self.mails, reach, nobody: false, privacy: self.privacy.clone() })
+        Ok(Free { name: ledger.page.name.clone(), brand: None, offer: Shown::new(offer), slots, mail: self.mails, reach, nobody: false, privacy: self.privacy.clone() })
     }
 
     /// What visitors would see of an offer that is not saved yet.
@@ -922,7 +934,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         self.pause(visit, &mut ledger).await?;
         if let Some((same, id)) = self.store.visit_with(&request.key).await? {
             let booking = self.store.booking(same, id).await?.filter(|_| same.workspace_id() == visit.workspace_id());
-            return self.ticket(&ledger, &booking.ok_or(Error::Stale)?).await;
+            return self.ticket(visit, &ledger, &booking.ok_or(Error::Stale)?).await;
         }
         let offer = ledger.offer(slug)?;
         if ledger.paused.contains(&offer.id) {
@@ -950,17 +962,23 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         drop(turn);
         ledger.events.extend(event);
         self.spread(visit).await;
-        self.ticket(&ledger, &booking).await
+        self.ticket(visit, &ledger, &booking).await
     }
 
     /// What the guest sees, with everyone who is there.
-    pub(crate) async fn ticket(&self, ledger: &Ledger, booking: &Booking) -> Result<Ticket, Error> {
+    pub(crate) async fn ticket(&self, visit: Visit, ledger: &Ledger, booking: &Booking) -> Result<Ticket, Error> {
         let mut ticket = ledger.ticket(booking, self.mails);
         if let Some(team) = booking.team_id
             && !self.is_team_open(team).await?
         {
             ticket.slug = None;
         }
+        // Without the team it was booked with there is no page it belongs to.
+        ticket.brand = match booking.team_id {
+            Some(team) => self.shown_brand(Door::Team(team)).await?,
+            None if booking.host_name.expose().is_empty() => self.shown_brand(Door::Person(visit)).await?,
+            None => None,
+        };
         if let Some(first) = ticket.with.take() {
             ticket.with = Some(self.names(booking.id, first).await?);
         }
@@ -1033,7 +1051,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if done.1.team_id.is_none() {
             self.pause(visit, &mut done.0).await?;
         }
-        Ok(Reply::Ticket(Box::new(self.ticket(&done.0, &done.1).await?)))
+        Ok(Reply::Ticket(Box::new(self.ticket(visit, &done.0, &done.1).await?)))
     }
 }
 

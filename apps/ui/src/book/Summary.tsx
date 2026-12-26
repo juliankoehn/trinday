@@ -6,9 +6,13 @@ import { Sign, type SignName, serviceOfPlace, signOfPlace, signOfService } from 
 import { cityOf } from "../zones"
 import { icsOf } from "./ics"
 import { calendarLinks, isSafe } from "./links"
+import { useWay } from "./way"
 
 export const Fact = ({ icon, children }: { icon: SignName; children: ReactNode }) => <li className="flex items-start gap-2.5"><span className="mt-0.5 text-mute"><Sign name={icon} /></span><span className="min-w-0 wrap-anywhere">{children}</span></li>
-export const Heading = ({ children }: { children: ReactNode }) => <h1 className="text-2xl font-semibold tracking-tight text-balance wrap-anywhere">{children}</h1>
+export function Heading({ children }: { children: ReactNode }) {
+  const Level = useWay().inside ? "h2" : "h1"
+  return <Level className="text-2xl font-semibold tracking-tight text-balance wrap-anywhere">{children}</Level>
+}
 
 function download(ticket: Ticket) {
   const url = URL.createObjectURL(new Blob([icsOf(ticket)], { type: "text/calendar" }))

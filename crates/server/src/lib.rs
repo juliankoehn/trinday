@@ -2,6 +2,7 @@
 
 mod billing;
 mod booking;
+mod brand;
 mod ferriskey;
 mod grant;
 pub mod link;
@@ -83,10 +84,12 @@ pub enum Endpoint {
     TeamPreview,
     TeamTakers,
     Invitation,
+    Brand,
+    TeamBrand,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 19] = [Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Billing, Self::TeamBilling, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::TeamTakers, Self::Invitation];
+    pub const ALL: [Self; 21] = [Self::Brand, Self::TeamBrand, Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Billing, Self::TeamBilling, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::TeamTakers, Self::Invitation];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -99,6 +102,8 @@ impl Endpoint {
             Self::Connection => "/api/workspaces/{workspace}/connections/{connection}",
             Self::Mirror => "/api/workspaces/{workspace}/mirrors/{calendar}",
             Self::Booking => "/api/workspaces/{workspace}/booking",
+            Self::Brand => "/api/workspaces/{workspace}/booking/brand",
+            Self::TeamBrand => "/api/workspaces/{workspace}/teams/{team}/booking/brand",
             Self::Preview => "/api/workspaces/{workspace}/booking/preview",
             Self::Plan => "/api/workspaces/{workspace}/plan",
             Self::Billing => "/api/workspaces/{workspace}/billing",
@@ -123,6 +128,8 @@ impl Endpoint {
             Self::Connection => post(command::<I, S, P>).delete(disconnect::<I, S, P>),
             Self::Mirror => post(mirror::<I, S, P>),
             Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
+            Self::Brand => get(brand::show::<I, S, P>).post(brand::manage::<I, S, P>),
+            Self::TeamBrand => get(brand::show_team::<I, S, P>).post(brand::manage_team::<I, S, P>),
             Self::Preview => post(booking::preview::<I, S, P>),
             Self::Plan => get(plan::<I, S, P>).post(choose::<I, S, P>),
             Self::Billing => get(billing::show::<I, S, P>).post(billing::manage::<I, S, P>),
@@ -150,6 +157,7 @@ pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S
         .fold(Router::new(), |router, endpoint| router.route(endpoint.path(), endpoint.handler()))
         .route("/health", get(health::<I, S, P>))
         .merge(booking::router())
+        .merge(brand::router())
         .merge(billing::router())
         .layer(Extension(booking::Site(site)))
         .merge(sign_in)

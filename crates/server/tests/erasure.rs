@@ -70,7 +70,7 @@ async fn rows(workspace: &str) -> Vec<i64> {
     let mut tx = store.pool().begin().await.unwrap();
     sqlx::query("select set_config('app.workspace_id', $1, true)").bind(workspace).execute(&mut *tx).await.unwrap();
     let mut counts = vec![];
-    for table in ["select count(*) from workspace", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation"] {
+    for table in ["select count(*) from workspace", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation", "select count(*) from booking_brand"] {
         counts.push(sqlx::query_scalar(table).fetch_one(&mut *tx).await.unwrap());
     }
     counts
@@ -82,13 +82,14 @@ async fn deleting_the_account_leaves_nothing_and_touches_nobody_else() {
     let (gone, stays) = (User::open(&api, &a).await, User::open(&api, &b).await);
     for user in [&gone, &stays] {
         assert_eq!(user.change(json!({ "events": { "upsert": [user.event("Arzt")] } })).await.0, 200);
+        assert_eq!(user.at("POST", "booking/brand", Some(json!({ "action": "style", "color": "#1c4480", "plain": false }))).await.0, 200);
     }
-    assert_eq!(rows(&gone.workspace).await, [1, 1, 1, 1]);
+    assert_eq!(rows(&gone.workspace).await, [1, 1, 1, 1, 1]);
     let before = stays.snapshot().await;
 
     // The development identity cannot delete the sign-in, and says so.
     assert_eq!(erase(&api, &a, &gone.workspace).await, (StatusCode::OK, json!({ "signIn": "kept" })));
-    assert_eq!(rows(&gone.workspace).await, [0, 0, 0, 0]);
+    assert_eq!(rows(&gone.workspace).await, [0, 0, 0, 0, 0]);
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let users: i64 = sqlx::query_scalar("select count(*) from app_user where subject = $1").bind(&a).fetch_one(store.pool()).await.unwrap();
     assert_eq!(users, 0);
@@ -131,7 +132,7 @@ async fn without_the_provider_the_data_goes_at_once_and_the_sign_in_later() {
     let workspace = open(&api, &token).await;
     *provider.down.lock().unwrap() = true;
     assert_eq!(erase(&api, &token, &workspace).await, (StatusCode::OK, json!({ "signIn": "pending" })));
-    assert_eq!(rows(&workspace).await, [0, 0, 0, 0]);
+    assert_eq!(rows(&workspace).await, [0, 0, 0, 0, 0]);
     // A new account now would lose its sign-in when the old one finally goes.
     let later = format!("{name}@{}", now() + 5);
     assert_eq!(session(&api, &later).await, erased());

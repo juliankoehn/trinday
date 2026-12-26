@@ -7,4 +7,4 @@ import { Book } from "./Book"
 
 document.documentElement.lang = locale
 keepScale()
-createRoot(document.getElementById("app")!).render(<Book api={publicApi} />)
+createRoot(document.getElementById("app")!).render(<Book api={publicApi()} />)

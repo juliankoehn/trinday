@@ -54,7 +54,8 @@ import { WELCOME, Welcome, type WelcomeStep } from "./parts/Welcome"
 import { type CalendarRoute, navigate, parse, type Section, usePath } from "./route"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
 import { AccountMenu, AccountSettings, DeleteAccountDialog, Deleting, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
-import { cityOf, inView, inZone, zoneOf } from "./zones"
+import { cityOf } from "./zones"
+import { inView, inZone, zoneOf } from "./when"
 import { isHoliday, useHolidays } from "./holidays"
 import { type Change, sameEvent, type State, Store } from "./store"
 
@@ -326,10 +327,10 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   const saveExport = async () => {
     try {
       // Only the server has it.
-      const booking = await store.booking().catch(() => undefined)
-      const { files, failed } = exportFiles(state, user, new Date(), booking)
+      const [booking, brand] = await Promise.all([store.booking().catch(() => undefined), store.brand().catch(() => undefined)])
+      const { files, failed } = exportFiles(state, user, new Date(), booking, brand)
       await shell!.exports!.save(t.exportFolder(today), files)
-      return { saved: true, text: [t.exported(failed), !booking && w.notExported].filter(Boolean).join(" ") }
+      return { saved: true, text: [t.exported(failed), !(booking && brand) && w.notExported].filter(Boolean).join(" ") }
     } catch {
       return { saved: false, text: t.exportFailed }
     }

@@ -10,7 +10,7 @@ use domain::{Call, Choices, Lang, Offer, PlaceKind, Schedule, Text, Visitor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::booking::{Booking, By, Entry, Fellow, Free, Ledger, MOST_AHEAD, Range, Reach, Shown, Status, Ticket, Visit, Welcome, agree, moved, reason};
+use crate::booking::{Booking, By, Door, Entry, Fellow, Free, Ledger, MOST_AHEAD, Range, Reach, Shown, Status, Ticket, Visit, Welcome, agree, moved, reason};
 use crate::sync::{Provider, maker_of};
 use crate::together::{Meeting, Step, Swap, by_for, meet};
 use crate::team::{Role, Seat, Team};
@@ -480,9 +480,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     pub(crate) async fn team_welcome(&self, team: Uuid) -> Result<Welcome, Error> {
         let shop = self.store.shop(team).await?;
         if !self.is_team_open(team).await? {
-            return Ok(Welcome { offers: vec![], name: shop.name });
+            return Ok(Welcome { offers: vec![], brand: None, name: shop.name });
         }
-        Ok(Welcome { offers: shop.offers.iter().filter(|shared| shared.offer.active).map(|shared| Shown::new(&shared.offer)).collect(), name: shop.name })
+        Ok(Welcome { offers: shop.offers.iter().filter(|shared| shared.offer.active).map(|shared| Shown::new(&shared.offer)).collect(), brand: self.shown_brand(Door::Team(team)).await?, name: shop.name })
     }
 
     pub(crate) async fn team_free(&self, team: Uuid, slug: &str, range: &Range, now: DateTime<Utc>) -> Result<Free, Error> {
@@ -491,7 +491,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if !self.is_team_open(team).await? {
             return Ok(self.nobody_there(shop.name.clone(), &shared.offer));
         }
-        self.shared_times(&shop, shared, range, now, None).await
+        Ok(Free { brand: self.shown_brand(Door::Team(team)).await?, ..self.shared_times(&shop, shared, range, now, None).await? })
     }
 
     /// Everyone who takes part, with all that decides when they are free.
@@ -529,7 +529,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         })?;
         let nobody = meeting.is_none();
         let (slots, reach) = meeting.map_or((vec![], Reach::Fine), |meeting| (meeting.slots, meeting.reach));
-        Ok(Free { name: shop.name.clone(), offer: Shown::new(&shared.offer), slots, mail: self.mails, reach, nobody, privacy: self.privacy.clone() })
+        Ok(Free { name: shop.name.clone(), brand: None, offer: Shown::new(&shared.offer), slots, mail: self.mails, reach, nobody, privacy: self.privacy.clone() })
     }
 
     /// Whose turn it is among those who are free. `except` is a booking that moves or changes hands.
@@ -565,7 +565,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if let Some((visit, id)) = self.store.visit_with(key).await? {
             let ledger = self.store.ledger(visit, now, true).await?;
             let booking = self.store.booking(visit, id).await?.filter(|booking| booking.team_id == Some(team));
-            return self.ticket(&ledger, &booking.ok_or(Error::Stale)?).await;
+            return self.ticket(visit, &ledger, &booking.ok_or(Error::Stale)?).await;
         }
         if !self.is_team_open(team).await? {
             return Err(Error::Stale);
@@ -607,7 +607,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         drop(turns);
         self.spread_all(steps.iter().map(|step| step.visit)).await;
         let ledger = self.store.ledger(host.visit, now, false).await?;
-        self.ticket(&ledger, &booking).await
+        self.ticket(host.visit, &ledger, &booking).await
     }
 
     /// Whoever leads, and who else is there: all who always are, and the one whose turn it is.

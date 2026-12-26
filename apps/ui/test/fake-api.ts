@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Billing, type BillingCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included, type PlanChoice } from "../src/api"
+import { type Api, ApiError, type Billing, type BillingCommand, type BrandCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type OwnBrand, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included, type PlanChoice } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
 import type { Shared, Takers, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
@@ -112,7 +112,7 @@ export class FakeApi implements Api {
     return { name: "Ada", offer: { ...offer, places: [], travel: Boolean(offer.travel) }, slots: slot >= from && slot < to ? [slot] : [] }
   }
   /** Without plans, like most servers. */
-  plan: Pick<Included, "plan" | "set"> & Partial<Included> = { plan: null, set: { buffers: true, travel: true, questions: true, teams: true, syncedCalendars: null, offers: null } }
+  plan: Pick<Included, "plan" | "set"> & Partial<Included> = { plan: null, set: { buffers: true, travel: true, questions: true, teams: true, brand: true, syncedCalendars: null, offers: null } }
   planChoices: PlanChoice[] = []
   async included(_: string, choice?: PlanChoice): Promise<Included> {
     this.#check()
@@ -133,6 +133,15 @@ export class FakeApi implements Api {
     if (command?.action === "try") Object.assign(this.bill, { trial: "2030-01-08T10:00:00Z", canTry: false })
     if (command?.action === "cancel" || command?.action === "resume") this.bill.bought!.ending = command.action === "cancel"
     return structuredClone(this.bill)
+  }
+  look: OwnBrand = { color: null, plain: false, logo: null, cover: null, included: true }
+  looks: [string | undefined, BrandCommand][] = []
+  async brand(_: string, team?: string, command?: BrandCommand) {
+    this.#check()
+    if (command) this.looks.push([team, command])
+    if (command?.action === "style") Object.assign(this.look, { color: command.color, plain: command.plain })
+    if (command?.action === "picture") this.look[command.picture] = command.image && `data:image/png;base64,${command.image}`
+    return { ...this.look }
   }
   async booking(_: string, command?: BookingCommand) {
     this.#check()

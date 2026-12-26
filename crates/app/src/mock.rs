@@ -317,6 +317,14 @@ impl booking::BookingStore for Mock {
     }
 }
 
+impl crate::brand::BrandStore for Mock {
+    unasked! {
+        brand(Uuid) -> crate::brand::Brand;
+        set_brand(Uuid, &crate::brand::Change) -> ();
+        picture(Uuid, crate::brand::Picture) -> Option<Vec<u8>>;
+    }
+}
+
 impl billing::BillingStore for Mock {
     unasked! {
         team_term(Uuid) -> ending::Term;

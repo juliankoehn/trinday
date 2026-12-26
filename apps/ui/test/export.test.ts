@@ -18,3 +18,8 @@ test("an event that iCalendar cannot hold is counted and stays in the other file
   expect(failed).toBe(1)
   expect(JSON.parse(files[1].text).events).toHaveLength(1)
 })
+
+test("the look of the booking page comes along, and only what belongs to it", () => {
+  const { files } = exportFiles({ calendars: new Map(), events: new Map() }, undefined, new Date(0), undefined, { color: "#1c4480", plain: true, logo: "data:image/png;base64,AA", cover: null, included: true })
+  expect(JSON.parse(files[0].text).look).toEqual({ color: "#1c4480", plain: true, logo: "data:image/png;base64,AA", cover: null })
+})

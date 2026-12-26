@@ -6,6 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 app = { path = "../app" }
 axum = "0.8"
 caldav = { path = "../caldav" }
@@ -28,7 +29,6 @@ uuid = "1"
 
 [dev-dependencies]
 aws-lc-rs = "1"
-base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
 futures-util = "0.3"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }

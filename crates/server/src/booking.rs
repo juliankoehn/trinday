@@ -8,7 +8,10 @@ use app::sync::Provider;
 use app::{Error, Identity, Service, Store};
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::HeaderMap;
+use axum::extract::Request as Asked;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
@@ -25,6 +28,21 @@ pub(crate) fn router<I: Identity, S: Store, P: Provider>() -> Router<Arc<Service
         .route("/api/booking", post(wish::<I, S, P>))
         // Long answers in scripts that take several bytes a letter.
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn(open))
+}
+
+/// Lets any website ask, because a booking page can be part of one. Nothing behind this looks at a cookie, so no website can act for someone who is signed in here.
+pub(crate) async fn open(request: Asked, next: Next) -> Response {
+    let asks = request.method() == Method::OPTIONS;
+    let mut response = if asks { StatusCode::NO_CONTENT.into_response() } else { next.run(request).await };
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    if asks {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST"));
+        headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("content-type"));
+        headers.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("7200"));
+    }
+    response
 }
 
 /// Tells visitors apart. The proxy in front of us names their address last and drops what they claim themselves.

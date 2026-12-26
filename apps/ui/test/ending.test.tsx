@@ -8,8 +8,8 @@ import { t } from "../src/i18n"
 import { FakeApi, HOME, SPORT } from "./fake-api"
 
 const p = t.planEnd
-const free = { buffers: false, travel: false, questions: false, teams: false, syncedCalendars: 2, offers: 1 }
-const full = { buffers: true, travel: true, questions: true, teams: true, syncedCalendars: null, offers: null }
+const free = { buffers: false, travel: false, questions: false, teams: false, brand: false, syncedCalendars: 2, offers: 1 }
+const full = { buffers: true, travel: true, questions: true, teams: true, brand: true, syncedCalendars: null, offers: null }
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
 const OFFER: Offer = {
   id: "", slug: "", title: "", description: "", places: [], minutes: 30, lengths: [], step: 30, before: 0, after: 0, notice: 0, ahead: 30, firstDay: null, lastDay: null,

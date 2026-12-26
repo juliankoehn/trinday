@@ -7,7 +7,7 @@ import { returnedFromPaying } from "../src/shell"
 import { FakeApi } from "./fake-api"
 
 const b = t.billing
-const free = { buffers: false, travel: false, questions: false, teams: false, syncedCalendars: 2, offers: 1 }
+const free = { buffers: false, travel: false, questions: false, teams: false, brand: false, syncedCalendars: 2, offers: 1 }
 const bought = { interval: "month" as const, seats: 1, until: "2030-02-01T10:00:00Z", ending: false, failed: false }
 let api: FakeApi
 let user: ReturnType<typeof userEvent.setup>

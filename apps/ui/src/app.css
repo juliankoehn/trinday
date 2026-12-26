@@ -31,6 +31,9 @@
   --color-line: #e9ebee;
   --color-edge: #868e96;
   --color-accent: #c8410b;
+  /* What stands out on a booking page, which can have a colour of its own. */
+  --color-brand: var(--color-ink);
+  --color-on-brand: var(--color-paper);
   --color-danger: #b3261e;
   --font-sans: "Hanken Grotesk", sans-serif;
   --shadow-pop: 0 1px 2px rgb(27 31 36 / 0.06), 0 14px 40px rgb(27 31 36 / 0.16);
@@ -45,6 +48,20 @@
 [data-color="teal"] { --tint: #d3f0f0; --tone: #0f5257; }
 [data-color="pink"] { --tint: #fadfee; --tone: #86245c; }
 [data-color="gray"] { --tint: #e6e9ec; --tone: #3b434b; }
+
+/* A page of guests is light, also when it is shown inside a dark app. */
+[data-theme="light"] {
+  color-scheme: light;
+  --color-paper: #fff;
+  --color-side: #f5f6f7;
+  --color-hover: #eceef0;
+  --color-ink: #1b1f24;
+  --color-mute: #626a73;
+  --color-line: #e9ebee;
+  --color-edge: #868e96;
+  --color-brand: var(--color-ink);
+  --color-on-brand: var(--color-paper);
+}
 
 [data-theme="dark"] {
   color-scheme: dark;
@@ -86,7 +103,9 @@
 @layer components {
   .icon-button { @apply grid size-7.5 shrink-0 place-items-center rounded-[7px] hover:bg-hover phone:size-10; }
   .button { @apply flex h-7.5 items-center gap-1.5 rounded-[7px] px-3 font-semibold whitespace-nowrap hover:bg-hover disabled:pointer-events-none disabled:opacity-45 phone:h-10; }
-  .primary { @apply bg-ink text-paper hover:bg-ink/88; }
+  .primary { @apply bg-brand text-on-brand hover:bg-brand/88; }
+  /* A light colour of someone's own needs an edge to stand out from the white page. */
+  [data-pale] :is(.primary, .branded, [data-selected] > span) { box-shadow: inset 0 0 0 1.5px var(--color-ink); }
   .field { @apply phone:h-10 flex h-7.5 w-full min-w-0 items-center rounded-[7px] border border-transparent bg-side px-2 hover:bg-hover focus-visible:border-ink focus-visible:bg-paper focus-visible:outline-0; }
   .segments { @apply phone:h-10 flex h-7.5 items-center rounded-[7px] bg-side px-1.5 whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover; }
   .date-field { @apply phone:h-10 flex h-7.5 items-center rounded-[7px] bg-side whitespace-nowrap focus-within:bg-paper focus-within:outline-2 focus-within:outline-ink hover:bg-hover has-data-disabled:opacity-45; }

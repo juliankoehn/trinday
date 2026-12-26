@@ -87,7 +87,7 @@ export function Slots({ tz, onTz, load, round, onPick }: Props) {
             <CalendarWeeks>
               {(cell) => (
                 <CalendarDay value={cell.date} className="group/day p-0.5 not-data-unavailable:cursor-pointer">
-                  <span className="mx-auto grid size-9 place-items-center rounded-full bg-hover font-semibold group-hover/day:bg-line group-data-selected/day:bg-ink group-data-selected/day:text-paper group-data-unavailable/day:bg-transparent group-data-unavailable/day:font-normal group-data-unavailable/day:text-mute">
+                  <span className="mx-auto grid size-9 place-items-center rounded-full bg-hover font-semibold group-hover/day:bg-line group-data-selected/day:bg-brand group-data-selected/day:text-on-brand group-data-unavailable/day:bg-transparent group-data-unavailable/day:font-normal group-data-unavailable/day:text-mute">
                     {Number(cell.date.slice(8))}
                   </span>
                 </CalendarDay>
