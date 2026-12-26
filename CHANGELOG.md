@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.21](https://github.com/juliankoehn/trinday/compare/v0.1.20...v0.1.21) (2026-12-26)
+
+
+### Features
+
+* pause what goes beyond the plan when it ends ([#84](https://github.com/juliankoehn/trinday/issues/84)) ([300a5d8](https://github.com/juliankoehn/trinday/commit/300a5d8058a1fd8de8c902418e7a0a49b3c2f4f9))
+
 ## [0.1.20](https://github.com/juliankoehn/trinday/compare/v0.1.19...v0.1.20) (2026-12-25)
 
 
