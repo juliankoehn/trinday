@@ -1,5 +1,6 @@
 import { type ComponentProps, lazy, Suspense } from "react"
 import type { Bookings } from "./Bookings"
+import type { FirstPage as Page } from "./FirstPage"
 import type { JoinTeam as Join } from "./JoinTeam"
 import { w } from "./words"
 
@@ -17,6 +18,9 @@ const Loaded = lazy(() => load().catch(() => ({ default: Missing as typeof Booki
 export const prepareBookings = () => void setTimeout(() => load().catch(() => undefined), 3000)
 
 export const BookingArea = (props: ComponentProps<typeof Bookings>) => <Suspense><Loaded {...props} /></Suspense>
+
+const First = lazy(() => import("./FirstPage").then(({ FirstPage }) => ({ default: FirstPage }), () => ({ default: Missing as unknown as typeof Page })))
+export const FirstPage = (props: ComponentProps<typeof Page>) => <Suspense fallback={<p aria-busy className="h-60" />}><First {...props} /></Suspense>
 
 const Invited = lazy(() => import("./JoinTeam").then(({ JoinTeam }) => ({ default: JoinTeam }), () => ({ default: (() => null) as unknown as typeof Join })))
 export const JoinTeam = (props: ComponentProps<typeof Join>) => <Suspense><Invited {...props} /></Suspense>

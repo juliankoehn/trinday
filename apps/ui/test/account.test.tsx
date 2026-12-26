@@ -21,6 +21,7 @@ beforeEach(() => {
   localStorage.clear()
   // They would turn up on some days only.
   localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
+  localStorage.setItem("welcome", "done")
   api = new FakeApi()
   disk = new FakeDisk()
   accounts = {

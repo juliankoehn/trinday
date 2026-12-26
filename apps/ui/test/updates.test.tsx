@@ -10,6 +10,7 @@ let updates: { fetch: ReturnType<typeof vi.fn<Updates["fetch"]>>; install: Retur
 
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem("welcome", "done")
   localStorage.setItem("settings", JSON.stringify({ hiddenHolidays: ["DE"] }))
   updates = { fetch: vi.fn(async () => ({ current: "0.1.0", ready: "0.2.0" })), install: vi.fn(async () => {}) }
 })

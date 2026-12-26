@@ -49,6 +49,8 @@ import { adapt, defaultReminders } from "./reminders"
 import { describeRule } from "./rule"
 import { placesOf, useSettings, zoom } from "./settings"
 import { joinMeeting, type Shell } from "./shell"
+import { NewEvents } from "./parts/CalendarSettings"
+import { WELCOME, Welcome, type WelcomeStep } from "./parts/Welcome"
 import { type CalendarRoute, navigate, parse, type Section, usePath } from "./route"
 import { isTask, lengthOf, type TaskEvent, taskFrom } from "./tasks"
 import { AccountMenu, AccountSettings, DeleteAccountDialog, Deleting, OtherAccount, SignIn, SignInButton, SignOutDialog, useSignIn, useUser } from "./parts/Account"
@@ -167,6 +169,8 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   const path = usePath()
   const route = useMemo(() => parse(path), [path])
   const area = route.area
+  /** How far someone new has come. Kept, because the way to Google or Microsoft leaves this page. */
+  const [welcome, setWelcome] = useStored<WelcomeStep | "new" | "done">("welcome", "new")
   const phone = usePhone()
   // A week is too narrow to start with on a phone. Both keep their own.
   const [started] = useState(phone)
@@ -246,6 +250,12 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   useEffect(() => {
     if (direct) void shell!.account!.signIn(true)
   }, [direct])
+  // Whoever has calendars or events already knows their way around, and an invitation comes first.
+  const isNew = welcome === "new" && !!shell?.account && !gate && state.status === "ready" && !state.connections.length && !state.events.size && !keptInvitation()
+  useEffect(() => {
+    if (isNew) setWelcome("calendars")
+  }, [isNew])
+  const arriving = gate ? undefined : isNew ? "calendars" : WELCOME.find((one) => one === welcome)
   /** The page has to be back before it can show a message. */
   const stay = (why: string) => {
     flushSync(() => setLeaving(undefined))
@@ -263,6 +273,8 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   const clear = async (notice?: string) => {
     // Whoever signs in next was not invited.
     dropInvitation()
+    // They may be new here.
+    localStorage.removeItem("welcome")
     shell?.plan?.([])
     // If this fails, the disk does it before its next load.
     await store.forget().catch(() => {})
@@ -780,7 +792,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
       event.preventDefault()
       return quit()
     }
-    if (gate || askSignOut || askDelete) return
+    if (gate || arriving || askSignOut || askDelete) return
     if (command && ["k", "f", ","].includes(command) && !editor && !question && !deciding) {
       event.preventDefault()
       return command === "," ? go("settings") : setDialog("palette")
@@ -976,6 +988,32 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   if (direct) return <main className="h-full bg-side" aria-busy />
   if (gate) return <SignIn signIn={signIn} notice={notice} />
 
+  const calls = CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))
+  const toasts = (
+    <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max phone:right-3 phone:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] phone:left-3 phone:w-auto">
+      {() => (
+        <Toast className="flex w-max max-w-full items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
+          <ToastTitle className="py-1.5 pr-2.5" />
+          <ToastAction className="h-7.5 rounded-[7px] px-2.5 font-semibold hover:bg-paper/15 focus-visible:outline-paper" />
+        </Toast>
+      )}
+    </ToastRegion>
+  )
+  if (arriving) return (
+    <>
+      <Welcome
+        step={arriving} state={state} store={store} grants={shell?.grants} from={route.area === "settings" ? route.integration : undefined} name={user?.name ?? undefined}
+        events={<NewEvents settings={settings} state={state} calls={calls} writable={writable} home={homeOf()} onChange={setSettings} />}
+        onStep={setWelcome} onMessage={(text) => toaster(text)}
+        onDone={(to) => {
+          setWelcome("done")
+          navigate(to === "offer" ? { area: "bookings", tab: "offers", item: "new" } : { area: "calendar" }, true)
+        }}
+      />
+      {toasts}
+    </>
+  )
+
   const news = away || state.issues.length > 0 || saved.failed.length > 0
   const status = (
     <div role="status" className="ml-2 flex min-w-0 phone:ml-0 flex-1 items-center gap-1.5">
@@ -1031,7 +1069,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
-      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onConnect={() => configure("integrations")} included={included} onPlan={() => configure("plan")} onMessage={(text) => toaster(text)} />} plan={included && <PlanSettings included={included}><PlanEnd included={included} state={state} store={store} onChange={setChosen} onMessage={(text) => toaster(text)} /><Billing store={store} covered={included.plan === "team"} email={user?.email ?? undefined} onChange={() => setBilled((n) => n + 1)} onMessage={(text) => toaster(text)} /></PlanSettings>} section={(route.section === "account" && !shell?.account) || (route.section === "plan" && !included) ? "general" : route.section} onSection={configure} onChange={setSettings} />}
+      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={calls} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onConnect={() => configure("integrations")} included={included} onPlan={() => configure("plan")} onMessage={(text) => toaster(text)} />} plan={included && <PlanSettings included={included}><PlanEnd included={included} state={state} store={store} onChange={setChosen} onMessage={(text) => toaster(text)} /><Billing store={store} covered={included.plan === "team"} email={user?.email ?? undefined} onChange={() => setBilled((n) => n + 1)} onMessage={(text) => toaster(text)} /></PlanSettings>} section={(route.section === "account" && !shell?.account) || (route.section === "plan" && !included) ? "general" : route.section} onSection={configure} onChange={setSettings} />}
       {area === "calendar" && (phone || sidebar === "open") && beside(
         <Sidebar
           day={day}
@@ -1241,14 +1279,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
         <UpdateNotice updates={updates} onInstall={() => (state.atRisk ? void toaster(t.notQuit) : updates!.install())} />
         {!(route.area === "settings" && route.section === "plan") && <PlanNotice included={included} onOpen={() => configure("plan")} />}
       </div>
-      <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max phone:right-3 phone:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] phone:left-3 phone:w-auto">
-        {() => (
-          <Toast className="flex w-max max-w-full items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">
-            <ToastTitle className="py-1.5 pr-2.5" />
-            <ToastAction className="h-7.5 rounded-[7px] px-2.5 font-semibold hover:bg-paper/15 focus-visible:outline-paper" />
-          </Toast>
-        )}
-      </ToastRegion>
+      {toasts}
     </div>
   )
 }

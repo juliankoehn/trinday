@@ -1361,5 +1361,25 @@
         "No account needed"
       ]
     }
+  },
+  "welcome": {
+    "skip": "Skip setup",
+    "progress": "Setup",
+    "back": "Back",
+    "steps": {
+      "calendars": "Connect calendars",
+      "events": "New events",
+      "page": "Booking page"
+    },
+    "calendars": "Welcome! Which calendars do you use?",
+    "calendarsText": "Connect your accounts to see all events in one view. You can add more at any time.",
+    "allAccounts": "All calendars",
+    "without": "Continue without an account",
+    "events": "How new events start",
+    "eventsText": "Trinday fills this in for every new event. You can change it there each time.",
+    "pageReady": "Your booking page is ready to set up",
+    "pageReadyText": "Now decide what others can book with you. After that you can share the link.",
+    "firstOffer": "Add the first booking type",
+    "toCalendar": "Go to the calendar"
   }
 }

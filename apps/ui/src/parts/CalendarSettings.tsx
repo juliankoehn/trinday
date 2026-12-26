@@ -24,60 +24,69 @@ type Props = {
   onMessage: (text: string) => void
 }
 
-export function CalendarSettings({ settings, state, store, calls, writable, home, onChange, onOpen, onMessage }: Props) {
+/** What a new event starts with. */
+export function NewEvents({ settings, state, calls, writable, home, onChange }: Pick<Props, "settings" | "state" | "calls" | "writable" | "home" | "onChange">) {
   const usual = settings.usualPlace
-  const online = state.status === "ready"
-  const own = [...state.calendars.values()].filter((calendar) => !calendar.connection)
   const labelOf = (calendar: Calendar) => {
     const connection = state.connections.find((one) => one.id === calendar.connection)
     return connection ? `${calendar.name} (${nameOf(connection.provider)})` : calendar.name
   }
   return (
     <>
+      {home && (
+        <Row title={t.homeCalendar} text={t.homeCalendarText}>
+          <span className="w-60">
+            <Choice label={t.homeCalendar} value={home.id} items={writable.map((one) => ({ value: one.id, label: labelOf(one), mark: <Swatch color={one.color} /> }))} onChange={(homeCalendar) => onChange({ homeCalendar })} />
+          </span>
+        </Row>
+      )}
+      <Row title={t.usualPlace} text={calls.length ? t.usualPlaceText : t.usualPlaceConnect}>
+        <span className="flex w-60 flex-col gap-1.5">
+          <Choice
+            label={t.usualPlace}
+            value={usual.kind}
+            items={[
+              { value: "none", label: t.noPlace },
+              ...CALLS.filter((call) => calls.includes(call) || usual.kind === call).map((call) => ({ value: call, label: t.services[call], mark: <Sign name={signOfService(call)} /> })),
+              { value: "text", label: t.ownPlace, mark: <Icon name="pin" /> },
+            ]}
+            onChange={(kind) => onChange({ usualPlace: { ...usual, kind: kind as typeof usual.kind } })}
+          />
+          {usual.kind === "text" && <input aria-label={t.ownPlace} value={usual.text} maxLength={1000} onChange={(event) => onChange({ usualPlace: { ...usual, text: event.target.value } })} className="field" />}
+        </span>
+      </Row>
+      <Row title={t.defaultReminder} text={t.defaultReminderText}>
+        <span className="w-60">
+          <Choice
+            label={t.defaultReminder}
+            value={String(settings.remind ?? "none")}
+            items={[{ value: "none", label: t.noReminder }, ...TIMED.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, false) }))]}
+            onChange={(next) => onChange({ remind: next === "none" ? null : Number(next) })}
+          />
+        </span>
+      </Row>
+      <Row title={t.allDayReminder} text={t.allDayReminderText}>
+        <span className="w-60">
+          <Choice
+            label={t.allDayReminder}
+            value={String(settings.remindAllDay ?? "none")}
+            items={[{ value: "none", label: t.noReminder }, ...ALL_DAY.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, true) }))]}
+            onChange={(next) => onChange({ remindAllDay: next === "none" ? null : Number(next) })}
+          />
+        </span>
+      </Row>
+    </>
+  )
+}
+
+export function CalendarSettings({ settings, state, store, calls, writable, home, onChange, onOpen, onMessage }: Props) {
+  const online = state.status === "ready"
+  const own = [...state.calendars.values()].filter((calendar) => !calendar.connection)
+  return (
+    <>
       <Panel title={t.newEvents} text={t.newEventsText}>
         <div className="px-5 py-1 phone:px-4">
-          {home && (
-            <Row title={t.homeCalendar} text={t.homeCalendarText}>
-              <span className="w-60">
-                <Choice label={t.homeCalendar} value={home.id} items={writable.map((one) => ({ value: one.id, label: labelOf(one), mark: <Swatch color={one.color} /> }))} onChange={(homeCalendar) => onChange({ homeCalendar })} />
-              </span>
-            </Row>
-          )}
-          <Row title={t.usualPlace} text={calls.length ? t.usualPlaceText : t.usualPlaceConnect}>
-            <span className="flex w-60 flex-col gap-1.5">
-              <Choice
-                label={t.usualPlace}
-                value={usual.kind}
-                items={[
-                  { value: "none", label: t.noPlace },
-                  ...CALLS.filter((call) => calls.includes(call) || usual.kind === call).map((call) => ({ value: call, label: t.services[call], mark: <Sign name={signOfService(call)} /> })),
-                  { value: "text", label: t.ownPlace, mark: <Icon name="pin" /> },
-                ]}
-                onChange={(kind) => onChange({ usualPlace: { ...usual, kind: kind as typeof usual.kind } })}
-              />
-              {usual.kind === "text" && <input aria-label={t.ownPlace} value={usual.text} maxLength={1000} onChange={(event) => onChange({ usualPlace: { ...usual, text: event.target.value } })} className="field" />}
-            </span>
-          </Row>
-          <Row title={t.defaultReminder} text={t.defaultReminderText}>
-            <span className="w-60">
-              <Choice
-                label={t.defaultReminder}
-                value={String(settings.remind ?? "none")}
-                items={[{ value: "none", label: t.noReminder }, ...TIMED.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, false) }))]}
-                onChange={(next) => onChange({ remind: next === "none" ? null : Number(next) })}
-              />
-            </span>
-          </Row>
-          <Row title={t.allDayReminder} text={t.allDayReminderText}>
-            <span className="w-60">
-              <Choice
-                label={t.allDayReminder}
-                value={String(settings.remindAllDay ?? "none")}
-                items={[{ value: "none", label: t.noReminder }, ...ALL_DAY.map((minutes) => ({ value: String(minutes), label: describeMinutes(minutes, true) }))]}
-                onChange={(next) => onChange({ remindAllDay: next === "none" ? null : Number(next) })}
-              />
-            </span>
-          </Row>
+          <NewEvents settings={settings} state={state} calls={calls} writable={writable} home={home} onChange={onChange} />
         </div>
       </Panel>
       <Panel title={t.calendarsHere} text={t.calendarsHereText} action={<button type="button" onClick={() => onOpen()} className="button shrink-0 border border-line bg-paper"><Icon name="plus" />{t.addAccount}</button>}>
