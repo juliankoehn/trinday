@@ -75,3 +75,13 @@ test("guests see the look, and the note only without it", async () => {
   render(<Book api={{ page: async () => ({ name: "Ada", offers: [] }) } as unknown as PublicApi} />)
   await screen.findByRole("link", { name: "Trinday" })
 })
+
+test("without the plan the look can still be taken away, piece by piece", async () => {
+  api.look = { color: "#1c4480", plain: true, logo: null, cover: null, included: false }
+  await open()
+  expect(screen.getByRole("button", { name: `${w.look.color} #2563c9` }).matches(":disabled")).toBe(true)
+  await user.click(screen.getByRole("button", { name: w.look.usual }))
+  await waitFor(() => expect(api.looks).toEqual([[undefined, { action: "style", color: null, plain: true }]]))
+  await user.click(screen.getByRole("switch", { name: w.look.plain }))
+  await waitFor(() => expect(api.looks[1]).toEqual([undefined, { action: "style", color: null, plain: false }]))
+})

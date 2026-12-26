@@ -6,19 +6,20 @@ class Booking extends HTMLElement {
   static observedAttributes = ["page", "button"]
   #stop?: () => void
   #turn = 0
+  #begun = false
 
   connectedCallback() {
+    this.#begun = true
     void this.#show()
   }
   disconnectedCallback() {
     // Frameworks move elements by taking them out and putting them back.
     queueMicrotask(() => this.isConnected || this.#end())
   }
-  attributeChangedCallback() {
-    if (this.isConnected && (this.#stop || this.#turn)) {
-      this.#end()
-      void this.#show()
-    }
+  attributeChangedCallback(_: string, before: string | null, now: string | null) {
+    if (!this.#begun || before === now) return
+    this.#end()
+    if (this.isConnected) void this.#show()
   }
   #end() {
     this.#turn++

@@ -60,8 +60,11 @@ impl Change {
         }
     }
     /// Going back to the usual look is always possible.
-    fn adds(&self) -> bool {
-        !matches!(self, Self::Style { color: None, plain: false } | Self::Picture { image: None, .. })
+    fn adds_to(&self, now: &Brand) -> bool {
+        match self {
+            Self::Style { color, plain } => (color.is_some() && *color != now.color) || (*plain && !now.plain),
+            Self::Picture { image, .. } => image.is_some(),
+        }
     }
 }
 
@@ -106,7 +109,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if !change.is_valid() {
             return Err(Error::Invalid);
         }
-        if change.adds() && !included {
+        if !included && change.adds_to(&self.store.brand(page).await?) {
             return Err(Error::Plan);
         }
         self.store.set_brand(page, &change).await?;

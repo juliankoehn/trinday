@@ -79,19 +79,19 @@ export function Look({ store, team, name, onPlan, onMessage }: Props) {
             <button type="button" onClick={onPlan} className="button primary mt-3">{w.look.toPlan}</button>
           </div>
         )}
-        <fieldset disabled={!included} className="mb-5 disabled:opacity-45">
+        <fieldset className="mb-5">
           <legend className="font-semibold">{w.look.color}</legend>
           <p className="mb-2 text-mute">{w.look.colorText}</p>
           <div className="flex flex-wrap items-center gap-2">
             {[null, ...COLORS].map((color) => (
               <button
-                key={color} type="button" aria-label={color ? `${w.look.color} ${color}` : w.look.usual} aria-pressed={brand.color === color} title={color ?? w.look.usual} onClick={() => style({ color })}
-                className="size-8 rounded-full border-2 border-paper outline-offset-0 aria-pressed:outline-2 aria-pressed:outline-ink phone:size-10" style={{ background: color ?? "var(--color-ink)" }}
+                key={color} type="button" disabled={!included && color !== null} aria-label={color ? `${w.look.color} ${color}` : w.look.usual} aria-pressed={brand.color === color} title={color ?? w.look.usual} onClick={() => style({ color })}
+                className="size-8 rounded-full border-2 border-paper outline-offset-0 aria-pressed:outline-2 aria-pressed:outline-ink disabled:opacity-45 phone:size-10" style={{ background: color ?? "var(--color-ink)" }}
               />
             ))}
-            <label className={`button relative cursor-pointer bg-side focus-within:outline-2 ${own ? "outline-2 outline-ink" : ""}`}>
+            <label className={`button relative bg-side focus-within:outline-2 ${included ? "cursor-pointer" : "opacity-45"} ${own ? "outline-2 outline-ink" : ""}`}>
               {own && <span className="size-3.5 rounded-full" style={{ background: brand.color! }} />}{w.look.ownColor}
-              <input type="color" aria-label={w.look.ownColor} value={brand.color ?? "#1b1f24"} onChange={(event) => style({ color: event.target.value.toLowerCase() })} className="absolute inset-0 size-full cursor-pointer opacity-0" />
+              <input type="color" disabled={!included} aria-label={w.look.ownColor} value={brand.color ?? "#1b1f24"} onChange={(event) => style({ color: event.target.value.toLowerCase() })} className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-default" />
             </label>
           </div>
         </fieldset>
@@ -114,7 +114,7 @@ export function Look({ store, team, name, onPlan, onMessage }: Props) {
             </div>
           </Row>
         ))}
-        <Row title={w.look.plain} text={w.look.plainText}><Toggle label={w.look.plain} checked={brand.plain} disabled={!included} onChange={(plain) => style({ plain })} /></Row>
+        <Row title={w.look.plain} text={w.look.plainText}><Toggle label={w.look.plain} checked={brand.plain} disabled={!included && !brand.plain} onChange={(plain) => style({ plain })} /></Row>
         {error && <p role="alert" className="mt-3 text-danger">{error}</p>}
       </div>
       <section aria-label={w.preview} className="mt-6 @5xl:mt-0">

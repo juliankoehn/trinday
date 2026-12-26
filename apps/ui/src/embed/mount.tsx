@@ -17,12 +17,15 @@ function Inside({ site, page }: Props) {
   return <WayProvider value={way}><Book api={api} /></WayProvider>
 }
 
+const LONGEST_WAIT = 500
 /** A button that opens the booking page over the website. */
 export function Opener({ button, ...props }: Props) {
-  // It waits for its colour instead of changing it in front of everyone.
+  // It waits a moment for its colour instead of changing it in front of everyone.
   const [color, setColor] = useState<string | null>()
   useEffect(() => {
     publicApi(props.site).page(props.page.split("/")[0]).then(({ brand }) => setColor(brand?.color ?? null), () => setColor(null))
+    const timer = setTimeout(() => setColor((color) => color ?? null), LONGEST_WAIT)
+    return () => clearTimeout(timer)
   }, [])
   return (
     <Dialog>
@@ -40,7 +43,7 @@ export function Opener({ button, ...props }: Props) {
 export function mount(root: ShadowRoot, site: string, page: string, button?: string) {
   dress(root)
   const place = document.createElement("div")
-  Object.assign(place, { lang: locale, className: "text-left font-sans text-[14px] text-ink tabular-nums antialiased" })
+  Object.assign(place, { lang: locale, className: "inside text-left font-sans text-[14px] text-ink tabular-nums antialiased" })
   place.dataset.theme = "light"
   root.replaceChildren(place)
   const app = createRoot(place)

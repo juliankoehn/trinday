@@ -166,8 +166,8 @@ export function Bookings({ state, home, store, route, name, onPlan, onRoute, onS
                 onMessage(w.team.left)
                 onRoute({ tab: "offers" }, true)
               }} />} page={<TeamPage key={team} {...part} manage={manage} onExport={onSave && (async () => {
-                const [view, setup] = await Promise.all([store.team(team), store.teamBooking(team)])
-                await onSave(w.team.exportFolder(plain(view.name), inTz(new Date().toISOString(), viewTz()).slice(0, 10)), [teamFile(view, setup, new Date())])
+                const [view, setup, brand] = await Promise.all([store.team(team), store.teamBooking(team), store.brand(team)])
+                await onSave(w.team.exportFolder(plain(view.name), inTz(new Date().toISOString(), viewTz()).slice(0, 10)), [teamFile(view, setup, new Date(), brand)])
               })} />} /> : tab === "hours" && own?.teams && !part.setup.page ? <Schedules {...part} /> : !part.setup.page ? <Start {...part} name={name} onStarted={() => onRoute({ tab: "offers", item: part.setup.offers.length ? undefined : "new" })} /> : tab === "offers" ? <Offers {...part} /> : tab === "hours" ? <Schedules {...part} /> : tab === "page" ? <PageForm {...part} page={part.setup.page} /> : <List {...part} />}
             </fieldset>
           )}

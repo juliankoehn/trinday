@@ -81,6 +81,11 @@ async fn it_comes_and_goes_with_the_plan() {
     let (_, kept) = user.at("GET", "booking/brand", None).await;
     assert_eq!((&kept["color"], &kept["included"]), (&json!("#1c4480"), &json!(false)), "it stays for later");
     assert_eq!(user.at("POST", "booking/brand", logo(None)).await.0, 200, "taking away is always possible");
+    // Also piece by piece, and nothing else can come.
+    assert_eq!(user.at("POST", "booking/brand", style("#2563c9")).await.0, 402);
+    let (status, body) = user.at("POST", "booking/brand", Some(json!({ "action": "style", "color": null, "plain": true }))).await;
+    assert_eq!((status, &body["color"], &body["plain"]), (200, &Value::Null, &json!(true)));
+    assert_eq!(user.at("POST", "booking/brand", style("#1c4480")).await.0, 402);
 }
 
 #[tokio::test]

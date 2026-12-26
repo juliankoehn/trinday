@@ -3,8 +3,11 @@ import css from "../app.css?inline"
 /** One rem is as large as the website likes, and ours are made for 16 pixels. Names of classes are followed by a backslash or an underscore there. */
 export const inPixels = (css: string) => css.replace(/(\d*\.?\d+)rem(?![\w\\])/g, (_, n) => `${Number(n) * 16}px`)
 
-/** Nothing of the website reaches in, not even what is usually inherited. */
-const HOST = ":host { all: initial; display: block; } :host([button]) { display: inline-block; }"
+/** Rules of the website win on the element itself, so what is usually inherited is cut off once more inside. The layer lets our own classes come after it. */
+const HOST = `
+:host { all: initial; display: block; }
+:host([button]) { display: inline-block; }
+@layer base { .inside { all: initial; display: block; line-height: 1.5; } }`
 
 let sheets: CSSStyleSheet[] | undefined
 /** Fonts and the kinds of variables only count for a whole document, and all the rest only in here. */
