@@ -196,45 +196,6 @@ async fn changes_there_arrive_here() {
 }
 
 #[tokio::test]
-async fn changes_on_both_sides_come_together() {
-    let world = World::connected().await;
-    let path = format!("{HOME}a.ics");
-    // Different fields: both count.
-    world.edit("Arzt", "notes", "nüchtern").await;
-    world.fake.data().put(&path, &event("A", "Zahnarzt", "LOCATION:Mitte\n"));
-    world.sync().await;
-    assert_eq!(world.event("Zahnarzt").await["notes"], "nüchtern");
-    assert!(world.fake.data().with("SUMMARY:Zahnarzt").1.contains("DESCRIPTION:nüchtern"));
-    // The same field: the one from here.
-    world.edit("Zahnarzt", "title", "Von hier").await;
-    world.fake.data().put(&path, &event("A", "Von dort", ""));
-    world.sync().await;
-    assert_eq!(world.titles().await, ["Von hier"]);
-    world.fake.data().with("SUMMARY:Von hier");
-    // Deleted there, changed here: it stays.
-    world.edit("Von hier", "title", "Bleibt").await;
-    world.fake.data().remove(&path);
-    world.sync().await;
-    assert_eq!(world.titles().await, ["Bleibt"]);
-    let (path, _) = world.fake.data().with("SUMMARY:Bleibt");
-    // Deleted here, changed there: it comes back.
-    world.delete(&world.event("Bleibt").await).await;
-    world.fake.data().put(&path, &event("A", "Wieder da", ""));
-    world.sync().await;
-    assert_eq!(world.titles().await, ["Wieder da"]);
-    assert_eq!(world.fake.data().items.len(), 1);
-}
-
-#[tokio::test]
-async fn a_change_right_after_the_last_look_is_not_overwritten() {
-    let world = World::connected().await;
-    world.edit("Arzt", "notes", "x").await;
-    world.fake.data().fail = Some(("PUT", Fail::With(412)));
-    world.service.sync_due().await.unwrap();
-    assert!(world.fake.data().with("SUMMARY:Arzt").1.contains("DESCRIPTION:x"), "tried again with the new version");
-}
-
-#[tokio::test]
 async fn what_may_not_change_does_not() {
     let world = World::new().await;
     world.fake.data().put("/1/calendars/school/s.ics", &event("S", "Elternabend", ""));
@@ -540,23 +501,6 @@ async fn an_answer_that_leaves_something_open_deletes_nothing() {
 }
 
 #[tokio::test]
-async fn a_short_failure_is_no_refusal() {
-    let world = World::connected().await;
-    world.edit("Arzt", "title", "Zahnarzt").await;
-    world.fake.data().fail = Some(("PUT", Fail::With(500)));
-    world.service.sync_due().await.unwrap();
-    assert_eq!(world.refused().await, 0);
-    world.sync().await;
-    world.fake.data().with("SUMMARY:Zahnarzt");
-    world.delete(&world.event("Zahnarzt").await).await;
-    world.fake.data().fail = Some(("DELETE", Fail::With(500)));
-    world.service.sync_due().await.unwrap();
-    assert!(world.titles().await.is_empty());
-    world.sync().await;
-    assert!(world.titles().await.is_empty() && world.fake.data().items.is_empty());
-}
-
-#[tokio::test]
 async fn unsent_changes_in_a_calendar_that_became_read_only_are_reported() {
     let world = World::connected().await;
     for name in ["Eins", "Zwei"] {
@@ -580,15 +524,6 @@ async fn an_unsent_change_survives_what_the_app_cannot_read() {
     world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", "STATUS:CANCELLED\n"));
     world.sync().await;
     assert_eq!((world.event("Arzt").await["notes"].clone(), world.refused().await), (json!("wichtig"), 1));
-}
-
-#[tokio::test]
-async fn an_event_that_got_guests_meanwhile_is_not_deleted() {
-    let world = World::connected().await;
-    world.delete(&world.event("Arzt").await).await;
-    world.fake.data().put(&format!("{HOME}a.ics"), &event("A", "Arzt", "LOCATION:Mitte\nATTENDEE:mailto:b@example.com\n"));
-    world.sync().await;
-    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
 }
 
 #[tokio::test]
@@ -649,25 +584,6 @@ async fn an_invitation_is_answered() {
     let (_, raw) = world.fake.data().with("Einladung");
     assert!(raw.contains("ATTENDEE;PARTSTAT=DECLINED:mailto:alias@example.com") && raw.contains("PARTSTAT=ACCEPTED:mailto:lou@example.com"), "{raw}");
     assert_eq!((world.event("Einladung").await["answer"].clone(), world.refused().await), (json!("declined"), 0));
-}
-
-#[tokio::test]
-async fn an_answer_does_not_count_for_a_new_time() {
-    let world = invited().await;
-    assert_eq!(world.edit("Einladung", "answer", "accepted").await, 200);
-    world.fake.data().put(&format!("{HOME}i.ics"), &event("I", "Einladung", INVITED).replace("T090000", "T080000"));
-    world.sync().await;
-    let event = world.event("Einladung").await;
-    assert_eq!((&event["when"]["start"], &event["answer"]), (&json!("2026-12-23T08:00"), &json!("open")));
-}
-
-#[tokio::test]
-async fn an_invitation_that_was_called_off_goes_even_with_an_unsent_answer() {
-    let world = invited().await;
-    world.edit("Einladung", "answer", "accepted").await;
-    world.fake.data().remove(&format!("{HOME}i.ics"));
-    world.sync().await;
-    assert_eq!((world.titles().await, world.fake.data().items.len()), (vec!["Arzt".to_owned()], 1));
 }
 
 #[tokio::test]

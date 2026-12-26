@@ -648,25 +648,12 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU8, Ordering};
 
-    use crate::mock::Mock;
+    use crate::mock::{Mock, Nobody};
     use crate::sync::{Credential, Fault, Found, Listing, Look, Place};
-    use crate::{Login, Subject};
 
     const GUEST: &str = "gast@example.com";
     const HOST: &str = "ada@example.org";
 
-    struct Nobody;
-    impl Identity for Nobody {
-        async fn verify(&self, _: &str) -> Result<Login, Error> {
-            panic!("nobody signs in")
-        }
-        fn deletes(&self) -> bool {
-            false
-        }
-        async fn delete(&self, _: &Subject) -> Result<(), Error> {
-            panic!("nobody leaves")
-        }
-    }
     impl Provider for Nobody {
         fn login(&self, _: &str, _: &str, _: &str) -> Option<(String, String)> {
             None
