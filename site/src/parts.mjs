@@ -19,8 +19,8 @@ export const logo = `<svg viewBox="100 132 312 248" aria-hidden="true"><rect x="
 export const fill = (text, values) => text.replace(/\{(\w+)\}/g, (place, name) => values[name] ?? place)
 export const clock = (h) => `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`
 
-/* A month, and a month when paid by the year. */
-const PRICES = [[0, 0], [6, 5], [12, 10]]
+/** Each month, and each month when paid by the year. */
+export const PRICES = [[0, 0], [6, 5], [12, 10]]
 
 /** Lines of the real code: the comment from recur.rs, and the word that the app writes in this language. */
 const excerpt = (lang) => {

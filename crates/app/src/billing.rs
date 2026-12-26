@@ -1,6 +1,7 @@
 //! Trying, buying and ending a plan. A personal workspace buys Pro for one person, a team buys Team for everyone in it.
 //! The payment service knows what is true. Here is only a copy, so that no check has to wait for it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -222,6 +223,9 @@ pub struct View {
     pub can_try: bool,
     /// Whether this server takes money at all.
     pub sells: bool,
+    /// Links to what applies to a purchase, by language.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub terms: BTreeMap<String, String>,
     /// In cents without VAT, for each person.
     pub price: Price,
     pub people: i64,
@@ -394,6 +398,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             trial_over: account.trial_until.is_some_and(|until| until <= now),
             can_try: account.can_try(),
             sells: self.till.is_some(),
+            terms: self.terms.clone(),
             price: Price { month: offer.cents(Interval::Month), year: offer.cents(Interval::Year) },
             people: account.people,
             bought: account.bought,

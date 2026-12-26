@@ -37,6 +37,8 @@ TRINDAY_TEAMS=
 # Selling needs the key of a Stripe account too, see deploy/README.md. Real money also needs TRINDAY_STRIPE_LIVE=on.
 TRINDAY_PLANS=
 TRINDAY_STRIPE_LIVE=
+# The terms people agree to when they buy, by language: de=https://example.org/agb,en=https://example.org/terms
+TRINDAY_TERMS_URL=
 # What guests can read about their data before they book, by language: de=https://example.org/datenschutz,en=https://example.org/privacy
 TRINDAY_PRIVACY_URL=
 # Where the server finds its updates. The releases of this repository are built for app.trinday.com, so leave it empty unless you publish your own.

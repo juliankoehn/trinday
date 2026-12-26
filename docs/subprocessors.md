@@ -1,6 +1,6 @@
 # Unterauftragsverarbeiter und angebundene Dienste
 
-Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetragen. Stand 24.12.2026.
+Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetragen. Anbieterin von Trinday und verantwortlich ist die Kopexa GmbH. Stand 26.12.2026.
 
 ## Unterauftragsverarbeiter
 
@@ -8,8 +8,7 @@ Jeder neue Dienst wird vor dem Einbau mit dem Nutzer abgestimmt und hier eingetr
 | --- | --- | --- | --- | --- |
 | Hetzner | Server und Sicherungen | alle, Zugangsdaten verschlüsselt | Deutschland | in Betrieb |
 | Hetzner Webhosting | Mails über Buchungen und Links zum Anmelden senden, Antworten lesen | Name und E-Mail von Gast und Gastgeber, Titel, Zeit, Ort und Nachricht. Bei der Anmeldung nur die E-Mail und der Link. Gelesene Antworten löscht der Server, Protokolle des Versands hebt Hetzner höchstens 7 Tage auf | Deutschland | in Betrieb |
-| Kopexa GmbH | Zahlungen abwickeln, Anfragen zum Datenschutz bearbeiten | Name, E-Mail, Rechnungsanschrift, Tarif und Betrag; Inhalt der Anfrage | Deutschland | Anfragen in Betrieb, Zahlungen mit den bezahlten Tarifen |
-| Stripe Payments Europe, Limited | Zahlungen für bezahlte Tarife, im Auftrag der Kopexa GmbH | Name, E-Mail, Rechnungsanschrift, Tarif, Betrag und Zahlungsdaten, die nur Stripe sieht | Irland, auch USA | mit den bezahlten Tarifen |
+| Stripe Payments Europe, Limited | Zahlungen für bezahlte Tarife | Name, E-Mail, Rechnungsanschrift, Tarif, Betrag und Zahlungsdaten, die nur Stripe sieht | Irland, auch USA | in Betrieb |
 
 Die Anmeldung läuft mit FerrisKey auf unserem eigenen Server. Man meldet sich mit Google oder mit einem Link per Mail an. Dort liegen Name, E-Mail, bei Google die Kennung des Kontos und die IP-Adressen der Anmeldungen, bis der Nutzer sein Konto löscht.
 

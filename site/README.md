@@ -40,9 +40,9 @@ Titles and descriptions for search engines are `meta` and `description` of each 
 - Everything on the security page has to match the server. Change `processors` together with `docs/subprocessors.md`.
 - `security.txt` in `build.mjs` expires on 2027-12-01 and has to be renewed before.
 - The page about Calendly states prices and features as of 2026-12-24. Check them once in a while.
-- The structured data in `build.mjs` offers only the free plan, because nobody can buy the others yet. Add them once people can.
+- The structured data in `build.mjs` offers all plans, with the prices of `src/parts.mjs`.
 - The build reads the word `busy` from `crates/app/locales` and stops without it, so a new language needs it in the app first.
-- `imprint` and `privacy` are `unlisted` in `src/pages.mjs`: search engines leave them out.
+- `imprint`, `terms` and `privacy` are `unlisted` in `src/pages.mjs`: search engines leave them out.
 
 ## install.sh
 

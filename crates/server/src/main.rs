@@ -67,7 +67,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     let (google, microsoft) = (google.map(Google::new).transpose()?, microsoft.map(Microsoft::new).transpose()?);
     let service = Service::new(identity, store, Providers { caldav: CalDav::new(icloud()?)?, google, microsoft });
     let service = if mail.is_some() { service.with_mail() } else { service };
-    let service = service.with_privacy(privacy(&env::var("CALENDAR_PRIVACY_URL").unwrap_or_default())?);
+    let service = service.with_privacy(links("CALENDAR_PRIVACY_URL", &env::var("CALENDAR_PRIVACY_URL").unwrap_or_default())?).with_terms(links("CALENDAR_TERMS_URL", &env::var("CALENDAR_TERMS_URL").unwrap_or_default())?);
     // Hidden unless the owner of the server wants them.
     let service = if env::var("CALENDAR_TEAMS").is_ok_and(|on| on == "on") { service.with_teams() } else { service };
     // Only our own service sells plans. Without this everything is free.
@@ -88,7 +88,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
     };
     service.start_plans().await?;
     let service = Arc::new(service);
-    let mut links = None;
+    let mut sign_in_links = None;
     match mail {
         Some((postman, inbox)) => {
             let postman = Arc::new(postman);
@@ -98,7 +98,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
                 let made = Arc::new(Links::new(accounts, postman.clone(), &issuer, open));
                 let listener = tokio::net::TcpListener::bind(("127.0.0.1", port.parse::<u16>()?)).await?;
                 tokio::spawn(made.clone().pass_on_forever(listener));
-                links = Some(link::router(made));
+                sign_in_links = Some(link::router(made));
             }
             tokio::spawn(service.clone().post_forever(postman.clone(), site.trim_end_matches('/').to_owned()));
             tokio::spawn(collect_forever(service.clone(), inbox));
@@ -122,7 +122,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
             }
         }
     });
-    let serve = axum::serve(listener, router_with(service, web).merge(links.unwrap_or_default())).with_graceful_shutdown(stop());
+    let serve = axum::serve(listener, router_with(service, web).merge(sign_in_links.unwrap_or_default())).with_graceful_shutdown(stop());
     tokio::select! {
         done = serve => done?,
         // Clients that watch for changes never hang up by themselves.
@@ -132,9 +132,9 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
 }
 
 /// Such as `de=https://example.org/datenschutz,en=https://example.org/privacy`.
-fn privacy(text: &str) -> Result<BTreeMap<String, String>, Failure> {
+fn links(name: &str, text: &str) -> Result<BTreeMap<String, String>, Failure> {
     let read = |one: &str| one.split_once('=').filter(|(_, link)| link.starts_with("https://")).map(|(lang, link)| (lang.trim().to_owned(), link.trim().to_owned()));
-    text.split(',').filter(|one| !one.trim().is_empty()).map(|one| read(one).ok_or_else(|| "CALENDAR_PRIVACY_URL needs a language and an https address for each, like en=https://example.org/privacy".into())).collect()
+    text.split(',').filter(|one| !one.trim().is_empty()).map(|one| read(one).ok_or_else(|| format!("{name} needs a language and an https address for each, like en=https://example.org/privacy").into())).collect()
 }
 
 /// The mailbox that writes about bookings and gets the answers. `None` without an address or a password.
@@ -194,15 +194,15 @@ async fn stop() {
 
 #[cfg(test)]
 mod tests {
-    use super::privacy;
+    use super::links;
 
     #[test]
     fn reads_where_the_privacy_policy_is() {
-        assert!(privacy("").unwrap().is_empty());
-        let both = privacy("de=https://example.org/a/, en=https://example.org/b?x=1").unwrap();
+        assert!(links("X", "").unwrap().is_empty());
+        let both = links("X", "de=https://example.org/a/, en=https://example.org/b?x=1").unwrap();
         assert_eq!((both["de"].as_str(), both["en"].as_str()), ("https://example.org/a/", "https://example.org/b?x=1"));
         for wrong in ["https://example.org", "de=javascript:alert(1)", "de=http://example.org"] {
-            assert!(privacy(wrong).is_err(), "{wrong}");
+            assert!(links("X", wrong).is_err(), "{wrong}");
         }
     }
 }

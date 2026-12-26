@@ -598,6 +598,8 @@
     },
     "onlyGermany": "Zurzeit nur mit Rechnungsadresse in Deutschland.",
     "business": "Ich bestelle als Unternehmen, nicht als Privatperson.",
+    "termsNote": "Für den Kauf gelten unsere",
+    "terms": "Allgemeinen Geschäftsbedingungen",
     "back": "Abbrechen",
     "pay": "Weiter zur Zahlung",
     "addressWrong": "Bitte füll alle Felder richtig aus.",

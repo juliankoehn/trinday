@@ -21,6 +21,7 @@ usage: scripts/deploy <command>
   secret [which]   enter the secret of the Google client people sign in with, or that of "calendar" (Google calendars),
                    "microsoft" (Microsoft 365), "mail" (the password of the mailbox), "stripe" (its key)
                    or "stripe-webhook" (what its messages are signed with)
+  give [off]       give an account a plan for good, or take it back
   fetch            copy new backups and the encrypted master key to this computer
   restore <file>   put a backup in place of the data on the server
   status           show version, disk, health and the newest backup
@@ -156,6 +157,12 @@ case ${1:-} in
     ;;
   logs) load; remote logs ;;
   update) load; remote update ;;
+  give)
+    load
+    case ${2:-on} in on | off) ;; *) usage ;; esac
+    read -rp "Mail address of the account: " mail
+    printf '%s %s\n' "${2:-on}" "$mail" | remote give
+    ;;
   fetch)
     load
     (umask 077; mkdir -p "$copies")

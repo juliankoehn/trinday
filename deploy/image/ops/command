@@ -62,7 +62,8 @@ case ${1:-} in
     ;;
   update) touch /run/trinday/update ;;
   move-accounts) /ops/move-accounts ;;
+  give) /ops/give ;;
   restore) /ops/restore trinday ;;
   restore-signin) /ops/restore ferriskey ;;
-  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore, restore-signin, update, move-accounts" >&2; exit 2 ;;
+  *) echo "commands: status, logs, backup, backups, get <name>, master-key, secret, restore, restore-signin, update, move-accounts, give" >&2; exit 2 ;;
 esac
