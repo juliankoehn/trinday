@@ -926,12 +926,12 @@ async fn the_guest_changes_whom_they_bring() {
     host.save(json!({ "companions": 1 })).await;
     let person = |name: &str| json!({ "name": name, "email": format!("{name}@example.com") });
     let (_, booked) = host.choose("10:00", json!({ "companions": [person("kim")] })).await;
-    let bring = async |all: Value| host.wish(&booked["key"], json!({ "action": "bring", "companions": all })).await;
+    let bring = async |host: &Host, all: Value| host.wish(&booked["key"], json!({ "action": "bring", "companions": all })).await;
     world.sent().await;
-    assert_eq!(bring(json!([person("kim"), person("bo")])).await.0, 422, "one is the limit");
-    assert_eq!(bring(json!([{ "name": "Ich", "email": GUEST }])).await.0, 422);
-    let (status, ticket) = bring(json!([person("bo")])).await;
-    assert_eq!((status, &ticket["visitor"]["companions"], &ticket["companions"]), (200, &json!([person("bo")]), &json!(1)));
+    assert_eq!(bring(&host, json!([person("kim"), person("bo")])).await.0, 422, "one is the limit");
+    assert_eq!(bring(&host, json!([{ "name": "Ich", "email": GUEST }])).await.0, 422);
+    let (status, ticket) = bring(&host, json!([person("bo")])).await;
+    assert_eq!((status.as_u16(), &ticket["visitor"]["companions"], &ticket["companions"]), (200, &json!([person("bo")]), &json!(1)));
     let notes = host.events().await[0]["notes"].as_str().unwrap().to_owned();
     assert!(notes.contains("bo, bo@example.com") && !notes.contains("kim"), "{notes}");
     let mut to: Vec<_> = world.sent().await.0.into_iter().map(|letter| letter.to).collect();
@@ -941,8 +941,8 @@ async fn the_guest_changes_whom_they_bring() {
     assert_eq!((kept["companions"].as_array().unwrap().len(), &kept["companions"][0]["email"], &kept["start"]), (1, &json!("bo@example.com"), &booked["ticket"]["start"]));
     // Also when nobody may come along any more, someone can stay at home.
     host.save(json!({ "companions": 0 })).await;
-    assert_eq!(bring(json!([person("kim")])).await.0, 422);
-    assert_eq!(bring(json!([])).await.0, 200);
+    assert_eq!(bring(&host, json!([person("kim")])).await.0, 422);
+    assert_eq!(bring(&host, json!([])).await.0, 200);
 }
 
 #[tokio::test]
