@@ -1428,5 +1428,9 @@
     "pageReadyText": "Now decide what others can book with you. After that you can share the link.",
     "firstOffer": "Add the first booking type",
     "toCalendar": "Go to the calendar"
+  },
+  "away": {
+    "title": "Trinday will be right back",
+    "text": "We are installing a new version, or your connection is interrupted. This page reloads by itself."
   }
 }

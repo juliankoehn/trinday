@@ -199,6 +199,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lftp
       # Only this folder is replaced, the rest of the web space stays as it is.
       # Hetzner may keep the proof for the certificate in there.
+      # Visitors never meet half a file: each one is complete before it takes its place, and what is old goes last.
       - name: Upload
         run: |
           echo 'www709.your-server.de ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIENyDeI1mqvqudv/gf/A6ovT7DC1T3b4JdtcJuIadSFV' > "$RUNNER_TEMP/known_hosts"
@@ -207,8 +208,11 @@ jobs:
             set net:max-retries 3
             set net:timeout 20
             set sftp:auto-confirm no
+            set xfer:use-temp-file yes
+            set xfer:temp-file-name .upload-*
             set sftp:connect-program 'ssh -a -x -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts'
             open --env-password -u '$SFTP_USER' sftp://www709.your-server.de
+            mirror --reverse --no-perms --verbose --exclude-glob .well-known/acme-challenge/ site/dist public_html/trinday
             mirror --reverse --delete --no-perms --verbose --exclude-glob .well-known/acme-challenge/ site/dist public_html/trinday
           "
         env:

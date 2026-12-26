@@ -1428,5 +1428,9 @@
     "pageReadyText": "Leg jetzt fest, was andere bei dir buchen können. Danach kannst du den Link verschicken.",
     "firstOffer": "Erste Buchungsart anlegen",
     "toCalendar": "Zum Kalender"
+  },
+  "away": {
+    "title": "Trinday ist gleich wieder da",
+    "text": "Wir spielen gerade eine neue Version ein, oder deine Verbindung ist unterbrochen. Diese Seite lädt von selbst neu."
   }
 }

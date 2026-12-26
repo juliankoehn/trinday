@@ -110,15 +110,20 @@ update() {
   fi
   restart
 }
+# Between one and three in the night, UTC, when hardly anyone notices the restart. The desktop app waits for the same time.
+night() { case $(date -u +%H) in 01 | 02) ;; *) return 1 ;; esac; }
+asked=
 while :; do
   # In a shell of its own, because "set -e" does not count on the left of "||".
   update_failed=
-  (set -e; update) & wait $! || update_failed=1
+  if [ -n "$asked" ] || night; then (set -e; update) & wait $! || update_failed=1; fi
   rm -f $dir/new.* $dir/previous.new
-  # Every ten minutes, six hours after a failure, or when "update" was sent.
+  # Every ten minutes of the night, six hours after a failure, or at once when "update" was sent.
   rounds=120
   [ -z "$update_failed" ] || { echo "the update did not happen"; rounds=4320; }
   n=0
   while [ $n -lt $rounds ] && [ ! -e /run/trinday/update ]; do sleep 5; n=$((n + 1)); done
+  asked=
+  [ ! -e /run/trinday/update ] || asked=1
   rm -f /run/trinday/update
 done
