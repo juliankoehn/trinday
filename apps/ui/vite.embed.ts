@@ -13,7 +13,11 @@ export default defineConfig({
     rolldownOptions: {
       input: { embed: `${import.meta.dirname}/src/embed/element.ts` },
       // The first name is in the websites of others and must stay.
-      output: { entryFileNames: "[name].js", chunkFileNames: "assets/embed-[name]-[hash].js", assetFileNames: "assets/[name]-[hash][extname]" },
+      output: {
+        entryFileNames: "[name].js", chunkFileNames: "assets/embed-[name]-[hash].js", assetFileNames: "assets/[name]-[hash][extname]",
+        // It changes less often than the rest, so browsers can keep it.
+        codeSplitting: { groups: [{ name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ }] },
+      },
     },
   },
 })
