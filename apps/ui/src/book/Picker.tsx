@@ -214,7 +214,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
               <Fact icon="clock">
                 {offer.lengths.length > 1 && !start ? (
                   <span role="group" aria-label={w.pickLength} className="-mt-1 flex flex-wrap gap-1.5">
-                    {offer.lengths.map((n) => <button key={n} type="button" aria-pressed={(minutes ?? offer.minutes) === n} onClick={() => setPicked(n)} className="h-8 rounded-[7px] border border-edge/60 px-2.5 hover:border-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-paper phone:h-10">{w.minutes(n)}</button>)}
+                    {offer.lengths.map((n) => <button key={n} type="button" aria-pressed={(minutes ?? offer.minutes) === n} onClick={() => setPicked(n)} className="h-8 rounded-[7px] border border-edge/60 px-2.5 hover:border-ink aria-pressed:border-ink aria-pressed:bg-brand aria-pressed:text-on-brand phone:h-10">{w.minutes(n)}</button>)}
                   </span>
                 ) : w.minutes(minutes ?? offer.minutes)}
               </Fact>

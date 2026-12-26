@@ -1,3 +1,4 @@
+import type { Brand } from "../book/Card"
 import type { Call } from "../calls"
 import type { TeamSetup, Who } from "./team"
 
@@ -58,4 +59,4 @@ export type BookingCommand =
 export type Shown = { slug: string; title: string; description: string; /** An online one has no text, because only those who booked get the link. */ places: Place[]; minutes: number; lengths: number[]; confirm: boolean; notes: Ask; questions: Question[]; /** The times depend on the place, so it is asked for first. */ travel?: boolean }
 /** What a visitor picked and filled in. A question that is agreed to has the answer "✓". */
 export type Choices = { minutes?: number; place?: string; detail?: string; answers: Record<string, string[]> }
-export type Ticket = { id: string; host: string; /** Who of the team it is with. */ with?: string | null; title: string; location: string; placeByGuest: boolean; /** Its link is still to come. */ call?: Call | null; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }
+export type Ticket = { id: string; host: string; brand?: Brand; /** Who of the team it is with. */ with?: string | null; title: string; location: string; placeByGuest: boolean; /** Its link is still to come. */ call?: Call | null; start: string; end: string; status: Status; reason: string; visitor: Visitor; handle: string; slug: string | null; /** The host has to agree to another time. */ confirm: boolean; mail: boolean; thanks: string; redirect: string }

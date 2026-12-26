@@ -3,6 +3,7 @@
 mod attempts;
 pub mod billing;
 pub mod booking;
+pub mod brand;
 pub mod ending;
 pub mod mirror;
 #[cfg(test)]
@@ -220,7 +221,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + billing::BillingStore + team::TeamStore + turns::TurnStore + plan::PlanStore + ending::EndingStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + brand::BrandStore + post::PostStore + billing::BillingStore + team::TeamStore + turns::TurnStore + plan::PlanStore + ending::EndingStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.

@@ -4,7 +4,8 @@ import { copyLink, inTz, longDay, w } from "../booking/words"
 import { formatTime, t } from "../i18n"
 import { Icon } from "../parts/icons"
 import { cityOf } from "../zones"
-import type { PublicApi, Range, Trouble, Where } from "./api"
+import { brandOf, type PublicApi, type Range, type Trouble, type Where } from "./api"
+import { type Brand, Card } from "./Card"
 import { isSafe } from "./links"
 import { Heading, kindOf, Picker, troubleText } from "./Picker"
 import { Slots } from "./Slots"
@@ -30,14 +31,13 @@ export function Book({ api, leave = (url) => location.assign(url) }: { api: Publ
   return slug ? <Pick key={`${handle}/${slug}`} api={api} handle={handle} slug={slug} leave={leave} /> : <Offers key={handle} api={api} handle={handle} />
 }
 
-function Frame({ title, wide, children }: { title?: string; wide?: boolean; children: ReactNode }) {
+function Frame({ title, ...card }: { title?: string; brand?: Brand; wide?: boolean; children: ReactNode }) {
   useEffect(() => {
     document.title = [title, t.app].filter(Boolean).join(" · ")
   }, [title])
   return (
     <div className="h-full overflow-y-auto bg-side px-4 py-6 text-[14px] sm:py-14">
-      <main className={`@container mx-auto rounded-2xl border border-line bg-paper p-6 sm:p-8 ${wide ? "max-w-240" : "max-w-130"}`}>{children}</main>
-      <footer className="pt-5 text-center text-mute"><a href="/" className="rounded-sm hover:text-ink">{t.app}</a></footer>
+      <Card {...card} />
     </div>
   )
 }
@@ -68,7 +68,7 @@ function Offers({ api, handle }: { api: PublicApi; handle: string }) {
   if (trouble) return <Failed kind={trouble} onRetry={retry} />
   if (!page) return <Frame><p className="text-mute">{w.loading}</p></Frame>
   return (
-    <Frame title={w.bookWith(page.name)}>
+    <Frame title={w.bookWith(page.name)} brand={brandOf(handle, page.brand)}>
       <Heading>{w.bookWith(page.name)}</Heading>
       <p className="mt-1.5 mb-6 text-mute">{page.offers.length ? w.choose : w.nobody}</p>
       <ul className="flex flex-col gap-2.5">
@@ -95,16 +95,23 @@ function Offers({ api, handle }: { api: PublicApi; handle: string }) {
 function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; slug: string; leave: Leave }) {
   const [missing, setMissing] = useState(false)
   const [title, setTitle] = useState<string>()
+  const [brand, setBrand] = useState<Brand>()
   // In the history, so that going back leads to the times and not away.
   const [start, setStart] = useState<string | undefined>(() => history.state?.start)
   const [secret] = useState(newKey)
   const first = useRef<string>(undefined)
   const load = useCallback(
     (range: Range, minutes?: number, where?: Where) =>
-      api.free(handle, slug, range, minutes, where).catch((error) => {
-        if (kindOf(error) === "notFound") setMissing(true)
-        throw error
-      }),
+      api.free(handle, slug, range, minutes, where).then(
+        (free) => {
+          setBrand(brandOf(handle, free.brand))
+          return free
+        },
+        (error) => {
+          if (kindOf(error) === "notFound") setMissing(true)
+          throw error
+        },
+      ),
     [api, handle, slug],
   )
   useEffect(() => {
@@ -114,7 +121,7 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
   }, [])
   if (missing) return <NotFound />
   return (
-    <Frame wide title={title}>
+    <Frame wide title={title} brand={brand}>
       <Picker
         load={load} start={start} length={history.state?.minutes} onTitle={setTitle} onHost={() => go(`/b/${handle}`)} hostPath={`/b/${handle}`} onBack={() => history.back()}
         onStart={(slot, minutes) => {
@@ -200,7 +207,7 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
     }
   }
   return (
-    <Frame wide={mode === "move"} title={title}>
+    <Frame wide={mode === "move"} title={title} brand={brandOf(ticket.handle, ticket.brand)}>
       <Summary ticket={ticket} zone={zone} title={title} over={over} />
       {notice && <p role="alert" className="mb-4 text-danger">{notice}</p>}
       {mode === "move" && slot ? (

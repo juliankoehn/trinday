@@ -146,7 +146,8 @@
           "Beliebig viele Kalender blocken sich",
           "Beliebig viele Terminarten",
           "Fahrzeiten und Puffer",
-          "Eigene Fragen an Gäste"
+          "Eigene Fragen an Gäste",
+          "Eigenes Aussehen der Buchungsseite"
         ]
       ],
       [
@@ -526,6 +527,7 @@
           "Google Meet und Microsoft Teams",
           "Fahrzeiten und Puffer",
           "Eigene Fragen an Gäste",
+          "Eigenes Aussehen der Buchungsseite",
           "Gemeinsame Buchungsseite",
           "Verteilung reihum",
           "Export und Löschen"

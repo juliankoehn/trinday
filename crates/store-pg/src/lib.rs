@@ -1,5 +1,6 @@
 mod billing;
 mod booking;
+mod brand;
 mod ending;
 mod mirror;
 mod plan;

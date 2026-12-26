@@ -44,6 +44,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             Endpoint::Connections => vec![("POST", Some(json!({ "provider": "icloud", "account": "a@example.com", "password": "x", "tz": "UTC" })))],
             Endpoint::Connection => vec![("DELETE", None), ("POST", Some(json!({ "action": "sync" })))],
             Endpoint::Booking => vec![("GET", None), ("POST", Some(json!({ "action": "deleteOffer", "id": owner.calendar })))],
+            Endpoint::Brand | Endpoint::TeamBrand => vec![("GET", None), ("POST", Some(json!({ "action": "style", "color": "#1c4480", "plain": false })))],
             Endpoint::Preview => {
                 let offer = json!({ "id": Uuid::new_v4(), "slug": "a", "title": "a", "description": "", "minutes": 30, "step": 30, "before": 0, "after": 0, "notice": 0, "ahead": 9, "confirm": false, "active": true, "scheduleId": owner.calendar, "calendarId": null });
                 vec![("POST", Some(json!({ "offer": offer, "range": { "from": "2030-01-01T00:00:00Z", "to": "2030-01-02T00:00:00Z" } })))]
@@ -94,7 +95,7 @@ async fn row_level_security_hides_rows_without_a_workspace() {
     let user = User::open(&api, &a).await;
     user.change(json!({ "events": { "upsert": [user.event("Arzt")] } })).await;
     let store = PgStore::connect(&database(), master()).await.unwrap();
-    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation", "select count(*) from connection", "select count(*) from credential", "select count(*) from credential_access", "select count(*) from user_key", "select count(*) from remote"] {
+    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation", "select count(*) from connection", "select count(*) from credential", "select count(*) from credential_access", "select count(*) from user_key", "select count(*) from remote", "select count(*) from booking_brand"] {
         let count: i64 = sqlx::query_scalar(table).fetch_one(store.pool()).await.unwrap();
         assert_eq!(count, 0, "{table}");
     }

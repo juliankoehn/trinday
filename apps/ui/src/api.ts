@@ -1,4 +1,5 @@
 import type { Free, Range, Where } from "./book/api"
+import type { Brand } from "./book/Card"
 import type { BookingCommand, Offer, Setup } from "./booking/api"
 import type { Shared, Takers, Team, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "./booking/team"
 import type { CalendarEvent } from "./core"
@@ -52,7 +53,10 @@ export class ApiError extends Error {
 }
 
 /** What the user may use. Without a `plan` this server has none, and everything is free. A limit of null is none. */
-export type Included = { plan: "personal" | "pro" | "team" | null; set: { buffers: boolean; travel: boolean; questions: boolean; teams: boolean; syncedCalendars: number | null; offers: number | null }; /** When only the free plan is left. */ until: string | null; paused: Paused; /** What does, or would, with the free plan. */ pausing: Paused; /** The active booking types that need no plan. */ fits: string[] }
+export type Included = { plan: "personal" | "pro" | "team" | null; set: { buffers: boolean; travel: boolean; questions: boolean; teams: boolean; brand: boolean; syncedCalendars: number | null; offers: number | null }; /** When only the free plan is left. */ until: string | null; paused: Paused; /** What does, or would, with the free plan. */ pausing: Paused; /** The active booking types that need no plan. */ fits: string[] }
+/** With the pictures in it. */
+export type OwnBrand = Brand & { /** Whether guests see it with the plan of today. */ included: boolean }
+export type BrandCommand = { action: "style"; color: string | null; plain: boolean } | { action: "picture"; picture: "logo" | "cover"; /** In base64. Without one it goes. */ image: string | null }
 export type Paused = { offers: string[]; copies: { source: string; target: string }[] }
 /** What goes on without a plan. */
 export type PlanChoice = { action: "keepOffer"; id: string } | { action: "keepCopy"; source: string; target: string }
@@ -87,6 +91,8 @@ export type Api = {
   billing(workspace: string, team?: string, command?: BillingCommand): Promise<Billing>
   /** Without a command it only reads. */
   booking(workspace: string, command?: BookingCommand): Promise<Setup>
+  /** Of the user, or of a team. Without a command it only reads. */
+  brand(workspace: string, team?: string, command?: BrandCommand): Promise<OwnBrand>
   /** The free times of a booking type that is not saved yet. */
   preview(workspace: string, offer: Offer, range: Range & Where & { minutes?: number }): Promise<Free>
   teams(workspace: string): Promise<Team[]>
@@ -210,6 +216,7 @@ export const api: Api = {
   included: (workspace, choice) => call(choice ? "POST" : "GET", `/api/workspaces/${workspace}/plan`, choice),
   billing: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/${team ? `teams/${team}/` : ""}billing`, command, /* The payment service is asked several times. */ command && 60_000),
   booking: (workspace, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/booking`, command),
+  brand: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/${team ? `teams/${team}/` : ""}booking/brand`, command, command && 60_000),
   preview: (workspace, offer, range) => call("POST", `/api/workspaces/${workspace}/booking/preview`, { offer, range }),
   teams: (workspace) => call("GET", `/api/workspaces/${workspace}/teams`),
   foundTeam: (workspace, name, own) => call("POST", `/api/workspaces/${workspace}/teams`, { name, own }),

@@ -1,11 +1,12 @@
 import type { Choices, Shown, Ticket, Visitor } from "../booking/api"
+import type { Brand } from "./Card"
 
 export type Range = { from: string; to: string }
-export type Free = { name: string; offer: Shown; slots: string[]; /** What the place means for the times. */ reach?: "fine" | "unasked" | "unknown" | "far"; /** None of the team can be booked. */ nobody?: boolean; /** Where it says what happens to what they fill in, by language. */ privacy?: Record<string, string> }
+export type Free = { name: string; brand?: Brand; offer: Shown; slots: string[]; /** What the place means for the times. */ reach?: "fine" | "unasked" | "unknown" | "far"; /** None of the team can be booked. */ nobody?: boolean; /** Where it says what happens to what they fill in, by language. */ privacy?: Record<string, string> }
 /** One of the places, and the address when the visitor says where. */
 export type Where = { place?: string; detail?: string }
 export type PublicApi = {
-  page(handle: string): Promise<{ name: string; offers: Shown[] }>
+  page(handle: string): Promise<{ name: string; brand?: Brand; offers: Shown[] }>
   free(handle: string, slug: string, range: Range, /** Another length than the usual one. */ minutes?: number, where?: Where): Promise<Free>
   book(handle: string, slug: string, start: string, visitor: Visitor, choices: Choices, /** Made up here, so that asking twice books once. */ key: string): Promise<{ key: string; ticket: Ticket }>
   show(key: string): Promise<Ticket>
@@ -28,6 +29,12 @@ async function call<T>(path: string, body?: object): Promise<T> {
 }
 const wish = <T>(key: string, wish: object) => call<T>("/api/booking", { key, wish })
 const at = (handle: string, slug = "") => `/api/pages/${encodeURIComponent(handle)}${slug && `/${encodeURIComponent(slug)}`}`
+
+/** The server only names the pictures, so that each new one has an address of its own. */
+export function brandOf(handle: string, brand?: Brand): Brand | undefined {
+  const picture = (name: "logo" | "cover") => (brand?.[name] && handle ? `/api/looks/${encodeURIComponent(handle)}/${name}?${brand[name]}` : null)
+  return brand && { ...brand, logo: picture("logo"), cover: picture("cover") }
+}
 
 export const publicApi: PublicApi = {
   page: (handle) => call(at(handle)),
