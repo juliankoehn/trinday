@@ -3,13 +3,14 @@ use std::time::Duration;
 use app::Error;
 use app::booking::{By, Visit};
 use app::post::{Draft, Job, PostStore, Told};
-use domain::{Answer, When, moments};
+use chrono::{DateTime, Utc};
+use domain::{Answer, Offer, When, moments};
 use sqlx::Row;
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, to_booking};
-use crate::turns::{face_from, sender_from};
+use crate::turns::{face_from, sender_from, shared_offer};
 use crate::vault::open;
 use crate::{PgStore, Tx, hide, text};
 
@@ -18,16 +19,16 @@ impl PostStore for PgStore {
         let take = sqlx::query(
             "update booking_job j set due_at = now() + $1 * interval '1 second' from (
                select workspace_id, booking_id from booking_job where due_at <= now() order by due_at limit $2 for update skip locked
-             ) d where j.workspace_id = d.workspace_id and j.booking_id = d.booking_id returning j.user_id, j.workspace_id, j.booking_id, j.due_at, j.failures",
+             ) d where j.workspace_id = d.workspace_id and j.booking_id = d.booking_id returning j.user_id, j.workspace_id, j.booking_id, j.due_at, j.failures, j.remind_at",
         );
         let rows = take.bind(lease.as_secs() as i32).bind(most).fetch_all(&self.pool).await.map_err(hide)?;
-        Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4) }).collect())
+        Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4), remind_at: row.get(5) }).collect())
     }
 
     async fn unaligned(&self, most: i64) -> Result<Vec<Job>, Error> {
-        let find = sqlx::query("select user_id, workspace_id, booking_id, due_at, failures from booking_job where due_at <= now() and aligned_at is distinct from due_at order by due_at limit $1");
+        let find = sqlx::query("select user_id, workspace_id, booking_id, due_at, failures, remind_at from booking_job where due_at <= now() and aligned_at is distinct from due_at order by due_at limit $1");
         let rows = find.bind(most).fetch_all(&self.pool).await.map_err(hide)?;
-        Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4) }).collect())
+        Ok(rows.iter().map(|row| Job { visit: Visit::to(row.get(0), row.get(1)), booking: row.get(2), until: row.get(3), failures: row.get(4), remind_at: row.get(5) }).collect())
     }
 
     async fn aligned(&self, job: &Job) -> Result<(), Error> {
@@ -39,7 +40,7 @@ impl PostStore for PgStore {
         let ws = visit.workspace_id();
         let mut tx = self.begin(visit.user_id(), ws).await?;
         let find = format!(
-            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, b.note_of, coalesce(e.location, '') as location, e.time as held, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
+            "select {BOOKING}, b.secret, b.told, b.host_told, b.sequence, b.unsaid, b.by_guest, b.by_team, b.note_of, b.team_offer_id, o.offer, coalesce(e.location, '') as location, e.time as held, coalesce(p.name, '') as host, coalesce(p.notify, true) as notify, p.lang, u.email,
                coalesce(s.tz, (select h.tz from team_seat t join booking_schedule h on h.workspace_id = t.workspace_id and h.id = t.schedule_id where t.workspace_id = $1 and t.team_id = b.team_id), (select tz from booking_schedule where workspace_id = $1 order by created_at, id limit 1), 'UTC') as host_tz
              from booking b left join booking_page p on p.workspace_id = b.workspace_id join app_user u on u.id = coalesce(b.user_id, p.user_id)
                left join event e on e.workspace_id = b.workspace_id and e.id = b.event_id
@@ -56,6 +57,11 @@ impl PostStore for PgStore {
         let team = match own.team_id {
             Some(team) => face_from(&mut tx, ws, team, visit.user_id()).await?,
             None => None,
+        };
+        let shared: Option<Uuid> = row.get("team_offer_id");
+        let offer = match (own.team_id, shared) {
+            (Some(team), Some(id)) => shared_offer(&mut tx, ws, team, id).await?,
+            _ => row.get::<Option<Json<Offer>>, _>("offer").map(|offer| offer.0),
         };
         let page: Option<String> = row.get("lang");
         let sender = match own.team_id.or(row.get("note_of")) {
@@ -92,6 +98,7 @@ impl PostStore for PgStore {
             goes_on: false,
             host_tz: row.get("host_tz"),
             host_lang,
+            reminders: offer.map(|offer| (offer.reminders, offer.reminder_text)),
             host_email: row.get::<Option<&str>, _>("email").filter(|_| row.get("notify")).map(Into::into),
         }))
     }
@@ -112,8 +119,17 @@ impl PostStore for PgStore {
     }
 
     async fn letter_done(&self, job: &Job) -> Result<(), Error> {
+        let wait = sqlx::query("update booking_job set due_at = remind_at, failures = 0 where workspace_id = $1 and booking_id = $2 and due_at = $3 and remind_at > now()");
+        if wait.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).execute(&self.pool).await.map_err(hide)?.rows_affected() > 0 {
+            return Ok(());
+        }
         let done = sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2 and due_at = $3");
         done.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).execute(&self.pool).await.map(drop).map_err(hide)
+    }
+
+    async fn remind_guest_at(&self, job: &Job, at: Option<DateTime<Utc>>) -> Result<(), Error> {
+        let note = sqlx::query("update booking_job set remind_at = $3 where workspace_id = $1 and booking_id = $2");
+        note.bind(job.visit.workspace_id()).bind(job.booking).bind(at).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
     async fn letter_later(&self, job: &Job, pause: Duration) -> Result<(), Error> {
@@ -189,4 +205,18 @@ pub(crate) async fn plan(tx: &mut Tx, visit: Visit, booking: Uuid) -> Result<(),
          on conflict (workspace_id, booking_id) do update set due_at = excluded.due_at, failures = 0",
     );
     plan.bind(visit.workspace_id()).bind(booking).bind(visit.user_id()).execute(&mut **tx).await.map(drop).map_err(hide)
+}
+
+/// The reminders of an offer changed, so its bookings plan the next one anew. Whoever was never told of their booking hears nothing now either.
+/// Call it in the workspace of the offer.
+pub(crate) async fn plan_reminders(tx: &mut Tx, ws: Uuid, offer: Uuid) -> Result<(), Error> {
+    let plan = sqlx::query(
+        "insert into booking_job (workspace_id, booking_id, user_id)
+         select b.workspace_id, b.id, coalesce(b.user_id, p.user_id) from booking b left join booking_page p using (workspace_id)
+         where (b.workspace_id = $1 and b.offer_id = $2 or b.team_id = $1 and b.team_offer_id = $2)
+           and b.status = 'accepted' and b.gone_at is null and b.lead_id is null and b.starts_at > now() and b.told is not null and coalesce(b.user_id, p.user_id) is not null
+         -- One that has something else to say plans the reminder too.
+         on conflict (workspace_id, booking_id) do update set due_at = now(), failures = 0 where booking_job.due_at = booking_job.remind_at",
+    );
+    plan.bind(ws).bind(offer).execute(&mut **tx).await.map(drop).map_err(hide)
 }

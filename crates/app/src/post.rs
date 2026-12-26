@@ -6,7 +6,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use domain::{Answer, Invitation, Lang, Text, read_reply};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -102,6 +102,8 @@ pub struct Job {
     /// Until when nobody else takes it.
     pub until: DateTime<Utc>,
     pub failures: i32,
+    /// When the guest is to be reminded, as planned the last time.
+    pub remind_at: Option<DateTime<Utc>>,
 }
 
 /// Everything a mail about a booking can say.
@@ -128,6 +130,8 @@ pub struct Draft {
     pub goes_on: bool,
     pub host_tz: String,
     pub host_lang: Lang,
+    /// Minutes before the start, and what to say then. Nothing when the offer is gone.
+    pub reminders: Option<(Vec<u32>, Text)>,
     /// Empty when the user wants no mail or no address is known.
     pub host_email: Option<Text>,
 }
@@ -141,7 +145,9 @@ pub trait PostStore: Send + Sync + 'static {
     fn draft(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<Option<Draft>, Error>> + Send;
     fn told_guest(&self, visit: Visit, booking: Uuid, told: &Told, sequence: i32, arrived: bool) -> impl Future<Output = Result<(), Error>> + Send;
     fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> impl Future<Output = Result<(), Error>> + Send;
-    /// Unless it became due again meanwhile.
+    /// Counts from now on, whatever happens to the rest of the job.
+    fn remind_guest_at(&self, job: &Job, at: Option<DateTime<Utc>>) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Unless it became due again meanwhile. It comes back when the guest is to be reminded.
     fn letter_done(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
     fn letter_later(&self, job: &Job, pause: Duration) -> impl Future<Output = Result<(), Error>> + Send;
     /// Whose booking an answer names.
@@ -277,10 +283,12 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let beside = if draft.booking.host_name.expose().is_empty() { BTreeMap::new() } else { self.beside(job.booking).await? };
         draft.beside = beside.values().cloned().collect();
         let booking = &draft.booking;
+        let mut heard = false;
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
             let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()), beside };
             if !draft.told.as_ref().is_some_and(|told| told.holds(&now)) {
+                heard = true;
                 let mut sequence = draft.sequence + 1;
                 let mut arrived = !booking.undelivered;
                 if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
@@ -296,6 +304,24 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 if !arrived {
                     self.tell(job.visit.workspace_id());
                 }
+            }
+            if job.remind_at.is_some_and(|at| at <= Utc::now()) && moments(&draft, job.remind_at).contains(&job.remind_at.unwrap_or_default()) && !booking.undelivered {
+                if let Some(letter) = reminder(&draft, &now, post.address(), site) {
+                    match self.hand_over(post, job.visit, letter, &self.letters.guests).await {
+                        Ok(()) => {}
+                        Err(Unsent::Refused) => {
+                            self.store.undelivered(job.visit, booking.id).await?;
+                            self.tell(job.visit.workspace_id());
+                        }
+                        // Given up without a word: they know of the appointment, and their address is fine.
+                        Err(Unsent::Later) if job.failures < MOST_FAILURES => return Ok(Some(Waiting::Host)),
+                        Err(Unsent::Later) => tracing::warn!("a reminder was given up"),
+                    }
+                }
+            }
+            let next = next_reminder(&draft, job.remind_at, heard, Utc::now());
+            if next != job.remind_at {
+                self.store.remind_guest_at(job, next).await?;
             }
             let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start) && told.beside.keys().eq(now.beside.keys()));
             if !same {
@@ -519,6 +545,51 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
         text,
         html,
         invite,
+    })
+}
+
+/// When this guest is to be reminded, past or not. Without the offer only what was `planned` is left.
+fn moments(draft: &Draft, planned: Option<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
+    let booking = &draft.booking;
+    if booking.status != Status::Accepted || booking.start <= Utc::now() {
+        return vec![];
+    }
+    match &draft.reminders {
+        Some((minutes, _)) => minutes.iter().map(|minutes| booking.start - TimeDelta::minutes((*minutes).into())).collect(),
+        None => planned.into_iter().filter(|at| *at < booking.start).collect(),
+    }
+}
+
+/// Whoever just `heard` about it needs no reminder within the hour, unless it was planned before.
+fn next_reminder(draft: &Draft, planned: Option<DateTime<Utc>>, heard: bool, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let from = if heard { now + TimeDelta::hours(1) } else { now };
+    moments(draft, planned).into_iter().filter(|at| *at > from || *at > now && Some(*at) == planned).min()
+}
+
+/// Like the others it never holds anything the visitor wrote.
+fn reminder(draft: &Draft, now: &Told, address: &str, site: &str) -> Option<Letter> {
+    let (booking, host) = (&draft.booking, draft.host.expose());
+    let (w, title) = (words(&booking.visitor.lang), booking.title.expose());
+    let [subject, lead] = &w.reminder;
+    let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(now.start, now.end, &booking.visitor.tz))];
+    if let Some(person) = &draft.with {
+        facts.push((&w.with, all(Some(person), &draft.beside)));
+    }
+    if !now.location.expose().is_empty() {
+        facts.push((&w.place_name, now.location.expose().to_owned()));
+    }
+    let own = draft.reminders.as_ref().map(|(_, text)| text.expose()).filter(|text| !text.is_empty());
+    let button = (w.change.as_str(), format!("{site}/b#{}", draft.key.as_ref()?));
+    let (text, html) = write(&booking.visitor.lang, &fill(lead, &[("host", host)]), &facts, own, Some(&button), &w.guest_foot);
+    Some(Letter {
+        to: booking.visitor.email.expose().to_owned(),
+        from: fill(&w.via, &[("host", host)]),
+        reply_to: Some(address.to_owned()),
+        id: format!("{}.reminder-{}", booking.id, Utc::now().timestamp()),
+        subject: format!("{subject}: {title}"),
+        text,
+        html,
+        invite: None,
     })
 }
 
@@ -793,6 +864,113 @@ mod tests {
             assert!(!world.waits(), "it was given up");
             assert_eq!(world.store.0.lock().unwrap().booking.undelivered, undelivered);
         }
+    }
+
+    /// Times that belong to the booking of tomorrow at this hour.
+    fn reminding(minutes: &[u32]) -> World {
+        let world = World::new();
+        world.store.0.lock().unwrap().reminders = Some((minutes.to_vec(), "Bring bitte die Karte mit.".into()));
+        world
+    }
+    impl World {
+        /// As if the time had come: the appointment is that much closer.
+        async fn later(&self, minutes: i64) -> Vec<Letter> {
+            let by = chrono::TimeDelta::minutes(minutes);
+            {
+                let mut kept = self.store.0.lock().unwrap();
+                let kept = &mut *kept;
+                kept.booking.start -= by;
+                kept.booking.end -= by;
+                for at in [&mut kept.told, &mut kept.host_told].into_iter().flatten().flat_map(|told| [&mut told.start, &mut told.end]) {
+                    *at -= by;
+                }
+                kept.remind_at = kept.remind_at.map(|at| at - by);
+                kept.job = kept.job.map(|(due, failures)| (due - by, failures));
+            }
+            self.sent().await.0
+        }
+    }
+
+    #[tokio::test]
+    async fn the_guest_is_reminded_once_for_each_time() {
+        let world = reminding(&[60, 600]);
+        assert_eq!(world.sent().await.0.len(), 1, "the confirmation");
+        assert!(world.later(800).await.is_empty(), "too early");
+        let first = world.later(50).await;
+        assert_eq!(first.len(), 1);
+        assert_eq!((first[0].subject.as_str(), first[0].invite.is_some()), ("Reminder: Gespräch", false));
+        assert!(first[0].text.contains("Bring bitte die Karte mit.") && first[0].text.contains("https://app.test/b#") && !first[0].text.contains("Gast"), "{}", first[0].text);
+        world.hurry();
+        assert!(world.sent().await.0.is_empty(), "not again");
+        assert_eq!(world.later(550).await.len(), 1);
+        assert!(!world.waits(), "nothing is left to say");
+        assert!(world.later(20).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn nobody_is_reminded_of_what_they_just_heard() {
+        // Two days before is over, and a minute from now is too soon after the confirmation.
+        let world = reminding(&[2880, 1439]);
+        assert_eq!(world.sent().await.0.len(), 1);
+        assert!(!world.waits());
+        // A new place does not take away what was planned.
+        let world = reminding(&[1200]);
+        world.sent().await;
+        world.later(230).await;
+        world.store.0.lock().unwrap().location = "Raum 2".into();
+        world.hurry();
+        assert_eq!(world.sent().await.0.len(), 1);
+        assert_eq!(world.later(15).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_reminder_follows_the_appointment() {
+        let world = reminding(&[600]);
+        world.sent().await;
+        {
+            let mut kept = world.store.0.lock().unwrap();
+            kept.booking.start += chrono::TimeDelta::days(1);
+            kept.booking.end += chrono::TimeDelta::days(1);
+        }
+        world.hurry();
+        assert_eq!(world.sent().await.0.len(), 1, "the new time");
+        assert!(world.later(900).await.is_empty(), "the old time is forgotten");
+        assert_eq!(world.later(1440).await.len(), 1);
+
+        let world = reminding(&[600]);
+        world.sent().await;
+        world.store.0.lock().unwrap().booking.status = Status::Cancelled;
+        world.hurry();
+        world.sent().await;
+        assert!(!world.waits() && world.later(900).await.is_empty(), "called off");
+    }
+
+    #[tokio::test]
+    async fn trouble_with_a_reminder_ends_with_the_appointment() {
+        let world = reminding(&[60]);
+        world.sent().await;
+        world.out.fault.store(1, Ordering::Relaxed);
+        assert!(world.later(1390).await.is_empty() && world.waits(), "it tries again");
+        world.out.fault.store(0, Ordering::Relaxed);
+        world.hurry();
+        assert_eq!(world.sent().await.0.len(), 1);
+
+        let world = reminding(&[60]);
+        world.sent().await;
+        world.out.fault.store(1, Ordering::Relaxed);
+        world.later(1390).await;
+        world.out.fault.store(0, Ordering::Relaxed);
+        assert!(world.later(60).await.is_empty(), "it has begun");
+        assert!(!world.waits() && !world.store.0.lock().unwrap().booking.undelivered);
+    }
+
+    #[tokio::test]
+    async fn what_was_planned_stays_when_the_offer_is_gone() {
+        let world = reminding(&[60]);
+        world.sent().await;
+        world.store.0.lock().unwrap().reminders = None;
+        assert_eq!(world.later(1390).await.len(), 1);
+        assert!(!world.waits());
     }
 
     #[test]

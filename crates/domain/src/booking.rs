@@ -91,6 +91,12 @@ pub struct Offer {
     /// Where they are led afterwards.
     #[serde(default)]
     pub redirect: Text,
+    /// Minutes before it starts, when the guest gets a mail. Left out when there are none, so that older versions can read it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<u32>,
+    /// What the user wants to say in it.
+    #[serde(default, skip_serializing_if = "Text::is_empty")]
+    pub reminder_text: Text,
     /// The user has to agree to each booking.
     pub confirm: bool,
     pub active: bool,
@@ -275,7 +281,7 @@ impl Schedule {
 
 impl Offer {
     pub fn validate(&self) -> Result<(), Error> {
-        if !(1..=200).contains(&length(&self.title)) || length(&self.description) > 2000 || length(&self.event_title) > 200 || length(&self.thanks) > 2000 || !valid_slug(&self.slug) {
+        if !(1..=200).contains(&length(&self.title)) || length(&self.description) > 2000 || length(&self.event_title) > 200 || length(&self.thanks) > 2000 || length(&self.reminder_text) > 500 || !valid_slug(&self.slug) {
             return Err(Error::TooLong);
         }
         let fine = (5..=DAY).contains(&self.minutes)
@@ -286,6 +292,9 @@ impl Offer {
             && (1..=730).contains(&self.ahead)
             && [self.per_day, self.per_week, self.per_guest].iter().all(|most| *most != Some(0))
             && self.first_day.zip(self.last_day).is_none_or(|(first, last)| first <= last)
+            && self.reminders.len() <= 5
+            && self.reminders.iter().all(|minutes| (15..=30 * 24 * 60).contains(minutes))
+            && self.reminders.iter().collect::<BTreeSet<_>>().len() == self.reminders.len()
             && self.lengths.len() <= 12
             && self.lengths.iter().all(|minutes| (5..=DAY).contains(minutes))
             && (self.lengths.is_empty() || self.lengths.contains(&self.minutes));
@@ -309,7 +318,7 @@ impl Offer {
         let unique = |ids: Vec<Uuid>| ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
         let link = self.redirect.expose();
         let leads = link.is_empty() || link.len() <= 1000 && link.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/') && one_line(rest) && !rest.contains(char::is_whitespace));
-        let texts = [&self.title, &self.description, &self.event_title, &self.thanks].iter().all(|text| !text.expose().contains('\0'));
+        let texts = [&self.title, &self.description, &self.event_title, &self.thanks, &self.reminder_text].iter().all(|text| !text.expose().contains('\0'));
         let fine = places && questions && leads && texts && unique(self.places.iter().map(|place| place.id).collect()) && unique(self.questions.iter().map(|question| question.id).collect());
         if fine { Ok(()) } else { Err(Error::TooLong) }
     }

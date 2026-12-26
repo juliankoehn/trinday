@@ -30,6 +30,8 @@ export type Offer = {
   /** Can have {offer} and {name} in it. Empty for the usual one. */
   eventTitle: string
   thanks: string; redirect: string
+  /** Minutes before it starts, when the guest gets a mail, and what else to say in it. The server leaves out what is empty. */
+  reminders?: number[]; reminderText?: string
   confirm: boolean; active: boolean
   scheduleId: string; calendarId: string | null
   /** Only of a team. Each person then brings their own hours and calendar. */

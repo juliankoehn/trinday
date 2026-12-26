@@ -13,7 +13,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, save_schedule, schedules, status_word, to_booking};
-use crate::post::plan;
+use crate::post::{plan, plan_reminders};
 use crate::team::{enter, open_of};
 use crate::vault::{open, seal};
 use crate::{PgStore, Tx, delete_event, hide, sync, text, write_event};
@@ -59,6 +59,14 @@ pub(crate) async fn sender_from(tx: &mut Tx, ws: Uuid, team: Uuid) -> Result<Opt
     let row = sqlx::query("select w.name, p.lang from workspace w left join booking_page p on p.workspace_id = w.id where w.id = $1 and w.kind = 'team'").bind(team).fetch_optional(&mut **tx).await.map_err(hide)?;
     step_into(tx, ws).await?;
     row.map(|row| Ok((text(&row, "name").map_err(hide)?, row.get("lang")))).transpose()
+}
+
+/// The offer of a team, from the workspace of whoever has the booking.
+pub(crate) async fn shared_offer(tx: &mut Tx, ws: Uuid, team: Uuid, id: Uuid) -> Result<Option<Offer>, Error> {
+    step_into(tx, team).await?;
+    let row = sqlx::query("select offer from team_offer where workspace_id = $1 and id = $2").bind(team).bind(id).fetch_optional(&mut **tx).await.map_err(hide)?;
+    step_into(tx, ws).await?;
+    Ok(row.map(|row| row.get::<Json<Offer>, _>(0).0))
 }
 
 struct Chair {
@@ -232,6 +240,9 @@ impl TurnStore for PgStore {
                      on conflict (workspace_id, id) do update set slug = excluded.slug, offer = excluded.offer, who = excluded.who, since = excluded.since",
                 );
                 save.bind(team).bind(next.offer.id).bind(&next.offer.slug).bind(Json(&next.offer)).bind(Json(&next.who)).bind(Json(since)).execute(&mut *tx).await.map_err(hide)?;
+                if stored.is_some_and(|stored| stored.offer.reminders != next.offer.reminders) {
+                    plan_reminders(&mut tx, team, next.offer.id).await?;
+                }
             }
             Command::DeleteOffer { id } => {
                 sqlx::query("delete from team_offer where workspace_id = $1 and id = $2").bind(team).bind(id).execute(&mut *tx).await.map_err(hide)?;

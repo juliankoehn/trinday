@@ -30,6 +30,8 @@ pub struct Kept {
     pub last_mail: Option<String>,
     /// When the next mail is due, and how often it failed.
     pub job: Option<(DateTime<Utc>, i32)>,
+    pub remind_at: Option<DateTime<Utc>>,
+    pub reminders: Option<(Vec<u32>, Text)>,
     pub shelf: Shelf,
 }
 
@@ -89,7 +91,7 @@ impl Mock {
             passed_to: Text::default(),
             lead_id: None,
         };
-        let kept = Kept { booking, location: Text::default(), host_email: Some(host.into()), told: None, host_told: None, sequence: 0, unsaid: String::new(), last_mail: None, job: Some((Utc::now(), 0)), shelf: Shelf::default() };
+        let kept = Kept { booking, location: Text::default(), host_email: Some(host.into()), told: None, host_told: None, sequence: 0, unsaid: String::new(), last_mail: None, job: Some((Utc::now(), 0)), remind_at: None, reminders: Some(Default::default()), shelf: Shelf::default() };
         Self(Arc::new(Mutex::new(kept)))
     }
 }
@@ -100,7 +102,7 @@ impl PostStore for Mock {
         let Some((due, failures)) = kept.job.filter(|(due, _)| *due <= Utc::now()) else { return Ok(vec![]) };
         let until = due.max(Utc::now()) + lease;
         kept.job = Some((until, failures));
-        Ok(vec![Job { visit: Visit::to(Uuid::nil(), Uuid::nil()), booking: kept.booking.id, until, failures }])
+        Ok(vec![Job { visit: Visit::to(Uuid::nil(), Uuid::nil()), booking: kept.booking.id, until, failures, remind_at: kept.remind_at }])
     }
     async fn draft(&self, _: Visit, booking: Uuid) -> Result<Option<Draft>, Error> {
         let kept = self.0.lock().unwrap();
@@ -120,6 +122,7 @@ impl PostStore for Mock {
             goes_on: false,
             host_tz: "Europe/Berlin".into(),
             host_lang: Lang::try_from("de".to_owned()).unwrap(),
+            reminders: kept.reminders.clone(),
             host_email: kept.host_email.clone(),
         }))
     }
@@ -133,7 +136,14 @@ impl PostStore for Mock {
         Ok(())
     }
     async fn letter_done(&self, job: &Job) -> Result<(), Error> {
-        self.0.lock().unwrap().job.take_if(|(due, _)| *due == job.until);
+        let mut kept = self.0.lock().unwrap();
+        if kept.job.is_some_and(|(due, _)| due == job.until) {
+            kept.job = kept.remind_at.filter(|at| *at > Utc::now()).map(|at| (at, 0));
+        }
+        Ok(())
+    }
+    async fn remind_guest_at(&self, _: &Job, at: Option<DateTime<Utc>>) -> Result<(), Error> {
+        self.0.lock().unwrap().remind_at = at;
         Ok(())
     }
     async fn letter_later(&self, job: &Job, pause: Duration) -> Result<(), Error> {

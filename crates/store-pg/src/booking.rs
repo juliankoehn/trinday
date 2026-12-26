@@ -8,7 +8,7 @@ use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::post::plan;
+use crate::post::{plan, plan_reminders};
 use crate::turns::{act_as, still_in, table};
 use crate::vault::seal;
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
@@ -70,11 +70,16 @@ impl BookingStore for PgStore {
                         return Err(Error::Invalid);
                     }
                 }
+                let before = sqlx::query("select offer from booking_offer where workspace_id = $1 and id = $2").bind(ws).bind(offer.id).fetch_optional(&mut *tx).await.map_err(hide)?;
+                let reminds_anew = before.is_some_and(|row| row.get::<Json<Offer>, _>(0).0.reminders != offer.reminders);
                 let save = sqlx::query(
                     "insert into booking_offer (workspace_id, id, slug, offer, schedule_id, calendar_id) values ($1, $2, $3, $4, $5, $6)
                      on conflict (workspace_id, id) do update set slug = excluded.slug, offer = excluded.offer, schedule_id = excluded.schedule_id, calendar_id = excluded.calendar_id",
                 );
                 save.bind(ws).bind(offer.id).bind(&offer.slug).bind(Json(&offer)).bind(offer.schedule_id).bind(offer.calendar_id).execute(&mut *tx).await.map_err(hide)?;
+                if reminds_anew {
+                    plan_reminders(&mut tx, ws, offer.id).await?;
+                }
             }
             Command::DeleteOffer { id } => {
                 sqlx::query("delete from booking_offer where workspace_id = $1 and id = $2").bind(ws).bind(id).execute(&mut *tx).await.map_err(hide)?;
