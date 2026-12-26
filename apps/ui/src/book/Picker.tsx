@@ -9,6 +9,7 @@ import { cityOf } from "../zones"
 import { type Free, PublicError, type Range, type Trouble, type Where } from "./api"
 import { Slots } from "./Slots"
 import { Fact, Heading } from "./Summary"
+import type { linkTo } from "./way"
 
 export { Heading }
 const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -50,13 +51,12 @@ type Props = {
   onBook?: (visitor: Visitor, choices: Choices, /** As far as it is known before booking. */ where: string) => Promise<void>
   /** Counts more than what is loaded. */
   about?: { name: string; offer: Shown }
-  hostPath?: string
-  onHost?: () => void
+  host?: ReturnType<typeof linkTo>
   onTitle?: (title: string) => void
 }
 
 /** Picks a time and asks for everything that is needed to book it. */
-export function Picker({ load, start, length, onStart, onBack, onBook, about: given, hostPath, onHost, onTitle }: Props) {
+export function Picker({ load, start, length, onStart, onBack, onBook, about: given, host, onTitle }: Props) {
   const [loaded, setLoaded] = useState<{ name: string; offer: Shown }>()
   const about = given ?? loaded
   const [tz, setTz] = useState(ownZone)
@@ -198,17 +198,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
       <header>
         {about && offer && (
           <>
-            {hostPath ? (
-              <a
-                href={hostPath} className="mb-1 inline-block rounded-sm text-mute hover:text-ink"
-                onClick={(event) => {
-                  event.preventDefault()
-                  onHost?.()
-                }}
-              >
-                {about.name}
-              </a>
-            ) : <p className="mb-1 text-mute">{about.name}</p>}
+            {host ? <a {...host} className="mb-1 inline-block rounded-sm text-mute hover:text-ink">{about.name}</a> : <p className="mb-1 text-mute">{about.name}</p>}
             <Heading>{offer.title}</Heading>
             <ul className="mt-4 flex flex-col gap-2">
               <Fact icon="clock">

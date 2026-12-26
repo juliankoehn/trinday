@@ -7,7 +7,8 @@ import { format, t } from "../i18n"
 import { describeMinutes } from "../reminders"
 import { describeRule } from "../rule"
 import { sameEvent, type State, type Step } from "../store"
-import { cityOf, zoneOf } from "../zones"
+import { cityOf } from "../zones"
+import { zoneOf } from "../when"
 import { Swatch } from "./Choice"
 
 type Side = CalendarEvent | null

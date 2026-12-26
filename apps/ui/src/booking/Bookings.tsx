@@ -16,6 +16,7 @@ import type { Booking, BookingCommand, Setup } from "./api"
 import { type AskTakers, HandOver, isOpen, partyOf } from "./HandOver"
 import { isSlug, slugOf } from "./hours"
 import { OfferEditor } from "./OfferEditor"
+import { Embed } from "./Embed"
 import { Look } from "./Look"
 import { Offers } from "./Offers"
 import { PageForm } from "./PageForm"
@@ -34,7 +35,7 @@ export type Part = { setup: Setup; state: State; /** The calendar new events go 
 
 type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; /** Leads to the plan of the user. */ onPlan: () => void; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void; /** Saves to the downloads of the user, and says how it went. */ onSave?: (folder: string, files: ExportFile[]) => Promise<void> } & Pick<Part, "onMessage" | "confirm">
 
-const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone", look: "edit", people: "people", plan: "check" }
+const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone", look: "edit", embed: "code", people: "people", plan: "check" }
 
 export function Bookings({ state, home, store, route, name, onPlan, onRoute, onSave, onMessage, confirm }: Props) {
   const [own, setOwn] = useState<Setup>()
@@ -120,7 +121,7 @@ export function Bookings({ state, home, store, route, name, onPlan, onRoute, onS
   const fixed = setup?.team?.team.role === "member"
   /** The one just founded or joined may not be among them yet. */
   const known = shared && team === shared.team.id && !teams?.some(({ id }) => id === team) ? [...(teams ?? []), shared.team] : teams
-  const tabs: readonly BookingTab[] = team ? (!setup ? [] : TEAM_TABS.filter((name) => (setup.page || name === "people" || name === "page" || name === "plan") && !(fixed && (name === "hours" || name === "page" || name === "look" || name === "plan")) && (name !== "plan" || included))) : setup?.page ? BOOKING_TABS : own?.teams ? ["offers", "hours"] : []
+  const tabs: readonly BookingTab[] = team ? (!setup ? [] : TEAM_TABS.filter((name) => (setup.page || name === "people" || name === "page" || name === "plan") && !(fixed && (name === "hours" || name === "page" || name === "look" || name === "embed" || name === "plan")) && (name !== "plan" || included))) : setup?.page ? BOOKING_TABS : own?.teams ? ["offers", "hours"] : []
   // One that is gone, or from an old link, shows the list.
   const found = setup && [{ id: "new" }, ...(tab === "offers" ? setup.offers : setup.schedules)].find(({ id }) => id === route.item)?.id
   // An open editor stays when its booking type is deleted elsewhere, and when a new one gets its address.
@@ -152,7 +153,7 @@ export function Bookings({ state, home, store, route, name, onPlan, onRoute, onS
       <main className="@container min-w-0 flex-1 overflow-y-auto px-10 py-4 phone:min-h-0 phone:px-4">
         <div>
           {setup && (team || !!teams?.length) && <Whose team={setup.team} onInvite={fixed || tab === "people" ? undefined : () => go({ tab: "people" })} />}
-          {setup?.page && !item && (!online || tab === "list" || tab === "page" || tab === "look" || tab === "people" || tab === "plan") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
+          {setup?.page && !item && (!online || tab === "list" || tab === "page" || tab === "look" || tab === "embed" || tab === "people" || tab === "plan") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
           {!online && state.status !== "loading" && <p role="status" className="mb-3 text-mute">{w.offline}</p>}
           {online && failed && <div role="status" className="mb-3 text-mute">{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></div>}
           {online && shared && setup?.team && tab !== "plan" && <TeamPlan shared={shared} fixed={fixed} onPlan={() => go({ tab: "plan" })} />}
@@ -161,7 +162,7 @@ export function Bookings({ state, home, store, route, name, onPlan, onRoute, onS
           {part && !editing && (
             // The bookings themselves can still be read.
             <fieldset disabled={!online} hidden={!online && !(part.setup.page && tab === "list")} className="contents">
-              {tab === "look" && part.setup.page && !fixed ? <Look key={team} store={store} team={team} name={part.setup.page.name} onPlan={team ? () => go({ tab: "plan" }) : onPlan} onMessage={onMessage} /> : team ? <OfTeam {...part} tab={tab} fixed={fixed} plan={included && <Billing key={team} store={store} team={team} email={own?.email ?? undefined} onChange={() => {}} onMessage={onMessage} />} people={own && <People {...part} store={store} own={own} manage={manage} onSit={(seat) => command({ action: "sit", ...seat })} onHours={() => onRoute({ tab: "hours", item: "new" })} onLeft={() => {
+              {tab === "look" && part.setup.page && !fixed ? <Look key={team} store={store} team={team} name={part.setup.page.name} onPlan={team ? () => go({ tab: "plan" }) : onPlan} onMessage={onMessage} /> : tab === "embed" && part.setup.page && !fixed ? <Embed key={team} setup={part.setup} onMessage={onMessage} /> : team ? <OfTeam {...part} tab={tab} fixed={fixed} plan={included && <Billing key={team} store={store} team={team} email={own?.email ?? undefined} onChange={() => {}} onMessage={onMessage} />} people={own && <People {...part} store={store} own={own} manage={manage} onSit={(seat) => command({ action: "sit", ...seat })} onHours={() => onRoute({ tab: "hours", item: "new" })} onLeft={() => {
                 onMessage(w.team.left)
                 onRoute({ tab: "offers" }, true)
               }} />} page={<TeamPage key={team} {...part} manage={manage} onExport={onSave && (async () => {

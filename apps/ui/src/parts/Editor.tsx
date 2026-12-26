@@ -23,7 +23,8 @@ import { DueField } from "./Tasks"
 import { Toggle } from "./Toggle"
 import { nameOf as serviceName } from "../catalog"
 import { placeOf, showOnMap } from "../shell"
-import { cityOf, zoneOf } from "../zones"
+import { cityOf } from "../zones"
+import { zoneOf } from "../when"
 
 type Props = {
   edit: Edit

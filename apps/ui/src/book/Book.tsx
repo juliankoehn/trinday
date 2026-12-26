@@ -10,20 +10,12 @@ import { isSafe } from "./links"
 import { Heading, kindOf, Picker, troubleText } from "./Picker"
 import { Slots } from "./Slots"
 import { Summary } from "./Summary"
+import { linkTo, useWay } from "./way"
 
-const subscribe = (listener: () => void) => {
-  for (const name of ["popstate", "hashchange", "moved"]) addEventListener(name, listener)
-  return () => ["popstate", "hashchange", "moved"].forEach((name) => removeEventListener(name, listener))
-}
-function go(to: string, replace = false, state: { other?: boolean } | null = null) {
-  history[replace ? "replaceState" : "pushState"](state, "", to)
-  dispatchEvent(new Event("moved"))
-}
-
-/** /b/<handle>, /b/<handle>/<type>, and /b#<secret> for a booking. What follows the # never reaches a server by itself. */
 type Leave = (url: string) => void
 export function Book({ api, leave = (url) => location.assign(url) }: { api: PublicApi; leave?: Leave }) {
-  const address = useSyncExternalStore(subscribe, () => location.pathname + location.hash)
+  const way = useWay()
+  const { address } = useSyncExternalStore(way.subscribe, way.now)
   const [path, key] = address.split("#")
   const [, , handle, slug] = path.split("/")
   if (key) return <Manage key={key} api={api} secret={key} />
@@ -32,10 +24,11 @@ export function Book({ api, leave = (url) => location.assign(url) }: { api: Publ
 }
 
 function Frame({ title, ...card }: { title?: string; brand?: Brand; wide?: boolean; children: ReactNode }) {
+  const { inside } = useWay()
   useEffect(() => {
-    document.title = [title, t.app].filter(Boolean).join(" · ")
+    if (!inside) document.title = [title, t.app].filter(Boolean).join(" · ")
   }, [title])
-  return (
+  return inside ? <Card {...card} /> : (
     <div className="h-full overflow-y-auto bg-side px-4 py-6 text-[14px] sm:py-14">
       <Card {...card} />
     </div>
@@ -64,24 +57,18 @@ function useLoaded<T>(load: () => Promise<T>) {
 }
 
 function Offers({ api, handle }: { api: PublicApi; handle: string }) {
+  const way = useWay()
   const { value: page, trouble, retry } = useLoaded(() => api.page(handle))
   if (trouble) return <Failed kind={trouble} onRetry={retry} />
   if (!page) return <Frame><p className="text-mute">{w.loading}</p></Frame>
   return (
-    <Frame title={w.bookWith(page.name)} brand={brandOf(handle, page.brand)}>
+    <Frame title={w.bookWith(page.name)} brand={brandOf(handle, page.brand, way.site)}>
       <Heading>{w.bookWith(page.name)}</Heading>
       <p className="mt-1.5 mb-6 text-mute">{page.offers.length ? w.choose : w.nobody}</p>
       <ul className="flex flex-col gap-2.5">
         {page.offers.map((offer) => (
           <li key={offer.slug}>
-            <a
-              href={`/b/${handle}/${offer.slug}`} className="block rounded-xl border border-line p-4 hover:border-ink"
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey) return
-                event.preventDefault()
-                go(`/b/${handle}/${offer.slug}`)
-              }}
-            >
+            <a {...linkTo(way, `/b/${handle}/${offer.slug}`)} className="block rounded-xl border border-line p-4 hover:border-ink">
               <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1 basis-1/2 text-[15px] font-semibold wrap-anywhere">{offer.title}</span><span className="text-right text-mute">{(offer.lengths.length ? offer.lengths : [offer.minutes]).map((n) => w.minutes(n)).join(", ")}</span></span>
               {offer.description && <span className="mt-1 line-clamp-2 text-mute wrap-anywhere">{offer.description}</span>}
             </a>
@@ -93,18 +80,19 @@ function Offers({ api, handle }: { api: PublicApi; handle: string }) {
 }
 
 function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; slug: string; leave: Leave }) {
+  const way = useWay()
   const [missing, setMissing] = useState(false)
   const [title, setTitle] = useState<string>()
   const [brand, setBrand] = useState<Brand>()
   // In the history, so that going back leads to the times and not away.
-  const [start, setStart] = useState<string | undefined>(() => history.state?.start)
+  const { address, start, minutes } = useSyncExternalStore(way.subscribe, way.now)
   const [secret] = useState(newKey)
   const first = useRef<string>(undefined)
   const load = useCallback(
     (range: Range, minutes?: number, where?: Where) =>
       api.free(handle, slug, range, minutes, where).then(
         (free) => {
-          setBrand(brandOf(handle, free.brand))
+          setBrand(brandOf(handle, free.brand, way.site))
           return free
         },
         (error) => {
@@ -112,22 +100,14 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
           throw error
         },
       ),
-    [api, handle, slug],
+    [api, handle, slug, way],
   )
-  useEffect(() => {
-    const back = () => setStart(history.state?.start)
-    addEventListener("popstate", back)
-    return () => removeEventListener("popstate", back)
-  }, [])
   if (missing) return <NotFound />
   return (
     <Frame wide title={title} brand={brand}>
       <Picker
-        load={load} start={start} length={history.state?.minutes} onTitle={setTitle} onHost={() => go(`/b/${handle}`)} hostPath={`/b/${handle}`} onBack={() => history.back()}
-        onStart={(slot, minutes) => {
-          history.pushState({ start: slot, minutes }, "")
-          setStart(slot)
-        }}
+        load={load} start={start} length={minutes} onTitle={setTitle} host={way.only ? undefined : linkTo(way, `/b/${handle}`)} onBack={way.back}
+        onStart={(slot, minutes) => way.go({ address, start: slot, minutes })}
         onBook={async (visitor, choices, where) => {
           first.current ??= where
           const { key, ticket } = await api.book(handle, slug, start!, visitor, choices, secret)
@@ -135,7 +115,7 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
           // After a lost answer the first try may have worked, with another time, length or place.
           const elsewhere = first.current !== where && (where ? ticket.location !== where : ticket.location === first.current)
           const other = Date.parse(ticket.start) !== Date.parse(start!) || Date.parse(ticket.end) - Date.parse(ticket.start) !== choices.minutes! * 60_000 || elsewhere
-          go(`/b#${key}`, true, { other })
+          way.go({ address: `/b#${key}`, other }, true)
           // Without a mail this page is all the visitor has.
           if (ticket.mail && !other && isSafe(ticket.redirect)) leave(ticket.redirect)
         }}
@@ -148,13 +128,14 @@ function Pick({ api, handle, slug, leave }: { api: PublicApi; handle: string; sl
 const LOOKS = [3000, 3000, 5000, 10_000, 20_000, 40_000]
 
 function Manage({ api, secret }: { api: PublicApi; secret: string }) {
+  const way = useWay()
   const { value: ticket, trouble, set, retry } = useLoaded(() => api.show(secret))
   const [mode, setMode] = useState<"move" | "cancel">()
   const [slot, setSlot] = useState<string>()
   const head = useRef<HTMLHeadingElement>(null)
   const [tz, setTz] = useState<string>()
   const [reason, setReason] = useState("")
-  const [notice, setNotice] = useState<string | undefined>(() => (history.state?.other ? w.bookedBefore : undefined))
+  const [notice, setNotice] = useState<string | undefined>(() => (way.now().other ? w.bookedBefore : undefined))
   const [busy, setBusy] = useState(false)
   const [round, setRound] = useState(0)
   const [copied, setCopied] = useState<string>()
@@ -207,7 +188,7 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
     }
   }
   return (
-    <Frame wide={mode === "move"} title={title} brand={brandOf(ticket.handle, ticket.brand)}>
+    <Frame wide={mode === "move"} title={title} brand={brandOf(ticket.handle, ticket.brand, way.site)}>
       <Summary ticket={ticket} zone={zone} title={title} over={over} />
       {notice && <p role="alert" className="mb-4 text-danger">{notice}</p>}
       {mode === "move" && slot ? (
@@ -241,12 +222,12 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
             <button type="button" onClick={() => setMode("cancel")} className="button h-10 bg-side">{w.cancelBooking}</button>
           </div>
           <div className="mt-6 border-t border-line pt-4">
-            <p className="leading-relaxed">{ticket.mail ? w.keepMail(ticket.visitor.email) : w.keep}</p>
-            <button type="button" onClick={() => void copyLink(location.href, setCopied)} className="button mt-2 -ml-3"><Icon name="copy" />{w.copyLink}</button>
+            <p className="leading-relaxed">{ticket.mail ? w.keepMail(ticket.visitor.email) : way.inside ? w.keepLink : w.keep}</p>
+            <button type="button" onClick={() => void copyLink(`${way.site || location.origin}/b#${secret}`, setCopied)} className="button mt-2 -ml-3"><Icon name="copy" />{w.copyLink}</button>
             <span role="status" className="ml-2 text-mute">{copied}</span>
           </div>
         </>
-      ) : (!counts || over) && ticket.slug && <a href={`/b/${ticket.handle}/${ticket.slug}`} className="button primary inline-flex h-10">{w.again}</a>}
+      ) : (!counts || over) && ticket.slug && <a {...linkTo(way, `/b/${ticket.handle}/${ticket.slug}`)} className="button primary inline-flex h-10">{w.again}</a>}
     </Frame>
   )
 }

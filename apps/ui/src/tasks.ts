@@ -1,7 +1,7 @@
 import { type CalendarEvent, type Task, viewTz } from "./core"
 import { addDays, dayOf, daysBetween, minutesOf } from "./dates"
 import { hasTime, parseQuick, whenOfQuick } from "./quick"
-import { inView } from "./zones"
+import { inView } from "./when"
 
 export type TaskEvent = CalendarEvent & { task: Task }
 export const isTask = (event: CalendarEvent): event is TaskEvent => Boolean(event.task)

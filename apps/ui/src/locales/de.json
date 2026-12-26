@@ -767,6 +767,7 @@
       "hours": "Verfügbarkeit",
       "page": "Buchungsseite",
       "look": "Aussehen",
+      "embed": "Einbinden",
       "people": "Mitglieder",
       "plan": "Tarif"
     },
@@ -797,6 +798,19 @@
       "unreadable": "Dieses Bild lässt sich nicht öffnen. Nimm ein PNG, JPEG, WebP oder SVG.",
       "tooLarge": "Dieses Bild ist zu groß. Nimm ein einfacheres.",
       "plan": "Das ist in deinem Tarif nicht enthalten."
+    },
+    "embed": {
+      "text": "Gäste buchen direkt auf deiner Webseite, im Aussehen deiner Buchungsseite. Was du hier in Trinday änderst, erscheint dort von selbst.",
+      "what": "Was gezeigt wird",
+      "all": "Alle Buchungsarten",
+      "how": "Wie es erscheint",
+      "inPage": "Als Teil der Seite",
+      "asButton": "Als Knopf, der ein Fenster öffnet",
+      "button": "Text auf dem Knopf",
+      "buttonSample": "Termin buchen",
+      "code": "Code für deine Webseite",
+      "copy": "Kopieren",
+      "hint": "Füge den Code dort ein, wo die Buchung stehen soll. In Baukästen wie WordPress heißt der passende Block „HTML“ oder „Code“."
     },
     "offline": "Buchungen lassen sich nur mit Verbindung zum Server bearbeiten.",
     "failed": "Das hat nicht geklappt. Bitte versuch es noch einmal.",
@@ -948,6 +962,7 @@
     "wasCancelled": "Der Termin ist abgesagt",
     "over": "Der Termin ist vorbei",
     "keep": "Speichere diese Seite. Nur hier kannst du verschieben oder absagen.",
+    "keepLink": "Heb dir den Link auf. Nur damit kannst du verschieben oder absagen.",
     "keepMail": "Eine E-Mail an {email} ist unterwegs. Darin steht auch der Link zu dieser Seite, auf der du verschieben oder absagen kannst.",
     "noAnswer": "Der Server hat nicht geantwortet. Versuch es noch einmal, gebucht wird trotzdem nur einmal.",
     "bookedBefore": "Dein erster Versuch hatte doch geklappt, deshalb gelten diese Angaben. Du kannst den Termin hier verschieben oder absagen.",
