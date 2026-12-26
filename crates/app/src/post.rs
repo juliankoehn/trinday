@@ -17,9 +17,9 @@ use crate::booking::{Booking, By, Status, Visit};
 use crate::words::{Pair, fill, words};
 use crate::{Error, Identity, Service, Store, sync::Provider};
 
-const LEASE: Duration = Duration::from_secs(300);
+pub(crate) const LEASE: Duration = Duration::from_secs(300);
 /// About a day with growing pauses.
-const MOST_FAILURES: i32 = 12;
+pub(crate) const MOST_FAILURES: i32 = 12;
 const DAY: Duration = Duration::from_secs(24 * 3600);
 const LONGEST_WORDS: usize = 4000;
 
@@ -188,6 +188,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             if let Err(error) = self.invite_due(&*post, &site).await {
                 tracing::warn!(%error, "invitations could not be sent");
+            }
+            if let Err(error) = self.note_due(&*post, &site).await {
+                tracing::warn!(%error, "mail about the end of plans could not be sent");
             }
             let _ = timeout(Duration::from_secs(15), self.posting.notified()).await;
         }

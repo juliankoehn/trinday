@@ -52,5 +52,14 @@
   "signIn": ["Bei Trinday anmelden", "Mit diesem Link meldest du dich bei Trinday an."],
   "signInNow": "Anmelden",
   "signInFoot": "Der Link gilt zehn Minuten, nur einmal und nur in dem Browser, in dem du ihn angefordert hast. Warst du das nicht, kannst du diese Mail löschen.",
+  "planSoon": ["Dein Tarif endet am {day}", "Am {day} endet dein Tarif. Danach gilt „Persönlich“, und ein Teil pausiert. Gelöscht wird nichts, und vereinbarte Termine bleiben bestehen."],
+  "planOver": ["Dein Tarif ist zu Ende", "Ab jetzt gilt „Persönlich“, und ein Teil pausiert. Gelöscht ist nichts, und vereinbarte Termine bleiben bestehen."],
+  "teamSoon": ["Der Tarif von {team} endet am {day}", "Am {day} endet der Tarif von {team}. Danach kann beim Team niemand mehr neu buchen. Vereinbarte Termine und alle Einstellungen bleiben."],
+  "teamOver": ["Der Tarif von {team} ist zu Ende", "Beim Team {team} kann gerade niemand neu buchen. Vereinbarte Termine und alle Einstellungen bleiben."],
+  "pausedOffers": "Pausierte Buchungsarten",
+  "pausedCopies": "Pausierter Kalendersync",
+  "seePlan": "Tarif ansehen",
+  "planFoot": "Auf der Tarifseite wählst du, was weiterläuft. Mit einem neuen Tarif ist alles sofort wieder da.",
+  "teamFoot": "Du bekommst diese Mail, weil du {team} verwaltest. Mit einem neuen Tarif geht alles sofort weiter.",
   "busy": "Belegt"
 }

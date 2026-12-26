@@ -174,7 +174,7 @@ impl TurnStore for PgStore {
         step_into(&mut tx, workspace).await?;
         let own = sqlx::query("select schedule_id, calendar_id from team_seat where workspace_id = $1 and team_id = $2").bind(workspace).bind(team);
         let own = own.fetch_optional(&mut *tx).await.map_err(hide)?.map_or(Chosen::default(), |row| Chosen { schedule_id: row.get(0), calendar_id: row.get(1) });
-        Ok(TeamSetup { team: Team { id: team, name, role: seat.role() }, page, schedules: hours, offers: all, people, seat: own, bookings, mail: false })
+        Ok(TeamSetup { team: Team { id: team, name, role: seat.role() }, page, schedules: hours, offers: all, people, seat: own, bookings, mail: false, paused: false, until: None })
     }
 
     async fn set_team_up(&self, seat: Seat, workspace: Uuid, command: &Command) -> Result<(), Error> {

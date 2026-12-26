@@ -165,6 +165,10 @@ pub struct TeamSetup {
     /// All of them for administrators, otherwise only the own ones.
     pub bookings: Vec<TeamBooking>,
     pub mail: bool,
+    /// Nobody new can book, because the team has no plan.
+    pub paused: bool,
+    /// When that will be so.
+    pub until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -387,7 +391,16 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     pub async fn team_setup(&self, token: &str, workspace: Uuid, team: Uuid) -> Result<TeamSetup, Error> {
         let seat = self.at_the_table(token, workspace, team).await?;
-        Ok(TeamSetup { mail: self.mails, ..self.store.team_setup(seat, workspace).await? })
+        self.laid_table(seat, workspace).await
+    }
+
+    async fn laid_table(&self, seat: Seat, workspace: Uuid) -> Result<TeamSetup, Error> {
+        let setup = TeamSetup { mail: self.mails, ..self.store.team_setup(seat, workspace).await? };
+        if !self.plans {
+            return Ok(setup);
+        }
+        let term = self.store.team_term(seat.team_id()).await?;
+        Ok(TeamSetup { paused: !term.plan.set().teams, until: term.until, ..setup })
     }
 
     pub async fn manage_team_booking(&self, token: &str, workspace: Uuid, team: Uuid, mut command: Command) -> Result<TeamSetup, Error> {
@@ -427,7 +440,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if let Command::HandOver { id, to } = &command {
             let holder = self.store.holder(team, *id).await?.ok_or(Error::NotFound)?;
             self.hand(team, holder, *id, Some(*to), seat.user_id()).await?;
-            return Ok(TeamSetup { mail: self.mails, ..self.store.team_setup(seat, workspace).await? });
+            return self.laid_table(seat, workspace).await;
         }
         let decision = match &command {
             Command::Accept { id } => Some((*id, Status::Accepted, Text::default())),
@@ -446,7 +459,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             None => self.store.set_team_up(seat, workspace, &command).await?,
         }
-        Ok(TeamSetup { mail: self.mails, ..self.store.team_setup(seat, workspace).await? })
+        self.laid_table(seat, workspace).await
     }
 
     /// What visitors would see of an offer that is not saved yet. Ways only count for whoever asks: with an address
@@ -466,12 +479,19 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     pub(crate) async fn team_welcome(&self, team: Uuid) -> Result<Welcome, Error> {
         let shop = self.store.shop(team).await?;
+        if !self.is_team_open(team).await? {
+            return Ok(Welcome { offers: vec![], name: shop.name });
+        }
         Ok(Welcome { offers: shop.offers.iter().filter(|shared| shared.offer.active).map(|shared| Shown::new(&shared.offer)).collect(), name: shop.name })
     }
 
     pub(crate) async fn team_free(&self, team: Uuid, slug: &str, range: &Range, now: DateTime<Utc>) -> Result<Free, Error> {
         let shop = self.store.shop(team).await?;
-        self.shared_times(&shop, shop.offer(slug)?, range, now, None).await
+        let shared = shop.offer(slug)?;
+        if !self.is_team_open(team).await? {
+            return Ok(self.nobody_there(shop.name.clone(), &shared.offer));
+        }
+        self.shared_times(&shop, shared, range, now, None).await
     }
 
     /// Everyone who takes part, with all that decides when they are free.
@@ -546,6 +566,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             let ledger = self.store.ledger(visit, now, true).await?;
             let booking = self.store.booking(visit, id).await?.filter(|booking| booking.team_id == Some(team));
             return self.ticket(&ledger, &booking.ok_or(Error::Stale)?).await;
+        }
+        if !self.is_team_open(team).await? {
+            return Err(Error::Stale);
         }
         let agreed = agree(&shared.offer, choices, &mut visitor)?;
         let ables = if shop.is_complete(shared) { self.ables(&shop, shared, now).await? } else { vec![] };

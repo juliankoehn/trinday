@@ -66,6 +66,15 @@ pub struct Reflection {
     pub copies: Vec<Event>,
 }
 
+impl Reflection {
+    /// As if nothing else had ever been copied there.
+    fn keep(&mut self, goes_on: impl Fn(Uuid, Uuid) -> bool) {
+        self.looks.retain(|source, _| goes_on(*source, self.target));
+        self.events.retain(|event| self.looks.contains_key(&event.calendar_id));
+        self.ended = self.looks.is_empty();
+    }
+}
+
 pub trait MirrorStore: Send + Sync + 'static {
     /// Without sources nothing is copied to the target any more.
     fn mirror(&self, access: Access, target: Uuid, sources: &Sources) -> impl Future<Output = Result<(), Error>> + Send;
@@ -107,7 +116,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let _turn = self.copying.lock().await;
         for _ in 0..5 {
             let (mut upsert, mut delete) = (vec![], vec![]);
-            for reflection in self.store.reflections(access).await? {
+            let going = self.going(access).await?;
+            for mut reflection in self.store.reflections(access).await? {
+                if let Some(going) = &going {
+                    reflection.keep(|source, target| going.contains(&(source, target)));
+                }
                 compare(reflection, Utc::now(), &mut upsert, &mut delete);
             }
             if upsert.is_empty() && delete.is_empty() {

@@ -3,6 +3,7 @@
 mod attempts;
 pub mod billing;
 pub mod booking;
+pub mod ending;
 pub mod mirror;
 pub mod plan;
 pub mod post;
@@ -217,7 +218,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + billing::BillingStore + team::TeamStore + turns::TurnStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + post::PostStore + billing::BillingStore + team::TeamStore + turns::TurnStore + plan::PlanStore + ending::EndingStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
@@ -229,7 +230,7 @@ pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore +
     /// Only true for a workspace of their own, never for a team.
     fn is_member(&self, user_id: Uuid, workspace_id: Uuid) -> impl Future<Output = Result<bool, Error>> + Send;
     /// The best of their own and those of their teams.
-    fn plan(&self, access: Access) -> impl Future<Output = Result<domain::Plan, Error>> + Send;
+    fn term(&self, access: Access) -> impl Future<Output = Result<ending::Term, Error>> + Send;
     fn snapshot(&self, access: Access) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     fn apply(&self, access: Access, changes: ChangeSet) -> impl Future<Output = Result<Snapshot, Error>> + Send;
     /// Removes the user with everything they own and remembers when. `pending`: the sign-in still has to go.

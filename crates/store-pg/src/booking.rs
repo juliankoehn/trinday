@@ -122,7 +122,7 @@ impl BookingStore for PgStore {
         let mut hours = schedules(&mut tx, ws).await?;
         let (seats, shared, common) = table(&mut tx, ws, visit.user_id()).await?;
         hours.extend(common);
-        Ok(Ledger { seats, shared, page, schedules: hours, offers: offers(&mut tx, ws, true).await?, bookings, events })
+        Ok(Ledger { seats, shared, page, schedules: hours, offers: offers(&mut tx, ws, true).await?, bookings, events, paused: Default::default() })
     }
 
     async fn booking(&self, visit: Visit, id: Uuid) -> Result<Option<Booking>, Error> {
