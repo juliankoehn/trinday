@@ -19,3 +19,5 @@ returnedFromPaying()
 keepInvitation()
 createRoot(document.getElementById("app")!).render(<App api={api} disk={browserDisk()} shell={desktop() ?? (import.meta.env.DEV ? undefined : website())} notice={returned()} />)
 prepareBookings()
+// Shows a page of ours instead of an error of the browser while the server restarts.
+if (!desktop() && !import.meta.env.DEV) void navigator.serviceWorker?.register("/away.js").catch(() => {})

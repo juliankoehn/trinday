@@ -16,7 +16,7 @@ usage() { cat >&2 <<'EOF'
 usage: scripts/deploy <command>
   key [new]        create the key that opens the backups, once, on this computer; "new" replaces it and keeps the one before
   create           rent the server and its volume, and point the domain to it
-  update           have the server look for a new release now, not within ten minutes
+  update           have the server look for a new release now, not only at night
   release          build a new image here and put it on the server
   secret [which]   enter the secret of the Google client people sign in with, or that of "calendar" (Google calendars),
                    "microsoft" (Microsoft 365), "mail" (the password of the mailbox), "stripe" (its key)

@@ -64,17 +64,17 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
 
 ## New versions
 
-Every release on GitHub carries a server image, built and rehearsed by `.github/workflows/image.yml` and signed with the same key as the desktop app. The server looks every ten minutes for a newer release and installs it (`deploy/image/ops/update`):
+Every release on GitHub carries a server image, built and rehearsed by `.github/workflows/image.yml` and signed with the same key as the desktop app. The server looks for a newer release at night, between one and three UTC, and installs it (`deploy/image/ops/update`):
 
 1. It takes an image only if the signature, name and version are right, and never an older one.
-2. It makes a backup, keeps the running system on the volume, writes the new one to its disk and restarts. The server is away for about a minute.
+2. It makes a backup, keeps the running system on the volume, writes the new one to its disk and restarts. The server is away for about a minute. Whoever opens the app in a browser meanwhile, and has used it there before, sees a page that says so and reloads by itself (`apps/ui/src/away.ts`).
 3. If the API, the app and the sign-in service do not answer within five minutes, the version before comes back, and the broken one is skipped. `scripts/deploy status` says so.
 
 So it takes a merged release pull request, and an approval for the environment `release` once image and package are built. GitHub cannot reach the server, it only offers the image. Two cases need an image written in the rescue system, as for the first start: the power fails in the seconds while the disk is written, or the new system does not even get as far as its services. The second is why the same build starts in a virtual machine before anything is published. After a failure of any other kind the server tries again six hours later.
 
 Two things to keep: migrations only add things, also those of FerrisKey, or the version before cannot run on the data. It cannot read new values in old fields either: before going back by hand to a version without calls (0.1.6 or older), take Google Meet and Microsoft Teams out of the booking types. And whoever can publish a release can change the server, so the GitHub account needs two factors and `main` and the `release` environment their protection.
 
-`scripts/deploy update` has the server look right away. This only works for the address in `deploy/official.env`. For a server of your own leave `TRINDAY_UPDATES` empty, or publish images of your own.
+`scripts/deploy update` has the server look right away, for example for a security update. The desktop app offers a version only after the night that follows its release, so that it does not meet an older server. This only works for the address in `deploy/official.env`. For a server of your own leave `TRINDAY_UPDATES` empty, or publish images of your own.
 
 By hand, from this computer:
 
