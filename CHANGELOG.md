@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.23](https://github.com/juliankoehn/trinday/compare/v0.1.22...v0.1.23) (2026-12-26)
+
+
+### Features
+
+* give the booking page a look of its own and put it into other websites ([#94](https://github.com/juliankoehn/trinday/issues/94)) ([ef6744e](https://github.com/juliankoehn/trinday/commit/ef6744e2c4d2b05c0a36564d54e2d654b2495920))
+* help new people set up their calendar step by step ([#92](https://github.com/juliankoehn/trinday/issues/92)) ([fdb0fc7](https://github.com/juliankoehn/trinday/commit/fdb0fc7ed519acf3bdd47d9b58b9d73466a9be6d))
+* let guests bring others to a booking, and fold up the list of bookings ([#98](https://github.com/juliankoehn/trinday/issues/98)) ([7de6268](https://github.com/juliankoehn/trinday/commit/7de626844e01eedf2762f0871e89a7f8eac49bc9))
+* remind everyone who comes along, let guests change them, and tell them where it is ([#99](https://github.com/juliankoehn/trinday/issues/99)) ([b77b276](https://github.com/juliankoehn/trinday/commit/b77b276f917b01d538000e2918cd920ea3f2cda9))
+* remind guests of their appointment ([#91](https://github.com/juliankoehn/trinday/issues/91)) ([f5383e3](https://github.com/juliankoehn/trinday/commit/f5383e3487bf4f20fdfcac625825bbb6cef668cc))
+* update the server at night, and show a page of ours while it is away ([#97](https://github.com/juliankoehn/trinday/issues/97)) ([32b1e08](https://github.com/juliankoehn/trinday/commit/32b1e088bd31556b3b8a53643a0763333e5d69f6))
+
+
+### Bug Fixes
+
+* keep the booking window at one height, and say what video calls can do today ([#96](https://github.com/juliankoehn/trinday/issues/96)) ([b17c6cd](https://github.com/juliankoehn/trinday/commit/b17c6cdc66cb11fb4ddfd87f401aa46a7f9c0dd3))
+
 ## [0.1.22](https://github.com/juliankoehn/trinday/compare/v0.1.21...v0.1.22) (2026-12-26)
 
 
