@@ -76,7 +76,7 @@ ${end(p.open.end)}`
   const { compare } = p.prices
   const cell = (value) => ({ yes: t.yes, no: "–", any: t.any })[value] ?? value
   // What each plan has, in the order of the rows in the text.
-  const HAS = ["yes yes yes", "2 any any", "1 any any", "yes yes yes", "no yes yes", "no yes yes", "no no yes", "no no yes", "yes yes yes"]
+  const HAS = ["yes yes yes", "2 any any", "1 any any", "yes yes yes", "no yes yes", "no yes yes", "no yes yes", "no no yes", "no no yes", "yes yes yes"]
   const prices = `${intro(p.prices, plans())}
 <section class="wrap part"><h2>${compare.title}</h2><div class="scroll"><table><thead><tr><th></th>${t.prices.plans.map(([name]) => `<th scope="col">${name}</th>`).join("")}</tr></thead><tbody>
 ${compare.rows.map((name, i) => `<tr><th scope="row">${name}</th>${HAS[i].split(" ").map((value) => `<td>${cell(value)}</td>`).join("")}</tr>`).join("")}
