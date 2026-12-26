@@ -10,7 +10,7 @@ use axum::Router;
 use caldav::CalDav;
 use common::crew::Crew;
 use common::host::{Host, text, wednesday};
-use common::{database, master, nowhere};
+use common::{Lane, database, master, nowhere};
 use mail::Inbox;
 use serde_json::{Value, json};
 use server::post::collect;
@@ -18,11 +18,8 @@ use server::{DevIdentity, router};
 use store_pg::PgStore;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
-/// Whoever sends takes everything that is due, also of another test.
-static ALONE: Mutex<()> = Mutex::const_new(());
 const GUEST: &str = "gast@example.com";
 const US: &str = "termine@trinday.test";
 
@@ -54,7 +51,7 @@ struct World {
     token: String,
     host: String,
     out: Outbox,
-    _alone: MutexGuard<'static, ()>,
+    _lane: Lane,
 }
 impl World {
     async fn new() -> Self {
@@ -62,13 +59,13 @@ impl World {
     }
     /// Others can sign in too.
     async fn with(others: &[String]) -> Self {
-        let alone = ALONE.lock().await;
+        let lane = Lane::take().await;
         let store = PgStore::connect(&database(), master()).await.unwrap();
         sqlx::query("delete from booking_job").execute(store.pool()).await.unwrap();
         sqlx::query("delete from invitation_job").execute(store.pool()).await.unwrap();
         let token = Uuid::new_v4().to_string();
         let service = Arc::new(Service::new(DevIdentity::new([&token].into_iter().chain(others).map(|token| (token.clone(), token.clone()))), PgStore::connect(&database(), master()).await.unwrap(), nowhere()).with_mail().with_teams());
-        Self { api: router(service.clone()), service, store, host: format!("{token}@example.org"), token, out: Outbox::default(), _alone: alone }
+        Self { api: router(service.clone()), service, store, host: format!("{token}@example.org"), token, out: Outbox::default(), _lane: lane }
     }
     async fn open(&self) -> Host<'_> {
         let host = Host::open(&self.api, &self.token).await;

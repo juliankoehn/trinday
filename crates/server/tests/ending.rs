@@ -9,12 +9,11 @@ use app::ending::EndingStore;
 use axum::Router;
 use common::crew::{Crew, times};
 use common::host::{Host, key};
-use common::{User, database, master, nowhere};
+use common::{Lane, User, database, master, nowhere};
 use serde_json::{Value, json};
 use server::{DevIdentity, router};
 use sqlx::Row;
 use store_pg::PgStore;
-use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -40,16 +39,13 @@ impl Outbox {
 
 type App = Arc<Service<DevIdentity, PgStore, caldav::CalDav>>;
 
-/// The server looks at everyone's plans, and all tests share one database. So one after the other.
-static TURN: Mutex<()> = Mutex::const_new(());
-
-async fn open(people: usize) -> (MutexGuard<'static, ()>, Router, App, Vec<String>) {
-    let turn = TURN.lock().await;
+async fn open(people: usize) -> (Lane, Router, App, Vec<String>) {
+    let lane = Lane::take().await;
     let tokens: Vec<_> = (0..people).map(|_| Uuid::new_v4().to_string()).collect();
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let identity = DevIdentity::new(tokens.iter().map(|token| (token.clone(), token.clone())));
     let service = Arc::new(Service::new(identity, store, nowhere()).with_teams().with_plans());
-    (turn, router(service.clone()), service, tokens)
+    (lane, router(service.clone()), service, tokens)
 }
 
 impl User<'_> {
@@ -98,7 +94,7 @@ async fn looks(host: &Host<'_>, slug: &str) -> (Value, usize) {
 
 #[tokio::test]
 async fn one_offer_stays_and_the_others_come_back() {
-    let (_turn, api, _, tokens) = open(1).await;
+    let (_lane, api, _, tokens) = open(1).await;
     let mut host = Host::open(&api, &tokens[0]).await;
     host.user.trial(LATER).await;
     host.save(json!({ "after": 10 })).await;
@@ -135,7 +131,7 @@ async fn one_offer_stays_and_the_others_come_back() {
 
 #[tokio::test]
 async fn what_is_booked_goes_on() {
-    let (_turn, api, _, tokens) = open(1).await;
+    let (_lane, api, _, tokens) = open(1).await;
     let mut host = Host::open(&api, &tokens[0]).await;
     host.user.trial(LATER).await;
     host.save(json!({ "after": 10 })).await;
@@ -179,7 +175,7 @@ async fn copies(user: &User<'_>, calendars: &[&str]) -> Vec<i64> {
 
 #[tokio::test]
 async fn only_copies_between_two_calendars_stay() {
-    let (_turn, api, service, tokens) = open(1).await;
+    let (_lane, api, service, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     user.trial(LATER).await;
     let ids: Vec<_> = (0..2).map(|_| Uuid::new_v4().to_string()).collect();
@@ -224,7 +220,7 @@ async fn only_copies_between_two_calendars_stay() {
 
 #[tokio::test]
 async fn a_team_without_a_plan_keeps_what_is_agreed() {
-    let (_turn, api, _, tokens) = open(2).await;
+    let (_lane, api, _, tokens) = open(2).await;
     let ada = User::open(&api, &tokens[0]).await;
     let (_, team) = ada.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
     let team = team["id"].as_str().unwrap().to_owned();
@@ -252,7 +248,7 @@ async fn a_team_without_a_plan_keeps_what_is_agreed() {
 
 #[tokio::test]
 async fn each_mail_comes_once_and_only_when_it_is_true() {
-    let (_turn, api, service, tokens) = open(1).await;
+    let (_lane, api, service, tokens) = open(1).await;
     let mut host = Host::open(&api, &tokens[0]).await;
     let address = host.user.address().await;
     let outbox = Outbox::default();
@@ -288,7 +284,7 @@ async fn each_mail_comes_once_and_only_when_it_is_true() {
 
 #[tokio::test]
 async fn whoever_was_there_before_the_plans_can_try_them() {
-    let (_turn, api, service, tokens) = open(1).await;
+    let (_lane, api, service, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let row = sqlx::query("select id from app_user where subject = $1").bind(&tokens[0]).fetch_one(store.pool()).await.unwrap();
@@ -308,7 +304,7 @@ async fn whoever_was_there_before_the_plans_can_try_them() {
 
 #[tokio::test]
 async fn one_without_a_calendar_takes_no_room() {
-    let (_turn, api, _, tokens) = open(1).await;
+    let (_lane, api, _, tokens) = open(1).await;
     let mut host = Host::open(&api, &tokens[0]).await;
     host.user.trial(LATER).await;
     let id = Uuid::new_v4().to_string();
@@ -326,7 +322,7 @@ async fn one_without_a_calendar_takes_no_room() {
 
 #[tokio::test]
 async fn nothing_is_left_of_whoever_is_gone() {
-    let (_turn, api, service, tokens) = open(1).await;
+    let (_lane, api, service, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     user.trial(OVER).await;
     service.end_due().await.unwrap();
@@ -342,7 +338,7 @@ async fn nothing_is_left_of_whoever_is_gone() {
 
 #[tokio::test]
 async fn nobody_chooses_for_someone_else() {
-    let (_turn, api, _, tokens) = open(2).await;
+    let (_lane, api, _, tokens) = open(2).await;
     let host = Host::open(&api, &tokens[0]).await;
     let other = User::open(&api, &tokens[1]).await;
     let keep = json!({ "action": "keepOffer", "id": host.offer["id"] });

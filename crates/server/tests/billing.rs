@@ -11,14 +11,13 @@ use axum::body::Body;
 use axum::http::Request;
 use chrono::{TimeDelta, Utc};
 use common::crew::Crew;
-use common::{User, database, master, nowhere};
+use common::{Lane, User, database, master, nowhere};
 use domain::{Interval, Plan};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use server::{DevIdentity, router};
 use sqlx::Row;
 use store_pg::PgStore;
-use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -118,17 +117,14 @@ impl Cashier for Fake {
 
 type Shop = Arc<Service<DevIdentity, PgStore, caldav::CalDav>>;
 
-/// The server looks at everyone's payments, and all tests share one database. So one after the other.
-static TURN: Mutex<()> = Mutex::const_new(());
-
-async fn open(people: usize) -> (MutexGuard<'static, ()>, Router, Shop, Fake, Vec<String>) {
-    let turn = TURN.lock().await;
+async fn open(people: usize) -> (Lane, Router, Shop, Fake, Vec<String>) {
+    let lane = Lane::take().await;
     let tokens: Vec<_> = (0..people).map(|_| Uuid::new_v4().to_string()).collect();
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let identity = DevIdentity::new(tokens.iter().map(|token| (token.clone(), token.clone())));
     let fake = Fake::default();
     let service = Arc::new(Service::new(identity, store, nowhere()).with_teams().with_plans().with_terms([("de".to_owned(), "https://example.com/agb/".to_owned())].into()).with_cashier(Arc::new(fake.clone()), "https://app.example.com/"));
-    (turn, router(service.clone()), service, fake, tokens)
+    (lane, router(service.clone()), service, fake, tokens)
 }
 
 fn buy(interval: &str) -> Value {
@@ -157,7 +153,7 @@ async fn hear(api: &Router, service: &Shop, customer: &str) {
 
 #[tokio::test]
 async fn everyone_can_try_once() {
-    let (_turn, api, _, _, tokens) = open(1).await;
+    let (_lane, api, _, _, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     let (_, before) = user.at("GET", "billing", None).await;
     assert_eq!((&before["plan"], &before["canTry"], &before["offer"], &before["price"]["month"], &before["sells"]), (&json!("personal"), &json!(true), &json!("pro"), &json!(600), &json!(true)));
@@ -176,7 +172,7 @@ async fn everyone_can_try_once() {
 
 #[tokio::test]
 async fn buying_cancelling_and_going_on() {
-    let (_turn, api, service, fake, tokens) = open(1).await;
+    let (_lane, api, service, fake, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     assert_eq!(user.bill(act("cancel")).await.0, 409);
     assert_eq!(user.bill(act("manage")).await.0, 404);
@@ -205,7 +201,7 @@ async fn buying_cancelling_and_going_on() {
 
 #[tokio::test]
 async fn a_failed_payment_leaves_some_time() {
-    let (_turn, api, service, fake, tokens) = open(1).await;
+    let (_lane, api, service, fake, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     user.bill(buy("month")).await;
     let customer = fake.pay();
@@ -226,7 +222,7 @@ async fn a_failed_payment_leaves_some_time() {
 
 #[tokio::test]
 async fn a_payment_is_noticed_without_any_message() {
-    let (_turn, api, service, fake, tokens) = open(1).await;
+    let (_lane, api, service, fake, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     user.bill(buy("month")).await;
     // Opening another page does not end the waiting.
@@ -241,7 +237,7 @@ async fn a_payment_is_noticed_without_any_message() {
 
 #[tokio::test]
 async fn seats_that_cannot_change_lock_nobody_out() {
-    let (_turn, api, _, fake, tokens) = open(2).await;
+    let (_lane, api, _, fake, tokens) = open(2).await;
     let ada = User::open(&api, &tokens[0]).await;
     let (_, team) = ada.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
     let team = team["id"].as_str().unwrap().to_owned();
@@ -260,7 +256,7 @@ async fn seats_that_cannot_change_lock_nobody_out() {
 
 #[tokio::test]
 async fn only_signed_messages_count() {
-    let (_turn, api, _, _, _) = open(0).await;
+    let (_lane, api, _, _, _) = open(0).await;
     let tell = async |signature: Option<&str>| {
         let mut request = Request::builder().method("POST").uri("/api/stripe");
         if let Some(signature) = signature {
@@ -274,7 +270,7 @@ async fn only_signed_messages_count() {
 
 #[tokio::test]
 async fn invoices_need_an_address_and_a_business() {
-    let (_turn, api, _, fake, tokens) = open(1).await;
+    let (_lane, api, _, fake, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     let mut private = buy("month");
     private["business"] = json!(false);
@@ -290,7 +286,7 @@ async fn invoices_need_an_address_and_a_business() {
 
 #[tokio::test]
 async fn a_team_pays_for_everyone_in_it() {
-    let (_turn, api, service, fake, tokens) = open(3).await;
+    let (_lane, api, service, fake, tokens) = open(3).await;
     let ada = User::open(&api, &tokens[0]).await;
     let (_, team) = ada.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
     let team = team["id"].as_str().unwrap().to_owned();
@@ -323,7 +319,7 @@ async fn a_team_pays_for_everyone_in_it() {
 
 #[tokio::test]
 async fn whoever_leaves_keeps_only_their_own_plan() {
-    let (_turn, api, _, _, tokens) = open(2).await;
+    let (_lane, api, _, _, tokens) = open(2).await;
     let ada = User::open(&api, &tokens[0]).await;
     let (_, team) = ada.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
     let team = team["id"].as_str().unwrap().to_owned();
@@ -338,7 +334,7 @@ async fn whoever_leaves_keeps_only_their_own_plan() {
 
 #[tokio::test]
 async fn a_team_without_a_plan_offers_nothing() {
-    let (_turn, api, _, _, tokens) = open(1).await;
+    let (_lane, api, _, _, tokens) = open(1).await;
     let ada = User::open(&api, &tokens[0]).await;
     let (_, team) = ada.at("POST", "teams", Some(json!({ "name": "Studio Nord", "own": "Ada" }))).await;
     let team = team["id"].as_str().unwrap().to_owned();
@@ -357,7 +353,7 @@ async fn a_team_without_a_plan_offers_nothing() {
 
 #[tokio::test]
 async fn nobody_pays_for_what_is_deleted() {
-    let (_turn, api, service, fake, tokens) = open(1).await;
+    let (_lane, api, service, fake, tokens) = open(1).await;
     let user = User::open(&api, &tokens[0]).await;
     user.bill(buy("month")).await;
     let own = fake.pay();

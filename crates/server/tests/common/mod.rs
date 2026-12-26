@@ -4,7 +4,8 @@ pub mod fake;
 pub mod host;
 pub mod provider;
 
-use std::sync::Arc;
+use std::cell::Cell;
+use std::sync::{Arc, Mutex, Once};
 
 use app::Service;
 use axum::Router;
@@ -13,14 +14,49 @@ use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use caldav::{CalDav, Site};
 use server::{DevIdentity, router};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use store_pg::{MasterKey, PgStore};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+/// As many as the connections of the database allow.
+const LANES: usize = 6;
+static FREE: Mutex<Vec<usize>> = Mutex::new(vec![]);
+static ROOM: Semaphore = Semaphore::const_new(LANES);
+static FILLED: Once = Once::new();
+
+thread_local! {
+    static LANE: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Tables of its own for a test that works off what is due for everyone. Until it goes, `database` on this thread leads there.
+pub struct Lane(usize, SemaphorePermit<'static>);
+
+impl Lane {
+    pub async fn take() -> Self {
+        let room = ROOM.acquire().await.unwrap();
+        FILLED.call_once(|| FREE.lock().unwrap().extend(0..LANES));
+        let lane = FREE.lock().unwrap().pop().unwrap();
+        let taken = Self(lane, room);
+        let mut db = PgConnection::connect(&database()).await.unwrap();
+        sqlx::query(AssertSqlSafe(format!("create schema if not exists lane_{lane}"))).execute(&mut db).await.unwrap();
+        LANE.set(Some(lane));
+        taken
+    }
+}
+impl Drop for Lane {
+    fn drop(&mut self) {
+        LANE.set(None);
+        FREE.lock().unwrap().push(self.0);
+    }
+}
 
 pub fn database() -> String {
     let url = std::env::var("TEST_DATABASE_URL").expect("run through scripts/test-server");
     // Nobody misses this data after a power cut, so no test waits for the disk.
-    format!("{url}{}options=-c%20synchronous_commit%3Doff", if url.contains('?') { '&' } else { '?' })
+    let url = format!("{url}{}options=-c%20synchronous_commit%3Doff", if url.contains('?') { '&' } else { '?' });
+    LANE.get().map_or(url.clone(), |lane| format!("{url}%20-c%20search_path%3Dlane_{lane}"))
 }
 
 pub fn master() -> MasterKey {

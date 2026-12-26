@@ -11,11 +11,8 @@ use common::*;
 use serde_json::{Value, json};
 use server::{DevIdentity, router};
 use store_pg::PgStore;
-use tokio::sync::{Mutex, MutexGuard, Notify};
+use tokio::sync::Notify;
 use uuid::Uuid;
-
-/// A server works off what is due for all users, so these tests take turns.
-static TURN: Mutex<()> = Mutex::const_new(());
 
 struct World {
     fake: Fake,
@@ -25,14 +22,14 @@ struct World {
     workspace: String,
     connection: String,
     store: PgStore,
-    _turn: MutexGuard<'static, ()>,
+    _lane: Lane,
 }
 
 const HOME: &str = "/1/calendars/home/";
 
 impl World {
     async fn new() -> Self {
-        let turn = TURN.lock().await;
+        let lane = Lane::take().await;
         let store = PgStore::connect(&database(), master()).await.unwrap();
         sqlx::query("delete from sync_job").execute(store.pool()).await.unwrap();
         let fake = Fake::start(0).await;
@@ -43,7 +40,7 @@ impl World {
         let api = router(service.clone());
         let (_, session) = send(&api, Some(&token), "GET", "/api/session", None).await;
         let workspace = session["workspaceId"].as_str().unwrap().to_owned();
-        Self { fake, service, api, token, workspace, connection: String::new(), store, _turn: turn }
+        Self { fake, service, api, token, workspace, connection: String::new(), store, _lane: lane }
     }
     async fn connected() -> Self {
         let mut world = Self::new().await;
