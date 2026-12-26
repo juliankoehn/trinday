@@ -2,7 +2,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react"
 import { ApiError, type Billing as View, type BillingCommand, type Failure } from "../api"
-import { locale, t } from "../i18n"
+import { lang, locale, t } from "../i18n"
 import { leaveToPay, openPlan, tauri } from "../shell"
 import type { Store } from "../store"
 import { Panel } from "./Panel"
@@ -86,7 +86,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
   }, [])
 
   if (!view) return failed ? <p role="alert" className="mt-4 text-mute">{b.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 inline-flex bg-side">{b.retry}</button></p> : null
-  const { bought, price, people, offer } = view
+  const { bought, price, people, offer, terms = {} } = view
   const outside = (work: () => void) => (tauri ? () => openPlan(team) : work)
   const invoices = (
     <Row title={b.invoices} text={b.invoicesText}>
@@ -135,7 +135,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
       )}
       {past}
       <Ask open={asking === "buy"} title={b.buy(name)} text={`${total(interval, people)}. ${b.net}`} onClose={() => setAsking(undefined)}>
-        <BuyForm email={email} busy={busy} onBuy={(address) => run({ action: "buy", interval, address, business: true })} />
+        <BuyForm email={email} busy={busy} terms={terms[lang] ?? terms.en ?? Object.values(terms)[0]} onBuy={(address) => run({ action: "buy", interval, address, business: true })} />
       </Ask>
       <Ask open={asking === "cancel"} title={b.cancelTitle(name)} text={bought ? b.cancelText(endDay(bought.until)) : ""} onClose={() => setAsking(undefined)}>
         <div className="flex justify-end gap-1.5">
@@ -161,7 +161,7 @@ const Ask = ({ open, title, text, onClose, children }: { open: boolean; title: s
 type Address = Extract<BillingCommand, { action: "buy" }>["address"]
 
 /** What an invoice needs. It goes on to the payment service and is not kept. */
-function BuyForm({ email, busy, onBuy }: { email?: string; busy: boolean; onBuy: (address: Address) => Promise<string | undefined> }) {
+function BuyForm({ email, busy, terms, onBuy }: { email?: string; busy: boolean; terms?: string; onBuy: (address: Address) => Promise<string | undefined> }) {
   const [address, setAddress] = useState<Address>({ company: "", street: "", postcode: "", city: "", email: email ?? "" })
   const [business, setBusiness] = useState(false)
   const [error, setError] = useState<string>()
@@ -190,6 +190,7 @@ function BuyForm({ email, busy, onBuy }: { email?: string; busy: boolean; onBuy:
       {field("email", "email", { type: "email" })}
       <p className="mb-3 text-mute">{b.onlyGermany}</p>
       <Tick label={b.business} checked={business} onChange={() => setBusiness(!business)}><span className="leading-snug">{b.business}</span></Tick>
+      {terms && <p className="mt-3 text-mute">{b.termsNote} <a href={terms} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">{b.terms}</a></p>}
       {error && <p role="alert" className="mt-3 text-danger">{error}</p>}
       <div className="mt-4 flex justify-end gap-1.5">
         <DialogClose className="button">{b.back}</DialogClose>

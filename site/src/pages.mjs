@@ -155,6 +155,6 @@ ${parts.map(([name, ...texts]) => `<h2>${name}</h2>${texts.map((text) => `<p>${m
   // An address that does not exist.
   const lost = `<div style="padding-bottom:var(--gap)">${intro(p.lost, `<div class="acts">${to("home", p.lost.back, " main")}${to("sync", t.menuNames.sync)}</div>`)}</div>`
 
-  const bodies = { home, sync, booking: book, teams, open, prices, family: forFamilies, outlook, calendly, freelancer, consultant, security, processors, imprint: legal(p.imprint), privacy: legal(p.privacy), lost }
-  return Object.entries(bodies).map(([key, body]) => ({ key, path: p[key].path, title: p[key].meta, text: p[key].description, body, unlisted: ["imprint", "privacy", "lost"].includes(key) }))
+  const bodies = { home, sync, booking: book, teams, open, prices, family: forFamilies, outlook, calendly, freelancer, consultant, security, processors, imprint: legal(p.imprint), privacy: legal(p.privacy), terms: legal(p.terms), lost }
+  return Object.entries(bodies).map(([key, body]) => ({ key, path: p[key].path, title: p[key].meta, text: p[key].description, body, unlisted: ["imprint", "privacy", "terms", "lost"].includes(key) }))
 }

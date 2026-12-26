@@ -46,7 +46,7 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
    ```bash
    scripts/deploy secret microsoft
    ```
-9. To sell plans, fill in `TRINDAY_PLANS=on` before the image is built. Try it with a sandbox of Stripe first: a live key is refused until `TRINDAY_STRIPE_LIVE=on`.
+9. To sell plans, fill in `TRINDAY_PLANS=on` before the image is built. Try it with a sandbox of Stripe first: a live key is refused until `TRINDAY_STRIPE_LIVE=on`. `TRINDAY_TERMS_URL` leads to the terms that people agree to when they buy.
    1. Create a restricted key at Stripe that may write customers, products, prices, tax rates, checkout sessions, subscriptions, and the customer portal (sessions and configurations), and nothing else.
       ```bash
       scripts/deploy secret stripe
@@ -58,7 +58,7 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
 
    3. In the billing settings of Stripe, have subscriptions cancelled once all attempts to collect a payment have failed, and have Stripe send its mails about failed payments.
 
-   The first start with plans gives everyone who has an account already the usual 14 days to try them. When a trial or a plan ends, what needs it pauses: nothing is deleted, and appointments that were booked stay. To give an account a plan for good, set `workspace.plan` to `pro` or `team` in the database.
+   The first start with plans gives everyone who has an account already the usual 14 days to try them. When a trial or a plan ends, what needs it pauses: nothing is deleted, and appointments that were booked stay. To give an account a plan for good, also for the teams it leads, use `scripts/deploy give`. `scripts/deploy give off` takes it back.
 
    Prices, VAT and the customer portal are set up by the server with the first purchase.
 

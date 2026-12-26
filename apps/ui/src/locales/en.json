@@ -598,6 +598,8 @@
     },
     "onlyGermany": "For now only with an invoice address in Germany.",
     "business": "I am ordering as a business, not as a private person.",
+    "termsNote": "This purchase is subject to our",
+    "terms": "terms and conditions",
     "back": "Cancel",
     "pay": "Continue to payment",
     "addressWrong": "Please fill in all fields correctly.",

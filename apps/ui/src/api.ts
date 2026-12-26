@@ -59,7 +59,7 @@ export type PlanChoice = { action: "keepOffer"; id: string } | { action: "keepCo
 
 export type Bought = { interval: "month" | "year"; seats: number; until: string; ending: boolean; failed: boolean }
 /** What someone, or a team, pays for. Prices are in cents without VAT, for each person. */
-export type Billing = { /** What can be bought here. */ offer: "pro" | "team"; plan: "personal" | "pro" | "team"; /** For free, by the owner of the server. */ given: boolean; trial: string | null; trialOver: boolean; canTry: boolean; sells: boolean; price: { month: number; year: number }; people: number; bought: Bought | null; /** Also of a plan that has ended. */ invoices: boolean; /** Where to go on. */ url?: string }
+export type Billing = { /** What can be bought here. */ offer: "pro" | "team"; plan: "personal" | "pro" | "team"; /** For free, by the owner of the server. */ given: boolean; trial: string | null; trialOver: boolean; canTry: boolean; sells: boolean; /** Links to what applies to a purchase, by language. */ terms?: Record<string, string>; price: { month: number; year: number }; people: number; bought: Bought | null; /** Also of a plan that has ended. */ invoices: boolean; /** Where to go on. */ url?: string }
 export type BillingCommand =
   | { action: "try" | "manage" | "cancel" | "resume" | "refresh" }
   | { action: "buy"; interval: "month" | "year"; business: boolean; address: { company: string; street: string; postcode: string; city: string; email: string } }

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Gives an account a plan for good, also for the teams it leads, or takes it back. Reads "on" or "off" and the mail address.
+set -eu
+IFS=' ' read -r what mail
+case $what in on | off) ;; *) echo "on or off?" >&2; exit 1 ;; esac
+gosu postgres psql -v ON_ERROR_STOP=1 -XqAt -1 -d trinday -v what="$what" -v mail="$mail" -f /ops/give.sql

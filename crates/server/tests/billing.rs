@@ -127,7 +127,7 @@ async fn open(people: usize) -> (MutexGuard<'static, ()>, Router, Shop, Fake, Ve
     let store = PgStore::connect(&database(), master()).await.unwrap();
     let identity = DevIdentity::new(tokens.iter().map(|token| (token.clone(), token.clone())));
     let fake = Fake::default();
-    let service = Arc::new(Service::new(identity, store, nowhere()).with_teams().with_plans().with_cashier(Arc::new(fake.clone()), "https://app.example.com/"));
+    let service = Arc::new(Service::new(identity, store, nowhere()).with_teams().with_plans().with_terms([("de".to_owned(), "https://example.com/agb/".to_owned())].into()).with_cashier(Arc::new(fake.clone()), "https://app.example.com/"));
     (turn, router(service.clone()), service, fake, tokens)
 }
 

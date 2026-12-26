@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto"
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { pages } from "./src/pages.mjs"
-import { APP, CODE, LINUX, NEW, logo } from "./src/parts.mjs"
+import { APP, CODE, LINUX, NEW, PRICES, logo } from "./src/parts.mjs"
 import { HEIGHT, WIDTH, headline } from "./src/preview.mjs"
 
 const at = (path) => new URL(path, import.meta.url)
@@ -51,7 +51,7 @@ const facts = (lang, t, { key, text }) => {
   if (key !== "home" && key !== "prices") return ""
   const us = { "@type": "Organization", "@id": `${SITE}/#trinday`, name: "Trinday", url: `${SITE}/`, logo: `${SITE}/icon-512.png`, email: "hallo@trinday.com", sameAs: [CODE] }
   const site = { "@type": "WebSite", "@id": `${SITE}/#website`, name: "Trinday", url: `${SITE}/`, inLanguage: languages.map((other) => other.lang), publisher: { "@id": us["@id"] } }
-  const app = { "@type": "WebApplication", "@id": `${SITE}/#app`, name: "Trinday", url: APP, description: t.pages.home.description, inLanguage: lang, applicationCategory: "BusinessApplication", operatingSystem: "Web, macOS, Linux", license: `${CODE}/blob/main/LICENSE`, offers: { "@type": "Offer", name: t.prices.plans[0][0], price: 0, priceCurrency: "EUR" }, publisher: { "@id": us["@id"] } }
+  const app = { "@type": "WebApplication", "@id": `${SITE}/#app`, name: "Trinday", url: APP, description: t.pages.home.description, inLanguage: lang, applicationCategory: "BusinessApplication", operatingSystem: "Web, macOS, Linux", license: `${CODE}/blob/main/LICENSE`, offers: t.prices.plans.map(([name], nth) => ({ "@type": "Offer", name, price: PRICES[nth][0], priceCurrency: "EUR" })), publisher: { "@id": us["@id"] } }
   return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [us, site, app] }).replaceAll("<", "\\u003c")}</script>\n`
 }
 
@@ -96,7 +96,7 @@ ${facts(lang, t, page)}<script type="module" src="${stamp("main.js")}"></script>
 <div><strong>${t.product}</strong>${NAV.filter((page) => page !== "open").map(link).join("")}<a href="${LINUX}">${t.linux}</a></div>
 <div><strong>${t.uses}</strong>${USES.map(link).join("")}</div>
 <div><strong>${t.openly}</strong>${link("open")}<a href="${CODE}">GitHub</a><a href="${CODE}/releases">${t.news}</a><a href="${CODE}/issues">${t.bugs}</a></div>
-<div><strong>${t.legally}</strong>${link("imprint")}${link("privacy")}${link("security")}${link("processors")}</div>
+<div><strong>${t.legally}</strong>${link("imprint")}${link("terms")}${link("privacy")}${link("security")}${link("processors")}</div>
 <div class="tongues"><strong>${t.languages}</strong>${others}</div></div></footer>
 </body>
 </html>

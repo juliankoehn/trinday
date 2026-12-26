@@ -41,6 +41,7 @@ test("buying asks for the invoice address and goes on to the payment page", asyn
   await user.click(await screen.findByRole("radio", { name: b.intervals.year }))
   expect(screen.getByText(/€60 a year/)).toBeTruthy()
   await press(b.buy("Pro"))
+  expect(screen.getByRole("link", { name: b.terms }).getAttribute("href")).toMatch(/^https:\/\/example\.com\/(agb|terms)\/$/)
   const dialog = within(await screen.findByRole("dialog"))
   await user.click(dialog.getByRole("button", { name: b.pay }))
   expect(dialog.getByRole("alert").textContent).toBe(b.addressWrong)
