@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex as Shared};
 
 use app::Service;
-use app::post::{Incoming, Letter, Post, Unsent};
+use app::post::{Incoming, Letter, Post, PostStore, Unsent};
 use axum::Router;
 use caldav::CalDav;
 use common::crew::Crew;
@@ -764,6 +764,35 @@ async fn a_changed_offer_plans_its_reminders_anew() {
 }
 
 #[tokio::test]
+async fn a_reminder_planned_while_mail_goes_out_is_not_lost() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.book("10:00").await;
+    world.sent().await;
+    let take = async || {
+        world.hurry().await;
+        world.store.letters_due(std::time::Duration::from_secs(300), 1).await.unwrap().remove(0)
+    };
+    host.save(json!({ "reminders": [120] })).await;
+    let job = take().await;
+    host.save(json!({ "reminders": [1440] })).await;
+    world.store.letter_done(&job).await.unwrap();
+    assert!(planned(&world).await.is_empty(), "it is looked at again");
+    world.hurry().await;
+    world.sent().await;
+    assert_eq!(planned(&world).await, [Some(wednesday("10:00") - chrono::Duration::days(1))]);
+
+    // Its time came before the job was done.
+    let job = take().await;
+    world.store.remind_guest_at(&job, Some(chrono::Utc::now())).await.unwrap();
+    world.store.letter_done(&job).await.unwrap();
+    assert_eq!(world.waiting().await, 1);
+    // But one that was looked at is over.
+    world.sent().await;
+    assert!(planned(&world).await.iter().flatten().all(|at| *at > chrono::Utc::now()));
+}
+
+#[tokio::test]
 async fn a_team_reminds_too_whoever_has_the_booking() {
     let other = Uuid::new_v4().to_string();
     let world = World::with(std::slice::from_ref(&other)).await;
@@ -774,6 +803,12 @@ async fn a_team_reminds_too_whoever_has_the_booking() {
     crew.save(json!({ "reminders": [120], "reminderText": "Bis bald" }), json!({ "moving": "anew" })).await;
     assert!(world.sent().await.0.is_empty());
     assert_eq!(planned(&world).await, [Some(wednesday("07:00"))]);
+    // Whoever takes over gets what was planned, before anything is worked out anew.
+    let (status, said) = crew.command(0, json!({ "action": "handOver", "id": id(&booked["ticket"]), "to": crew.ids[1] })).await;
+    assert_eq!(status, 200, "{said}");
+    let kept: Vec<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("select remind_at from booking_job where remind_at is not null").fetch_all(world.store.pool()).await.unwrap();
+    assert_eq!(kept, [wednesday("07:00")]);
+    world.sent().await;
     crew.people[0].busy("14:00", "15:00").await;
     assert_eq!(crew.to(&booked["key"], "14:00").await.1["with"], "Ben");
     world.sent().await;

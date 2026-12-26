@@ -300,7 +300,8 @@ impl TurnStore for PgStore {
         }
         // The note gets an id and a secret of its own. Nobody has either, so answers and the link lead to the new one.
         let (note, nobodys) = (Uuid::new_v4(), format!("{}{}", Uuid::new_v4(), Uuid::new_v4()));
-        sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2").bind(old).bind(booking.id).execute(&mut *tx).await.map_err(hide)?;
+        let job = sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2 returning remind_at").bind(old).bind(booking.id).fetch_optional(&mut *tx).await.map_err(hide)?;
+        let remind_at = job.and_then(|job| job.get::<Option<DateTime<Utc>>, _>(0));
         let leave = sqlx::query(
             "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, lead_id = null, unsaid = ''
              where workspace_id = $1 and id = $2",
@@ -334,6 +335,8 @@ impl TurnStore for PgStore {
             sync::touch(&mut tx, new, &[event.id], &[event.calendar_id]).await?;
         }
         plan(&mut tx, to, booking.id).await?;
+        // What was planned for the guest stays, whoever has it.
+        sqlx::query("update booking_job set remind_at = $3 where workspace_id = $1 and booking_id = $2").bind(new).bind(booking.id).bind(remind_at).execute(&mut *tx).await.map_err(hide)?;
         if let Some(lead) = booking.lead_id {
             // The guest hears from whoever leads who else is there now.
             sqlx::query("select set_config('app.answered', $1, true)").bind(lead.to_string()).execute(&mut *tx).await.map_err(hide)?;

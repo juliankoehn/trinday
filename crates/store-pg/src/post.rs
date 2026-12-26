@@ -119,8 +119,9 @@ impl PostStore for PgStore {
     }
 
     async fn letter_done(&self, job: &Job) -> Result<(), Error> {
-        let wait = sqlx::query("update booking_job set due_at = remind_at, failures = 0 where workspace_id = $1 and booking_id = $2 and due_at = $3 and remind_at > now()");
-        if wait.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).execute(&self.pool).await.map_err(hide)?.rows_affected() > 0 {
+        let wait = sqlx::query("update booking_job set due_at = remind_at, failures = 0 where workspace_id = $1 and booking_id = $2 and due_at = $3 and (remind_at > now() or remind_at <> $4 or $4 is null and remind_at is not null)");
+        // One that was only planned just now is not lost, even when its time came meanwhile.
+        if wait.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).bind(job.remind_at).execute(&self.pool).await.map_err(hide)?.rows_affected() > 0 {
             return Ok(());
         }
         let done = sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2 and due_at = $3");
@@ -215,8 +216,9 @@ pub(crate) async fn plan_reminders(tx: &mut Tx, ws: Uuid, offer: Uuid) -> Result
          select b.workspace_id, b.id, coalesce(b.user_id, p.user_id) from booking b left join booking_page p using (workspace_id)
          where (b.workspace_id = $1 and b.offer_id = $2 or b.team_id = $1 and b.team_offer_id = $2)
            and b.status = 'accepted' and b.gone_at is null and b.lead_id is null and b.starts_at > now() and b.told is not null and coalesce(b.user_id, p.user_id) is not null
-         -- One that has something else to say plans the reminder too.
-         on conflict (workspace_id, booking_id) do update set due_at = now(), failures = 0 where booking_job.due_at = booking_job.remind_at",
+         -- One that has something else to say plans the reminder too. If it is being sent right now, the other time makes it come back.
+         on conflict (workspace_id, booking_id) do update
+           set due_at = case when booking_job.due_at = booking_job.remind_at then now() else booking_job.due_at + interval '1 microsecond' end",
     );
     plan.bind(ws).bind(offer).execute(&mut **tx).await.map(drop).map_err(hide)
 }

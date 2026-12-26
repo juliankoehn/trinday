@@ -179,6 +179,8 @@ function Reminders({ draft, set }: Pick<SectionProps, "draft" | "set">) {
   const reminders = [...(draft.reminders ?? [])].sort((a, b) => b - a)
   const known = [...new Set([...REMINDERS, ...reminders])].sort((a, b) => b - a)
   const full = reminders.length >= 5
+  /** Nothing instead of an empty list, as the server has it. */
+  const save = (next: number[]) => set({ reminders: next.length ? next : undefined })
   return (
     <section aria-label={w.reminders} className="border-t border-line pt-4">
       <h3 className="font-medium">{w.reminders}</h3>
@@ -186,10 +188,10 @@ function Reminders({ draft, set }: Pick<SectionProps, "draft" | "set">) {
       <div className="mb-4 flex flex-wrap gap-1.5">
         {known.map((minutes) => {
           const on = reminders.includes(minutes)
-          return <button key={minutes} type="button" aria-pressed={on} disabled={!on && full} onClick={() => set({ reminders: on ? reminders.filter((other) => other !== minutes) : [...reminders, minutes] })} className={chip}>{describeMinutes(minutes, false)}</button>
+          return <button key={minutes} type="button" aria-pressed={on} disabled={!on && full} onClick={() => save(on ? reminders.filter((other) => other !== minutes) : [...reminders, minutes])} className={chip}>{describeMinutes(minutes, false)}</button>
         })}
       </div>
-      {reminders.length > 0 && <Field label={w.reminderText}><textarea value={draft.reminderText ?? ""} rows={3} maxLength={500} placeholder={w.reminderTextHint} onChange={(event) => set({ reminderText: event.target.value })} className="field h-auto resize-none py-1.5" /></Field>}
+      {reminders.length > 0 && <Field label={w.reminderText}><textarea value={draft.reminderText ?? ""} rows={3} maxLength={500} placeholder={w.reminderTextHint} onChange={(event) => set({ reminderText: event.target.value || undefined })} className="field h-auto resize-none py-1.5" /></Field>}
     </section>
   )
 }

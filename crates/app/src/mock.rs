@@ -138,7 +138,7 @@ impl PostStore for Mock {
     async fn letter_done(&self, job: &Job) -> Result<(), Error> {
         let mut kept = self.0.lock().unwrap();
         if kept.job.is_some_and(|(due, _)| due == job.until) {
-            kept.job = kept.remind_at.filter(|at| *at > Utc::now()).map(|at| (at, 0));
+            kept.job = kept.remind_at.filter(|at| *at > Utc::now() || Some(*at) != job.remind_at).map(|at| (at, 0));
         }
         Ok(())
     }

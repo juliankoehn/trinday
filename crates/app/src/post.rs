@@ -80,6 +80,9 @@ pub struct Told {
     /// Who else of the team is there, with their names.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<Uuid, Text>,
+    /// When that was. Older versions did not note it.
+    #[serde(default)]
+    pub at: Option<DateTime<Utc>>,
 }
 impl Told {
     fn is_handed(&self, now: &Self) -> bool {
@@ -283,12 +286,13 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let beside = if draft.booking.host_name.expose().is_empty() { BTreeMap::new() } else { self.beside(job.booking).await? };
         draft.beside = beside.values().cloned().collect();
         let booking = &draft.booking;
-        let mut heard = false;
+        let mut heard = draft.told.as_ref().and_then(|told| told.at);
+        let mut later = None;
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
-            let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()), beside };
+            let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()), beside, at: Some(Utc::now()) };
             if !draft.told.as_ref().is_some_and(|told| told.holds(&now)) {
-                heard = true;
+                heard = now.at;
                 let mut sequence = draft.sequence + 1;
                 let mut arrived = !booking.undelivered;
                 if let Some(letter) = to_guest(&draft, &now, sequence, post.address(), site) {
@@ -314,13 +318,14 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                             self.tell(job.visit.workspace_id());
                         }
                         // Given up without a word: they know of the appointment, and their address is fine.
-                        Err(Unsent::Later) if job.failures < MOST_FAILURES => return Ok(Some(Waiting::Host)),
+                        Err(Unsent::Later) if job.failures < MOST_FAILURES => later = Some(Waiting::Host),
                         Err(Unsent::Later) => tracing::warn!("a reminder was given up"),
                     }
                 }
             }
             let next = next_reminder(&draft, job.remind_at, heard, Utc::now());
-            if next != job.remind_at {
+            // One that did not get out keeps its time and is tried again, without holding up the user's own mail.
+            if later.is_none() && next != job.remind_at {
                 self.store.remind_guest_at(job, next).await?;
             }
             let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start) && told.beside.keys().eq(now.beside.keys()));
@@ -342,7 +347,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             }
             self.store.passed_on(job.visit, booking.id, words).await?;
         }
-        Ok(None)
+        Ok(later)
     }
 
     async fn beside(&self, lead: Uuid) -> Result<BTreeMap<Uuid, Text>, Error> {
@@ -372,7 +377,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let booking = &draft.booking;
         // Only what is settled. Whoever leads answers requests.
         if booking.end >= Utc::now() && booking.status != Status::Pending {
-            let now = Told { status: booking.status, start: booking.start, end: booking.end, location: draft.location.clone(), host: Some(job.visit.user_id()), beside: BTreeMap::new() };
+            let now = Told { status: booking.status, start: booking.start, end: booking.end, location: draft.location.clone(), host: Some(job.visit.user_id()), beside: BTreeMap::new(), at: Some(Utc::now()) };
             if !draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start)) {
                 if let Some(letter) = to_host(&draft, &now, site) {
                     if self.hand_over(post, job.visit, letter, &self.letters.hosts).await == Err(Unsent::Later) {
@@ -560,9 +565,9 @@ fn moments(draft: &Draft, planned: Option<DateTime<Utc>>) -> Vec<DateTime<Utc>> 
     }
 }
 
-/// Whoever just `heard` about it needs no reminder within the hour, unless it was planned before.
-fn next_reminder(draft: &Draft, planned: Option<DateTime<Utc>>, heard: bool, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let from = if heard { now + TimeDelta::hours(1) } else { now };
+/// Within an hour after they `heard` about it nobody needs a reminder, unless it was planned before.
+fn next_reminder(draft: &Draft, planned: Option<DateTime<Utc>>, heard: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let from = heard.map_or(now, |heard| now.max(heard + TimeDelta::hours(1)));
     moments(draft, planned).into_iter().filter(|at| *at > from || *at > now && Some(*at) == planned).min()
 }
 
@@ -884,6 +889,9 @@ mod tests {
                 for at in [&mut kept.told, &mut kept.host_told].into_iter().flatten().flat_map(|told| [&mut told.start, &mut told.end]) {
                     *at -= by;
                 }
+                if let Some(at) = kept.told.as_mut().and_then(|told| told.at.as_mut()) {
+                    *at -= by;
+                }
                 kept.remind_at = kept.remind_at.map(|at| at - by);
                 kept.job = kept.job.map(|(due, failures)| (due - by, failures));
             }
@@ -912,6 +920,13 @@ mod tests {
         // Two days before is over, and a minute from now is too soon after the confirmation.
         let world = reminding(&[2880, 1439]);
         assert_eq!(world.sent().await.0.len(), 1);
+        assert!(!world.waits());
+        // Not even when something else happens within that hour.
+        let world = reminding(&[1400]);
+        world.sent().await;
+        world.later(10).await;
+        world.hurry();
+        world.sent().await;
         assert!(!world.waits());
         // A new place does not take away what was planned.
         let world = reminding(&[1200]);
@@ -950,6 +965,7 @@ mod tests {
         let world = reminding(&[60]);
         world.sent().await;
         world.out.fault.store(1, Ordering::Relaxed);
+        world.store.0.lock().unwrap().unsaid = "Bis gleich".into();
         assert!(world.later(1390).await.is_empty() && world.waits(), "it tries again");
         world.out.fault.store(0, Ordering::Relaxed);
         world.hurry();
