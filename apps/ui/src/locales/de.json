@@ -476,12 +476,12 @@
     "meetings": "Videokonferenzen"
   },
   "isConnected": "Verbunden",
-  "comingSoon": "Geplant",
+  "isReady": "Einsatzbereit",
   "madeBy": "Von {maker}",
   "features": "Das kann die Integration",
-  "plannedFeatures": "Das ist geplant",
   "accessAndData": "Zugriff und Daten",
-  "plannedText": "{name} ist noch nicht verfügbar. Sobald es so weit ist, richtest du es hier ein.",
+  "viaAccount": "{name} kommt mit deinem Konto bei {account}. Verbinde es, dann kannst du die Links direkt am Termin anlegen.",
+  "connectAccount": "{account} verbinden",
   "appleAccount": "Apple-Account (E-Mail)",
   "appPassword": "App-spezifisches Passwort",
   "server": "Serveradresse",
@@ -1376,34 +1376,36 @@
     },
     "googleMeet": {
       "summary": "Meet-Link direkt beim Anlegen.",
-      "description": "Erzeugt beim Anlegen eines Termins einen Meet-Link. Bestehende Meet-Links erkennt die App schon heute und zeigt „Beitreten“.",
+      "description": "Wähl beim Anlegen eines Termins Google Meet als Ort, dann bekommt er einen Meet-Link. In Buchungsarten geht das auch.",
       "features": [
         "Link mit einem Klick am Termin",
+        "Als Ort in Buchungsarten",
         "Beitreten aus Termin und Erinnerung"
       ]
     },
     "teams": {
       "summary": "Teams-Besprechung direkt beim Anlegen.",
-      "description": "Erzeugt beim Anlegen eines Termins eine Teams-Besprechung. Bestehende Teams-Links erkennt die App schon heute und zeigt „Beitreten“.",
+      "description": "Wähl beim Anlegen eines Termins Microsoft Teams als Ort, dann bekommt er eine Teams-Besprechung. In Buchungsarten geht das auch.",
       "features": [
         "Besprechung mit einem Klick am Termin",
+        "Als Ort in Buchungsarten",
         "Beitreten aus Termin und Erinnerung"
       ]
     },
     "zoom": {
-      "summary": "Zoom-Meeting direkt beim Anlegen.",
-      "description": "Erzeugt beim Anlegen eines Termins ein Zoom-Meeting. Bestehende Zoom-Links erkennt die App schon heute und zeigt „Beitreten“.",
+      "summary": "Zoom-Links mit einem Klick beitreten.",
+      "description": "Trinday erkennt Zoom-Links in deinen Terminen und zeigt „Beitreten“. Das Meeting selbst legst du in Zoom an und fügst den Link als Ort ein.",
       "features": [
-        "Meeting mit einem Klick am Termin",
-        "Beitreten aus Termin und Erinnerung"
+        "Beitreten aus Termin und Erinnerung",
+        "Eigener Link als Ort in Buchungsarten"
       ]
     },
     "jitsi": {
-      "summary": "Freie Videokonferenz ohne Konto.",
-      "description": "Erzeugt beim Anlegen eines Termins einen Jitsi-Raum. Links zu meet.jit.si erkennt die App schon heute und zeigt „Beitreten“.",
+      "summary": "Jitsi-Links mit einem Klick beitreten.",
+      "description": "Trinday erkennt Links zu meet.jit.si in deinen Terminen und zeigt „Beitreten“. Den Raum legst du bei Jitsi an und fügst den Link als Ort ein.",
       "features": [
-        "Raum mit einem Klick am Termin",
-        "Kein Konto nötig"
+        "Beitreten aus Termin und Erinnerung",
+        "Eigener Link als Ort in Buchungsarten"
       ]
     }
   },

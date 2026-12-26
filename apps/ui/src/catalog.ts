@@ -1,14 +1,16 @@
 import { t } from "./i18n"
 import type { BrandName } from "./parts/brands"
 
-/** Pure data, so entries can come from elsewhere one day. What an available one needs to be set up is in `Integrations`. */
+/** Pure data, so entries can come from elsewhere one day. */
 export type Integration = {
   /** For calendar accounts the name of the provider at the server. */
   id: BrandName
   name: string
   maker: string
+  /** Accounts for calendars are connected here. Video calls need nothing of their own. */
   category: "calendars" | "meetings"
-  available: boolean
+  /** The account whose calendars bring this. */
+  via?: BrandName
   /** One line for the overview. */
   summary: string
   description: string
@@ -19,19 +21,19 @@ export type Integration = {
   access: string[]
 }
 
-const entry = (id: BrandName & keyof typeof t.catalog, name: string, maker: string, category: Integration["category"], available: boolean): Integration =>
-  ({ id, name, maker, category, available, steps: [], access: [], ...t.catalog[id] })
+const entry = (id: BrandName & keyof typeof t.catalog, name: string, maker: string, category: Integration["category"], via?: BrandName): Integration =>
+  ({ id, name, maker, category, via, steps: [], access: [], ...t.catalog[id] })
 
 export const CATALOG: Integration[] = [
-  entry("icloud", "iCloud", "Apple", "calendars", true),
-  entry("googleCalendar", "Google Calendar", "Google", "calendars", true),
-  entry("microsoft365", "Microsoft 365", "Microsoft", "calendars", true),
-  entry("nextcloud", "Nextcloud", "Nextcloud", "calendars", true),
-  entry("caldav", "CalDAV", "IETF", "calendars", true),
-  entry("googleMeet", "Google Meet", "Google", "meetings", false),
-  entry("teams", "Microsoft Teams", "Microsoft", "meetings", false),
-  entry("zoom", "Zoom", "Zoom", "meetings", false),
-  entry("jitsi", "Jitsi Meet", "Jitsi", "meetings", false),
+  entry("icloud", "iCloud", "Apple", "calendars"),
+  entry("googleCalendar", "Google Calendar", "Google", "calendars"),
+  entry("microsoft365", "Microsoft 365", "Microsoft", "calendars"),
+  entry("nextcloud", "Nextcloud", "Nextcloud", "calendars"),
+  entry("caldav", "CalDAV", "IETF", "calendars"),
+  entry("googleMeet", "Google Meet", "Google", "meetings", "googleCalendar"),
+  entry("teams", "Microsoft Teams", "Microsoft", "meetings", "microsoft365"),
+  entry("zoom", "Zoom", "Zoom", "meetings"),
+  entry("jitsi", "Jitsi Meet", "Jitsi", "meetings"),
 ]
 
 export const nameOf = (id: string) => CATALOG.find((one) => one.id === id)?.name ?? id

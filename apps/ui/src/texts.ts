@@ -9,7 +9,7 @@ const VALUES = {
   otherAccountText: ["n"], waiting: ["n"], issues: ["n"], changedDates: ["n"], unreadable: ["n"], remindAfter: ["n"], remindBefore: ["n", "unit"], remindDay: ["days", "time"],
   addCall: ["service"], joinWith: ["service"], joinNamed: ["title"], days: ["n"], untilDate: ["day"], holidaysIn: ["country"], holidaySource: ["first", "last"], removeZone: ["city"], elsewhere: ["time", "city"],
   set: ["n"], emptySet: ["n"], doneTasks: ["n"], dueOn: ["day"], duration: ["hours", "minutes"], markDone: ["title"], connectTo: ["name"], connected: ["name"], grantStart: ["name"], grantRefused: ["name"], grantAway: ["name"], grantMissing: ["name"], madeBy: ["maker"],
-  plannedText: ["name"], synced: ["time"], mirrorPair: ["source", "target"], mirrorTitledText: ["name"], mirrorLeftIn: ["name"], mirrorRefused: ["n"], mirrorLeft: ["n"], disconnectNamed: ["account"], refusedByProvider: ["n"], removeGuest: ["name"],
+  viaAccount: ["name", "account"], connectAccount: ["account"], synced: ["time"], mirrorPair: ["source", "target"], mirrorTitledText: ["name"], mirrorLeftIn: ["name"], mirrorRefused: ["n"], mirrorLeft: ["n"], disconnectNamed: ["account"], refusedByProvider: ["n"], removeGuest: ["name"],
   attendance: ["name", "optional"], switchAttendance: ["optional"], noAddress: ["text"], guestCount: ["n"], answerCount: { accepted: ["n"], tentative: ["n"], declined: ["n"], open: ["n"] },
   billing: { prices: { month: ["price"], year: ["price"] }, sums: { month: ["n", "price", "sum"], year: ["n", "price", "sum"] }, buy: ["plan"], tryingUntil: ["day"], nextOn: ["day"], endsOn: ["day"], cancelTitle: ["plan"], cancelText: ["day"] },
   planEnd: { soonTitle: ["day"], needs: ["what"], both: ["one", "other"], notice: ["day"], offers: ["n"], copies: ["n"] },
