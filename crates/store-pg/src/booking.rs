@@ -3,7 +3,7 @@ use app::post::Heard;
 use app::sync::maker_of;
 use app::{Access, Error};
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
-use domain::{Answer, Call, Lang, Offer, Schedule, When, moments};
+use domain::{Answer, Call, Lang, Offer, Schedule, Visitor, When, moments};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -167,11 +167,11 @@ impl PgStore {
         let write = if key.is_some() {
             "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, offer_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, by_team, lead_id, given_at) values ($1, $2, $3, $4, $5, $6, $7, $10, $11, $12, $8, sha256(convert_to($13, 'UTF8')), $14, $15, $16, $17, $18, $19, $20, $21, $22, $9, $23, clock_timestamp())"
         } else {
-            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, by_team = $9, passed_to = $10, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
+            "update booking set status = $3, reason = $4, starts_at = $5, ends_at = $6, event_id = $7, by_guest = $8, by_team = $9, passed_to = $10, visitor = $11, gone_at = null, uid = case when event_id = $7 then uid end where workspace_id = $1 and id = $2"
         };
         let mut query = sqlx::query(write).bind(ws).bind(booking.id).bind(status).bind(booking.reason.expose()).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(by == By::Guest).bind(by == By::Team);
         if key.is_none() {
-            query = query.bind(booking.passed_to.expose());
+            query = query.bind(booking.passed_to.expose()).bind(Json(&booking.visitor));
         }
         if let Some(key) = key {
             let secret = seal(&self.user_key(tx, visit.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
@@ -259,11 +259,15 @@ pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
         // Also when someone deleted the event.
         _ => Status::Cancelled,
     };
+    let visitor: Visitor = row.try_get::<Json<_>, _>("visitor")?.0;
+    // Others were told too, but do not come along any more.
+    let reached = heard(row)?.into_iter().filter(|heard| visitor.companions.iter().any(|one| one.email == heard.email));
+    let companions = reached.map(|heard| Reached { email: heard.email, undelivered: heard.undelivered, answer: heard.answer }).collect();
     Ok(Booking {
         id: row.try_get("id")?,
         offer_id: row.try_get("offer_id")?,
         title: text(row, "title")?,
-        visitor: row.try_get::<Json<_>, _>("visitor")?.0,
+        visitor,
         status,
         reason: text(row, "reason")?,
         start: row.try_get("starts_at")?,
@@ -281,7 +285,7 @@ pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
         place_by_guest: row.try_get("place_by_guest")?,
         call: row.try_get::<Option<&str>, _>("call")?.and_then(Call::named),
         answers: row.try_get::<Json<_>, _>("answers")?.0,
-        companions: heard(row)?.into_iter().map(|heard| Reached { email: heard.email, undelivered: heard.undelivered, answer: heard.answer }).collect(),
+        companions,
         team_id: row.try_get("team_id")?,
         host_name: text(row, "host_name")?,
         passed_to: text(row, "passed_to")?,

@@ -6,6 +6,7 @@ import { Icon } from "../parts/icons"
 import { cityOf } from "../zones"
 import { brandOf, type PublicApi, type Range, type Trouble, type Where } from "./api"
 import { type Brand, Card } from "./Card"
+import { asSent, type Brought, Companions, filled, toBrought, wrongCompanion } from "./Companions"
 import { isSafe } from "./links"
 import { Heading, kindOf, Picker, troubleText } from "./Picker"
 import { Slots } from "./Slots"
@@ -130,11 +131,14 @@ const LOOKS = [3000, 3000, 5000, 10_000, 20_000, 40_000]
 function Manage({ api, secret }: { api: PublicApi; secret: string }) {
   const way = useWay()
   const { value: ticket, trouble, set, retry } = useLoaded(() => api.show(secret))
-  const [mode, setMode] = useState<"move" | "cancel">()
+  const [mode, setMode] = useState<"move" | "cancel" | "bring">()
   const [slot, setSlot] = useState<string>()
   const head = useRef<HTMLHeadingElement>(null)
   const [tz, setTz] = useState<string>()
   const [reason, setReason] = useState("")
+  const [people, setPeople] = useState<Brought[]>([])
+  const [wrong, setWrong] = useState<string>()
+  const form = useRef<HTMLFormElement>(null)
   const [notice, setNotice] = useState<string | undefined>(() => (way.now().other ? w.bookedBefore : undefined))
   const [busy, setBusy] = useState(false)
   const [round, setRound] = useState(0)
@@ -174,7 +178,7 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
       setMode(undefined)
     } catch (error) {
       const kind = kindOf(error)
-      setNotice(kind === "refused" ? w.askHost(ticket!.host) : kind === "taken" && mode === "cancel" ? w.changedMeanwhile : troubleText(kind))
+      setNotice(kind === "refused" ? w.askHost(ticket!.host) : kind === "taken" && mode !== "move" ? w.changedMeanwhile : troubleText(kind))
       setRound(round + 1)
       if (kind === "refused" || mode === "cancel") setMode(undefined)
       // Perhaps the other side changed it at the same time.
@@ -187,6 +191,15 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
       setBusy(false)
     }
   }
+  function bring() {
+    const all = filled(people)
+    const found = wrongCompanion(all, ticket!.visitor.email)
+    setWrong(found?.[0])
+    setNotice(found?.[1])
+    if (found) return form.current?.querySelector<HTMLElement>(`[name="${found[0]}"]`)?.focus()
+    void change(() => api.bring(secret, asSent(all)))
+  }
+  const brought = ticket.visitor.companions ?? []
   return (
     <Frame wide={mode === "move"} title={title} brand={brandOf(ticket.handle, ticket.brand, way.site)}>
       <Summary ticket={ticket} zone={zone} title={title} over={over} />
@@ -215,10 +228,25 @@ function Manage({ api, secret }: { api: PublicApi; secret: string }) {
           <label className="block"><span className="mb-1 block font-medium">{w.message}</span><textarea rows={3} value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} className="field h-auto resize-none py-2" /></label>
           <div className="mt-4 flex gap-2"><button type="button" onClick={() => setMode(undefined)} className="button h-10">{w.back}</button><button type="submit" disabled={busy} className="button primary h-10 px-5">{w.cancelBooking}</button></div>
         </form>
+      ) : mode === "bring" ? (
+        <form
+          ref={form}
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault()
+            bring()
+          }}
+        >
+          <h2 ref={head} tabIndex={-1} className="text-[15px] font-semibold outline-0">{w.bringTitle}</h2>
+          <p className="mb-3 text-mute">{ticket.status === "accepted" ? w.bringText : w.bringLater}</p>
+          <Companions all={people} most={ticket.companions} wrong={wrong} onChange={setPeople} />
+          <div className="mt-4 flex gap-2"><button type="button" onClick={() => { setMode(undefined); setNotice(undefined) }} className="button h-10">{w.back}</button><button type="submit" disabled={busy} className="button primary h-10 px-5">{w.bringSave}</button></div>
+        </form>
       ) : isOpen(ticket) ? (
         <>
           <div className="flex flex-wrap gap-2">
             {ticket.slug && <button type="button" onClick={() => setMode("move")} className="button h-10 bg-side">{w.move}</button>}
+            {(ticket.companions > 0 || brought.length > 0) && <button type="button" onClick={() => { setPeople(toBrought(brought)); setWrong(undefined); setMode("bring") }} className="button h-10 bg-side">{w.bring}</button>}
             <button type="button" onClick={() => setMode("cancel")} className="button h-10 bg-side">{w.cancelBooking}</button>
           </div>
           <div className="mt-6 border-t border-line pt-4">

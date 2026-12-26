@@ -1,4 +1,4 @@
-import type { Choices, Shown, Ticket, Visitor } from "../booking/api"
+import type { Choices, Companion, Shown, Ticket, Visitor } from "../booking/api"
 import type { Brand } from "./Card"
 
 export type Range = { from: string; to: string }
@@ -13,6 +13,8 @@ export type PublicApi = {
   slots(key: string, range: Range): Promise<string[]>
   move(key: string, start: string): Promise<Ticket>
   cancel(key: string, reason: string): Promise<Ticket>
+  /** Who else comes along from now on. */
+  bring(key: string, companions: Companion[]): Promise<Ticket>
 }
 export type Trouble = "notFound" | "taken" | "refused" | "tooMany" | "invalid" | "unreachable"
 export class PublicError extends Error {
@@ -47,5 +49,6 @@ export function publicApi(site = ""): PublicApi {
     slots: async (key, range) => (await wish<{ slots: string[] }>(key, { action: "slots", ...range })).slots,
     move: (key, start) => wish(key, { action: "move", start }),
     cancel: (key, reason) => wish(key, { action: "cancel", reason }),
+    bring: (key, companions) => wish(key, { action: "bring", companions }),
   }
 }

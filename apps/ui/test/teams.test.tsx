@@ -472,7 +472,7 @@ describe("an invitation", () => {
 
 describe("the page of a team", () => {
   it("says who it is with", () => {
-    const ticket: Ticket = { id: "b", host: "Studio Nord", with: "Ben", title: "Beratung", location: "", placeByGuest: false, start: soon(10), end: soon(11), status: "accepted", reason: "", visitor, handle: "studio", slug: "talk", confirm: false, mail: true, thanks: "", redirect: "" }
+    const ticket: Ticket = { id: "b", host: "Studio Nord", with: "Ben", title: "Beratung", location: "", placeByGuest: false, start: soon(10), end: soon(11), status: "accepted", reason: "", visitor, handle: "studio", slug: "talk", confirm: false, companions: 0, mail: true, thanks: "", redirect: "" }
     render(<Summary ticket={ticket} zone="UTC" title="x" over={false} />)
     expect(screen.getByText("Beratung, Ben, Studio Nord")).toBeTruthy()
   })

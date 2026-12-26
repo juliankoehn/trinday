@@ -1299,7 +1299,12 @@
     "yes": "Yes",
     "place": "Place",
     "why": "Reason",
-    "companionLost": "Emails to one participant do not arrive."
+    "companionLost": "Emails to one participant do not arrive.",
+    "bring": "Change participants",
+    "bringTitle": "Who else is coming?",
+    "bringText": "New participants get an invitation. Whoever is no longer coming gets a cancellation.",
+    "bringLater": "They get an invitation as soon as the appointment is accepted.",
+    "bringSave": "Save participants"
   },
   "catalog": {
     "icloud": {

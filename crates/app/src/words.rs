@@ -30,6 +30,8 @@ pub(crate) struct Words {
     pub reason: String,
     pub guest: String,
     pub companions: String,
+    /// Behind a place.
+    pub from_guest: String,
     pub message: String,
     pub via: String,
     pub change: String,
@@ -38,6 +40,8 @@ pub(crate) struct Words {
     pub confirmed: Pair,
     /// To someone the guest brings.
     pub invited_along: Pair,
+    /// The guest does not bring them any more.
+    pub uninvited: Pair,
     /// It was settled, and now another time waits for a yes.
     pub reopened: Pair,
     pub moved: Pair,
@@ -56,6 +60,7 @@ pub(crate) struct Words {
     pub other_request: Pair,
     pub new_booking: Pair,
     pub guest_moved: Pair,
+    pub guest_brings: Pair,
     pub guest_cancelled: Pair,
     pub guest_wrote: Pair,
     pub passed_on: Pair,

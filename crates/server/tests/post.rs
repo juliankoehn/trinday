@@ -920,6 +920,32 @@ async fn others_the_guest_brings_are_kept_with_the_booking() {
 }
 
 #[tokio::test]
+async fn the_guest_changes_whom_they_bring() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.save(json!({ "companions": 1 })).await;
+    let person = |name: &str| json!({ "name": name, "email": format!("{name}@example.com") });
+    let (_, booked) = host.choose("10:00", json!({ "companions": [person("kim")] })).await;
+    let bring = async |all: Value| host.wish(&booked["key"], json!({ "action": "bring", "companions": all })).await;
+    world.sent().await;
+    assert_eq!(bring(json!([person("kim"), person("bo")])).await.0, 422, "one is the limit");
+    assert_eq!(bring(json!([{ "name": "Ich", "email": GUEST }])).await.0, 422);
+    let (status, ticket) = bring(json!([person("bo")])).await;
+    assert_eq!((status, &ticket["visitor"]["companions"], &ticket["companions"]), (200, &json!([person("bo")]), &json!(1)));
+    let notes = host.events().await[0]["notes"].as_str().unwrap().to_owned();
+    assert!(notes.contains("bo, bo@example.com") && !notes.contains("kim"), "{notes}");
+    let mut to: Vec<_> = world.sent().await.0.into_iter().map(|letter| letter.to).collect();
+    to.sort();
+    assert_eq!(to, ["bo@example.com", "kim@example.com"], "the guest knows");
+    let kept = host.bookings().await.remove(0);
+    assert_eq!((kept["companions"].as_array().unwrap().len(), &kept["companions"][0]["email"], &kept["start"]), (1, &json!("bo@example.com"), &booked["ticket"]["start"]));
+    // Also when nobody may come along any more, someone can stay at home.
+    host.save(json!({ "companions": 0 })).await;
+    assert_eq!(bring(json!([person("kim")])).await.0, 422);
+    assert_eq!(bring(json!([])).await.0, 200);
+}
+
+#[tokio::test]
 async fn others_the_guest_brings_stay_when_someone_else_takes_over() {
     let other = Uuid::new_v4().to_string();
     let world = World::with(std::slice::from_ref(&other)).await;

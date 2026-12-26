@@ -462,7 +462,7 @@ describe("the area for bookings", () => {
 class FakePublic implements PublicApi {
   slotsLeft = [inDays(3, 9), inDays(3, 10), inDays(4, 9)]
   asked: Range[] = []
-  ticket: Ticket = { id: "t1", host: "Ada", title: "Gespräch", location: "https://meet.example.com/x", start: this.slotsLeft[0], end: new Date(Date.parse(this.slotsLeft[0]) + 30 * 60_000).toISOString(), status: "accepted", reason: "", visitor, handle: "ada", slug: "talk", confirm: false, mail: true, thanks: "", redirect: "", placeByGuest: false }
+  ticket: Ticket = { id: "t1", host: "Ada", title: "Gespräch", location: "https://meet.example.com/x", start: this.slotsLeft[0], end: new Date(Date.parse(this.slotsLeft[0]) + 30 * 60_000).toISOString(), status: "accepted", reason: "", visitor, handle: "ada", slug: "talk", confirm: false, companions: 0, mail: true, thanks: "", redirect: "", placeByGuest: false }
   refuse?: PublicError
   booked: unknown[][] = []
   key = "secret"
@@ -498,6 +498,10 @@ class FakePublic implements PublicApi {
   }
   async cancel(_: string, reason: string) {
     return (this.ticket = { ...this.ticket, status: "cancelled", reason })
+  }
+  async bring(_: string, companions: { name: string; email: string }[]) {
+    if (this.refuse) throw this.refuse
+    return (this.ticket = { ...this.ticket, visitor: { ...this.ticket.visitor, companions } })
   }
 }
 const visit = (api: PublicApi, address: string) => {
@@ -676,6 +680,38 @@ describe("the page for visitors", () => {
     await submit()
     await waitFor(() => expect(api.booked).toHaveLength(1))
     expect(api.booked[0][4]).toEqual({ minutes: 60, place: "p2", detail: "040 123456", answers: { q1: ["A", "C"], q3: ["✓"] } })
+  })
+
+  it("lets the guest change whom they bring", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.ticket = { ...api.ticket, companions: 2, visitor: { ...visitor, companions: [{ name: "Kim", email: "kim@example.com" }] } }
+    visit(api, "/b#secret")
+    await user.click(await screen.findByRole("button", { name: w.bring }))
+    expect((screen.getByLabelText(w.nameOf(1)) as HTMLInputElement).value).toBe("Kim")
+    await user.click(screen.getByRole("button", { name: w.addCompanion }))
+    await user.type(screen.getByLabelText(w.nameOf(2)), "Bo")
+    await user.type(screen.getByLabelText(w.emailOf(2)), visitor.email)
+    await user.click(screen.getByRole("button", { name: w.bringSave }))
+    expect(within(screen.getByRole("main")).getByRole("alert").textContent).toBe(w.companionTwice)
+    expect(document.activeElement).toBe(screen.getByLabelText(w.emailOf(2)))
+    await user.clear(screen.getByLabelText(w.emailOf(2)))
+    await user.type(screen.getByLabelText(w.emailOf(2)), "bo@example.com")
+    await user.click(screen.getByRole("button", { name: w.removeCompanion(1) }))
+    await user.click(screen.getByRole("button", { name: w.bringSave }))
+    expect(await screen.findByText("Bo")).toBeTruthy()
+    expect(api.ticket.visitor.companions).toEqual([{ name: "Bo", email: "bo@example.com" }])
+    // Nobody more is allowed by now, but someone can stay at home.
+    cleanup()
+    api.ticket = { ...api.ticket, companions: 0 }
+    visit(api, "/b#secret")
+    await user.click(await screen.findByRole("button", { name: w.bring }))
+    expect(screen.queryByRole("button", { name: w.addCompanion })).toBeNull()
+    cleanup()
+    api.ticket = { ...api.ticket, visitor }
+    visit(api, "/b#secret")
+    await screen.findByRole("button", { name: w.cancelBooking })
+    expect(screen.queryByRole("button", { name: w.bring })).toBeNull()
   })
 
   it("takes others along, each with an address of their own", async () => {

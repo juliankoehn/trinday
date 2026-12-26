@@ -1299,7 +1299,12 @@
     "yes": "Ja",
     "place": "Ort",
     "why": "Grund",
-    "companionLost": "E-Mails an einen Teilnehmer kommen nicht an."
+    "companionLost": "E-Mails an einen Teilnehmer kommen nicht an.",
+    "bring": "Teilnehmer ändern",
+    "bringTitle": "Wer kommt noch mit?",
+    "bringText": "Neue Teilnehmer bekommen eine Einladung. Wer nicht mehr dabei ist, bekommt eine Absage.",
+    "bringLater": "Eine Einladung bekommen sie, sobald der Termin zugesagt ist.",
+    "bringSave": "Teilnehmer speichern"
   },
   "catalog": {
     "icloud": {
