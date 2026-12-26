@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.9](https://github.com/juliankoehn/trinday/compare/site-v0.1.8...site-v0.1.9) (2026-12-26)
+
+
+### Features
+
+* give the booking page a look of its own and put it into other websites ([#94](https://github.com/juliankoehn/trinday/issues/94)) ([ef6744e](https://github.com/juliankoehn/trinday/commit/ef6744e2c4d2b05c0a36564d54e2d654b2495920))
+* let guests bring others to a booking, and fold up the list of bookings ([#98](https://github.com/juliankoehn/trinday/issues/98)) ([7de6268](https://github.com/juliankoehn/trinday/commit/7de626844e01eedf2762f0871e89a7f8eac49bc9))
+* remind everyone who comes along, let guests change them, and tell them where it is ([#99](https://github.com/juliankoehn/trinday/issues/99)) ([b77b276](https://github.com/juliankoehn/trinday/commit/b77b276f917b01d538000e2918cd920ea3f2cda9))
+
 ## [0.1.8](https://github.com/juliankoehn/trinday/compare/site-v0.1.7...site-v0.1.8) (2026-12-26)
 
 
