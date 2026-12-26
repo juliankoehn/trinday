@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/juliankoehn/trinday/compare/site-v0.1.7...site-v0.1.8) (2026-12-26)
+
+
+### Features
+
+* sell the paid plans, with terms, by Kopexa GmbH ([#86](https://github.com/juliankoehn/trinday/issues/86)) ([c3e12b7](https://github.com/juliankoehn/trinday/commit/c3e12b7e3272c9c41ab8597a607a215cdf8efd2e))
+
 ## [0.1.7](https://github.com/juliankoehn/trinday/compare/site-v0.1.6...site-v0.1.7) (2026-12-25)
 
 
