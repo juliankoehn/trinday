@@ -6,7 +6,7 @@ fn offer(more: Value) -> Offer {
     let mut all = json!({
         "id": "11111111-1111-4111-8111-111111111111", "slug": "talk", "title": "Talk", "minutes": 30, "step": 30,
         "before": 0, "after": 0, "notice": 0, "ahead": 30, "confirm": false, "active": true,
-        "scheduleId": "22222222-2222-4222-8222-222222222222",
+        "scheduleId": "22222222-2222-4222-8222-222222222222", "calendarId": "33333333-3333-4333-8333-333333333333",
     });
     all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     serde_json::from_value(all).unwrap()

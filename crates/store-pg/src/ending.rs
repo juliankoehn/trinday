@@ -67,10 +67,6 @@ impl EndingStore for PgStore {
         later.bind(&look.jobs).bind(pause.as_secs() as i32).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
-    async fn forget_looks(&self) -> Result<(), Error> {
-        sqlx::query("delete from plan_look").execute(&self.pool).await.map(drop).map_err(hide)
-    }
-
     async fn notes_due(&self, lease: Duration, most: i64) -> Result<Vec<Note>, Error> {
         let take = sqlx::query(
             "update plan_note n set due_at = now() + $1 * interval '1 second' from (select id from plan_note where due_at <= now() order by due_at limit $2 for update skip locked) d

@@ -248,14 +248,17 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
           </form>
         ) : <div hidden={start !== undefined}>
           {(reach === "far" || reach === "unknown") && <p role="status" className="mb-4">{reach === "far" ? w.tooFar(about?.name ?? "") : w.addressUnknown}</p>}
-          {nobody && <p role="status" className="mb-4">{w.nobody}</p>}
-          <Slots
-            tz={tz} onTz={setTz} load={slots} round={round}
-            onPick={(slot) => {
-              setNotice(undefined)
-              onStart(slot, minutes)
-            }}
-          />
+          {nobody && <p role="status">{w.nobody}</p>}
+          {/* Hidden instead of gone, because in the preview it can change with what is typed. */}
+          <div hidden={nobody}>
+            <Slots
+              tz={tz} onTz={setTz} load={slots} round={round}
+              onPick={(slot) => {
+                setNotice(undefined)
+                onStart(slot, minutes)
+              }}
+            />
+          </div>
         </div>}
         {start && about && offer && (
           <form

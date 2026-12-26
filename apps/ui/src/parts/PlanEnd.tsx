@@ -9,8 +9,9 @@ import { Panel } from "./Panel"
 
 const p = t.planEnd
 const DAYS = 3
-export const endDay = (until: string) => format(until.slice(0, 10), { day: "numeric", month: "long", year: "numeric" })
-export const isSoon = (until: string | null | undefined): until is string => Boolean(until) && Date.parse(until!) - Date.now() < DAYS * 86_400_000
+/** The same day the mail about it says. */
+export const endDay = (until: string) => format(new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date(until)), { day: "numeric", month: "long", year: "numeric" })
+export const isSoon = (until: string | null | undefined): until is string => Boolean(until) && Date.parse(until!) > Date.now() && Date.parse(until!) - Date.now() < DAYS * 86_400_000
 /** What keeps a booking type from going on without a plan. */
 export const needsOf = (offer: Offer) => [(offer.before > 0 || offer.after > 0) && t.planBuffers, offer.travel && t.planTravel, offer.questions.length > 0 && t.planQuestions].filter((need): need is string => Boolean(need))
 

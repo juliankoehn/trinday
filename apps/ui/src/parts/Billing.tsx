@@ -2,16 +2,16 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react"
 import { ApiError, type Billing as View, type BillingCommand, type Failure } from "../api"
-import { format, locale, t } from "../i18n"
+import { locale, t } from "../i18n"
 import { leaveToPay, openPlan, tauri } from "../shell"
 import type { Store } from "../store"
 import { Panel } from "./Panel"
+import { endDay } from "./PlanEnd"
 import { Row } from "./Preferences"
 import { Tick } from "./Tick"
 
 const b = t.billing
 const euros = (cents: number) => new Intl.NumberFormat(locale, { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
-const dayOf = (time: string) => format(time.slice(0, 10), { day: "numeric", month: "long", year: "numeric" })
 const problemOf = (failure: Failure) => (failure === "provider" ? b.away : failure === "invalid" ? b.addressWrong : failure === "stale" ? b.stale : failure === "tooMany" ? b.tooMany : b.failed)
 const kindOf = (error: unknown): Failure => (error instanceof ApiError ? error.kind : "unavailable")
 const popup = "popup fixed inset-0 z-40 m-auto h-fit max-h-[calc(100dvh-2rem)] w-105 max-w-[calc(100vw-2rem)] overflow-y-auto p-5"
@@ -105,7 +105,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
         <Panel title={b.title} text={`${name}, ${total(bought.interval, bought.seats)}`}>
           <div className="px-5 py-1 phone:px-4">
             {bought.failed && <p role="alert" className="border-b border-line py-3 text-danger">{b.unpaid}</p>}
-            <Row title={bought.ending ? b.endsOn(dayOf(bought.until)) : b.nextOn(dayOf(bought.until))} text={bought.ending ? b.endsText : offer === "team" ? b.seatsText : undefined}>
+            <Row title={bought.ending ? b.endsOn(endDay(bought.until)) : b.nextOn(endDay(bought.until))} text={bought.ending ? b.endsText : offer === "team" ? b.seatsText : undefined}>
               {bought.ending
                 ? <button type="button" disabled={busy} onClick={() => void act({ action: "resume" })} className="button bg-side">{b.resume}</button>
                 : <button type="button" disabled={busy} onClick={() => setAsking("cancel")} className="button bg-side">{b.cancel}</button>}
@@ -114,7 +114,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
           </div>
         </Panel>
       ) : (view.sells || view.trial || view.canTry) && (
-        <Panel title={name} text={view.trial ? b.tryingUntil(dayOf(view.trial)) : view.trialOver ? b.tryingOver : offer === "team" ? b.teamText : b.proText}>
+        <Panel title={name} text={view.trial ? b.tryingUntil(endDay(view.trial)) : view.trialOver ? b.tryingOver : offer === "team" ? b.teamText : b.proText}>
           <div className="px-5 py-1 phone:px-4">
             {view.sells && (
               <Row title={total(interval, people)} text={b.net}>
@@ -137,7 +137,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
       <Ask open={asking === "buy"} title={b.buy(name)} text={`${total(interval, people)}. ${b.net}`} onClose={() => setAsking(undefined)}>
         <BuyForm email={email} busy={busy} onBuy={(address) => run({ action: "buy", interval, address, business: true })} />
       </Ask>
-      <Ask open={asking === "cancel"} title={b.cancelTitle(name)} text={bought ? b.cancelText(dayOf(bought.until)) : ""} onClose={() => setAsking(undefined)}>
+      <Ask open={asking === "cancel"} title={b.cancelTitle(name)} text={bought ? b.cancelText(endDay(bought.until)) : ""} onClose={() => setAsking(undefined)}>
         <div className="flex justify-end gap-1.5">
           <DialogClose className="button">{b.keep}</DialogClose>
           <button type="button" disabled={busy} onClick={() => void act({ action: "cancel" }).then(() => setAsking(undefined))} className="button primary">{b.cancel}</button>

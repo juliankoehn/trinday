@@ -307,6 +307,40 @@ async fn whoever_was_there_before_the_plans_can_try_them() {
 }
 
 #[tokio::test]
+async fn one_without_a_calendar_takes_no_room() {
+    let (_turn, api, _, tokens) = open(1).await;
+    let mut host = Host::open(&api, &tokens[0]).await;
+    host.user.trial(LATER).await;
+    let id = Uuid::new_v4().to_string();
+    let one = json!({ "id": id, "name": "K", "color": "blue", "visible": true, "version": 0 });
+    assert_eq!(host.user.change(json!({ "calendars": { "upsert": [one] } })).await.0, 200);
+    let short = another(&host, "short", json!({}));
+    host.ask(save(&short)).await;
+    host.save(json!({ "calendarId": id })).await;
+    host.user.force(&format!("update calendar set read_only = true where id = '{id}'")).await;
+    host.user.trial(OVER).await;
+    assert_eq!(page(&api, &host.handle).await, ["short"]);
+    let plan = host.user.plan().await;
+    assert_eq!((&plan["fits"], &plan["paused"]["offers"]), (&json!([short["id"]]), &json!([])));
+}
+
+#[tokio::test]
+async fn nothing_is_left_of_whoever_is_gone() {
+    let (_turn, api, service, tokens) = open(1).await;
+    let user = User::open(&api, &tokens[0]).await;
+    user.trial(OVER).await;
+    service.end_due().await.unwrap();
+    let store = PgStore::connect(&database(), master()).await.unwrap();
+    let id: Uuid = sqlx::query("select id from app_user where subject = $1").bind(&tokens[0]).fetch_one(store.pool()).await.unwrap().get(0);
+    let seen = async || sqlx::query("select 1 from plan_seen where owner_id = $1 union all select 1 from plan_look where owner_id = $1").bind(id).fetch_all(store.pool()).await.unwrap().len();
+    assert_eq!(seen().await, 1);
+    let (status, body) = user.at("DELETE", "account", None).await;
+    assert_eq!(status, 200, "{body}");
+    service.end_due().await.unwrap();
+    assert_eq!(seen().await, 0);
+}
+
+#[tokio::test]
 async fn nobody_chooses_for_someone_else() {
     let (_turn, api, _, tokens) = open(2).await;
     let host = Host::open(&api, &tokens[0]).await;

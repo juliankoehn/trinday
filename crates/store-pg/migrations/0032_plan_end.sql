@@ -78,3 +78,14 @@ begin
   return null;
 end $$;
 create trigger looked_at after insert or delete on membership for each row execute function team_joined();
+
+-- Nothing of whoever is gone stays behind.
+create function forget_plan() returns trigger language plpgsql as $$
+begin
+  delete from plan_look where owner_id = old.id;
+  delete from plan_seen where owner_id = old.id;
+  delete from plan_note where owner_id = old.id or reader_id = old.id;
+  return null;
+end $$;
+create trigger forgotten after delete on app_user for each row execute function forget_plan();
+create trigger forgotten after delete on workspace for each row execute function forget_plan();

@@ -484,5 +484,6 @@ describe("the page of a team", () => {
     const load = async () => ({ name: "Studio Nord", offer: { ...offer, travel: undefined }, slots: [], nobody: true })
     render(<Picker load={load} onStart={() => {}} onBack={() => {}} />)
     expect(await screen.findByText(w.nobody)).toBeTruthy()
+    expect(screen.queryByRole("combobox")).toBeNull()
   })
 })

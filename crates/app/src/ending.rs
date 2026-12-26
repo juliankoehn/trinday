@@ -104,12 +104,16 @@ fn outcome(seen: Seen, term: Term, pauses: bool, now: DateTime<Utc>) -> Outcome 
         if now < until - NOTICE {
             next.again = Some(until - NOTICE);
         } else {
-            next.again = Some(until);
-            if seen.told != Some(until) {
+            // Something to pause can still be added.
+            next.again = Some(until.min(now + TimeDelta::days(1)));
+            if pauses && seen.told != Some(until) {
                 next.seen.told = Some(until);
-                next.note = pauses.then_some(Kind::Soon(until));
+                next.note = Some(Kind::Soon(until));
             }
         }
+    } else if paid {
+        // The payment service may never say that it is over.
+        next.again = Some(now + TimeDelta::days(1));
     }
     // The payment service has written about a failed payment already.
     if !paid && seen.paid && !seen.failed && pauses {
@@ -142,8 +146,6 @@ pub trait EndingStore: Send + Sync + 'static {
     /// Keeps what came of it and plans the mails, all at once. Nothing is left without an outcome.
     fn looked(&self, look: &Look, outcome: Option<&Outcome>, readers: &[Uuid]) -> impl Future<Output = Result<(), Error>> + Send;
     fn look_later(&self, look: &Look, pause: Duration) -> impl Future<Output = Result<(), Error>> + Send;
-    /// For a server without plans.
-    fn forget_looks(&self) -> impl Future<Output = Result<(), Error>> + Send;
     fn notes_due(&self, lease: Duration, most: i64) -> impl Future<Output = Result<Vec<Note>, Error>> + Send;
     fn reader(&self, note: &Note) -> impl Future<Output = Result<Option<Reader>, Error>> + Send;
     fn note_done(&self, note: &Note) -> impl Future<Output = Result<(), Error>> + Send;
@@ -177,7 +179,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// Looks at every plan that changed or is about to end.
     pub async fn end_due(&self) -> Result<(), Error> {
         if !self.plans {
-            return self.store.forget_looks().await;
+            // They wait for when there are plans again.
+            return Ok(());
         }
         loop {
             let looks = self.store.looks_due(20).await?;
@@ -216,6 +219,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
 
     /// Mails about the end of plans.
     pub async fn note_due(&self, post: &impl Post, site: &str) -> Result<(), Error> {
+        if !self.plans {
+            return Ok(());
+        }
         for note in self.store.notes_due(LEASE, 10).await? {
             let sent = match self.note(&note, site).await {
                 Ok(Some(_)) if !self.letters.all.has_room(&()) => Err(Unsent::Later),

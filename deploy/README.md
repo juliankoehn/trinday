@@ -58,7 +58,7 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
 
    3. In the billing settings of Stripe, have subscriptions cancelled once all attempts to collect a payment have failed, and have Stripe send its mails about failed payments.
 
-   Do not switch plans on for real customers yet: when a trial or a plan ends, booking pages that need it still stay open.
+   The first start with plans gives everyone who has an account already the usual 14 days to try them. When a trial or a plan ends, what needs it pauses: nothing is deleted, and appointments that were booked stay. To give an account a plan for good, set `workspace.plan` to `pro` or `team` in the database.
 
    Prices, VAT and the customer portal are set up by the server with the first purchase.
 

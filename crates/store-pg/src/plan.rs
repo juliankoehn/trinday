@@ -1,9 +1,10 @@
 use app::plan::{Choice, Copy, PlanStore};
 use app::{Access, Error};
+use domain::Offer;
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::{PgStore, hide};
+use crate::{PgStore, booking, hide};
 
 impl PlanStore for PgStore {
     async fn choice(&self, access: Access) -> Result<Choice, Error> {
@@ -23,6 +24,11 @@ impl PlanStore for PgStore {
         let save = save.bind(access.workspace_id()).bind(offer).bind(copy.map(|copy| copy.source)).bind(copy.map(|copy| copy.target));
         save.execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
+    }
+
+    async fn offers(&self, access: Access) -> Result<Vec<Offer>, Error> {
+        let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
+        booking::offers(&mut tx, access.workspace_id(), true).await
     }
 
     async fn copies(&self, access: Access) -> Result<Vec<Copy>, Error> {

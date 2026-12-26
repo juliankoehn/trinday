@@ -67,6 +67,8 @@ pub trait PlanStore: Send + Sync + 'static {
     fn choice(&self, access: Access) -> impl Future<Output = Result<Choice, Error>> + Send;
     /// Replaces what is given and leaves the other as it is.
     fn keep(&self, access: Access, choice: Choice) -> impl Future<Output = Result<(), Error>> + Send;
+    /// As guests meet them: without a calendar when it cannot be written to.
+    fn offers(&self, access: Access) -> impl Future<Output = Result<Vec<Offer>, Error>> + Send;
     /// In the order people see them.
     fn copies(&self, access: Access) -> impl Future<Output = Result<Vec<Copy>, Error>> + Send;
 }
@@ -79,7 +81,7 @@ fn open_copies(set: Set, copies: &[Copy], chosen: Option<Copy>) -> HashSet<(Uuid
 fn paused(set: Set, offers: &[Offer], copies: &[Copy], choice: Choice) -> Paused {
     let (open, going) = (set.open_offers(offers, choice.offer), open_copies(set, copies, choice.copy));
     Paused {
-        offers: offers.iter().filter(|offer| offer.active && !open.contains(&offer.id)).map(|offer| offer.id).collect(),
+        offers: offers.iter().filter(|offer| offer.active && offer.calendar_id.is_some() && !open.contains(&offer.id)).map(|offer| offer.id).collect(),
         copies: copies.iter().filter(|copy| !going.contains(&(copy.source, copy.target))).copied().collect(),
     }
 }
@@ -100,8 +102,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
         let term = self.store.term(access).await?;
         let (set, free) = (term.plan.set(), Plan::Personal.set());
-        let (offers, copies, choice) = (self.store.booking_setup(access).await?.offers, self.store.copies(access).await?, self.store.choice(access).await?);
-        let fits = offers.iter().filter(|offer| offer.active && free.missing(offer).is_empty()).map(|offer| offer.id).collect();
+        let (offers, copies, choice) = (self.store.offers(access).await?, self.store.copies(access).await?, self.store.choice(access).await?);
+        let fits = offers.iter().filter(|offer| offer.active && offer.calendar_id.is_some() && free.missing(offer).is_empty()).map(|offer| offer.id).collect();
         Ok(Included { plan: Some(term.plan), set, until: term.until, paused: paused(set, &offers, &copies, choice), pausing: paused(free, &offers, &copies, choice), fits })
     }
 
@@ -139,7 +141,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         if set == Set::FULL {
             return Ok(Paused::default());
         }
-        let (offers, copies) = (self.store.booking_setup(access).await?.offers, self.store.copies(access).await?);
+        let (offers, copies) = (self.store.offers(access).await?, self.store.copies(access).await?);
         Ok(paused(set, &offers, &copies, self.store.choice(access).await?))
     }
 
@@ -179,7 +181,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Err(Error::Plan);
         }
         if let Some(most) = set.offers {
-            let offers = self.store.booking_setup(access).await?.offers;
+            let offers = self.store.offers(access).await?;
             // One that is on already takes no more room, whether it is the one that goes on or not.
             let is_on = offers.iter().any(|known| known.active && known.id == offer.id);
             if !is_on && set.open_offers(&offers, None).len() >= most.into() {

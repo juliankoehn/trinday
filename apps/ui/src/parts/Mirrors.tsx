@@ -75,8 +75,10 @@ export function Mirrors({ state, store, onConnect, included, onPlan, onMessage }
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-3 phone:flex-col phone:items-end phone:gap-1.5">
-                    {isPaused(source.id, target.id) && <PausedBadge />}
-                    <span className="flex items-center gap-1.5 rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{color && <span role="img" aria-label={t.colors[color as keyof typeof t.colors]} title={t.mirrorColor} data-color={color} className="size-2 rounded-full bg-(--tone)" />}{titled ? t.mirrorTitled : t.mirrorBusy}</span>
+                    <span className="flex flex-col items-end gap-1">
+                      <span className="flex items-center gap-1.5 rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{color && <span role="img" aria-label={t.colors[color as keyof typeof t.colors]} title={t.mirrorColor} data-color={color} className="size-2 rounded-full bg-(--tone)" />}{titled ? t.mirrorTitled : t.mirrorBusy}</span>
+                      {isPaused(source.id, target.id) && <PausedBadge />}
+                    </span>
                     <button type="button" disabled={!online} aria-label={`${t.edit}: ${name}`} title={t.edit} onClick={(event) => open({ source: source.id, target: target.id, titled, color }, event.currentTarget)} className="icon-button"><Icon name="edit" /></button>
                   </div>
                 </li>

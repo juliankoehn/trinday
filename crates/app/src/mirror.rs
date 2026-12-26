@@ -62,16 +62,16 @@ pub struct Reflection {
     pub lang: Option<Lang>,
     /// By the calendar they come from.
     pub looks: HashMap<Uuid, Look>,
+    /// Calendars that are not copied without a plan.
+    pub paused: HashSet<Uuid>,
     pub events: Vec<Event>,
     pub copies: Vec<Event>,
 }
 
 impl Reflection {
-    /// As if nothing else had ever been copied there.
-    fn keep(&mut self, goes_on: impl Fn(Uuid, Uuid) -> bool) {
-        self.looks.retain(|source, _| goes_on(*source, self.target));
-        self.events.retain(|event| self.looks.contains_key(&event.calendar_id));
-        self.ended = self.looks.is_empty();
+    /// Copies of the others go, except those that are over: they are history, and would not come back with the next plan.
+    fn pause(&mut self, goes_on: impl Fn(Uuid, Uuid) -> bool) {
+        self.paused = self.events.iter().map(|event| event.calendar_id).filter(|source| !goes_on(*source, self.target)).collect();
     }
 }
 
@@ -119,7 +119,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             let going = self.going(access).await?;
             for mut reflection in self.store.reflections(access).await? {
                 if let Some(going) = &going {
-                    reflection.keep(|source, target| going.contains(&(source, target)));
+                    reflection.pause(|source, target| going.contains(&(source, target)));
                 }
                 compare(reflection, Utc::now(), &mut upsert, &mut delete);
             }
@@ -164,7 +164,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 }
 
-fn compare(Reflection { target, ended, lang, looks, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
+fn compare(Reflection { target, ended, lang, looks, paused, events, copies }: Reflection, now: DateTime<Utc>, upsert: &mut Vec<Event>, delete: &mut Vec<Versioned>) {
     // Whole days, or a copy would be missing or too much depending on the time of day.
     let until = (now + AHEAD).date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
     let lang = lang.or_else(|| Lang::try_from(FIRST_LANG.to_owned()).ok()).unwrap_or_default();
@@ -174,7 +174,7 @@ fn compare(Reflection { target, ended, lang, looks, events, copies }: Reflection
     let mut wanted: HashMap<When, HashMap<Text, Option<String>>> = HashMap::new();
     let mut untitled: HashMap<When, Option<String>> = HashMap::new();
     // An event nobody can read is not shown either.
-    for event in events.iter().filter(|_| !ended) {
+    for event in events.iter().filter(|event| !ended && !paused.contains(&event.calendar_id)) {
         let Look { name, color } = look(event);
         for (when, title) in busy_with_title(event, now, until).unwrap_or_default() {
             let titles = wanted.entry(when.clone()).or_default();
@@ -276,7 +276,7 @@ mod tests {
     /// The titles that are written, and how many copies go.
     fn compared(titled: &[Uuid], events: Vec<Event>, copies: Vec<Event>) -> (Vec<String>, usize) {
         let (mut upsert, mut delete) = (vec![], vec![]);
-        let reflection = Reflection { target: WORK, ended: false, lang: None, looks: titled.iter().map(|id| (*id, Look { name: Some("Familie".into()), color: None })).collect(), events, copies };
+        let reflection = Reflection { target: WORK, ended: false, lang: None, paused: HashSet::new(), looks: titled.iter().map(|id| (*id, Look { name: Some("Familie".into()), color: None })).collect(), events, copies };
         compare(reflection, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
         (upsert.iter().map(|copy| copy.details.title.expose().to_owned()).collect(), delete.len())
     }
@@ -304,11 +304,24 @@ mod tests {
     }
 
     #[test]
+    fn what_pauses_goes_except_what_is_over() {
+        let (mut upsert, mut delete) = (vec![], vec![]);
+        let looks = HashMap::from([(FAMILY, Look { name: Some("Familie".into()), color: None })]);
+        let (over, soon) = (at(12, "[Familie] Elternabend"), at(20, "[Familie] Theater"));
+        let gone = soon.id;
+        let mut reflection = Reflection { target: WORK, ended: false, lang: None, paused: HashSet::new(), looks, events: vec![event(FAMILY, 12, "Elternabend"), event(FAMILY, 20, "Theater")], copies: vec![over, soon] };
+        reflection.pause(|_, _| false);
+        compare(reflection, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
+        assert!(upsert.is_empty());
+        assert_eq!(delete.iter().map(|copy| copy.id).collect::<Vec<_>>(), [gone]);
+    }
+
+    #[test]
     fn copies_take_the_language_of_the_user() {
         let compared = |lang: &str, copies: Vec<Event>| {
             let (mut upsert, mut delete) = (vec![], vec![]);
             let lang = Some(Lang::try_from(lang.to_owned()).unwrap());
-            compare(Reflection { target: WORK, ended: false, lang, looks: HashMap::new(), events: vec![event(HOME, 20, "Therapie")], copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
+            compare(Reflection { target: WORK, ended: false, lang, paused: HashSet::new(), looks: HashMap::new(), events: vec![event(HOME, 20, "Therapie")], copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
             assert!(delete.is_empty());
             upsert
         };
@@ -330,7 +343,7 @@ mod tests {
             let looks = HashMap::from([(FAMILY, Look { name: None, color: Some(color.into()) })]);
             // The first one has no colour to give.
             let events = vec![event(HOME, 20, "Therapie"), event(FAMILY, 20, "Elternabend"), event(FAMILY, 12, "Elternabend")];
-            compare(Reflection { target: WORK, ended: false, lang: None, looks, events, copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
+            compare(Reflection { target: WORK, ended: false, lang: None, paused: HashSet::new(), looks, events, copies }, "2027-01-15T00:00:00Z".parse().unwrap(), &mut upsert, &mut delete);
             assert!(delete.is_empty());
             upsert
         };

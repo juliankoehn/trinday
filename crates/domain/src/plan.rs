@@ -106,9 +106,9 @@ impl Set {
     }
 
     /// Those guests can book. The others pause until there is a plan again. `chosen` is the one the user wants to keep, and without
-    /// a choice that can stay it is the first.
+    /// a choice that can stay it is the first. One without a calendar cannot be booked, so it takes no room.
     pub fn open_offers(&self, offers: &[Offer], chosen: Option<Uuid>) -> HashSet<Uuid> {
-        let mut fit: Vec<Uuid> = offers.iter().filter(|offer| offer.active && self.missing(offer).is_empty()).map(|offer| offer.id).collect();
+        let mut fit: Vec<Uuid> = offers.iter().filter(|offer| offer.active && offer.calendar_id.is_some() && self.missing(offer).is_empty()).map(|offer| offer.id).collect();
         fit.sort_by_key(|id| Some(*id) != chosen);
         fit.truncate(self.offers.map_or(usize::MAX, Into::into));
         fit.into_iter().collect()
