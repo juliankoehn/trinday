@@ -36,6 +36,7 @@ impl Step {
             undelivered: false,
             answer: None,
             said: Text::default(),
+            companions: vec![],
             ..lead.clone()
         };
         let event = if booking.status == Status::Accepted { Some(able.ledger.event_for(offer, &booking)?) } else { None };

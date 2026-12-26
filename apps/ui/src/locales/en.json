@@ -1269,7 +1269,8 @@
       "paused": "Nobody can make new bookings with the team right now, because its plan has ended.",
       "pausing": "The plan of the team ends on {day}. After that nobody can make new bookings.",
       "pausedText": "Agreed appointments and all settings stay.",
-      "pausedMember": "Agreed appointments stay. The administrators can change the plan."
+      "pausedMember": "Agreed appointments stay. The administrators can change the plan.",
+      "theTeam": "From the team"
     },
     "pausedNeeds": "Guests cannot book it right now. Needs a plan: {what}",
     "pausedOther": "Guests cannot book it right now. Without a plan only one booking type goes on.",
@@ -1277,7 +1278,28 @@
     "simplify": "Offer it without these",
     "simplifyTitle": "Offer “{title}” without these?",
     "simplifyText": "This is removed from the booking type: {what}. It then replaces the one that goes on right now. With a new plan you have to set it up again.",
-    "simplifyYes": "Remove and offer"
+    "simplifyYes": "Remove and offer",
+    "companions": "Further participants",
+    "companionsText": "The guest enters their names and email addresses when booking. Once the appointment is accepted, each of them gets an invitation.",
+    "upTo": "Up to {n}",
+    "addCompanion": "Add participant",
+    "nameOf": "Name of participant {n}",
+    "emailOf": "Email of participant {n}",
+    "removeCompanion": "Remove participant {n}",
+    "companionName": "Please enter a name for every participant.",
+    "companionTwice": "Each email address can only be used once.",
+    "reached": {
+      "accepted": "accepted",
+      "tentative": "maybe",
+      "declined": "declined",
+      "open": "no answer yet",
+      "lost": "email does not arrive"
+    },
+    "andMore": "+ {n} more",
+    "yes": "Yes",
+    "place": "Place",
+    "why": "Reason",
+    "companionLost": "Emails to one participant do not arrive."
   },
   "catalog": {
     "icloud": {

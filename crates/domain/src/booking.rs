@@ -82,6 +82,9 @@ pub struct Offer {
     pub notes: Ask,
     #[serde(default)]
     pub questions: Vec<Question>,
+    /// How many others the visitor may bring. Left out when there are none, so that older versions can read it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub companions: u8,
     /// What the event is called in the calendar of the user. Empty for the usual name.
     #[serde(default)]
     pub event_title: Text,
@@ -203,6 +206,16 @@ pub struct Choices {
     pub detail: Text,
     #[serde(default)]
     pub answers: BTreeMap<Uuid, Vec<Text>>,
+    #[serde(default)]
+    pub companions: Vec<Companion>,
+}
+
+/// Someone the visitor brings. They get an invitation of their own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Companion {
+    pub name: Text,
+    pub email: Text,
 }
 
 /// What `Choices` come to.
@@ -214,6 +227,7 @@ pub struct Agreed {
     /// A stranger wrote the location, so it must not go into mail to them.
     pub by_guest: bool,
     pub answers: Vec<Answered>,
+    pub companions: Vec<Companion>,
 }
 
 /// What someone who books says about themselves.
@@ -228,6 +242,9 @@ pub struct Visitor {
     /// What they read the page in.
     #[serde(default)]
     pub lang: Lang,
+    /// Only what the offer agreed to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companions: Vec<Companion>,
 }
 
 /// The tag of a language, such as `de` or `pt-BR`. Whether there are texts for it is decided where they are needed.
@@ -260,6 +277,13 @@ impl From<Lang> for String {
 /// Lower-case letters, digits and single hyphens in between.
 pub fn valid_slug(slug: &str) -> bool {
     slug.len() <= 60 && slug.split('-').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+}
+
+/// More would let strangers send mail to a crowd.
+const MOST_COMPANIONS: u8 = 10;
+
+fn is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 fn length(text: &Text) -> usize {
@@ -295,6 +319,7 @@ impl Offer {
             && self.reminders.len() <= 5
             && self.reminders.iter().all(|minutes| (15..=30 * 24 * 60).contains(minutes))
             && self.reminders.iter().collect::<BTreeSet<_>>().len() == self.reminders.len()
+            && self.companions <= MOST_COMPANIONS
             && self.lengths.len() <= 12
             && self.lengths.iter().all(|minutes| (5..=DAY).contains(minutes))
             && (self.lengths.is_empty() || self.lengths.contains(&self.minutes));
@@ -364,11 +389,16 @@ impl Offer {
             size += answer.chars().count();
             answers.push(Answered { question: question.label.clone(), answer: answer.as_str().into() });
         }
+        let companions = choices.companions.iter().map(Companion::checked).collect::<Result<Vec<_>, _>>()?;
+        if companions.len() > self.companions.into() || companions.iter().map(|one| one.email.expose()).collect::<BTreeSet<_>>().len() != companions.len() {
+            return Err(Error::InvalidGuest);
+        }
+        size += companions.iter().map(|one| length(&one.name) + length(&one.email) + 3).sum::<usize>();
         // It all has to fit into the notes of an event.
         if size > 10_000 {
             return Err(Error::TooLong);
         }
-        Ok(Agreed { minutes, location, call, by_guest, answers })
+        Ok(Agreed { minutes, location, call, by_guest, answers, companions })
     }
 }
 
@@ -403,21 +433,32 @@ fn is_phone(text: &str) -> bool {
     text.len() <= 40 && text.bytes().filter(u8::is_ascii_digit).count() >= 5 && text.bytes().all(|b| b.is_ascii_digit() || b"+ ()/-.".contains(&b))
 }
 
+/// Both as they are kept.
+fn person(name: &Text, email: &Text) -> Result<(Text, Text), Error> {
+    let (name, email) = (name.expose().trim(), email.expose().trim().to_lowercase());
+    if name.is_empty() || name.chars().any(char::is_control) || !valid_email(&email) {
+        return Err(Error::InvalidGuest);
+    }
+    if name.chars().count() > 100 { Err(Error::TooLong) } else { Ok((name.into(), email.as_str().into())) }
+}
+
+impl Companion {
+    fn checked(&self) -> Result<Self, Error> {
+        person(&self.name, &self.email).map(|(name, email)| Self { name, email })
+    }
+}
+
 impl Visitor {
     /// As it is kept, or why it cannot be.
     pub fn checked(self) -> Result<Self, Error> {
-        let name = self.name.expose().trim();
-        let email = self.email.expose().trim().to_lowercase();
-        if name.is_empty() || name.chars().any(char::is_control) || !valid_email(&email) {
-            return Err(Error::InvalidGuest);
-        }
-        if name.chars().count() > 100 || length(&self.notes) > 2000 || self.notes.expose().contains('\0') {
+        let (name, email) = person(&self.name, &self.email)?;
+        if length(&self.notes) > 2000 || self.notes.expose().contains('\0') {
             return Err(Error::TooLong);
         }
         if !valid_zone(&self.tz) {
             return Err(Error::UnknownZone);
         }
-        Ok(Self { name: name.into(), email: email.as_str().into(), notes: self.notes.expose().trim().into(), ..self })
+        Ok(Self { name, email, notes: self.notes.expose().trim().into(), ..self })
     }
 }
 

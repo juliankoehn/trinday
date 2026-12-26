@@ -281,7 +281,7 @@ impl TurnStore for PgStore {
     async fn pass(&self, from: Visit, to: Visit, key: Option<&str>, Entry { booking, event, gone, by, .. }: Entry<'_>, left: By) -> Result<(), Error> {
         let (old, new) = (from.workspace_id(), to.workspace_id());
         let mut tx = self.begin(from.user_id(), old).await?;
-        let row = sqlx::query("select secret, told, sequence, undelivered, said, unsaid, last_mail, key = sha256(convert_to($3, 'UTF8')) as held from booking where workspace_id = $1 and id = $2");
+        let row = sqlx::query("select secret, told, sequence, undelivered, companions, said, unsaid, last_mail, key = sha256(convert_to($3, 'UTF8')) as held from booking where workspace_id = $1 and id = $2");
         let kept = match key {
             Some(key) => key.to_owned(),
             None => {
@@ -303,7 +303,7 @@ impl TurnStore for PgStore {
         let job = sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2 returning remind_at").bind(old).bind(booking.id).fetch_optional(&mut *tx).await.map_err(hide)?;
         let remind_at = job.and_then(|job| job.get::<Option<DateTime<Utc>>, _>(0));
         let leave = sqlx::query(
-            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, lead_id = null, unsaid = ''
+            "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, lead_id = null, unsaid = '', companions = '[]'
              where workspace_id = $1 and id = $2",
         );
         leave.bind(old).bind(booking.id).bind(note).bind(nobodys).bind(booking.host_name.expose()).bind(left == By::Guest).bind(left == By::Team).execute(&mut *tx).await.map_err(hide)?;
@@ -321,14 +321,14 @@ impl TurnStore for PgStore {
         still_in(&mut tx, booking, to).await?;
         let secret = seal(&self.user_key(&mut tx, to.user_id()).await?, booking.id.as_bytes(), key.as_bytes())?;
         let take = sqlx::query(
-            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, told, sequence, undelivered, said, unsaid, last_mail, by_team, lead_id)
-             values ($1, $2, $3, '', $4, $5, $6, $7, $8, $25, sha256(convert_to($9, 'UTF8')), $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $26, $27)",
+            "insert into booking (workspace_id, id, status, reason, starts_at, ends_at, event_id, title, visitor, by_guest, key, secret, place, place_by_guest, answers, call, team_id, team_offer_id, user_id, host_name, told, sequence, undelivered, said, unsaid, last_mail, by_team, lead_id, companions)
+             values ($1, $2, $3, '', $4, $5, $6, $7, $8, $25, sha256(convert_to($9, 'UTF8')), $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $26, $27, $28)",
         );
         let take = take.bind(new).bind(booking.id).bind(status_word(booking.status)).bind(booking.start).bind(booking.end).bind(booking.event_id).bind(booking.title.expose()).bind(Json(&booking.visitor)).bind(key).bind(secret);
         let take = take.bind(booking.place.expose()).bind(booking.place_by_guest).bind(Json(&booking.answers)).bind(booking.call.map(Call::name)).bind(booking.team_id).bind(booking.offer_id).bind(to.user_id()).bind(booking.host_name.expose());
         // Older versions did not note whom the guest was told about.
         let told = row.get::<Option<Json<Told>>, _>("told").map(|Json(told)| Json(Told { host: told.host.or(Some(from.user_id())), ..told }));
-        let take = take.bind(told).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team).bind(booking.lead_id);
+        let take = take.bind(told).bind(row.get::<i32, _>("sequence")).bind(row.get::<bool, _>("undelivered")).bind(row.get::<String, _>("said")).bind(row.get::<String, _>("unsaid")).bind(row.get::<Option<String>, _>("last_mail")).bind(by == By::Guest).bind(by == By::Team).bind(booking.lead_id).bind(row.get::<sqlx::types::JsonValue, _>("companions"));
         take.execute(&mut *tx).await.map_err(hide)?;
         if let Some(event) = event {
             write_event(&mut tx, new, event).await?;

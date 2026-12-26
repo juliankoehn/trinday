@@ -105,7 +105,7 @@ fn reply(booking: Uuid, answer: &str, from: &str) -> String {
     format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:{booking}@trinday\r\nSEQUENCE:1\r\nATTENDEE;PARTSTAT={answer}:mailto:{from}\r\nCOMMENT:Leider krank\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
 }
 fn answer(booking: Uuid) -> Incoming {
-    Incoming { id: None, from: GUEST.into(), about: vec![booking], automatic: false, bounce: false, calendar: None, text: String::new() }
+    Incoming { id: None, from: GUEST.into(), about: vec![booking], companion: None, automatic: false, bounce: false, calendar: None, text: String::new() }
 }
 
 #[tokio::test]
@@ -863,6 +863,18 @@ async fn trouble_with_the_mail_service_loses_nothing() {
 }
 
 #[tokio::test]
+async fn a_reminder_does_not_wait_for_the_trouble_with_another_mail() {
+    let world = World::new().await;
+    let host = world.open().await;
+    host.book("10:00").await;
+    world.out.fault.store(1, Ordering::Relaxed);
+    sqlx::query("update booking_job set due_at = now(), failures = 8, remind_at = now() + interval '5 minutes'").execute(world.store.pool()).await.unwrap();
+    world.sent().await;
+    let (tried, in_time): (i32, bool) = sqlx::query_as("select failures, due_at = remind_at from booking_job").fetch_one(world.store.pool()).await.unwrap();
+    assert_eq!((tried, in_time), (9, true));
+}
+
+#[tokio::test]
 async fn words_wait_for_the_mail_service_and_come_once() {
     let world = World::new().await;
     let host = world.open().await;
@@ -883,6 +895,52 @@ async fn words_wait_for_the_mail_service_and_come_once() {
     assert!(own[0].text.contains("Erstens\n\nZweitens") && own[0].text.matches("Erstens").count() == 1, "{}", own[0].text);
     assert!(world.receive(mail("b@x", "Zweitens")).await);
     assert_eq!(world.sent().await.1.len(), 0);
+}
+
+#[tokio::test]
+async fn others_the_guest_brings_are_kept_with_the_booking() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    let kim = json!({ "name": "Kim", "email": "Kim@Example.com" });
+    assert_eq!(host.choose("10:00", json!({ "companions": [kim] })).await.0, 422, "nobody offered that");
+    host.save(json!({ "companions": 2, "confirm": true })).await;
+    assert_eq!(host.choose("10:00", json!({ "companions": [{ "name": "Ich", "email": GUEST }] })).await.0, 422, "the guest is there anyway");
+    let (status, booked) = host.choose("10:00", json!({ "companions": [kim, { "name": "Bo", "email": "bo@example.com" }] })).await;
+    assert_eq!((status.as_u16(), &booked["ticket"]["visitor"]["companions"][0]["email"]), (200, &json!("kim@example.com")));
+    let (guest, own) = world.sent().await;
+    assert_eq!(guest.len(), 1);
+    assert!(own[0].text.contains("Weitere Teilnehmer: Kim (kim@example.com)"), "{}", own[0].text);
+    host.ask(json!({ "action": "accept", "id": booked["ticket"]["id"] })).await;
+    assert_eq!(world.sent().await.0.len(), 3);
+    assert!(host.events().await[0]["notes"].as_str().unwrap().contains("Kim, kim@example.com"));
+    let booking = id(&booked["ticket"]);
+    assert!(world.receive(Incoming { calendar: Some(reply(booking, "DECLINED", "kim@example.com")), from: "kim@example.com".into(), ..answer(booking) }).await);
+    let kept = host.bookings().await.remove(0);
+    assert_eq!((&kept["status"], &kept["companions"][0]), (&json!("accepted"), &json!({ "email": "kim@example.com", "undelivered": false, "answer": "declined" })));
+}
+
+#[tokio::test]
+async fn others_the_guest_brings_stay_when_someone_else_takes_over() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    crew.save(json!({ "companions": 1 }), json!({ "everyone": false, "hosts": [{ "id": crew.ids[1] }] })).await;
+    let visitor = json!({ "name": "Gast", "email": GUEST, "notes": "", "tz": "UTC" });
+    let body = json!({ "key": common::host::key(), "start": text(wednesday("09:00")), "visitor": visitor, "choices": { "companions": [{ "name": "Kim", "email": "kim@example.com" }] } });
+    let (status, booked) = common::send(crew.api, None, "POST", &format!("/api/pages/{}/talk", crew.handle), Some(body)).await;
+    assert_eq!(status, 200, "{booked}");
+    let kims = async || {
+        let (rest, own) = world.sent().await;
+        rest.into_iter().chain(own).filter(|letter| letter.to == "kim@example.com").collect::<Vec<_>>()
+    };
+    assert_eq!(kims().await.len(), 1);
+    crew.save(json!({}), json!({ "hosts": [{ "id": crew.ids[0] }, { "id": crew.ids[1] }] })).await;
+    assert_eq!(crew.command(0, json!({ "action": "handOver", "id": booked["ticket"]["id"], "to": crew.ids[0] })).await.0, 200);
+    let mails = kims().await;
+    let [mail] = &mails[..] else { panic!("{:?}", subjects(&mails)) };
+    let (method, invite) = ics(mail);
+    assert!(method == "REQUEST" && invite.contains("SEQUENCE:2\r\n") && mail.text.contains("Ada"), "{}", mail.text);
 }
 
 #[tokio::test]
@@ -937,7 +995,7 @@ async fn invites_by_mail() {
 
     // When it comes back, whoever invited them sees that.
     let id: Uuid = letter.id[..36].parse().unwrap();
-    let back = |about: Uuid| Incoming { id: None, from: "mailer-daemon@example.com".into(), about: vec![about], automatic: true, bounce: true, calendar: None, text: String::new() };
+    let back = |about: Uuid| Incoming { id: None, from: "mailer-daemon@example.com".into(), about: vec![about], companion: None, automatic: true, bounce: true, calendar: None, text: String::new() };
     assert_eq!(world.service.receive(back(Uuid::new_v4())).await, Ok(false));
     assert_eq!(world.service.receive(back(id)).await, Ok(true));
     assert_eq!(secrets().await, (0, true));

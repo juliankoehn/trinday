@@ -636,6 +636,7 @@
           "Booking pages",
           "Anyone who books an appointment gives their name, their email address and answers to the host’s questions, and an address for appointments in person. The person or team they book with receives these details, and they are part of the event in the host’s calendar.",
           "We send confirmations and changes by email. We process replies from guests to keep the appointment up to date.",
+          "If someone adds further participants when booking, we store their names and email addresses and send them the invitation and changes. The basis is the legitimate interest in informing everyone involved about the appointment (Art. 6(1)(f) GDPR).",
           "The details stay until the host deletes their account. The basis is the arrangement of the appointment (Art. 6(1)(b) GDPR). If a company uses the booking page, it is responsible for this data itself and we process it on its behalf."
         ],
         [

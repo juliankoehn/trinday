@@ -284,6 +284,9 @@ describe("teams", () => {
     api.free.b1 = { people: [{ id: "u1", name: "Ada" }] }
     const user = open(api, "/bookings/team/t1/list")
     // Not the one that is over, nor the one whose booking type is gone.
+    await user.click(await screen.findByRole("button", { name: /Gast b3/ }))
+    expect(screen.queryByRole("button", { name: w.team.handOver })).toBeNull()
+    await user.click(screen.getByRole("button", { name: /Gast b1/ }))
     await user.click(await screen.findByRole("button", { name: w.team.handOver }))
     const dialog = await screen.findByRole("dialog", { name: w.team.handOverTitle })
     expect((await within(dialog).findByRole("combobox", { name: w.team.takesOver })).textContent).toContain("Ada")
@@ -300,7 +303,8 @@ describe("teams", () => {
     api.free.b2 = { people: [{ id: "u3", name: "Cleo" }] }
     const user = open(api, "/bookings/team/t1/list")
     expect(await screen.findByText(w.team.with("Ada, Ben"))).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: w.team.handOver }))
+    await user.click(screen.getByRole("button", { name: /Gast b1/ }))
+    await user.click(await screen.findByRole("button", { name: w.team.handOver }))
     expect(await screen.findByText(w.team.nobodyFree)).toBeTruthy()
     await pick(user, w.team.givesAway, "Ben")
     const dialog = screen.getByRole("dialog")
@@ -312,7 +316,8 @@ describe("teams", () => {
   it("leave the answer to whoever leads", async () => {
     const api = await prepared("member")
     api.shared!.bookings = [booked("b2", "Ada", { status: "pending", leadId: "b1", mates: [{ id: "b1", hostId: "u2", host: "Ben" }] })]
-    open(api, "/bookings/team/t1/list")
+    const user = open(api, "/bookings/team/t1/list")
+    await user.click(await screen.findByRole("button", { name: /Gast b2/ }))
     expect(await screen.findByText(w.team.ledBy("Ben"))).toBeTruthy()
     expect(screen.queryByRole("button", { name: w.accept })).toBeNull()
     expect(screen.queryByRole("button", { name: w.decline })).toBeNull()
@@ -337,6 +342,7 @@ describe("teams", () => {
     const api = await prepared()
     api.shared!.bookings = [booked("b1", "Ben")]
     const user = open(api, "/bookings/team/t1/list")
+    await user.click(await screen.findByRole("button", { name: /Gast b1/ }))
     await user.click(await screen.findByRole("button", { name: w.team.handOver }))
     expect(await screen.findByText(w.team.nobodyFree)).toBeTruthy()
     expect(within(screen.getByRole("dialog")).queryByRole("button", { name: w.team.handOver })).toBeNull()

@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use app::Error;
 use app::booking::{By, Visit};
-use app::post::{Draft, Job, PostStore, Told};
+use app::post::{Draft, Heard, Job, PostStore, Told};
 use chrono::{DateTime, Utc};
-use domain::{Answer, Offer, When, moments};
+use domain::{Answer, Offer, Text, When, moments};
 use sqlx::Row;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::booking::{BOOKING, lang, to_booking};
+use crate::booking::{BOOKING, heard, lang, to_booking};
 use crate::turns::{face_from, sender_from, shared_offer};
 use crate::vault::open;
 use crate::{PgStore, Tx, hide, text};
@@ -90,6 +90,7 @@ impl PostStore for PgStore {
             host_told: told("host_told"),
             sequence: row.get("sequence"),
             unsaid: text(&row, "unsaid").map_err(hide)?,
+            companions: heard(&row).map_err(hide)?,
             by: if row.get("by_guest") { By::Guest } else if row.get("by_team") { By::Team } else { By::Host },
             host,
             with,
@@ -109,6 +110,23 @@ impl PostStore for PgStore {
         let note = sqlx::query("update booking set told = $3, sequence = $4, undelivered = not $5, answer = null where workspace_id = $1 and id = $2");
         note.bind(visit.workspace_id()).bind(booking).bind(Json(told)).bind(sequence).bind(arrived).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
+    }
+
+    async fn told_companion(&self, visit: Visit, booking: Uuid, heard: &Heard) -> Result<(), Error> {
+        self.change_companions(visit, booking, |all| {
+            all.retain(|one| one.email != heard.email);
+            all.push(heard.clone());
+        })
+        .await
+    }
+
+    async fn companion_answered(&self, visit: Visit, booking: Uuid, email: &Text, answer: Option<Answer>) -> Result<(), Error> {
+        self.change_companions(visit, booking, |all| {
+            for one in all.iter_mut().filter(|one| one.email == *email) {
+                (one.undelivered, one.answer) = (answer.is_none(), answer);
+            }
+        })
+        .await
     }
 
     async fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> Result<(), Error> {
@@ -133,8 +151,9 @@ impl PostStore for PgStore {
         note.bind(job.visit.workspace_id()).bind(job.booking).bind(at).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
+    /// A reminder does not wait for the trouble with another mail.
     async fn letter_later(&self, job: &Job, pause: Duration) -> Result<(), Error> {
-        let later = sqlx::query("update booking_job set due_at = now() + $4 * interval '1 second', failures = failures + 1 where workspace_id = $1 and booking_id = $2 and due_at = $3");
+        let later = sqlx::query("update booking_job set due_at = least(now() + $4 * interval '1 second', case when remind_at > now() then remind_at end), failures = failures + 1 where workspace_id = $1 and booking_id = $2 and due_at = $3");
         later.bind(job.visit.workspace_id()).bind(job.booking).bind(job.until).bind(pause.as_secs() as i32).execute(&self.pool).await.map(drop).map_err(hide)
     }
 
@@ -194,6 +213,20 @@ impl PostStore for PgStore {
         let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
         let note = sqlx::query("update booking set unsaid = '' where workspace_id = $1 and id = $2 and unsaid = $3");
         note.bind(visit.workspace_id()).bind(booking).bind(words).execute(&mut *tx).await.map_err(hide)?;
+        tx.commit().await.map_err(hide)
+    }
+}
+
+impl PgStore {
+    async fn change_companions(&self, visit: Visit, booking: Uuid, change: impl FnOnce(&mut Vec<Heard>) + Send) -> Result<(), Error> {
+        let mut tx = self.begin(visit.user_id(), visit.workspace_id()).await?;
+        let find = sqlx::query("select companions from booking where workspace_id = $1 and id = $2 for update").bind(visit.workspace_id()).bind(booking);
+        // Someone else of the team can have it by now.
+        let Some(row) = find.fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(()) };
+        let mut all = heard(&row).map_err(hide)?;
+        change(&mut all);
+        let note = sqlx::query("update booking set companions = $3 where workspace_id = $1 and id = $2");
+        note.bind(visit.workspace_id()).bind(booking).bind(Json(&all)).execute(&mut *tx).await.map_err(hide)?;
         tx.commit().await.map_err(hide)
     }
 }

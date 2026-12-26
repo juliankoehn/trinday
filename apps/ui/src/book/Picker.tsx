@@ -1,7 +1,9 @@
 import { PLACE_SIGNS } from "../booking/places"
 import { Sign, type SignName } from "../parts/brands"
+import { Icon } from "../parts/icons"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { Choices, Place, Question, Shown, Visitor } from "../booking/api"
+import { flushSync } from "react-dom"
+import type { Choices, Companion, Place, Question, Shown, Visitor } from "../booking/api"
 import { hasPostcode } from "../booking/draft"
 import { inTz, longDay, w } from "../booking/words"
 import { formatTime, lang, locale } from "../i18n"
@@ -18,6 +20,7 @@ export const kindOf = (error: unknown): Trouble => (error instanceof PublicError
 
 const field = "h-10 w-full rounded-[9px] border border-edge/60 bg-paper px-3 focus-visible:border-ink focus-visible:outline-0 aria-invalid:border-danger"
 const isPhone = (text: string) => text.length <= 40 && /^[\d+ ()/.-]*$/.test(text) && text.replace(/\D/g, "").length >= 5
+const isEmail = (text: string) => /^\S+@\S+\.\S+$/.test(text.trim())
 const isNumber = (text: string) => /^[+-]?\d+([.,]\d+)?$/.test(text)
 
 /** What is wrong with an answer, if anything. */
@@ -74,6 +77,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const [nobody, setNobody] = useState(false)
   const [privacy, setPrivacy] = useState<string>()
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
+  const [companions, setCompanions] = useState<(Companion & { id: string })[]>([])
   const [busy, setBusy] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
   const form = useRef<HTMLFormElement>(null)
@@ -118,6 +122,9 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   const place = places.length === 1 ? places[0] : places.find(({ id }) => id === placeId)
   const asksFirst = offer?.travel && (places.length > 1 || place?.kind === "guest")
   const settled = asksFirst && asked && asked.place === place?.id
+  /** The host may allow fewer by now. */
+  const rows = companions.slice(0, offer?.companions ?? 0)
+  const brought = rows.filter(({ name, email }) => name.trim() || email.trim())
   const asksDetail = place?.kind === "phone" || place?.kind === "guest"
 
   function lookFrom() {
@@ -131,7 +138,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
   /** The first thing that is missing or wrong, by the name of its field. */
   function problem(): [string, string] | undefined {
     if (!visitor.name.trim()) return ["name", w.nameMissing]
-    if (!/^\S+@\S+\.\S+$/.test(visitor.email.trim())) return ["email", w.emailWrong]
+    if (!isEmail(visitor.email)) return ["email", w.emailWrong]
     if (places.length > 1 && !place) return ["place", w.placeMissing]
     if (place?.kind === "phone" && !isPhone(detail.trim() || "x")) return ["detail", w.phoneWrong]
     if (place?.kind === "guest" && !detail.trim()) return ["detail", w.addressMissing]
@@ -143,6 +150,13 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
     }
     const long = offer!.questions.filter(({ kind }) => kind === "long").map(({ id }) => id)
     if (long.length && Object.values(answers).flat().join(", ").length > MOST_ANSWERS) return [long[0], w.answersLong]
+    const mine = visitor.email.trim().toLowerCase()
+    const mails = brought.map(({ email }) => email.trim().toLowerCase())
+    for (const [i, one] of brought.entries()) {
+      if (!one.name.trim()) return [`name-${one.id}`, w.companionName]
+      if (!isEmail(one.email)) return [`email-${one.id}`, w.emailWrong]
+      if (mails[i] === mine || mails.indexOf(mails[i]) < i) return [`email-${one.id}`, w.companionTwice]
+    }
     if (offer!.notes === "required" && !visitor.notes.trim()) return ["notes", w.messageMissing]
   }
   async function book() {
@@ -161,6 +175,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
         {
           minutes: minutes ?? offer!.minutes, ...(place && { place: place.id }), ...(asksDetail && { detail: inLine(detail) }),
           answers: Object.fromEntries(offer!.questions.map(({ id, kind }): [string, string[]] => [id, (answers[id] ?? []).map((text) => (kind === "long" ? text.trim() : inLine(text))).filter(Boolean)]).filter(([, texts]) => texts.length)),
+          ...(brought.length > 0 && { companions: brought.map(({ name, email }) => ({ name: inLine(name), email: email.trim() })) }),
         },
         asksDetail ? inLine(detail) : place?.text ?? "",
       )
@@ -264,6 +279,7 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
             {!settled && choosePlace}
             {asksDetail && !(settled && place.kind === "guest") && askDetail(place)}
             {offer.questions.map((question) => <Answer key={question.id} question={question} invalid={wrong === question.id} value={answers[question.id] ?? []} onChange={(value) => setAnswers((now) => ({ ...now, [question.id]: value }))} />)}
+            {(offer.companions ?? 0) > 0 && <Companions all={rows} most={offer.companions!} wrong={wrong} onChange={setCompanions} />}
             {offer.notes !== "no" && <label className="block"><span className="mb-1 block font-medium">{offer.notes === "required" ? w.messageNeeded : w.message}</span><textarea name="notes" rows={4} required={offer.notes === "required"} aria-invalid={wrong === "notes"} value={visitor.notes} maxLength={2000} onChange={(event) => setVisitor({ ...visitor, notes: event.target.value })} className={`${field} h-auto resize-none py-2`} /></label>}
             {notice && <p role="alert" className="mt-3 text-danger">{notice}</p>}
             <div className="mt-5 flex gap-2">
@@ -275,6 +291,34 @@ export function Picker({ load, start, length, onStart, onBack, onBook, about: gi
         )}
       </div>
     </div>
+  )
+}
+
+type Brought = Companion & { id: string }
+/** Who else comes along. */
+function Companions({ all, most, wrong, onChange }: { all: Brought[]; most: number; wrong?: string; onChange: (all: Brought[]) => void }) {
+  const add = useRef<HTMLButtonElement>(null)
+  const remove = (id: string) => {
+    flushSync(() => onChange(all.filter((one) => one.id !== id)))
+    add.current?.focus()
+  }
+  const change = (id: string, part: Partial<Companion>) => onChange(all.map((one) => (one.id === id ? { ...one, ...part } : one)))
+  return (
+    <fieldset className="mb-4">
+      <legend className="mb-1 font-medium">{w.optional(w.companions)}</legend>
+      <ul>
+        {all.map(({ id, name, email }, i) => (
+          <li key={id} className="mb-2 flex items-start gap-1.5">
+            <span className="grid min-w-0 flex-1 gap-1.5 @sm:grid-cols-2">
+              <input name={`name-${id}`} aria-label={w.nameOf(i + 1)} placeholder={w.yourName} autoFocus={!name && !email} autoComplete="off" aria-invalid={wrong === `name-${id}`} value={name} maxLength={100} onChange={(event) => change(id, { name: event.target.value })} className={field} />
+              <input name={`email-${id}`} aria-label={w.emailOf(i + 1)} placeholder={w.yourEmail} type="email" autoComplete="off" aria-invalid={wrong === `email-${id}`} value={email} maxLength={254} onChange={(event) => change(id, { email: event.target.value })} className={field} />
+            </span>
+            <button type="button" aria-label={w.removeCompanion(i + 1)} title={w.removeCompanion(i + 1)} onClick={() => remove(id)} className="icon-button size-10"><Icon name="close" /></button>
+          </li>
+        ))}
+      </ul>
+      {all.length < most && <button ref={add} type="button" onClick={() => onChange([...all, { id: crypto.randomUUID(), name: "", email: "" }])} className="button bg-side"><Icon name="plus" />{w.addCompanion}</button>}
+    </fieldset>
   )
 }
 

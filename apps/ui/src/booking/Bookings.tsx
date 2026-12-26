@@ -1,9 +1,11 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger } from "@ui-sdk/react/accordion"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ApiError, type Failure, type Included } from "../api"
 import { viewTz } from "../dates"
 import { plain, teamFile } from "../export"
-import { formatTime, locale, t } from "../i18n"
+import { format, formatTime, locale, t } from "../i18n"
 import { Sign, signOfPlace } from "../parts/brands"
 import { Billing } from "../parts/Billing"
 import { Icon, type IconName } from "../parts/icons"
@@ -24,7 +26,7 @@ import { Schedules } from "./Schedules"
 import { Spaces, Whose } from "./Spaces"
 import { NewTeam, People, TeamPage } from "./TeamPages"
 import { setupOf, sharedOf, type Team, type TeamBookingCommand, teamCommand, type TeamSetup } from "./team"
-import { inTz, longDay, reveal, w } from "./words"
+import { inTz, reveal, shortDay, w } from "./words"
 
 /** What an agreement is answered with. */
 const AGREED = "✓"
@@ -242,6 +244,13 @@ export function AddressInput({ label, prefix, value, onChange }: { label: string
   )
 }
 
+/** Something that is known of a booking. */
+const Known = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div className="grid gap-x-4 @xl:grid-cols-[11rem_minmax(0,1fr)]"><dt className="text-mute wrap-anywhere">{name}</dt><dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">{children}</dd></div>
+)
+/** Days are stored as 2026-12-24. */
+const answerText = (answer: string) => (answer === AGREED ? w.yes : /^\d{4}-\d\d-\d\d$/.test(answer) && !Number.isNaN(Date.parse(answer)) ? format(answer, { day: "numeric", month: "long", year: "numeric" }) : answer)
+
 function List({ setup, run, takers, onMessage }: Part) {
   const [handing, setHanding] = useState<Booking>()
   const canHand = (one: Booking) => setup.team?.team.role === "admin" && one.offerId !== null && isOpen(one)
@@ -264,46 +273,73 @@ function List({ setup, run, takers, onMessage }: Part) {
     setReason("")
     setAsking({ booking, action })
   }
+  const row = (one: Booking) => {
+    const [start, end] = [inTz(one.start, viewTz()), inTz(one.end, viewTz())]
+    const waits = one.status === "pending" && ahead(one) && !one.leadId
+    const on = one.status === "accepted" && ahead(one) && !one.leadId
+    const off = one.status === "declined" || one.status === "cancelled"
+    const brought = one.visitor.companions ?? []
+    const lost = one.undelivered ? w.undelivered : one.companions?.some(({ undelivered }) => undelivered) && w.companionLost
+    /** What the mark in the row is about, for one that is over or off. */
+    const ended = off && (one.passedTo ? w.team.passedTo(one.passedTo) : w.status[one.status])
+    return (
+      <AccordionItem key={one.id} value={one.id} render={<li />} className="border-t border-line">
+        <div className="flex items-center gap-3 phone:flex-wrap phone:gap-y-0 phone:pb-1">
+          <AccordionHeader render={<h4 />} className="min-w-0 flex-1 phone:basis-full">
+            <AccordionTrigger className="group flex min-h-13 w-full items-center gap-4 rounded-[7px] px-2 py-2 text-left hover:bg-hover phone:gap-3">
+              <span className="w-28 shrink-0 phone:w-24"><span className="block font-medium">{shortDay(start)}</span><span className="block text-mute">{formatTime(start)}–{formatTime(end)}</span></span>
+              <span className={`min-w-0 flex-1 ${off ? "text-mute" : ""}`}>
+                <span className="block font-medium wrap-anywhere">{one.visitor.name}{brought.length > 0 && <span className="font-normal text-mute"> {w.andMore(brought.length)}</span>}</span>
+                <span className="block text-mute wrap-anywhere">{one.title}</span>
+              </span>
+              {one.host && <span className="max-w-48 truncate text-mute not-@3xl:hidden">{w.team.with(partyOf(one).map(({ host }) => host).join(", "))}</span>}
+              {ended && <span className="max-w-48 truncate text-mute">{ended}</span>}
+              {lost && <span role="img" aria-label={lost} title={lost} className="text-danger"><Icon name="mail" /></span>}
+              <span className="text-mute transition-transform group-data-open:rotate-180 motion-reduce:transition-none"><Icon name="down" /></span>
+            </AccordionTrigger>
+          </AccordionHeader>
+          {waits && (
+            <div className="flex shrink-0 gap-1.5 phone:pl-2">
+              <button type="button" onClick={() => ask(one, "decline")} className="button bg-side">{w.decline}</button>
+              <button type="button" disabled={busy} onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
+            </div>
+          )}
+        </div>
+        <AccordionPanel>
+          <div className="max-w-160 px-2 pt-2 pb-4 select-text @3xl:pl-34">
+            <dl className="flex flex-col gap-2">
+              <Known name={w.yourEmail}><a href={`mailto:${one.visitor.email}`} className="underline underline-offset-2">{one.visitor.email}</a>{one.undelivered && <span className="block text-danger">{w.undelivered}</span>}</Known>
+              {one.host && <Known name={w.team.theTeam}>{partyOf(one).map(({ host }) => host).join(", ")}</Known>}
+              {one.place && <Known name={w.place}><span className="flex items-start gap-1.5"><span className="mt-0.5 text-mute"><Sign name={signOfPlace(one.place)} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></span></Known>}
+              {brought.length > 0 && (
+                <Known name={w.companions}>
+                  <ul>
+                    {brought.map(({ name, email }) => {
+                      const reached = one.companions?.find((other) => other.email === email)
+                      return <li key={email}>{name} <span className="text-mute">{email}</span>{reached && (reached.undelivered ? <span className="text-danger"> · {w.reached.lost}</span> : one.status === "accepted" && <span className="text-mute"> · {w.reached[reached.answer ?? "open"]}</span>)}</li>
+                    })}
+                  </ul>
+                </Known>
+              )}
+              {one.answers.map(({ question, answer }, i) => <Known key={i} name={question}>{answerText(answer)}</Known>)}
+              {one.visitor.notes && <Known name={w.messageField}>{one.visitor.notes}</Known>}
+              {off && one.reason && <Known name={w.why}>{one.reason}</Known>}
+              {one.said && <Known name={w.wrote}>{one.said}</Known>}
+            </dl>
+            {one.leadId && isOpen(one) && <p className="mt-2 text-mute">{one.mates?.[0] ? w.team.ledBy(one.mates[0].host) : w.team.ledByOther}</p>}
+            {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-2 text-mute">{w.answers[one.answer]}</p>}
+            {(on || (waits && canHand(one))) && <div className="mt-3 flex flex-wrap gap-1.5">{hand(one)}{on && <button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button>}</div>}
+          </div>
+        </AccordionPanel>
+      </AccordionItem>
+    )
+  }
+  const rows = (bookings: Booking[]) => <Accordion render={<ul />} className="border-b border-line">{bookings.map(row)}</Accordion>
   const group = (title: string, bookings: Booking[]) =>
     bookings.length > 0 && (
       <section aria-label={title} className="mb-7">
-        <h3 className="mb-1 font-semibold">{title}</h3>
-        <ul>
-          {bookings.map((one) => {
-            const [start, end] = [inTz(one.start, viewTz()), inTz(one.end, viewTz())]
-            return (
-              <li key={one.id} className="flex items-start gap-4 border-t border-line py-3 @5xl:gap-8 phone:flex-col phone:gap-2">
-                <div className="w-44 shrink-0"><div className="font-medium">{longDay(start)}</div><div className="text-mute">{formatTime(start)}–{formatTime(end)}</div></div>
-                <div className="min-w-0 flex-1 select-text @5xl:grid @5xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @5xl:gap-x-8 phone:w-full">
-                  <div>
-                  <div className="truncate font-medium">{one.title}</div>
-                  <div className="wrap-anywhere">{one.visitor.name} <span className="text-mute">{one.visitor.email}</span></div>
-                  {one.host && <div className="text-mute">{w.team.with(partyOf(one).map(({ host }) => host).join(", "))}</div>}
-                  {one.place && <p className="mt-1 flex items-start gap-1.5 wrap-anywhere"><span className="mt-0.5 text-mute"><Sign name={signOfPlace(one.place)} /></span><span className="min-w-0">{one.place}{one.placeByGuest && <span className="text-mute"> ({w.placeByGuest})</span>}</span></p>}
-                  </div>
-                  <div className="max-w-160">
-                  {one.answers.length > 0 && <dl className="mt-1.5 flex flex-col gap-1">{one.answers.map(({ question, answer }, i) => <div key={i} className={answer === AGREED ? "flex flex-row-reverse justify-end gap-1.5" : ""}><dt className="text-mute wrap-anywhere">{question}</dt><dd className="whitespace-pre-wrap wrap-anywhere">{answer}</dd></div>)}</dl>}
-                  {one.visitor.notes && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-mute">{one.visitor.notes}</p>}
-                  {(one.status === "declined" || one.status === "cancelled") && <p className="mt-1 wrap-anywhere text-mute">{one.passedTo ? w.team.passedTo(one.passedTo) : [w.status[one.status], one.reason].filter(Boolean).join(": ")}</p>}
-                  {one.status === "accepted" && (one.answer === "accepted" || one.answer === "tentative") && <p className="mt-1 text-mute">{w.answers[one.answer]}</p>}
-                  {one.leadId && isOpen(one) && <p className="mt-1 text-mute">{one.mates?.[0] ? w.team.ledBy(one.mates[0].host) : w.team.ledByOther}</p>}
-                  {one.said && <p className="mt-1 whitespace-pre-wrap wrap-anywhere"><span className="text-mute">{w.wrote}: </span>{one.said}</p>}
-                  {one.undelivered && <p className="mt-1 text-danger">{w.undelivered}</p>}
-                  </div>
-                </div>
-                {one.status === "pending" && ahead(one) && !one.leadId && (
-                  <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">
-                    {hand(one)}
-                    <button type="button" onClick={() => ask(one, "decline")} className="button bg-side">{w.decline}</button>
-                    <button type="button" disabled={busy} onClick={() => void act({ action: "accept", id: one.id })} className="button primary">{w.accept}</button>
-                  </div>
-                )}
-                {one.status === "accepted" && ahead(one) && !one.leadId && <div className="flex shrink-0 flex-wrap justify-end gap-1.5 @5xl:w-48">{hand(one)}<button type="button" onClick={() => ask(one, "cancel")} className="button bg-side">{w.cancelBooking}</button></div>}
-                {(!ahead(one) || one.leadId) && <span className="w-48 shrink-0 not-@5xl:hidden" />}
-              </li>
-            )
-          })}
-        </ul>
+        <h3 className="mb-1.5 font-semibold">{title}</h3>
+        {rows(bookings)}
       </section>
     )
   return (
@@ -311,7 +347,12 @@ function List({ setup, run, takers, onMessage }: Part) {
       {setup.bookings.length === 0 && <p className="text-mute">{w.nothing}</p>}
       {group(w.requests, requests)}
       {group(w.upcoming, upcoming)}
-      {group(w.past, past)}
+      {past.length > 0 && (
+        <Collapsible defaultOpen={!requests.length && !upcoming.length} render={<section aria-label={w.past} />}>
+          <h3><CollapsibleTrigger className="group mb-1.5 flex items-center gap-1.5 rounded-[7px] font-semibold phone:min-h-10">{w.past} <span className="font-normal text-mute">{past.length}</span><span className="text-mute transition-transform group-data-open:rotate-180 motion-reduce:transition-none"><Icon name="down" /></span></CollapsibleTrigger></h3>
+          <CollapsiblePanel>{rows(past)}</CollapsiblePanel>
+        </Collapsible>
+      )}
       {handing && <HandOver booking={handing} ask={takers} onHand={(id, to) => run({ action: "handOver", id, to })} onClose={() => setHanding(undefined)} />}
       <AlertDialog open={asking !== undefined} onOpenChange={(open) => !open && setAsking(undefined)}>
         <AlertDialogBackdrop className="fixed inset-0 z-30 bg-scrim" />

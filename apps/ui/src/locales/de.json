@@ -1269,7 +1269,8 @@
       "paused": "Beim Team kann gerade niemand neu buchen, weil der Tarif zu Ende ist.",
       "pausing": "Am {day} endet der Tarif des Teams. Danach kann niemand mehr neu buchen.",
       "pausedText": "Vereinbarte Termine und alle Einstellungen bleiben.",
-      "pausedMember": "Vereinbarte Termine bleiben. Den Tarif ändern die Verwalter."
+      "pausedMember": "Vereinbarte Termine bleiben. Den Tarif ändern die Verwalter.",
+      "theTeam": "Aus dem Team"
     },
     "pausedNeeds": "Gäste können sie gerade nicht buchen. Nur mit Tarif: {what}",
     "pausedOther": "Gäste können sie gerade nicht buchen. Ohne Tarif läuft nur eine Buchungsart.",
@@ -1277,7 +1278,28 @@
     "simplify": "Ohne diese Funktionen anbieten",
     "simplifyTitle": "„{title}“ ohne diese Funktionen anbieten?",
     "simplifyText": "Aus der Buchungsart wird entfernt: {what}. Sie ersetzt dann die, die gerade läuft. Mit einem neuen Tarif musst du das wieder einrichten.",
-    "simplifyYes": "Entfernen und anbieten"
+    "simplifyYes": "Entfernen und anbieten",
+    "companions": "Weitere Teilnehmer",
+    "companionsText": "Der Gast trägt sie beim Buchen mit Name und E-Mail ein. Sobald der Termin zugesagt ist, bekommen sie eine eigene Einladung.",
+    "upTo": "Bis zu {n}",
+    "addCompanion": "Teilnehmer hinzufügen",
+    "nameOf": "Name von Teilnehmer {n}",
+    "emailOf": "E-Mail von Teilnehmer {n}",
+    "removeCompanion": "Teilnehmer {n} entfernen",
+    "companionName": "Bitte gib für jeden Teilnehmer einen Namen an.",
+    "companionTwice": "Jede E-Mail-Adresse geht nur einmal.",
+    "reached": {
+      "accepted": "zugesagt",
+      "tentative": "vielleicht",
+      "declined": "abgesagt",
+      "open": "noch offen",
+      "lost": "E-Mail kommt nicht an"
+    },
+    "andMore": "+ {n} weitere",
+    "yes": "Ja",
+    "place": "Ort",
+    "why": "Grund",
+    "companionLost": "E-Mails an einen Teilnehmer kommen nicht an."
   },
   "catalog": {
     "icloud": {

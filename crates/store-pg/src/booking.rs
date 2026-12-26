@@ -1,4 +1,5 @@
-use app::booking::{Booking, BookingStore, By, Command, Door, Entry, Fellow, Ledger, Page, Setup, Status, Visit, first_schedule};
+use app::booking::{Booking, BookingStore, By, Command, Door, Entry, Fellow, Ledger, Page, Reached, Setup, Status, Visit, first_schedule};
+use app::post::Heard;
 use app::sync::maker_of;
 use app::{Access, Error};
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
@@ -13,7 +14,7 @@ use crate::turns::{act_as, still_in, table};
 use crate::vault::seal;
 use crate::{PgStore, Tx, delete_event, hide, sync, text, to_event, write_event};
 
-pub(crate) const BOOKING: &str = "b.id, coalesce(b.offer_id, b.team_offer_id) as offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.call, b.answers, b.team_id, b.host_name, b.passed_to, b.lead_id";
+pub(crate) const BOOKING: &str = "b.id, coalesce(b.offer_id, b.team_offer_id) as offer_id, b.title, b.visitor, b.status, b.reason, b.starts_at, b.ends_at, b.event_id, b.gone_at is not null as gone, b.undelivered, b.answer, b.said, b.place, b.place_by_guest, b.call, b.answers, b.companions, b.team_id, b.host_name, b.passed_to, b.lead_id";
 
 impl BookingStore for PgStore {
     async fn booking_setup(&self, access: Access) -> Result<Setup, Error> {
@@ -246,6 +247,10 @@ pub(crate) async fn requests(tx: &mut Tx, ws: Uuid) -> Result<i64, Error> {
     Ok(count.fetch_one(&mut **tx).await.map_err(hide)?.get(0))
 }
 
+pub(crate) fn heard(row: &PgRow) -> Result<Vec<Heard>, sqlx::Error> {
+    Ok(row.try_get::<Json<_>, _>("companions")?.0)
+}
+
 pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
     let status = match row.try_get("status")? {
         "pending" => Status::Pending,
@@ -276,6 +281,7 @@ pub(crate) fn to_booking(row: &PgRow) -> Result<Booking, sqlx::Error> {
         place_by_guest: row.try_get("place_by_guest")?,
         call: row.try_get::<Option<&str>, _>("call")?.and_then(Call::named),
         answers: row.try_get::<Json<_>, _>("answers")?.0,
+        companions: heard(row)?.into_iter().map(|heard| Reached { email: heard.email, undelivered: heard.undelivered, answer: heard.answer }).collect(),
         team_id: row.try_get("team_id")?,
         host_name: text(row, "host_name")?,
         passed_to: text(row, "passed_to")?,
