@@ -55,6 +55,13 @@ test("an account is connected with an app password, which is not kept", async ()
   expect(document.body.innerHTML).not.toContain("abcd-efgh")
 })
 
+test.each(["iCloud", "Google Calendar", "Microsoft 365", "Nextcloud"])("whoever connects %s finds the privacy policy", async (name) => {
+  show()
+  await accounts()
+  await user.click(await button(new RegExp(`^${name}`)))
+  expect(screen.getByRole("link", { name: "Privacy policy" }).getAttribute("href")).toBe("https://example.com/privacy/")
+})
+
 test("integrations have a page each, and video calls say what they need", async () => {
   show()
   await accounts()

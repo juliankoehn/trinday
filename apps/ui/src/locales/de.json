@@ -498,6 +498,8 @@
   "providerAway": "iCloud ist gerade nicht erreichbar. Versuch es später noch einmal.",
   "tooManyTries": "Zu viele Versuche. Warte zehn Minuten und versuch es dann noch einmal.",
   "connectFailed": "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.",
+  "connectPrivacy": "So gehen wir mit deinen Kalenderdaten um:",
+  "privacyPolicy": "Datenschutzerklärung",
   "grantStart": "Mit {name} verbinden",
   "grantOutside": "Im Browser geht es weiter. Sobald du dort fertig bist, erscheint das Konto hier.",
   "grantDenied": "Du hast den Zugriff nicht erlaubt. Es wurde nichts verbunden.",

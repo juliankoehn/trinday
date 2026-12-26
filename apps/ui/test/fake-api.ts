@@ -250,7 +250,7 @@ export class FakeApi implements Api {
   async session(known?: string) {
     this.known = known
     this.#check()
-    return { workspaceId: this.workspace }
+    return { workspaceId: this.workspace, privacy: { de: "https://example.com/datenschutz/", en: "https://example.com/privacy/" } }
   }
   async snapshot(workspace: string) {
     this.#check()
