@@ -31,7 +31,7 @@ export type Colleague = { id: string; name: string; you: boolean; /** Why nobody
 export type Shared = { offer: Omit<Offer, "who">; who: Who }
 /** What the user lets the team use. */
 export type Chosen = { scheduleId: string | null; calendarId: string | null }
-export type TeamSetup = { site: string; mail: boolean; team: Team; page: { handle: string; lang: string } | null; schedules: Schedule[]; offers: Shared[]; people: Colleague[]; seat: Chosen; bookings: Booking[] }
+export type TeamSetup = { site: string; mail: boolean; team: Team; page: { handle: string; lang: string } | null; schedules: Schedule[]; offers: Shared[]; people: Colleague[]; seat: Chosen; bookings: Booking[]; /** Nobody new can book, because the team has no plan. */ paused?: boolean; /** When that will be so. */ until?: string | null }
 export type TeamBookingCommand =
   | { action: "savePage"; page: { handle: string; lang: string } }
   | { action: "saveOffer"; shared: Shared; was?: Shared }

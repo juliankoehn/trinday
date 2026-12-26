@@ -533,6 +533,24 @@
   "planIncluded": "Enthalten",
   "planMissing": "Nicht enthalten",
   "planSyncLimit": "In deinem Tarif können sich nicht mehr Kalender abgleichen.",
+  "planEnd": {
+    "nowTitle": "Gerade pausiert",
+    "soonTitle": "Was am {day} pausiert",
+    "text": "Ohne Tarif läuft eine Buchungsart weiter, und zwei Kalender bleiben im Abgleich. Alles andere pausiert mit allen Einstellungen, bis du wieder einen Tarif hast. Vereinbarte Termine bleiben bestehen.",
+    "offer": "Diese Buchungsart läuft weiter",
+    "needs": "Nur mit Tarif: {what}",
+    "noneFits": "Jede deiner Buchungsarten nutzt Funktionen aus dem Tarif. Ohne ihn kann niemand neu buchen, bis du sie unter „Buchungen“ entfernst.",
+    "copy": "Diese Kalender bleiben im Abgleich",
+    "both": "{one} und {other}",
+    "notice": "Dein Tarif endet am {day}",
+    "offers": "{n, plural, one{Danach pausiert eine Buchungsart.} other{Danach pausieren {n} Buchungsarten.}}",
+    "copies": "{n, plural, one{Ein Kalendersync pausiert.} other{{n} Kalendersyncs pausieren.}}",
+    "nothingLost": "Gelöscht wird nichts.",
+    "fine": "Verstanden",
+    "look": "Zum Tarif",
+    "paused": "Pausiert",
+    "copiesWhy": "Pausierte Kalendersyncs laufen mit einem Tarif sofort weiter. Welche Kalender ohne Tarif im Abgleich bleiben, wählst du selbst."
+  },
   "billing": {
     "title": "Abo",
     "proText": "Alle Funktionen für dich allein, ohne Grenzen.",
@@ -1196,8 +1214,19 @@
       "export": "Daten des Teams",
       "exportText": "Mitglieder, Buchungsarten, Zeiten und alle Buchungen als JSON-Datei.",
       "exportButton": "Exportieren",
-      "exportFolder": "{name} {day}"
-    }
+      "exportFolder": "{name} {day}",
+      "paused": "Beim Team kann gerade niemand neu buchen, weil der Tarif zu Ende ist.",
+      "pausing": "Am {day} endet der Tarif des Teams. Danach kann niemand mehr neu buchen.",
+      "pausedText": "Vereinbarte Termine und alle Einstellungen bleiben.",
+      "pausedMember": "Vereinbarte Termine bleiben. Den Tarif ändern die Verwalter."
+    },
+    "pausedNeeds": "Gäste können sie gerade nicht buchen. Nur mit Tarif: {what}",
+    "pausedOther": "Gäste können sie gerade nicht buchen. Ohne Tarif läuft nur eine Buchungsart.",
+    "keepThis": "Stattdessen diese anbieten",
+    "simplify": "Ohne diese Funktionen anbieten",
+    "simplifyTitle": "„{title}“ ohne diese Funktionen anbieten?",
+    "simplifyText": "Aus der Buchungsart wird entfernt: {what}. Sie ersetzt dann die, die gerade läuft. Mit einem neuen Tarif musst du das wieder einrichten.",
+    "simplifyYes": "Entfernen und anbieten"
   },
   "catalog": {
     "icloud": {

@@ -6,7 +6,7 @@ import { Icon } from "./icons"
 import { Panel } from "./Panel"
 
 /** Nothing until the server has said it, and on a server without plans. `asked` is when somebody looks. */
-export function useIncluded(store: Store, asked: boolean, again = 0): Included | undefined {
+export function useIncluded(store: Store, asked: boolean, /** Looks again with each of these. */ again?: unknown, latest?: Included): Included | undefined {
   const [included, setIncluded] = useState<Included>()
   useEffect(() => {
     if (!asked) return
@@ -16,6 +16,7 @@ export function useIncluded(store: Store, asked: boolean, again = 0): Included |
       gone = true
     }
   }, [store, asked, again])
+  useEffect(() => void (latest && setIncluded(latest)), [latest])
   return included?.plan ? included : undefined
 }
 

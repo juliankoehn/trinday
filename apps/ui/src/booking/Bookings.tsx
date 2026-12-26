@@ -1,12 +1,13 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ApiError, type Failure } from "../api"
+import { ApiError, type Failure, type Included } from "../api"
 import { viewTz } from "../dates"
 import { plain, teamFile } from "../export"
-import { formatTime, locale } from "../i18n"
+import { formatTime, locale, t } from "../i18n"
 import { Sign, signOfPlace } from "../parts/brands"
 import { Billing } from "../parts/Billing"
 import { Icon, type IconName } from "../parts/icons"
+import { endDay, isSoon } from "../parts/PlanEnd"
 import { useIncluded } from "../parts/PlanSettings"
 import { type BookingRoute, BOOKING_TABS, type BookingTab, type OfferSection, TEAM_TABS } from "../route"
 import type { ExportFile } from "../shell"
@@ -28,13 +29,13 @@ const AGREED = "✓"
 type Where = { team?: string; tab: BookingTab; item?: string; section?: OfferSection }
 /** Resolves to what went wrong. */
 export type Run = (command: BookingCommand) => Promise<Failure | undefined>
-export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; /** Who of the team could take over bookings. */ takers: AskTakers; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
+export type Part = { setup: Setup; state: State; /** The calendar new events go to. */ home?: string; run: Run; item?: string; onItem: (id?: string, /** Nothing is left to save there. */ done?: boolean) => void; /** Another page of the same area. */ onGo: (to: Where, done?: boolean) => void; preview: Store["preview"]; /** Those guests cannot book without a plan. */ paused?: string[]; /** Lets this one go on instead. */ keep: (offer: string) => Promise<void>; onPlan: () => void; /** Who of the team could take over bookings. */ takers: AskTakers; onMessage: (text: string) => void; confirm: (title: string, text: string, label?: string) => Promise<boolean> }
 
-type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void; /** Saves to the downloads of the user, and says how it went. */ onSave?: (folder: string, files: ExportFile[]) => Promise<void> } & Pick<Part, "onMessage" | "confirm">
+type Props = { state: State; home?: string; store: Store; route: BookingRoute; /** Suggested for the page. */ name?: string; /** Leads to the plan of the user. */ onPlan: () => void; onRoute: (to: Where, /** Nothing is left to save there. */ done?: boolean) => void; /** Saves to the downloads of the user, and says how it went. */ onSave?: (folder: string, files: ExportFile[]) => Promise<void> } & Pick<Part, "onMessage" | "confirm">
 
 const ICONS: Record<BookingTab, IconName> = { offers: "link", list: "calendar", hours: "clock", page: "zone", people: "people", plan: "check" }
 
-export function Bookings({ state, home, store, route, name, onRoute, onSave, onMessage, confirm }: Props) {
+export function Bookings({ state, home, store, route, name, onPlan, onRoute, onSave, onMessage, confirm }: Props) {
   const [own, setOwn] = useState<Setup>()
   const [teams, setTeams] = useState<Team[]>()
   const [shared, setShared] = useState<TeamSetup>()
@@ -112,7 +113,9 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
       throw error
     }
   }
-  const included = useIncluded(store, online && !!team)
+  const [chosen, setChosen] = useState<Included>()
+  const included = useIncluded(store, online, own?.offers, chosen)
+  const keep = async (id: string) => setChosen(await store.choosePlan({ action: "keepOffer", id }))
   const fixed = setup?.team?.team.role === "member"
   /** The one just founded or joined may not be among them yet. */
   const known = shared && team === shared.team.id && !teams?.some(({ id }) => id === team) ? [...(teams ?? []), shared.team] : teams
@@ -126,7 +129,7 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
   if (tab !== "offers" || !route.item) editor.current = undefined
   else if (found && editor.current?.item !== place) editor.current = { item: place, key: ++count.current }
   const item = found ?? (route.item && `${team ?? ""}/${route.item}` === editor.current?.item ? route.item : undefined)
-  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => go({ tab, item: id }, done), onGo: go, preview, takers, onMessage, confirm }
+  const part: Part | undefined = setup && { setup, state, home, run, item, onItem: (id, done) => go({ tab, item: id }, done), onGo: go, preview, paused: team ? undefined : included?.paused.offers, keep, onPlan, takers, onMessage, confirm }
   const editing = part?.setup.page && !fixed && tab === "offers" && item
   return (
     <>
@@ -151,6 +154,7 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
           {setup?.page && !item && (!online || tab === "list" || tab === "page" || tab === "people" || tab === "plan") && <h2 className="mb-2 text-xl font-semibold tracking-tight">{w.tabs[tab]}</h2>}
           {!online && state.status !== "loading" && <p role="status" className="mb-3 text-mute">{w.offline}</p>}
           {online && failed && <div role="status" className="mb-3 text-mute">{w.failed} <button type="button" onClick={() => setAgain(again + 1)} className="button ml-1.5 bg-side">{w.retry}</button></div>}
+          {online && shared && setup?.team && tab !== "plan" && <TeamPlan shared={shared} fixed={fixed} onPlan={() => go({ tab: "plan" })} />}
           {!setup && team !== "new" && (online ? !failed : state.status === "loading") && <p className="text-mute">{w.loading}</p>}
           {team === "new" && online && own?.teams && <NewTeam store={store} name={own.page?.name ?? name} onFounded={(id) => onRoute({ team: id, tab: "page" }, true)} />}
           {part && !editing && (
@@ -169,6 +173,17 @@ export function Bookings({ state, home, store, route, name, onRoute, onSave, onM
       </main>
       </>}
     </>
+  )
+}
+
+/** Nobody new can book with the team, or soon nobody will. */
+function TeamPlan({ shared: { paused, until, offers }, fixed, onPlan }: { shared: TeamSetup; fixed: boolean; onPlan: () => void }) {
+  if (!offers.some(({ offer }) => offer.active) || !(paused || isSoon(until))) return null
+  return (
+    <div role="status" className="mb-4 flex items-center gap-4 rounded-xl border border-line bg-side px-4 py-3 phone:flex-col phone:items-start phone:gap-3">
+      <p className="min-w-0 flex-1 leading-relaxed">{paused ? w.team.paused : w.team.pausing(endDay(until!))} <span className="text-mute">{fixed ? w.team.pausedMember : w.team.pausedText}</span></p>
+      {!fixed && <button type="button" onClick={onPlan} className="button border border-line bg-paper">{t.planEnd.look}</button>}
+    </div>
   )
 }
 

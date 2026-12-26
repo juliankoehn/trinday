@@ -533,6 +533,24 @@
   "planIncluded": "Included",
   "planMissing": "Not included",
   "planSyncLimit": "Your plan does not include more calendars in the sync.",
+  "planEnd": {
+    "nowTitle": "Paused right now",
+    "soonTitle": "What pauses on {day}",
+    "text": "Without a plan one booking type goes on and two calendars stay in sync. Everything else pauses with all its settings until you have a plan again. Agreed appointments stay.",
+    "offer": "This booking type goes on",
+    "needs": "Needs a plan: {what}",
+    "noneFits": "All your booking types use something from the plan. Without it nobody can make new bookings until you remove that under “Bookings”.",
+    "copy": "These calendars stay in sync",
+    "both": "{one} and {other}",
+    "notice": "Your plan ends on {day}",
+    "offers": "{n, plural, one{One booking type pauses after that.} other{{n} booking types pause after that.}}",
+    "copies": "{n, plural, one{One calendar sync pauses.} other{{n} calendar syncs pause.}}",
+    "nothingLost": "Nothing is deleted.",
+    "fine": "Got it",
+    "look": "See the plan",
+    "paused": "Paused",
+    "copiesWhy": "Paused calendar syncs go on at once with a plan. You choose which calendars stay in sync without one."
+  },
   "billing": {
     "title": "Subscription",
     "proText": "Every feature for yourself, without limits.",
@@ -1196,8 +1214,19 @@
       "export": "Data of the team",
       "exportText": "Members, booking types, hours and all bookings as a JSON file.",
       "exportButton": "Export",
-      "exportFolder": "{name} {day}"
-    }
+      "exportFolder": "{name} {day}",
+      "paused": "Nobody can make new bookings with the team right now, because its plan has ended.",
+      "pausing": "The plan of the team ends on {day}. After that nobody can make new bookings.",
+      "pausedText": "Agreed appointments and all settings stay.",
+      "pausedMember": "Agreed appointments stay. The administrators can change the plan."
+    },
+    "pausedNeeds": "Guests cannot book it right now. Needs a plan: {what}",
+    "pausedOther": "Guests cannot book it right now. Without a plan only one booking type goes on.",
+    "keepThis": "Offer this one instead",
+    "simplify": "Offer it without these",
+    "simplifyTitle": "Offer “{title}” without these?",
+    "simplifyText": "This is removed from the booking type: {what}. It then replaces the one that goes on right now. With a new plan you have to set it up again.",
+    "simplifyYes": "Remove and offer"
   },
   "catalog": {
     "icloud": {

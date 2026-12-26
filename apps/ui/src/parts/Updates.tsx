@@ -58,7 +58,7 @@ export function UpdateNotice({ updates, onInstall }: { updates?: UpdateState; on
   if (!updates || !version || later === version) return
   const installing = updates.phase === "installing"
   return (
-    <section aria-label={t.updateReady(version)} className="popup fixed bottom-4 left-18 z-20 w-80 p-4">
+    <section aria-label={t.updateReady(version)} className="popup p-4">
       <h2 className="font-semibold">{t.updateReady(version)}</h2>
       <p role="status" className={`mt-0.5 ${updates.message === t.updateFailed ? "text-danger" : "text-mute"}`}>{installing ? t.updateInstalling : updates.message ?? t.updateText}</p>
       <div className="mt-3 flex justify-end gap-1.5">
