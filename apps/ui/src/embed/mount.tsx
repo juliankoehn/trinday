@@ -27,7 +27,7 @@ export function Opener({ button, ...props }: Props) {
   return (
     <Dialog>
       <DialogTrigger {...styleOf(color)} className={`button primary h-10 px-5 text-[14px] ${color === undefined ? "opacity-0" : ""}`}>{button}</DialogTrigger>
-      <DialogBackdrop className="fixed inset-0 bg-scrim" />
+      <DialogBackdrop className="fixed inset-0 size-full bg-scrim" />
       <DialogContent aria-label={button} className="fixed inset-0 m-auto h-fit max-h-[calc(100dvh-2rem)] w-250 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-3xl bg-side px-3 pb-5 text-ink shadow-pop sm:px-5">
         <div className="flex h-12 items-center justify-end"><DialogClose aria-label={t.close} className="icon-button size-9"><Icon name="close" /></DialogClose></div>
         <Inside {...props} />
