@@ -301,7 +301,8 @@ latest 0.0.1
 sleep 8
 is "and nothing goes back to an older one" "$(op logs | grep -c 'getting version' || true)" 0
 fi
-# FerrisKey gives its own admin the same role at every start and expects this one.
-complaints=$(op logs | grep -E 'level=error|panicked|ERROR' | grep -v unique_user_id_role_id || true)
+# FerrisKey gives its own admin the same role at every start and expects this one. Another master key locks it out for a
+# moment, which it may notice. Its worker repeats each error of the database without the reason, so that line says nothing new.
+complaints=$(op logs | grep -E 'level=error|panicked|ERROR' | grep -vE 'unique_user_id_role_id|role "ferriskey" is not permitted to log in|webhook::worker.*InternalServerError' || true)
 is "nothing complained" "$complaints" ""
 echo "all good: $1"
