@@ -1051,9 +1051,10 @@ pub fn nearest_color(hex: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use domain::When;
+    use domain::{Answer, When};
 
     use super::*;
+    use crate::mock::{Mock, Nobody};
 
     const ID: Uuid = Uuid::from_u128(1);
     const CALENDAR: Uuid = Uuid::from_u128(9);
@@ -1103,5 +1104,203 @@ mod tests {
         let settled = settle(None, Some(mine), &made());
         let Write::Save(event) = settled.write else { panic!("nothing was saved") };
         assert_eq!((settled.synced, event.details.title.expose(), event.details.location.expose()), (None, "Neu", LINK));
+    }
+
+    /// A calendar at a provider that takes everything unless `fault` says otherwise.
+    #[derive(Default)]
+    struct There {
+        /// Path to version and text.
+        items: Mutex<HashMap<String, (u32, String)>>,
+        /// Met by the next change that is sent.
+        fault: Mutex<Option<Fault>>,
+        /// What someone else saves right before that.
+        meanwhile: Mutex<Option<String>>,
+    }
+    impl There {
+        fn put_there(&self, path: &str, raw: &str) {
+            let mut items = self.items.lock().unwrap();
+            let version = items.get(path).map_or(1, |(version, _)| version + 1);
+            items.insert(path.into(), (version, raw.into()));
+        }
+        /// Whether a change may happen to what is there.
+        fn check(&self, path: &str, etag: Option<&str>) -> Result<(), Fault> {
+            if let Some(fault) = self.fault.lock().unwrap().take() {
+                return Err(fault);
+            }
+            if let Some(raw) = self.meanwhile.lock().unwrap().take() {
+                self.put_there(path, &raw);
+            }
+            let now = self.items.lock().unwrap().get(path).map(|(version, _)| version.to_string());
+            if now.as_deref() == etag { Ok(()) } else { Err(Fault::Changed) }
+        }
+    }
+    impl Provider for There {
+        fn login(&self, _: &str, _: &str, _: &str) -> Option<(String, String)> {
+            None
+        }
+        async fn find(&self, _: &Credential, _: Option<&str>) -> Result<Found, Fault> {
+            let home = Offered { path: "/home/".into(), name: "Privat".into(), color: None, writable: true, shared: false, wanted: true, marker: None };
+            Ok(Found { home: "/".into(), addresses: None, calendars: vec![home], complete: true })
+        }
+        async fn list(&self, _: &Place, _: &str, _: Option<&str>) -> Result<Listing, Fault> {
+            let items = self.items.lock().unwrap().iter().map(|(path, (version, _))| (path.clone(), Some(version.to_string()))).collect();
+            Ok(Listing { items, gone: vec![], marker: None, complete: true, known: vec![] })
+        }
+        async fn fetch(&self, _: &Place, _: &str, paths: &[String]) -> Result<Vec<Look>, Fault> {
+            let items = self.items.lock().unwrap();
+            Ok(paths.iter().map(|path| items.get(path).map_or(Look::Gone, |(version, raw)| Look::Is(Resource { path: path.clone(), etag: version.to_string(), raw: raw.as_str().into() }))).collect())
+        }
+        async fn put(&self, _: &Place, path: &str, raw: &str, etag: Option<&str>) -> Result<(), Fault> {
+            self.check(path, etag)?;
+            self.put_there(path, raw);
+            Ok(())
+        }
+        async fn delete(&self, _: &Place, path: &str, etag: Option<&str>) -> Result<(), Fault> {
+            self.check(path, etag)?;
+            self.items.lock().unwrap().remove(path);
+            Ok(())
+        }
+    }
+
+    const PATH: &str = "/home/a.ics";
+    const INVITED: &str = "ORGANIZER:mailto:kim@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:ich@example.com\r\n";
+
+    fn text(title: &str, more: &str) -> String {
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:A\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=Europe/Berlin:20261223T090000\r\nDTEND;TZID=Europe/Berlin:20261223T100000\r\nSUMMARY:{title}\r\n{more}END:VEVENT\r\nEND:VCALENDAR\r\n")
+    }
+
+    struct World(Service<Nobody, Mock, There>);
+    impl World {
+        /// Both sides have the event.
+        async fn with(raw: &str) -> Self {
+            let world = Self(Service::new(Nobody, Mock::booked("gast@example.com", "ada@example.org"), There::default()));
+            world.0.provider.put_there(PATH, raw);
+            assert!(world.sync().await);
+            world
+        }
+        async fn sync(&self) -> bool {
+            let access = Access { user_id: Uuid::nil(), workspace_id: Uuid::nil() };
+            self.0.sync(access, Uuid::nil(), &mut false).await.is_ok()
+        }
+        fn there(&self, raw: &str) {
+            self.0.provider.put_there(PATH, raw);
+        }
+        fn fails(&self, fault: Fault) {
+            *self.0.provider.fault.lock().unwrap() = Some(fault);
+        }
+        /// The texts at the provider.
+        fn sent(&self) -> Vec<String> {
+            self.0.provider.items.lock().unwrap().values().map(|(_, raw)| raw.clone()).collect()
+        }
+        fn event(&self) -> Option<Event> {
+            self.0.store.0.lock().unwrap().shelf.event.clone()
+        }
+        fn title(&self) -> Option<String> {
+            self.event().map(|event| event.details.title.expose().to_owned())
+        }
+        fn refused(&self) -> Option<i64> {
+            self.0.store.0.lock().unwrap().shelf.refused
+        }
+        fn edit(&self, change: impl FnOnce(&mut Details)) {
+            let mut kept = self.0.store.0.lock().unwrap();
+            let event = kept.shelf.event.as_mut().unwrap();
+            change(&mut event.details);
+            event.version += 1;
+        }
+        fn delete(&self) {
+            let mut kept = self.0.store.0.lock().unwrap();
+            (kept.shelf.event, kept.shelf.deleted) = (None, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn changes_on_both_sides_come_together() {
+        let world = World::with(&text("Arzt", "")).await;
+        // Different fields: both count.
+        world.edit(|details| details.notes = "nüchtern".into());
+        world.there(&text("Zahnarzt", ""));
+        assert!(world.sync().await);
+        let event = world.event().unwrap();
+        assert_eq!((event.details.title.expose(), event.details.notes.expose()), ("Zahnarzt", "nüchtern"));
+        assert!(world.sent()[0].contains("SUMMARY:Zahnarzt") && world.sent()[0].contains("DESCRIPTION:nüchtern"));
+        // The same field: the one from here.
+        world.edit(|details| details.title = "Von hier".into());
+        world.there(&text("Von dort", ""));
+        assert!(world.sync().await);
+        assert_eq!(world.title().as_deref(), Some("Von hier"));
+        assert!(world.sent()[0].contains("SUMMARY:Von hier"));
+        // Deleted there, changed here: it stays.
+        world.edit(|details| details.title = "Bleibt".into());
+        world.0.provider.items.lock().unwrap().clear();
+        assert!(world.sync().await);
+        assert_eq!(world.title().as_deref(), Some("Bleibt"));
+        assert!(world.sent().len() == 1 && world.sent()[0].contains("SUMMARY:Bleibt"));
+        // Deleted here, changed there: it comes back.
+        world.delete();
+        let path = world.0.provider.items.lock().unwrap().keys().next().unwrap().clone();
+        world.0.provider.put_there(&path, &text("Wieder da", ""));
+        assert!(world.sync().await);
+        assert_eq!((world.title().as_deref(), world.sent().len()), (Some("Wieder da"), 1));
+    }
+
+    #[tokio::test]
+    async fn a_change_right_after_the_last_look_is_not_overwritten() {
+        let world = World::with(&text("Arzt", "")).await;
+        world.edit(|details| details.notes = "x".into());
+        *world.0.provider.meanwhile.lock().unwrap() = Some(text("Zahnarzt", ""));
+        assert!(world.sync().await);
+        assert!(world.sent()[0].contains("SUMMARY:Zahnarzt") && world.sent()[0].contains("DESCRIPTION:x"), "tried again with the new version");
+    }
+
+    #[tokio::test]
+    async fn a_short_failure_is_no_refusal() {
+        let world = World::with(&text("Arzt", "")).await;
+        world.edit(|details| details.title = "Zahnarzt".into());
+        world.fails(Fault::Later(None));
+        assert!(!world.sync().await);
+        assert_eq!(world.refused(), None);
+        assert!(world.sync().await && world.sent()[0].contains("SUMMARY:Zahnarzt"));
+        world.delete();
+        world.fails(Fault::Later(None));
+        assert!(!world.sync().await);
+        assert_eq!((world.title(), world.refused(), world.sent().len()), (None, None, 1));
+        assert!(world.sync().await);
+        assert!(world.title().is_none() && world.sent().is_empty());
+        // Other than what the provider will never take.
+        let world = World::with(&text("Arzt", "")).await;
+        world.edit(|details| details.title = "Nein".into());
+        world.fails(Fault::Refused);
+        assert!(world.sync().await);
+        assert_eq!(world.refused(), world.event().map(|event| event.version));
+        assert!(world.sync().await && world.sent()[0].contains("SUMMARY:Arzt"), "not again by itself");
+    }
+
+    #[tokio::test]
+    async fn an_event_that_got_guests_meanwhile_is_not_deleted() {
+        let world = World::with(&text("Arzt", "")).await;
+        world.delete();
+        world.there(&text("Arzt", "ATTENDEE:mailto:b@example.com\r\n"));
+        assert!(world.sync().await);
+        assert_eq!((world.title().as_deref(), world.sent().len()), (Some("Arzt"), 1));
+    }
+
+    #[tokio::test]
+    async fn an_answer_does_not_count_for_a_new_time() {
+        let world = World::with(&text("Einladung", INVITED)).await;
+        assert_eq!(world.event().unwrap().details.answer, Some(Answer::Open));
+        world.edit(|details| details.answer = Some(Answer::Accepted));
+        world.there(&text("Einladung", INVITED).replace("T090000", "T080000"));
+        assert!(world.sync().await);
+        let details = world.event().unwrap().details;
+        assert_eq!((details.when, details.answer), (When::timed("2026-12-23T08:00", "2026-12-23T10:00", "Europe/Berlin").unwrap(), Some(Answer::Open)));
+    }
+
+    #[tokio::test]
+    async fn an_invitation_that_was_called_off_goes_even_with_an_unsent_answer() {
+        let world = World::with(&text("Einladung", INVITED)).await;
+        world.edit(|details| details.answer = Some(Answer::Accepted));
+        world.0.provider.items.lock().unwrap().clear();
+        assert!(world.sync().await);
+        assert!(world.title().is_none() && world.sent().is_empty());
     }
 }

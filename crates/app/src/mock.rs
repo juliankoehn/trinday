@@ -1,4 +1,4 @@
-//! A store in memory that knows one booking, for tests of what is said about it. Whatever else is asked fails the test.
+//! A store in memory that knows one booking and one event of a connected calendar. Whatever else is asked fails the test.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,6 +30,34 @@ pub struct Kept {
     pub last_mail: Option<String>,
     /// When the next mail is due, and how often it failed.
     pub job: Option<(DateTime<Utc>, i32)>,
+    pub shelf: Shelf,
+}
+
+/// An event and what the provider had the last time.
+#[derive(Default)]
+pub struct Shelf {
+    pub event: Option<Event>,
+    pub remote: Option<sync::Remote>,
+    /// The version of the event that the provider has.
+    pub synced: i64,
+    /// The version that is not sent again, or -1 for the deletion.
+    pub refused: Option<i64>,
+    /// By the user, so it has to go at the provider too.
+    pub deleted: bool,
+}
+
+/// Nobody signs in, and there is no calendar anywhere.
+pub struct Nobody;
+impl crate::Identity for Nobody {
+    async fn verify(&self, _: &str) -> Result<crate::Login, Error> {
+        panic!("nobody signs in")
+    }
+    fn deletes(&self) -> bool {
+        false
+    }
+    async fn delete(&self, _: &crate::Subject) -> Result<(), Error> {
+        panic!("nobody leaves")
+    }
 }
 
 #[derive(Clone)]
@@ -61,7 +89,7 @@ impl Mock {
             passed_to: Text::default(),
             lead_id: None,
         };
-        let kept = Kept { booking, location: Text::default(), host_email: Some(host.into()), told: None, host_told: None, sequence: 0, unsaid: String::new(), last_mail: None, job: Some((Utc::now(), 0)) };
+        let kept = Kept { booking, location: Text::default(), host_email: Some(host.into()), told: None, host_told: None, sequence: 0, unsaid: String::new(), last_mail: None, job: Some((Utc::now(), 0)), shelf: Shelf::default() };
         Self(Arc::new(Mutex::new(kept)))
     }
 }
@@ -168,23 +196,74 @@ impl crate::Store for Mock {
 }
 
 impl sync::SyncStore for Mock {
+    async fn credential(&self, _: Access, _: Uuid, _: &'static str) -> Result<sync::Credential, Error> {
+        Ok(sync::Credential { provider: "icloud".into(), server: String::new(), account: "ich@example.com".into(), password: "x".into() })
+    }
+    async fn origin(&self, _: Access, _: Uuid) -> Result<(Option<String>, domain::Owner), Error> {
+        Ok((None, domain::Owner { tz: "Europe/Berlin".into(), addresses: vec!["ich@example.com".into()], mark: "m".into(), calendars: vec![] }))
+    }
+    async fn link(&self, _: Access, _: Uuid, found: &sync::Found) -> Result<(Vec<sync::Link>, bool), Error> {
+        Ok((found.calendars.iter().map(|calendar| sync::Link { calendar: Uuid::nil(), path: calendar.path.clone(), marker: None, read_only: false }).collect(), false))
+    }
+    async fn lost(&self, _: Access) -> Result<Vec<(Uuid, domain::Owner, sync::Known)>, Error> {
+        Ok(vec![])
+    }
+    async fn etags(&self, _: Access, _: Uuid) -> Result<HashMap<String, Option<String>>, Error> {
+        Ok(self.0.lock().unwrap().shelf.remote.iter().map(|remote| (remote.path.clone(), remote.etag.clone())).collect())
+    }
+    async fn known(&self, _: Access, _: Uuid, paths: &[String]) -> Result<Vec<sync::Known>, Error> {
+        let shelf = &self.0.lock().unwrap().shelf;
+        Ok(shelf.remote.iter().filter(|remote| paths.contains(&remote.path)).map(|remote| sync::Known { remote: remote.clone(), event: shelf.event.clone() }).collect())
+    }
+    async fn settle(&self, _: Access, _: Uuid, settled: Vec<sync::Settled>) -> Result<bool, Error> {
+        let shelf = &mut self.0.lock().unwrap().shelf;
+        let mut changed = false;
+        for sync::Settled { write, remote, synced, .. } in settled {
+            let here = shelf.event.as_ref().map_or(0, |event| event.version);
+            shelf.synced = synced.unwrap_or(0);
+            match write {
+                sync::Write::Nothing => {}
+                sync::Write::Save(event) if event.version == here => {
+                    shelf.synced = synced.map_or(0, |_| here + 1);
+                    shelf.event = Some(Event { version: here + 1, ..*event });
+                    (shelf.deleted, changed) = (false, true);
+                }
+                sync::Write::Delete { version, .. } if version == here => (shelf.event, changed) = (None, true),
+                _ => return Err(Error::Stale),
+            }
+            (shelf.remote, shelf.refused) = (remote, None);
+        }
+        Ok(changed)
+    }
+    async fn mark(&self, _: Access, _: Uuid, _: Option<&str>) -> Result<(), Error> {
+        Ok(())
+    }
+    async fn outgoing(&self, _: Access, _: Uuid) -> Result<Vec<sync::Outgoing>, Error> {
+        let shelf = &self.0.lock().unwrap().shelf;
+        let waits = match &shelf.event {
+            Some(event) => shelf.remote.is_none() || (shelf.synced != event.version && shelf.refused != Some(event.version)),
+            None => shelf.remote.is_some() && shelf.deleted && shelf.refused != Some(-1),
+        };
+        let out = sync::Outgoing { calendar: Uuid::nil(), calendar_path: "/home/".into(), event: shelf.event.clone(), remote: shelf.remote.clone(), origin: None, read_only: false };
+        Ok(waits.then_some(out).into_iter().collect())
+    }
+    async fn reserve(&self, _: Access, _: Uuid, event: Uuid, path: &str) -> Result<bool, Error> {
+        self.0.lock().unwrap().shelf.remote = Some(sync::Remote { path: path.into(), etag: None, raw: None, event_id: Some(event), copy: false });
+        Ok(true)
+    }
+    async fn refuse(&self, _: Access, _: Uuid, _: &str, version: Option<i64>) -> Result<(), Error> {
+        self.0.lock().unwrap().shelf.refused = Some(version.unwrap_or(-1));
+        Ok(())
+    }
+    async fn synced(&self, _: Access, _: Uuid, _: &str, version: i64) -> Result<(), Error> {
+        self.0.lock().unwrap().shelf.synced = version;
+        Ok(())
+    }
     unasked! {
         connect(Access, &str, &sync::Credential, &str) -> Uuid;
         disconnect(Access, Uuid) -> ();
-        credential(Access, Uuid, &'static str) -> sync::Credential;
         renew(Access, Uuid, &Text, &Text) -> ();
-        origin(Access, Uuid) -> (Option<String>, domain::Owner);
-        link(Access, Uuid, &sync::Found) -> (Vec<sync::Link>, bool);
         choose(Access, Uuid, Uuid, bool) -> ();
-        lost(Access) -> Vec<(Uuid, domain::Owner, sync::Known)>;
-        etags(Access, Uuid) -> HashMap<String, Option<String>>;
-        known(Access, Uuid, &[String]) -> Vec<sync::Known>;
-        settle(Access, Uuid, Vec<sync::Settled>) -> bool;
-        mark(Access, Uuid, Option<&str>) -> ();
-        outgoing(Access, Uuid) -> Vec<sync::Outgoing>;
-        reserve(Access, Uuid, Uuid, &str) -> bool;
-        refuse(Access, Uuid, &str, Option<i64>) -> ();
-        synced(Access, Uuid, &str, i64) -> ();
         refused(Access, Uuid, Uuid) -> (Uuid, sync::Known);
         found(Access, Uuid, Uuid) -> (Event, String);
         take(Access, Uuid, Duration) -> Option<sync::Job>;
