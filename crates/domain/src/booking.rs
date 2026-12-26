@@ -389,8 +389,8 @@ impl Offer {
             size += answer.chars().count();
             answers.push(Answered { question: question.label.clone(), answer: answer.as_str().into() });
         }
-        let companions = choices.companions.iter().map(Companion::checked).collect::<Result<Vec<_>, _>>()?;
-        if companions.len() > self.companions.into() || companions.iter().map(|one| one.email.expose()).collect::<BTreeSet<_>>().len() != companions.len() {
+        let companions = Companion::all(&choices.companions)?;
+        if companions.len() > self.companions.into() {
             return Err(Error::InvalidGuest);
         }
         size += companions.iter().map(|one| length(&one.name) + length(&one.email) + 3).sum::<usize>();
@@ -443,6 +443,12 @@ fn person(name: &Text, email: &Text) -> Result<(Text, Text), Error> {
 }
 
 impl Companion {
+    /// As they are kept, each address once.
+    pub fn all(given: &[Self]) -> Result<Vec<Self>, Error> {
+        let all = given.iter().take(usize::from(MOST_COMPANIONS) + 1).map(Self::checked).collect::<Result<Vec<_>, _>>()?;
+        let mails: BTreeSet<_> = all.iter().map(|one| one.email.expose()).collect();
+        if mails.len() != all.len() || all.len() > MOST_COMPANIONS.into() { Err(Error::InvalidGuest) } else { Ok(all) }
+    }
     fn checked(&self) -> Result<Self, Error> {
         person(&self.name, &self.email).map(|(name, email)| Self { name, email })
     }

@@ -83,6 +83,7 @@ impl PostStore for PgStore {
         let told = |name| row.get::<Option<Json<Told>>, _>(name).map(|told| told.0);
         Ok(Some(Draft {
             booking: own,
+            held_place: text(&row, "location").map_err(hide)?,
             // Unless the user wrote another one since, a stranger did.
             location: text(&row, "location").map_err(hide).map(|location| if row.get("place_by_guest") && location.expose() == row.get::<&str, _>("place") { "".into() } else { location })?,
             key,
@@ -116,6 +117,15 @@ impl PostStore for PgStore {
         self.change_companions(visit, booking, |all| {
             all.retain(|one| one.email != heard.email);
             all.push(heard.clone());
+        })
+        .await
+    }
+
+    async fn companion_reminded(&self, visit: Visit, booking: Uuid, email: &Text, at: DateTime<Utc>, done: bool) -> Result<(), Error> {
+        self.change_companions(visit, booking, |all| {
+            for one in all.iter_mut().filter(|one| one.email == *email) {
+                if done { (one.reminded, one.missed) = (Some(at), None) } else { one.missed = Some(at) }
+            }
         })
         .await
     }

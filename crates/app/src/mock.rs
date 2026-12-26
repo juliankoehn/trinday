@@ -111,6 +111,7 @@ impl PostStore for Mock {
         Ok((kept.booking.id == booking).then(|| Draft {
             booking: kept.booking.clone(),
             location: kept.location.clone(),
+            held_place: kept.location.clone(),
             key: Some("k".repeat(43)),
             told: kept.told.clone(),
             host_told: kept.host_told.clone(),
@@ -138,6 +139,12 @@ impl PostStore for Mock {
         let mut kept = self.0.lock().unwrap();
         kept.companions.retain(|one| one.email != heard.email);
         kept.companions.push(heard.clone());
+        Ok(())
+    }
+    async fn companion_reminded(&self, _: Visit, _: Uuid, email: &Text, at: DateTime<Utc>, done: bool) -> Result<(), Error> {
+        for one in self.0.lock().unwrap().companions.iter_mut().filter(|one| one.email == *email) {
+            if done { (one.reminded, one.missed) = (Some(at), None) } else { one.missed = Some(at) }
+        }
         Ok(())
     }
     async fn companion_answered(&self, _: Visit, _: Uuid, email: &Text, answer: Option<Answer>) -> Result<(), Error> {

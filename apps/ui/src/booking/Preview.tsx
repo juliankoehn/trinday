@@ -35,7 +35,7 @@ export function Preview({ draft, page, section, preview, home }: { draft: Offer;
     const { title, thanks, redirect, confirm, minutes, places } = cleaned(draft)
     const ticket: Ticket = {
       id: draft.id, host: page.name, title: title || w.newOffer, location: places[0]?.text ?? "", placeByGuest: false, call: CALLS.find((call) => call === places[0]?.kind), start: sample, end: new Date(Date.parse(sample) + minutes * 60_000).toISOString(), status: confirm ? "pending" : "accepted", reason: "",
-      visitor: { name: w.previewGuest, email: "kim@example.com", notes: "", tz: viewTz(), lang: locale }, handle: page.handle, slug: draft.slug, confirm, mail: true, thanks, redirect,
+      visitor: { name: w.previewGuest, email: "kim@example.com", notes: "", tz: viewTz(), lang: locale }, handle: page.handle, slug: draft.slug, confirm, companions: 0, mail: true, thanks, redirect,
     }
     return <div inert><Summary ticket={ticket} zone={viewTz()} title={confirm ? w.asked : w.done} over={false} /></div>
   }

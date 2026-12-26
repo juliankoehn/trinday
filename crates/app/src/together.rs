@@ -2,11 +2,11 @@
 //! the others has a booking of their own that names it, so their time is taken, and that follows whatever happens to it.
 
 use chrono::{DateTime, Utc};
-use domain::{Details, Event, Offer, Text, When};
+use domain::{Details, Event, Offer, Text, Visitor, When};
 use tokio::sync::MutexGuard;
 use uuid::Uuid;
 
-use crate::booking::{Booking, By, Entry, Fellow, Ledger, Reach, Status, Visit, when};
+use crate::booking::{Booking, By, Entry, Fellow, Ledger, Reach, Status, Visit, when, with_companions};
 use crate::sync::Provider;
 use crate::turns::{Able, Shared, is_fixed};
 use crate::{Error, Identity, Service, Store, Versioned};
@@ -54,8 +54,10 @@ impl Step {
     /// is known.
     fn following(visit: Visit, ledger: &Ledger, own: &Booking, lead: &Booking, place: Option<&Text>, by: By) -> Result<Option<Self>, Error> {
         let (held, fixed) = (ledger.event_of(own), is_fixed(ledger, own));
-        let mut next = Booking { status: lead.status, reason: lead.reason.clone(), start: lead.start, end: lead.end, ..own.clone() };
-        let same = (own.status, own.start, own.end) == (next.status, next.start, next.end);
+        let brought = &lead.visitor.companions;
+        let visitor = Visitor { companions: brought.clone(), ..own.visitor.clone() };
+        let mut next = Booking { status: lead.status, reason: lead.reason.clone(), start: lead.start, end: lead.end, visitor, ..own.clone() };
+        let same = (own.status, own.start, own.end, &own.visitor.companions) == (next.status, next.start, next.end, brought);
         if lead.status != Status::Accepted {
             next.event_id = None;
             let gone = held.filter(|_| !fixed).map(|event| Versioned { id: event.id, version: event.version });
@@ -72,7 +74,8 @@ impl Step {
                     return Ok(None);
                 }
                 let tz = if let When::Timed { tz, .. } = &event.details.when { tz.as_str() } else { "UTC" };
-                let details = Details { when: when(&next, tz)?, location: place.clone(), ..event.details.clone() };
+                let notes = if own.visitor.companions == *brought { event.details.notes.clone() } else { with_companions(&event.details.notes, &own.visitor, brought) };
+                let details = Details { when: when(&next, tz)?, location: place.clone(), notes, ..event.details.clone() };
                 Some(Event { details, ..event.clone() })
             }
             None if same => None,

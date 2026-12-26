@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
+use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Agreed, Answer, Answered, Ask, Call, Choices, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots_among, taken, taken_at, valid_slug};
+use domain::{Agreed, Answer, Answered, Ask, Call, Choices, Companion, Details, Event, Hours, Lang, Offer, Place, PlaceKind, Question, Schedule, Text, Visitor, When, is_link, slots_among, taken, taken_at, valid_slug};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
@@ -367,6 +368,8 @@ pub struct Ticket {
     slug: Option<String>,
     /// The user has to agree to another time.
     confirm: bool,
+    /// How many others they may bring.
+    companions: u8,
     mail: bool,
     /// What the user wants to say to whoever booked, and where to lead them.
     thanks: Text,
@@ -380,6 +383,8 @@ pub enum Wish {
     Slots { from: DateTime<Utc>, to: DateTime<Utc> },
     Move { start: DateTime<Utc> },
     Cancel { #[serde(default)] reason: Text },
+    /// Who else comes along from now on.
+    Bring { companions: Vec<Companion> },
 }
 
 #[derive(Debug, Serialize)]
@@ -428,6 +433,8 @@ pub(crate) struct Counter {
     pub(crate) spots: Attempts<String>,
     pub(crate) tries: Attempts<String>,
     pub(crate) pages: Attempts<Uuid>,
+    /// Changes of those a guest brings and everyone new among them, by booking. Each of them means a mail.
+    pub(crate) brought: Attempts<Uuid>,
     /// One is held while someone books, so nobody else gets the same time. Few users share one.
     /// Enough as long as one server does all the writing.
     turns: [Mutex<()>; 64],
@@ -457,7 +464,7 @@ impl Counter {
 }
 impl Default for Counter {
     fn default() -> Self {
-        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), turns: std::array::from_fn(|_| Mutex::default()), letters: std::array::from_fn(|_| Mutex::default()) }
+        Self { looks: Attempts::new(300), spots: Attempts::new(60), tries: Attempts::new(15), pages: Attempts::new(60), brought: Attempts::within(Duration::from_secs(24 * 3600), 30), turns: std::array::from_fn(|_| Mutex::default()), letters: std::array::from_fn(|_| Mutex::default()) }
     }
 }
 
@@ -600,7 +607,7 @@ impl Ledger {
         let tz = self.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).map_or("UTC", |schedule| schedule.tz.as_str());
         let visitor = &booking.visitor;
         let answers: Vec<String> = booking.answers.iter().map(|one| format!("{}: {}", one.question.expose(), one.answer.expose())).collect();
-        let companions: Vec<String> = visitor.companions.iter().map(|one| format!("{}, {}", one.name.expose(), one.email.expose())).collect();
+        let companions = lines_of(&visitor.companions);
         let lines = [visitor.name.expose(), visitor.email.expose()].into_iter().chain(companions.iter().map(String::as_str)).chain([visitor.notes.expose()]).chain(answers.iter().map(String::as_str));
         let notes = harmless(lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
         let title = if offer.event_title.expose().trim().is_empty() { "{offer}: {name}" } else { offer.event_title.expose().trim() };
@@ -657,6 +664,7 @@ impl Ledger {
             visitor: booking.visitor.clone(),
             handle: face.map_or(if of_team { "" } else { &self.page.handle }, |face| &face.handle).to_owned(),
             confirm: offer.is_some_and(|offer| offer.confirm),
+            companions: offer.map_or(0, |offer| offer.companions),
             // Nothing to book again there.
             slug: offer.filter(|offer| !self.paused.contains(&offer.id)).map(|offer| offer.slug.clone()),
             mail: mail && !booking.undelivered,
@@ -691,6 +699,26 @@ pub(crate) fn when(booking: &Booking, tz: &str) -> Result<When, Error> {
         None if tz != "UTC" => self::when(booking, "UTC"),
         None => Err(Error::Invalid),
     }
+}
+
+fn lines_of(companions: &[Companion]) -> Vec<String> {
+    companions.iter().map(|one| format!("{}, {}", one.name.expose(), one.email.expose())).collect()
+}
+
+/// The notes of an event with others than those the `visitor` brought until now. Whatever else stands there stays.
+pub(crate) fn with_companions(notes: &Text, visitor: &Visitor, companions: &[Companion]) -> Text {
+    let mut lines: Vec<String> = notes.expose().lines().map(str::to_owned).collect();
+    let mut place = None;
+    for old in lines_of(&visitor.companions) {
+        if let Some(at) = lines.iter().position(|line| *line == old || *line == harmless(old.clone())) {
+            lines.remove(at);
+            place = place.or(Some(at));
+        }
+    }
+    let place = place.or_else(|| lines.iter().position(|line| line == visitor.email.expose()).map(|at| at + 1)).unwrap_or(lines.len());
+    // Only what a stranger wrote now. A link of the user stays one.
+    lines.splice(place..place, lines_of(companions).into_iter().map(harmless));
+    lines.join("\n").as_str().into()
 }
 
 /// Otherwise the app would offer to join a call that a stranger wants the user in.
@@ -1016,6 +1044,39 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         .await
     }
 
+    async fn guest_brings(&self, visit: Visit, id: Uuid, companions: &[Companion]) -> Result<(Ledger, Booking), Error> {
+        let companions = Companion::all(companions).map_err(|_| Error::Invalid)?;
+        let known = self.store.booking(visit, id).await?.ok_or(Error::NotFound)?.visitor.companions;
+        for _ in 0..=companions.iter().filter(|one| !known.iter().any(|before| before.email == one.email)).count() {
+            self.counter.brought.take(id)?;
+        }
+        self.rebook(visit, id, By::Guest, None, |ledger, booking| {
+            if !booking.is_ahead(Utc::now()) {
+                return Err(Error::Stale);
+            }
+            let before = &booking.visitor.companions;
+            // Someone can always stay at home, also when the user allows fewer by now.
+            let fits = companions.len() <= ledger.open_offer_of(booking).map_or(0, |offer| offer.companions.into()) || companions.iter().all(|one| before.contains(one));
+            if !fits || companions.iter().any(|one| one.email == booking.visitor.email) {
+                return Err(Error::Invalid);
+            }
+            let event = ledger.event_of(booking).map(|event| {
+                let details = Details { notes: with_companions(&event.details.notes, &booking.visitor, &companions), ..event.details.clone() };
+                Event { details, ..event.clone() }
+            });
+            if let Some(event) = &event {
+                domain::validate(event).map_err(|_| Error::Invalid)?;
+            }
+            let next = Booking { visitor: Visitor { companions: companions.clone(), ..booking.visitor.clone() }, ..booking.clone() };
+            // Otherwise the user could not accept it later.
+            if let (None, Some(offer)) = (&event, ledger.open_offer_of(booking)) {
+                ledger.event_for(offer, &next)?;
+            }
+            Ok((next, event))
+        })
+        .await
+    }
+
     /// After they said no in their own calendar.
     pub(crate) async fn cancel_for_guest(&self, visit: Visit, id: Uuid, why: Text) -> Result<(), Error> {
         self.guest_cancels(visit, id, reason(why)?).await.map(drop)
@@ -1060,6 +1121,10 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Wish::Move { start } => {
                 self.counter.tries.take(from.to_owned())?;
                 self.guest_moves(visit, id, start).await?
+            }
+            Wish::Bring { companions } => {
+                self.counter.tries.take(from.to_owned())?;
+                self.guest_brings(visit, id, &companions).await?
             }
             Wish::Cancel { reason: why } => {
                 self.guest_cancels(visit, id, reason(why)?).await?
@@ -1110,6 +1175,19 @@ pub fn first_schedule(tz: &str, name: &Text) -> Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn others_who_come_along_replace_only_their_own_lines() {
+        let one = |name: &str| Companion { name: name.into(), email: format!("{name}@example.com").as_str().into() };
+        let visitor = |companions| Visitor { name: "Gast".into(), email: "gast@example.com".into(), notes: "".into(), tz: "UTC".into(), lang: Default::default(), companions };
+        let notes = "Gast\ngast@example.com\nkim, kim@example.com\nbo, bo@example.com\nMein Vermerk";
+        let change = |notes: &str, old: Vec<Companion>, new: &[Companion]| with_companions(&notes.into(), &visitor(old), new).expose().to_owned();
+        assert_eq!(change(notes, vec![one("kim"), one("bo")], &[one("bo"), one("lu")]), "Gast\ngast@example.com\nbo, bo@example.com\nlu, lu@example.com\nMein Vermerk");
+        assert_eq!(change("Gast\ngast@example.com\nMein Vermerk", vec![], &[one("lu")]), "Gast\ngast@example.com\nlu, lu@example.com\nMein Vermerk");
+        assert_eq!(change("Neu geschrieben", vec![one("kim")], &[]), "Neu geschrieben");
+        let link = "https://example.org/a\nhttps://zoom.us/j/123456789";
+        assert_eq!(change(link, vec![], &[one("https://zoom.us/j/1 ")]), format!("{link}\nzoom.us/j/1 , zoom.us/j/1 @example.com"), "only the link of the stranger");
+    }
 
     #[test]
     fn the_hour_that_comes_twice_stays_the_right_one() {
