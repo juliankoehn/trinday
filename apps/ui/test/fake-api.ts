@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Billing, type BillingCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included } from "../src/api"
+import { type Api, ApiError, type Billing, type BillingCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included, type PlanChoice } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
 import type { Shared, Takers, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
@@ -112,10 +112,18 @@ export class FakeApi implements Api {
     return { name: "Ada", offer: { ...offer, places: [], travel: Boolean(offer.travel) }, slots: slot >= from && slot < to ? [slot] : [] }
   }
   /** Without plans, like most servers. */
-  plan: Included = { plan: null, set: { buffers: true, travel: true, questions: true, teams: true, syncedCalendars: null, offers: null } }
-  async included() {
+  plan: Pick<Included, "plan" | "set"> & Partial<Included> = { plan: null, set: { buffers: true, travel: true, questions: true, teams: true, syncedCalendars: null, offers: null } }
+  planChoices: PlanChoice[] = []
+  async included(_: string, choice?: PlanChoice): Promise<Included> {
     this.#check()
-    return this.plan
+    const none = { offers: [], copies: [] }
+    if (choice) {
+      this.planChoices.push(choice)
+      const { fits = [], paused, pausing = none } = this.plan
+      const next = { ...pausing, ...(choice.action === "keepOffer" ? { offers: [...pausing.offers, ...fits].filter((id, i, all) => id !== choice.id && all.indexOf(id) === i) } : { copies: this.mirrors.flatMap(({ target, sources }) => sources.map((source) => ({ source, target }))).filter(({ source, target }) => source !== choice.source || target !== choice.target) }) }
+      this.plan = { ...this.plan, pausing: next, ...(paused && { paused: next }) }
+    }
+    return structuredClone({ until: null, paused: none, pausing: none, fits: [], ...this.plan })
   }
   bill: Billing = { offer: "pro", plan: "personal", given: false, trial: null, trialOver: false, canTry: true, sells: true, price: { month: 600, year: 6000 }, people: 1, bought: null, invoices: false }
   billings: [string | undefined, BillingCommand | undefined][] = []

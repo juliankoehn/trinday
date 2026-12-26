@@ -1,26 +1,36 @@
 import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/react/number-input"
 import { t } from "../i18n"
 import { Icon } from "../parts/icons"
+import { needsOf, PausedBadge } from "../parts/PlanEnd"
 import { Toggle } from "../parts/Toggle"
 import type { Offer } from "./api"
 import { type Part, siteOf } from "./Bookings"
 import { copyLink, w } from "./words"
 
 export function Offers(part: Part) {
-  const { setup, state, run, onItem, onMessage } = part
+  const { setup, state, run, onItem, paused, onPlan, onMessage, confirm } = part
   const link = (offer: Offer) => `${siteOf(setup)}/b/${setup.page!.handle}/${offer.slug}`
   /** A member only looks at them. */
   const fixed = setup.team?.team.role === "member"
   const usable = (offer: Offer) => offer.who !== undefined || writable(offer.calendarId)
   const writable = (id: string | null) => id !== null && state.calendars.has(id) && !state.calendars.get(id)!.readOnly
+  /** What is taken away cannot be brought back, so it is asked for. */
+  async function simplify(offer: Offer) {
+    if (!(await confirm(w.simplifyTitle(offer.title), w.simplifyText(needsOf(offer).join(", ")), w.simplifyYes))) return
+    const failure = await run({ action: "saveOffer", offer: { ...offer, before: 0, after: 0, travel: null, questions: [] }, was: offer })
+    if (failure) onMessage(failure === "plan" ? w.planLimit : w.failed)
+    else await keep(offer)
+  }
+  const keep = (offer: Offer) => part.keep(offer.id).catch(() => onMessage(w.failed))
   return (
     <>
       <Top title={w.tabs.offers} text={setup.offers.length ? w.offersText : w.noOffers} add={w.newOffer} onAdd={fixed ? undefined : () => onItem("new")} />
       <ul className={TILES}>
         {setup.offers.map((offer) => (
-          <li key={offer.id} className={`${TILE} flex items-center gap-1.5 pr-4`}>
+          <li key={offer.id} className={TILE}>
+          <div className="flex items-center gap-1.5 pr-4">
             <button type="button" disabled={fixed} onClick={() => onItem(offer.id)} className="min-w-0 flex-1 self-stretch rounded-xl py-3.5 pl-4 text-left">
-              <span className="block truncate font-medium">{offer.title}</span>
+              <span className="flex items-center gap-2"><span className="truncate font-medium">{offer.title}</span>{paused?.includes(offer.id) && <PausedBadge />}</span>
               <span className="block truncate text-mute">{(offer.lengths.length ? offer.lengths : [offer.minutes]).map((n) => w.minutes(n)).join(", ")} · /{offer.slug}</span>
               {!usable(offer) && <span className="block text-danger">{w.needsCalendar}</span>}
             </button>
@@ -30,6 +40,18 @@ export function Offers(part: Part) {
               const failure = await run({ action: "saveOffer", offer: { ...offer, active }, was: offer })
               if (failure) onMessage(failure === "plan" ? w.planLimit : w.failed)
             }} />}
+          </div>
+          {!fixed && paused?.includes(offer.id) && (
+            <div className="border-t border-line px-4 py-3">
+              <p className="mb-2.5 leading-relaxed text-mute">{needsOf(offer).length ? w.pausedNeeds(needsOf(offer).join(", ")) : w.pausedOther}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {needsOf(offer).length
+                  ? <button type="button" onClick={() => void simplify(offer)} className="button bg-side">{w.simplify}</button>
+                  : <button type="button" onClick={() => void keep(offer)} className="button bg-side">{w.keepThis}</button>}
+                <button type="button" onClick={onPlan} className="button">{t.planEnd.look}</button>
+              </div>
+            </div>
+          )}
           </li>
         ))}
       </ul>

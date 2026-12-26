@@ -122,7 +122,7 @@ impl BookingStore for PgStore {
         let mut hours = schedules(&mut tx, ws).await?;
         let (seats, shared, common) = table(&mut tx, ws, visit.user_id()).await?;
         hours.extend(common);
-        Ok(Ledger { seats, shared, page, schedules: hours, offers: offers(&mut tx, ws, true).await?, bookings, events })
+        Ok(Ledger { seats, shared, page, schedules: hours, offers: offers(&mut tx, ws, true).await?, bookings, events, paused: Default::default() })
     }
 
     async fn booking(&self, visit: Visit, id: Uuid) -> Result<Option<Booking>, Error> {
@@ -221,7 +221,7 @@ pub(crate) async fn schedules(tx: &mut Tx, ws: Uuid) -> Result<Vec<Schedule>, Er
 }
 
 /// With `open` a calendar that takes no changes counts as none.
-async fn offers(tx: &mut Tx, ws: Uuid, open: bool) -> Result<Vec<Offer>, Error> {
+pub(crate) async fn offers(tx: &mut Tx, ws: Uuid, open: bool) -> Result<Vec<Offer>, Error> {
     let rows = sqlx::query("select o.offer, o.calendar_id, coalesce(c.read_only, true) from booking_offer o left join calendar c on c.workspace_id = $1 and c.id = o.calendar_id where o.workspace_id = $1 order by o.created_at, o.id");
     let rows = rows.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
     let read = |row: &PgRow| Ok((Offer { calendar_id: row.try_get(1)?, ..row.try_get::<Json<Offer>, _>(0)?.0 }, row.try_get(2)?));

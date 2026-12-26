@@ -52,7 +52,10 @@ export class ApiError extends Error {
 }
 
 /** What the user may use. Without a `plan` this server has none, and everything is free. A limit of null is none. */
-export type Included = { plan: "personal" | "pro" | "team" | null; set: { buffers: boolean; travel: boolean; questions: boolean; teams: boolean; syncedCalendars: number | null; offers: number | null } }
+export type Included = { plan: "personal" | "pro" | "team" | null; set: { buffers: boolean; travel: boolean; questions: boolean; teams: boolean; syncedCalendars: number | null; offers: number | null }; /** When only the free plan is left. */ until: string | null; paused: Paused; /** What does, or would, with the free plan. */ pausing: Paused; /** The active booking types that need no plan. */ fits: string[] }
+export type Paused = { offers: string[]; copies: { source: string; target: string }[] }
+/** What goes on without a plan. */
+export type PlanChoice = { action: "keepOffer"; id: string } | { action: "keepCopy"; source: string; target: string }
 
 export type Bought = { interval: "month" | "year"; seats: number; until: string; ending: boolean; failed: boolean }
 /** What someone, or a team, pays for. Prices are in cents without VAT, for each person. */
@@ -78,7 +81,8 @@ export type Api = {
   disconnect(workspace: string, connection: string, anyway: boolean): Promise<unknown>
   /** Without sources nothing is copied to the calendar any more. */
   mirror(workspace: string, target: string, sources: string[], titled: string[], colors: Record<string, string>): Promise<unknown>
-  included(workspace: string): Promise<Included>
+  /** Without a choice it only reads. */
+  included(workspace: string, choice?: PlanChoice): Promise<Included>
   /** Of the user, or of a team. Without a command it only reads. */
   billing(workspace: string, team?: string, command?: BillingCommand): Promise<Billing>
   /** Without a command it only reads. */
@@ -203,7 +207,7 @@ export const api: Api = {
   command: (workspace, connection, command) => call("POST", `/api/workspaces/${workspace}/connections/${connection}`, command),
   disconnect: (workspace, connection, anyway) => call("DELETE", `/api/workspaces/${workspace}/connections/${connection}${anyway ? "?anyway=true" : ""}`),
   mirror: (workspace, target, sources, titled, colors) => call("POST", `/api/workspaces/${workspace}/mirrors/${target}`, { sources, titled, colors }),
-  included: (workspace) => call("GET", `/api/workspaces/${workspace}/plan`),
+  included: (workspace, choice) => call(choice ? "POST" : "GET", `/api/workspaces/${workspace}/plan`, choice),
   billing: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/${team ? `teams/${team}/` : ""}billing`, command, /* The payment service is asked several times. */ command && 60_000),
   booking: (workspace, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/booking`, command),
   preview: (workspace, offer, range) => call("POST", `/api/workspaces/${workspace}/booking/preview`, { offer, range }),

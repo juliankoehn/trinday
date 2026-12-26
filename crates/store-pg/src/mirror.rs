@@ -64,7 +64,7 @@ impl MirrorStore for PgStore {
             let sources: Vec<_> = looks.keys().copied().collect();
             let copies = events(&mut tx, "e.calendar_id = any($2) and e.locked = 'copy'", ws, &[target]).await?;
             let events = events(&mut tx, "e.calendar_id = any($2) and e.locked is distinct from 'copy'", ws, &sources).await?;
-            out.push(Reflection { target, ended: sources.is_empty(), lang: lang.clone(), looks, events, copies });
+            out.push(Reflection { paused: Default::default(), target, ended: sources.is_empty(), lang: lang.clone(), looks, events, copies });
         }
         Ok(out)
     }

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use app::Error;
 use app::billing::{Account, BillingStore, Bought, Due, Payer, State, Subscription};
-use app::team::Seat;
+use app::ending::Term;
 use chrono::{DateTime, Utc};
 use domain::{Interval, Plan};
 use sqlx::Row;
@@ -12,27 +12,42 @@ use uuid::Uuid;
 use crate::{PgStore, Tx, hide};
 
 /// What a workspace may use by itself: given, tried or paid.
-pub(crate) async fn plan(tx: &mut Tx, workspace: Uuid) -> Result<Plan, Error> {
-    let find = sqlx::query("select w.plan, w.kind, coalesce(greatest(b.trial_until, b.paid_until) > now(), false) from workspace w left join billing b on b.workspace_id = w.id where w.id = $1");
+pub(crate) async fn term(tx: &mut Tx, workspace: Uuid) -> Result<Term, Error> {
+    let find = sqlx::query(
+        "select w.plan, w.kind, t.until, coalesce(b.paid_until > now(), false) as paid, coalesce(b.subscription is not null and not b.ending and not b.failed, false) as goes_on, coalesce(b.failed and b.paid_until = t.until, false) as failed
+         from workspace w left join billing b on b.workspace_id = w.id left join lateral (select greatest(b.trial_until, b.paid_until) as until) t on true where w.id = $1",
+    );
     let row = find.bind(workspace).fetch_optional(&mut **tx).await.map_err(hide)?.ok_or(Error::NotFound)?;
-    let given = match row.get::<&str, _>(0) {
+    let given = match row.get::<&str, _>("plan") {
         "personal" => Plan::Personal,
         "pro" => Plan::Pro,
         "team" => Plan::Team,
         _ => return Err(Error::Storage("unknown plan")),
     };
-    let own = match (row.get(2), row.get::<&str, _>(1)) {
-        (false, _) => Plan::Personal,
-        (true, "team") => Plan::Team,
-        (true, _) => Plan::Pro,
+    let sold = if row.get::<&str, _>("kind") == "team" { Plan::Team } else { Plan::Pro };
+    let until: Option<DateTime<Utc>> = row.get("until");
+    let own = match until.filter(|until| *until > Utc::now()) {
+        None => Term::FREE,
+        Some(_) if row.get("paid") && row.get("goes_on") => Term { plan: sold, until: None, failed: false },
+        until => Term { plan: sold, until, failed: row.get("failed") },
     };
-    Ok(given.max(own))
+    Ok(Term::best([Term { plan: given, until: None, failed: false }, own]))
+}
+
+/// The best of what the user has and what their teams have. `tx` has to be with their own workspace.
+pub(crate) async fn best_term(tx: &mut Tx, user: Uuid, workspace: Uuid) -> Result<Term, Error> {
+    let mut all = vec![term(tx, workspace).await?];
+    let teams = sqlx::query("select w.id from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.kind = 'team'").bind(user);
+    for row in teams.fetch_all(&mut **tx).await.map_err(hide)? {
+        all.push(term(tx, row.get(0)).await?);
+    }
+    Ok(Term::best(all))
 }
 
 impl BillingStore for PgStore {
-    async fn team_plan(&self, seat: Seat) -> Result<Plan, Error> {
-        let mut tx = self.begin(seat.user_id(), seat.team_id()).await?;
-        plan(&mut tx, seat.team_id()).await
+    async fn team_term(&self, team: Uuid) -> Result<Term, Error> {
+        let mut tx = self.begin(Uuid::nil(), team).await?;
+        term(&mut tx, team).await
     }
 
     async fn account(&self, payer: Payer) -> Result<Option<Account>, Error> {
@@ -51,7 +66,7 @@ impl BillingStore for PgStore {
             ending: row.get("ending"),
             failed: row.get("failed"),
         });
-        Ok(Some(Account { team: row.get("team"), plan: plan(&mut tx, ws).await?, given: row.get("given"), trial_until: row.get("trial_until"), tried: row.get("tried"), customer: row.get("customer"), bought, people: row.get("people") }))
+        Ok(Some(Account { team: row.get("team"), plan: term(&mut tx, ws).await?.plan, given: row.get("given"), trial_until: row.get("trial_until"), tried: row.get("tried"), customer: row.get("customer"), bought, people: row.get("people") }))
     }
 
     async fn start_trial(&self, payer: Payer, days: i32) -> Result<(), Error> {

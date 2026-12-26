@@ -1,6 +1,6 @@
 //! Others book time with a user. They learn when the user is free and nothing else.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -187,6 +187,8 @@ pub struct Ledger {
     pub seats: Vec<Standing>,
     /// The offers of these teams, as they are with this user.
     pub shared: Vec<Offer>,
+    /// Offers of the user that take no new bookings without a plan. Those made before can still change.
+    pub paused: HashSet<Uuid>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -632,7 +634,8 @@ impl Ledger {
             visitor: booking.visitor.clone(),
             handle: face.map_or(if of_team { "" } else { &self.page.handle }, |face| &face.handle).to_owned(),
             confirm: offer.is_some_and(|offer| offer.confirm),
-            slug: offer.map(|offer| offer.slug.clone()),
+            // Nothing to book again there.
+            slug: offer.filter(|offer| !self.paused.contains(&offer.id)).map(|offer| offer.slug.clone()),
             mail: mail && !booking.undelivered,
             thanks: words(|offer| &offer.thanks),
             redirect: words(|offer| &offer.redirect),
@@ -844,8 +847,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Door::Person(visit) => visit,
             Door::Team(team) => return self.team_welcome(team).await,
         };
-        let ledger = self.store.ledger(visit, Utc::now(), false).await?;
-        Ok(Welcome { name: ledger.page.name.clone(), offers: ledger.open().map(Shown::new).collect() })
+        let mut ledger = self.store.ledger(visit, Utc::now(), false).await?;
+        self.pause(visit, &mut ledger).await?;
+        Ok(Welcome { name: ledger.page.name.clone(), offers: ledger.open().filter(|offer| !ledger.paused.contains(&offer.id)).map(Shown::new).collect() })
     }
 
     pub async fn free(&self, from: &str, handle: &str, slug: &str, range: Range) -> Result<Free, Error> {
@@ -861,10 +865,19 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Door::Person(visit) => visit,
             Door::Team(team) => return self.team_free(team, slug, &asked, now).await,
         };
-        let ledger = self.store.ledger(visit, now, true).await?;
+        let mut ledger = self.store.ledger(visit, now, true).await?;
+        self.pause(visit, &mut ledger).await?;
         let offer = ledger.offer(slug)?;
         let minutes = offer.length(picked).map_err(|_| Error::Invalid)?;
+        if ledger.paused.contains(&offer.id) {
+            return Ok(self.nobody_there(ledger.page.name.clone(), offer));
+        }
         self.times(&ledger, offer, minutes, (place, &detail), now, range)
+    }
+
+    /// Why is none of the guest's business.
+    pub(crate) fn nobody_there(&self, name: Text, offer: &Offer) -> Free {
+        Free { name, offer: Shown::new(offer), slots: vec![], mail: self.mails, reach: Reach::Fine, nobody: true, privacy: self.privacy.clone() }
     }
 
     fn times(&self, ledger: &Ledger, offer: &Offer, minutes: u16, (place, detail): (Option<Uuid>, &Text), now: DateTime<Utc>, range: (DateTime<Utc>, DateTime<Utc>)) -> Result<Free, Error> {
@@ -906,11 +919,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let turn = self.counter.turn(visit.workspace_id()).lock().await;
         let now = Utc::now();
         let mut ledger = self.store.ledger(visit, now, true).await?;
+        self.pause(visit, &mut ledger).await?;
         if let Some((same, id)) = self.store.visit_with(&request.key).await? {
             let booking = self.store.booking(same, id).await?.filter(|_| same.workspace_id() == visit.workspace_id());
             return self.ticket(&ledger, &booking.ok_or(Error::Stale)?).await;
         }
         let offer = ledger.offer(slug)?;
+        if ledger.paused.contains(&offer.id) {
+            return Err(Error::Stale);
+        }
         let agreed = agree(offer, &request.choices, &mut visitor)?;
         let (reach, there) = ledger.reach(offer, request.choices.place, &request.choices.detail)?;
         if matches!(reach, Reach::Unknown | Reach::Unasked) {
@@ -939,6 +956,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     /// What the guest sees, with everyone who is there.
     pub(crate) async fn ticket(&self, ledger: &Ledger, booking: &Booking) -> Result<Ticket, Error> {
         let mut ticket = ledger.ticket(booking, self.mails);
+        if let Some(team) = booking.team_id
+            && !self.is_team_open(team).await?
+        {
+            ticket.slug = None;
+        }
         if let Some(first) = ticket.with.take() {
             ticket.with = Some(self.names(booking.id, first).await?);
         }
@@ -976,7 +998,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             Wish::Slots { .. } | Wish::Move { .. } => self.store.booking(visit, id).await?.and_then(|booking| booking.team_id),
             _ => None,
         };
-        let done = match wish {
+        let mut done = match wish {
             Wish::Slots { from, to } if team.is_some() => {
                 let range = Range { from, to, ..Range::default() }.checked()?;
                 return Ok(Reply::Slots { slots: self.team_slots(team.unwrap_or_default(), visit, id, range).await? });
@@ -1008,6 +1030,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                 self.guest_cancels(visit, id, reason(why)?).await?
             }
         };
+        if done.1.team_id.is_none() {
+            self.pause(visit, &mut done.0).await?;
+        }
         Ok(Reply::Ticket(Box::new(self.ticket(&done.0, &done.1).await?)))
     }
 }

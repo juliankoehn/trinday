@@ -101,6 +101,24 @@ describe("teams", () => {
     expect(spaces.getByRole("button", { name: "Studio Nord" }).getAttribute("aria-current")).toBeNull()
   })
 
+  it("say when nobody new can book", async () => {
+    const api = await prepared()
+    Object.assign(api.shared!, { paused: true })
+    api.plan = { ...api.plan, plan: "personal" }
+    const user = open(api, "/bookings/team/t1/offers")
+    expect(await screen.findByText(w.team.paused)).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: t.planEnd.look }))
+    expect(location.pathname).toBe("/bookings/team/t1/plan")
+  })
+
+  it("tell members too, who cannot change it", async () => {
+    const api = await prepared("member")
+    Object.assign(api.shared!, { paused: true })
+    open(api, "/bookings/team/t1/offers")
+    expect(await screen.findByText(w.team.pausedMember)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: t.planEnd.look })).toBeNull()
+  })
+
   it("lead someone who is alone to the members", async () => {
     const api = await prepared()
     api.shared!.people = [PEOPLE[0]]
@@ -466,5 +484,6 @@ describe("the page of a team", () => {
     const load = async () => ({ name: "Studio Nord", offer: { ...offer, travel: undefined }, slots: [], nobody: true })
     render(<Picker load={load} onStart={() => {}} onBack={() => {}} />)
     expect(await screen.findByText(w.nobody)).toBeTruthy()
+    expect(screen.queryByRole("combobox")).toBeNull()
   })
 })

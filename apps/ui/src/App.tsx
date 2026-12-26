@@ -5,7 +5,7 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { createToaster, Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast"
 import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
-import { type Api, ApiError, type Calendar } from "./api"
+import { type Api, ApiError, type Calendar, type Included } from "./api"
 import { type Fixed, fixedBy, isOwn } from "./connections"
 import { BookingArea, JoinTeam } from "./booking/Area"
 import { dropInvitation, keptInvitation } from "./booking/team"
@@ -35,6 +35,7 @@ import { EventSheet, PhoneHeader, PhoneNav, SideDrawer, useSwipe } from "./parts
 import { Billing } from "./parts/Billing"
 import { PlanSettings, useIncluded } from "./parts/PlanSettings"
 import { ProposeDialog, type Proposed } from "./parts/ProposeDialog"
+import { PlanEnd, PlanNotice } from "./parts/PlanEnd"
 import { Preferences } from "./parts/Preferences"
 import { type Area, Rail } from "./parts/Rail"
 import { UpdateNotice, useUpdates } from "./parts/Updates"
@@ -668,7 +669,8 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
     navigate({ area: "calendar", view: next.view, count: next.count, ...(next.day !== today && { day: next.day }) }, replace)
   }
   const [billed, setBilled] = useState(0)
-  const included = useIncluded(store, state.status === "ready" && route.area === "settings", billed)
+  const [chosen, setChosen] = useState<Included>()
+  const included = useIncluded(store, state.status === "ready", `${billed} ${route.area} ${today} ${JSON.stringify(state.mirrors)}`, chosen)
   const configure = (section: Section, integration?: string) => {
     calm()
     setDrawer(false)
@@ -1019,7 +1021,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
       {route.area === "bookings" && (
         <BookingArea
           key={state.owner} state={state} home={homeOf()?.id} store={store} route={route} name={user?.name ?? undefined}
-          onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
+          onPlan={() => configure("plan")} onRoute={(to, done) => navigate({ area: "bookings", ...to }, done, done)} onMessage={(text) => void toaster(text)} confirm={askDeletion}
           onSave={shell?.exports && (async (folder, files) => {
             const saved = await shell.exports!.save(folder, files).then(() => true, () => false)
             toaster(saved ? t.exported(0) : t.exportFailed, saved ? shell.exports!.show && { action: { label: t.openFolder, onAction: shell.exports!.show } } : undefined)
@@ -1029,7 +1031,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
       {route.area === "settings" && <Preferences settings={settings} hasShell={shell?.plan !== undefined} updates={updates} account={shell?.account && <AccountSettings user={user} signedOut={signedOut} signIn={signIn} online={state.status === "ready"} onExport={shell.exports && calendars.length > 0 ? () => void exportData() : undefined} onSignOut={() => setAskSignOut(true)} onDelete={() => {
         setCopiesLeft(false)
         setAskDelete(true)
-      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onConnect={() => configure("integrations")} onMessage={(text) => toaster(text)} />} plan={included && <PlanSettings included={included}><Billing store={store} covered={included.plan === "team"} email={user?.email ?? undefined} onChange={() => setBilled((n) => n + 1)} onMessage={(text) => toaster(text)} /></PlanSettings>} section={(route.section === "account" && !shell?.account) || (route.section === "plan" && !included) ? "general" : route.section} onSection={configure} onChange={setSettings} />}
+      }} />} integrations={<Integrations state={state} store={store} grants={shell?.grants} open={route.area === "settings" ? route.integration : undefined} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} events={<CalendarSettings settings={settings} state={state} store={store} calls={CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))} writable={writable} home={homeOf()} onChange={setSettings} onOpen={(id) => configure("integrations", id)} onMessage={(text) => toaster(text)} />} mirrors={<Mirrors state={state} store={store} onConnect={() => configure("integrations")} included={included} onPlan={() => configure("plan")} onMessage={(text) => toaster(text)} />} plan={included && <PlanSettings included={included}><PlanEnd included={included} state={state} store={store} onChange={setChosen} onMessage={(text) => toaster(text)} /><Billing store={store} covered={included.plan === "team"} email={user?.email ?? undefined} onChange={() => setBilled((n) => n + 1)} onMessage={(text) => toaster(text)} /></PlanSettings>} section={(route.section === "account" && !shell?.account) || (route.section === "plan" && !included) ? "general" : route.section} onSection={configure} onChange={setSettings} />}
       {area === "calendar" && (phone || sidebar === "open") && beside(
         <Sidebar
           day={day}
@@ -1235,7 +1237,10 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
         look({})
         setTasks("open")
       }} onSearch={() => setDialog("palette")} />}
-      <UpdateNotice updates={updates} onInstall={() => (state.atRisk ? void toaster(t.notQuit) : updates!.install())} />
+      <div className="fixed bottom-4 left-18 z-20 flex w-80 flex-col gap-2 phone:right-3 phone:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] phone:left-3 phone:w-auto">
+        <UpdateNotice updates={updates} onInstall={() => (state.atRisk ? void toaster(t.notQuit) : updates!.install())} />
+        {!(route.area === "settings" && route.section === "plan") && <PlanNotice included={included} onOpen={() => configure("plan")} />}
+      </div>
       <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max phone:right-3 phone:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] phone:left-3 phone:w-auto">
         {() => (
           <Toast className="flex w-max max-w-full items-center gap-3 rounded-[10px] bg-ink py-1.5 pr-1.5 pl-4 text-paper shadow-pop transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0">

@@ -52,5 +52,14 @@
   "signIn": ["Sign in to Trinday", "This link signs you in to Trinday."],
   "signInNow": "Sign in",
   "signInFoot": "The link works for ten minutes, only once and only in the browser where you asked for it. If that was not you, you can delete this mail.",
+  "planSoon": ["Your plan ends on {day}", "Your plan ends on {day}. After that you are on Personal, and some things pause. Nothing is deleted, and agreed appointments stay."],
+  "planOver": ["Your plan has ended", "You are on Personal now, and some things pause. Nothing was deleted, and agreed appointments stay."],
+  "teamSoon": ["The plan of {team} ends on {day}", "The plan of {team} ends on {day}. After that nobody can make new bookings with the team. Agreed appointments and all settings stay."],
+  "teamOver": ["The plan of {team} has ended", "Nobody can make new bookings with {team} right now. Agreed appointments and all settings stay."],
+  "pausedOffers": "Paused booking types",
+  "pausedCopies": "Paused calendar syncs",
+  "seePlan": "See your plan",
+  "planFoot": "On the plan page you choose what goes on. With a new plan everything is back at once.",
+  "teamFoot": "You get this mail because you manage {team}. With a new plan everything goes on at once.",
   "busy": "Busy"
 }

@@ -124,7 +124,7 @@ impl Endpoint {
             Self::Mirror => post(mirror::<I, S, P>),
             Self::Booking => get(booking::setup::<I, S, P>).post(booking::manage::<I, S, P>),
             Self::Preview => post(booking::preview::<I, S, P>),
-            Self::Plan => get(plan::<I, S, P>),
+            Self::Plan => get(plan::<I, S, P>).post(choose::<I, S, P>),
             Self::Billing => get(billing::show::<I, S, P>).post(billing::manage::<I, S, P>),
             Self::TeamBilling => get(billing::show_team::<I, S, P>).post(billing::manage_team::<I, S, P>),
             Self::Teams => get(team::list::<I, S, P>).post(team::found::<I, S, P>),
@@ -210,6 +210,10 @@ fn token(headers: &HeaderMap) -> Result<String, Error> {
 
 async fn plan<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(workspace): Path<Uuid>, headers: HeaderMap) -> Reply<app::plan::Included> {
     Ok(Json(service.included(&token(&headers)?, workspace).await?))
+}
+
+async fn choose<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Service<I, S, P>>>, Path(workspace): Path<Uuid>, headers: HeaderMap, Json(command): Json<app::plan::Command>) -> Reply<app::plan::Included> {
+    Ok(Json(service.choose(&token(&headers)?, workspace, command).await?))
 }
 
 /// For the update script, and for whoever watches the server. Says nothing about anyone.

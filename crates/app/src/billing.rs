@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::sync::Provider;
-use crate::team::{Role, Seat};
+use crate::ending::Term;
+use crate::team::Role;
 use crate::{Access, Error, Identity, Service, Store};
 
 pub const TRIAL_DAYS: i32 = 14;
@@ -164,8 +165,8 @@ pub struct Due {
 }
 
 pub trait BillingStore: Send + Sync + 'static {
-    /// The plan of the team itself.
-    fn team_plan(&self, seat: Seat) -> impl Future<Output = Result<Plan, Error>> + Send;
+    /// The plan of the team itself. What guests can do depends on it too.
+    fn team_term(&self, team: Uuid) -> impl Future<Output = Result<Term, Error>> + Send;
     /// Nothing when the workspace is gone.
     fn account(&self, payer: Payer) -> impl Future<Output = Result<Option<Account>, Error>> + Send;
     /// Fails with `Stale` when the user or the workspace has tried a plan before.
@@ -311,6 +312,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         loop {
             if let Err(error) = self.settle_due().await {
                 tracing::warn!(%error, "comparing with the payment service failed");
+            }
+            if let Err(error) = self.end_due().await {
+                tracing::warn!(%error, "plans that change could not be looked at");
             }
             _ = tokio::time::timeout(Duration::from_secs(60), self.settling.notified()).await;
         }

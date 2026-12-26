@@ -86,6 +86,7 @@ async fn run(identity: impl Identity, store: PgStore, web: Option<Web>, accounts
         }
         Ok(None) => service,
     };
+    service.start_plans().await?;
     let service = Arc::new(service);
     let mut links = None;
     match mail {

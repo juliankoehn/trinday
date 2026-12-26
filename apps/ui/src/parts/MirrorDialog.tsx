@@ -1,5 +1,5 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog"
-import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio"
+import { RadioGroup } from "@ui-sdk/react/radio"
 import { useState } from "react"
 import type { Calendar } from "../api"
 import { t } from "../i18n"
@@ -7,6 +7,7 @@ import type { State } from "../store"
 import { Choice, Swatch } from "./Choice"
 import { ColorPicker } from "./ColorPicker"
 import { Icon } from "./icons"
+import { Option } from "./Option"
 import { Tick } from "./Tick"
 
 /** Empty for a new one. */
@@ -95,12 +96,7 @@ function Form({ edited, state, online, freeFor, accountOf, onSave }: FormProps) 
         <RadioGroup aria-label={t.mirrorShow} value={shown} onValueChange={(next) => next && setShown(next)} className="flex flex-col gap-2">
           <span className="font-medium">{t.mirrorShow}</span>
           {([["busy", t.mirrorBusy, t.mirrorBusyText], ["title", t.mirrorTitled, `${t.mirrorTitledText(state.calendars.get(source)?.name ?? "")} ${hides ? t.mirrorEditorsSee : t.mirrorAllSee}`]] as const).map(([value, name, text]) => (
-            <label key={value} className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 hover:border-edge has-data-checked:border-ink">
-              <Radio value={value} aria-label={name} className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-edge data-checked:border-ink data-checked:bg-ink">
-                <RadioIndicator className="size-1.5 rounded-full bg-paper" />
-              </Radio>
-              <span className="min-w-0"><span className="block font-medium">{name}</span><span className="block leading-relaxed text-mute">{text}</span></span>
-            </label>
+            <Option key={value} value={value} name={name} text={text} />
           ))}
         </RadioGroup>
       )}

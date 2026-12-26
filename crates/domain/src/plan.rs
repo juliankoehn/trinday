@@ -1,6 +1,9 @@
 //! What each plan includes. Everything else asks for a feature or a limit, never for the name of a plan.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::booking::Offer;
 
@@ -100,5 +103,29 @@ impl Set {
         .filter(|(feature, used)| *used && !self.has(*feature))
         .map(|(feature, _)| feature)
         .collect()
+    }
+
+    /// Those guests can book. The others pause until there is a plan again. `chosen` is the one the user wants to keep, and without
+    /// a choice that can stay it is the first. One without a calendar cannot be booked, so it takes no room.
+    pub fn open_offers(&self, offers: &[Offer], chosen: Option<Uuid>) -> HashSet<Uuid> {
+        let mut fit: Vec<Uuid> = offers.iter().filter(|offer| offer.active && offer.calendar_id.is_some() && self.missing(offer).is_empty()).map(|offer| offer.id).collect();
+        fit.sort_by_key(|id| Some(*id) != chosen);
+        fit.truncate(self.offers.map_or(usize::MAX, Into::into));
+        fit.into_iter().collect()
+    }
+
+    /// The same for copies, each from one calendar to another. What counts are the calendars, so two can copy to each other.
+    pub fn open_copies(&self, copies: &[(Uuid, Uuid)], chosen: Option<(Uuid, Uuid)>) -> HashSet<(Uuid, Uuid)> {
+        let Some(most) = self.synced_calendars else { return copies.iter().copied().collect() };
+        let mut ordered = copies.to_vec();
+        ordered.sort_by_key(|copy| Some(*copy) != chosen);
+        let mut calendars = HashSet::new();
+        for (from, to) in &ordered {
+            let more = usize::from(!calendars.contains(from)) + usize::from(!calendars.contains(to));
+            if calendars.len() + more <= most.into() {
+                calendars.extend([*from, *to]);
+            }
+        }
+        ordered.into_iter().filter(|(from, to)| calendars.contains(from) && calendars.contains(to)).collect()
     }
 }

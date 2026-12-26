@@ -75,6 +75,15 @@ pub(crate) struct Words {
     pub sign_in: Pair,
     pub sign_in_now: String,
     pub sign_in_foot: String,
+    pub plan_soon: Pair,
+    pub plan_over: Pair,
+    pub team_soon: Pair,
+    pub team_over: Pair,
+    pub paused_offers: String,
+    pub paused_copies: String,
+    pub see_plan: String,
+    pub plan_foot: String,
+    pub team_foot: String,
     /// The title of a copy that shows no other. It must not be empty.
     pub busy: String,
 }
@@ -110,6 +119,11 @@ impl Words {
     fn day(&self, at: NaiveDateTime) -> String {
         let (day, year) = (at.day().to_string(), at.year().to_string());
         fill(&self.day, &[("weekday", &self.weekdays[at.weekday().num_days_from_monday() as usize]), ("day", &day), ("month", &self.months[at.month0() as usize]), ("year", &year)])
+    }
+
+    /// For example "Mittwoch, 6. Januar 2027".
+    pub fn date(&self, at: DateTime<Utc>, tz: &str) -> String {
+        self.day(domain::wall_clock(at, tz).0)
     }
 
     /// For example "Mittwoch, 6. Januar 2027, 10:00 bis 11:00 Uhr (Europe/Berlin)".

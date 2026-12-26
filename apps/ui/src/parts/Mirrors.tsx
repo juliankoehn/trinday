@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { ApiError, type Calendar } from "../api"
+import { ApiError, type Calendar, type Included } from "../api"
 import { nameOf } from "../catalog"
 import { t } from "../i18n"
 import type { State, Store } from "../store"
@@ -7,11 +7,12 @@ import { Swatch } from "./Choice"
 import { Icon } from "./icons"
 import { type Edited, type Look, MirrorDialog } from "./MirrorDialog"
 import { Panel } from "./Panel"
+import { PausedBadge } from "./PlanEnd"
 
-type Props = { state: State; store: Store; /** Leads to where accounts are connected. */ onConnect: () => void; onMessage: (text: string) => void }
+type Props = { state: State; store: Store; /** Leads to where accounts are connected. */ onConnect: () => void; /** Only where there are plans. */ included?: Included; onPlan: () => void; onMessage: (text: string) => void }
 
 /** The server knows what comes into each calendar. People think the other way: this calendar shows up there. */
-export function Mirrors({ state, store, onConnect, onMessage }: Props) {
+export function Mirrors({ state, store, onConnect, included, onPlan, onMessage }: Props) {
   const online = state.status === "ready"
   const [edited, setEdited] = useState<Edited>()
   const page = useRef<HTMLDivElement>(null)
@@ -34,6 +35,7 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
     const mirror = into(target.id)
     return mirror?.sources.includes(source.id) ? [{ source, target, titled: Boolean(mirror.titled?.includes(source.id)), color: mirror.colors?.[source.id] }] : []
   }))
+  const isPaused = (source: string, target: string) => Boolean(included?.paused.copies.some((copy) => copy.source === source && copy.target === target))
   const troubled = state.mirrors.filter((mirror) => mirror.refused > 0 && state.calendars.has(mirror.target))
   const canAdd = calendars.some(({ id }) => freeFor(id).length > 0)
 
@@ -73,7 +75,10 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-3 phone:flex-col phone:items-end phone:gap-1.5">
-                    <span className="flex items-center gap-1.5 rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{color && <span role="img" aria-label={t.colors[color as keyof typeof t.colors]} title={t.mirrorColor} data-color={color} className="size-2 rounded-full bg-(--tone)" />}{titled ? t.mirrorTitled : t.mirrorBusy}</span>
+                    <span className="flex flex-col items-end gap-1">
+                      <span className="flex items-center gap-1.5 rounded-[5px] bg-hover px-1.5 py-0.5 text-xs font-medium">{color && <span role="img" aria-label={t.colors[color as keyof typeof t.colors]} title={t.mirrorColor} data-color={color} className="size-2 rounded-full bg-(--tone)" />}{titled ? t.mirrorTitled : t.mirrorBusy}</span>
+                      {isPaused(source.id, target.id) && <PausedBadge />}
+                    </span>
                     <button type="button" disabled={!online} aria-label={`${t.edit}: ${name}`} title={t.edit} onClick={(event) => open({ source: source.id, target: target.id, titled, color }, event.currentTarget)} className="icon-button"><Icon name="edit" /></button>
                   </div>
                 </li>
@@ -88,6 +93,7 @@ export function Mirrors({ state, store, onConnect, onMessage }: Props) {
           </div>
         )}
       </Panel>
+      {pairs.some(({ source, target }) => isPaused(source.id, target.id)) && <p className="mt-3 leading-relaxed text-mute">{t.planEnd.copiesWhy} <button type="button" onClick={onPlan} className="font-medium text-ink underline">{t.planEnd.look}</button></p>}
       {pairs.length > 0 && !canAdd && <p className="mt-3 text-mute">{t.mirrorAllTaken}</p>}
       {troubled.map(({ target, sources, refused }) => {
         const { name, color } = state.calendars.get(target)!

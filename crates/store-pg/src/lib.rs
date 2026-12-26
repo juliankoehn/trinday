@@ -1,6 +1,8 @@
 mod billing;
 mod booking;
+mod ending;
 mod mirror;
+mod plan;
 mod post;
 mod sync;
 mod team;
@@ -9,8 +11,9 @@ mod vault;
 
 use std::collections::HashMap;
 
+use app::ending::Term;
 use app::{Access, Calendar, ChangeSet, Error, Login, Profile, Session, Snapshot, Store, Subject};
-use domain::{Answer, Call, Details, Event, Exception, Guest, Lang, Lock, Person, Plan, Task, Text, When};
+use domain::{Answer, Call, Details, Event, Exception, Guest, Lang, Lock, Person, Task, Text, When};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::types::Json;
 use sqlx::{ConnectOptions, PgPool, Postgres, Row, Transaction};
@@ -131,15 +134,9 @@ impl Store for PgStore {
         Ok(row.is_some())
     }
 
-    async fn plan(&self, access: Access) -> Result<Plan, Error> {
+    async fn term(&self, access: Access) -> Result<Term, Error> {
         let mut tx = self.begin(access.user_id(), access.workspace_id()).await?;
-        let own = billing::plan(&mut tx, access.workspace_id()).await?;
-        let teams = sqlx::query("select w.id from membership m join workspace w on w.id = m.workspace_id where m.user_id = $1 and w.kind = 'team'").bind(access.user_id());
-        let mut best = own;
-        for row in teams.fetch_all(&mut *tx).await.map_err(hide)? {
-            best = best.max(billing::plan(&mut tx, row.get(0)).await?);
-        }
-        Ok(best)
+        billing::best_term(&mut tx, access.user_id(), access.workspace_id()).await
     }
 
     async fn snapshot(&self, access: Access) -> Result<Snapshot, Error> {
