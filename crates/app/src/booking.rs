@@ -105,6 +105,8 @@ pub struct Booking {
     /// Instead of a place, until the event has the link.
     pub call: Option<Call>,
     pub answers: Vec<Answered>,
+    /// What is known of those the visitor brings and who were written to.
+    pub companions: Vec<Reached>,
     /// The team it was booked with. Then the offer is one of theirs.
     pub team_id: Option<Uuid>,
     /// What the team called the user when they got it.
@@ -114,6 +116,12 @@ pub struct Booking {
     pub passed_to: Text,
     /// Someone else of the team leads this appointment and has the booking of the guest. This one follows it.
     pub lead_id: Option<Uuid>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Reached {
+    pub email: Text,
+    pub undelivered: bool,
+    pub answer: Option<Answer>,
 }
 /// Someone who is there next to whoever leads, with the booking they have for it.
 #[derive(Debug, Clone)]
@@ -146,6 +154,7 @@ impl Booking {
             place_by_guest: agreed.by_guest,
             call: agreed.call,
             answers: agreed.answers,
+            companions: vec![],
             team_id: None,
             host_name: Text::default(),
             passed_to: Text::default(),
@@ -228,6 +237,7 @@ pub struct Shown {
     confirm: bool,
     notes: Ask,
     questions: Vec<Question>,
+    companions: u8,
     /// The times depend on the place, so it has to be asked for first.
     travel: bool,
 }
@@ -247,6 +257,7 @@ impl Shown {
             confirm: offer.confirm,
             notes: offer.notes,
             questions: offer.questions.clone(),
+            companions: offer.companions,
             travel: offer.travel.is_some(),
         }
     }
@@ -589,7 +600,8 @@ impl Ledger {
         let tz = self.schedules.iter().find(|schedule| schedule.id == offer.schedule_id).map_or("UTC", |schedule| schedule.tz.as_str());
         let visitor = &booking.visitor;
         let answers: Vec<String> = booking.answers.iter().map(|one| format!("{}: {}", one.question.expose(), one.answer.expose())).collect();
-        let lines = [visitor.name.expose(), visitor.email.expose(), visitor.notes.expose()].into_iter().chain(answers.iter().map(String::as_str));
+        let companions: Vec<String> = visitor.companions.iter().map(|one| format!("{}, {}", one.name.expose(), one.email.expose())).collect();
+        let lines = [visitor.name.expose(), visitor.email.expose()].into_iter().chain(companions.iter().map(String::as_str)).chain([visitor.notes.expose()]).chain(answers.iter().map(String::as_str));
         let notes = harmless(lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
         let title = if offer.event_title.expose().trim().is_empty() { "{offer}: {name}" } else { offer.event_title.expose().trim() };
         let details = Details {
@@ -656,7 +668,12 @@ impl Ledger {
 
 /// What the visitor chose, when it is enough to book.
 pub(crate) fn agree(offer: &Offer, choices: &Choices, visitor: &mut Visitor) -> Result<Agreed, Error> {
-    let agreed = offer.agree(choices).map_err(|_| Error::Invalid)?;
+    let mut agreed = offer.agree(choices).map_err(|_| Error::Invalid)?;
+    if agreed.companions.iter().any(|one| one.email == visitor.email) {
+        return Err(Error::Invalid);
+    }
+    // Whatever stood there before was not agreed to.
+    visitor.companions = std::mem::take(&mut agreed.companions);
     match offer.notes {
         Ask::Required if visitor.notes.expose().is_empty() => return Err(Error::Invalid),
         Ask::No => visitor.notes = Text::default(),
@@ -1096,11 +1113,11 @@ mod tests {
 
     #[test]
     fn the_hour_that_comes_twice_stays_the_right_one() {
-        let visitor = Visitor { name: "Gast".into(), email: "gast@example.com".into(), notes: "".into(), tz: "UTC".into(), lang: Default::default() };
+        let visitor = Visitor { name: "Gast".into(), email: "gast@example.com".into(), notes: "".into(), tz: "UTC".into(), lang: Default::default(), companions: vec![] };
         for hour in 22..28 {
             let start = "2026-10-24T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::hours(hour);
             let booking = Booking {
-                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, call: None, answers: vec![], team_id: None, host_name: "".into(), passed_to: "".into(), lead_id: None,
+                id: Uuid::nil(), offer_id: None, title: "".into(), visitor: visitor.clone(), status: Status::Accepted, reason: "".into(), start, end: start + TimeDelta::hours(1), event_id: None, undelivered: false, answer: None, said: "".into(), place: "".into(), place_by_guest: false, call: None, answers: vec![], companions: vec![], team_id: None, host_name: "".into(), passed_to: "".into(), lead_id: None,
             };
             assert_eq!(domain::moments(&when(&booking, "Europe/Berlin").unwrap()), Some((booking.start, booking.end)), "{hour}");
         }

@@ -29,11 +29,17 @@ pub(crate) struct Words {
     pub place_name: String,
     pub reason: String,
     pub guest: String,
+    pub companions: String,
     pub message: String,
     pub via: String,
     pub change: String,
     pub guest_foot: String,
+    pub companion_foot: String,
     pub confirmed: Pair,
+    /// To someone the guest brings.
+    pub invited_along: Pair,
+    /// It was settled, and now another time waits for a yes.
+    pub reopened: Pair,
     pub moved: Pair,
     pub place: Pair,
     /// Someone else of the team has it now.

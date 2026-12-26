@@ -28,7 +28,7 @@ const ordered = (value: unknown) => JSON.stringify(value, (_, one) => (one && ty
 /** Without what is left over from writing it. */
 export const cleaned = (offer: Offer): Offer => ({
   ...offer,
-  title: offer.title.trim(), eventTitle: offer.eventTitle.trim(), thanks: offer.thanks.trim(), redirect: offer.redirect.trim(), reminders: offer.reminders?.length ? offer.reminders : undefined, reminderText: offer.reminderText?.trim() || undefined,
+  title: offer.title.trim(), eventTitle: offer.eventTitle.trim(), thanks: offer.thanks.trim(), redirect: offer.redirect.trim(), reminders: offer.reminders?.length ? offer.reminders : undefined, reminderText: offer.reminderText?.trim() || undefined, companions: offer.companions || undefined,
   lengths: offer.lengths.length > 1 ? offer.lengths : [],
   places: offer.places.map((place) => ({ ...place, text: hasOwnText(place) ? place.text.trim() : "" })),
   questions: offer.questions.map((question) => ({
@@ -67,9 +67,9 @@ export const isLink = (text: string) => text.split(/\s+/).some((word) => word.in
 export const hasPostcode = (text: string) => /(^|[\s,;(])((d|de|a|at|ch)-)?\d{4,5}[\s,;)]+\p{L}/iu.test(text)
 /** What visitors would see of it, as the server does it. */
 export function shownOf(draft: Offer): Shown {
-  const { slug, title, description, places, minutes, lengths, confirm, notes, questions, travel } = cleaned(draft)
+  const { slug, title, description, places, minutes, lengths, confirm, notes, questions, companions, travel } = cleaned(draft)
   return {
-    slug, title: title || w.newOffer, description, minutes, lengths, confirm, notes, travel: Boolean(travel),
+    slug, title: title || w.newOffer, description, minutes, lengths, confirm, notes, companions, travel: Boolean(travel),
     places: places.filter((place) => !hasOwnText(place) || place.text).map((place) => (place.kind === "online" || isLink(place.text) ? { ...place, kind: "online", text: "" } : place)),
     questions: questions.filter(({ label }) => label),
   }

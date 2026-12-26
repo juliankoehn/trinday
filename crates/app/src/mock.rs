@@ -8,7 +8,7 @@ use domain::{Answer, Event, Lang, Offer, Text, Visitor};
 use uuid::Uuid;
 
 use crate::booking::{Booking, By, Status, Visit};
-use crate::post::{Draft, Job, PostStore, Told};
+use crate::post::{Draft, Heard, Job, PostStore, Told};
 use crate::{Access, Error, Versioned, billing, booking, ending, mirror, plan, sync, team, turns};
 
 macro_rules! unasked {
@@ -27,6 +27,7 @@ pub struct Kept {
     pub host_told: Option<Told>,
     pub sequence: i32,
     pub unsaid: String,
+    pub companions: Vec<Heard>,
     pub last_mail: Option<String>,
     /// When the next mail is due, and how often it failed.
     pub job: Option<(DateTime<Utc>, i32)>,
@@ -73,7 +74,7 @@ impl Mock {
             id: Uuid::new_v4(),
             offer_id: None,
             title: "Gespräch".into(),
-            visitor: Visitor { name: "Gast".into(), email: guest.into(), notes: Text::default(), tz: "Europe/Berlin".into(), lang: Lang::default() },
+            visitor: Visitor { name: "Gast".into(), email: guest.into(), notes: Text::default(), tz: "Europe/Berlin".into(), lang: Lang::default(), companions: vec![] },
             status: Status::Accepted,
             reason: Text::default(),
             start,
@@ -86,12 +87,13 @@ impl Mock {
             place_by_guest: false,
             call: None,
             answers: vec![],
+            companions: vec![],
             team_id: None,
             host_name: Text::default(),
             passed_to: Text::default(),
             lead_id: None,
         };
-        let kept = Kept { booking, location: Text::default(), host_email: Some(host.into()), told: None, host_told: None, sequence: 0, unsaid: String::new(), last_mail: None, job: Some((Utc::now(), 0)), remind_at: None, reminders: Some(Default::default()), shelf: Shelf::default() };
+        let kept = Kept { booking, location: Text::default(), host_email: Some(host.into()), told: None, host_told: None, sequence: 0, unsaid: String::new(), companions: vec![], last_mail: None, job: Some((Utc::now(), 0)), remind_at: None, reminders: Some(Default::default()), shelf: Shelf::default() };
         Self(Arc::new(Mutex::new(kept)))
     }
 }
@@ -114,6 +116,7 @@ impl PostStore for Mock {
             host_told: kept.host_told.clone(),
             sequence: kept.sequence,
             unsaid: kept.unsaid.as_str().into(),
+            companions: kept.companions.clone(),
             by: By::Guest,
             host: "Ada".into(),
             with: None,
@@ -129,6 +132,18 @@ impl PostStore for Mock {
     async fn told_guest(&self, _: Visit, _: Uuid, told: &Told, sequence: i32, arrived: bool) -> Result<(), Error> {
         let mut kept = self.0.lock().unwrap();
         (kept.told, kept.sequence, kept.booking.undelivered, kept.booking.answer) = (Some(told.clone()), sequence, !arrived, None);
+        Ok(())
+    }
+    async fn told_companion(&self, _: Visit, _: Uuid, heard: &Heard) -> Result<(), Error> {
+        let mut kept = self.0.lock().unwrap();
+        kept.companions.retain(|one| one.email != heard.email);
+        kept.companions.push(heard.clone());
+        Ok(())
+    }
+    async fn companion_answered(&self, _: Visit, _: Uuid, email: &Text, answer: Option<Answer>) -> Result<(), Error> {
+        for one in self.0.lock().unwrap().companions.iter_mut().filter(|one| one.email == *email) {
+            (one.undelivered, one.answer) = (answer.is_none(), answer);
+        }
         Ok(())
     }
     async fn told_host(&self, _: Visit, _: Uuid, told: &Told) -> Result<(), Error> {

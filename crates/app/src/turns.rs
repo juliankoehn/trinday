@@ -369,7 +369,11 @@ fn as_booked(shared: &Shared, booking: &Booking) -> Shared {
 fn as_held(ledger: &Ledger, booking: &Booking) -> Booking {
     match ledger.event_of(booking).map(|event| &event.details.location) {
         // That of a video call belongs to the event.
-        Some(place) if booking.call.is_none() && *place != booking.place => Booking { place: place.clone(), place_by_guest: false, ..booking.clone() },
+        Some(place) if booking.call.is_none() && *place != booking.place => {
+            // With something added it is still what the guest wrote.
+            let place_by_guest = booking.place_by_guest && place.expose().contains(booking.place.expose());
+            Booking { place: place.clone(), place_by_guest, ..booking.clone() }
+        },
         _ => booking.clone(),
     }
 }

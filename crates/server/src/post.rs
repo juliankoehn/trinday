@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app::post::{Incoming, Letter, Post, Unsent};
+use app::post::{Incoming, Letter, Post, Unsent, about};
 use app::sync::Provider;
 use app::{Identity, Service, Store};
 use mail::{Fault, Inbox, Invite, Mail, Mailer, Received, Verdict};
@@ -33,9 +33,9 @@ impl Post for Postman {
 }
 
 fn incoming(mail: Received) -> Incoming {
-    // Ours begin with the id of the booking.
-    let about = mail.answers.iter().filter_map(|id| id.get(..36)?.parse().ok()).collect();
-    Incoming { id: mail.id, from: mail.from, about, automatic: mail.automatic, bounce: mail.bounce, calendar: mail.calendar, text: mail.text }
+    let named: Vec<_> = mail.answers.iter().filter_map(|id| about(id)).collect();
+    let companion = named.first().and_then(|(_, companion)| *companion);
+    Incoming { id: mail.id, from: mail.from, about: named.into_iter().map(|(booking, _)| booking).collect(), companion, automatic: mail.automatic, bounce: mail.bounce, calendar: mail.calendar, text: mail.text }
 }
 
 /// Looks into the mailbox once.

@@ -6,7 +6,7 @@ import { App } from "../src/App"
 import type { Booking, Offer, Shown, Ticket, Visitor } from "../src/booking/api"
 import { another, isSlug, slugOf, tidy } from "../src/booking/hours"
 import { hasPostcode } from "../src/booking/draft"
-import { inTz, longDay, w } from "../src/booking/words"
+import { inTz, longDay, shortDay, w } from "../src/booking/words"
 import { type Free, type PublicApi, PublicError, type Range, type Where } from "../src/book/api"
 import * as i18n from "../src/i18n"
 import { dayName } from "../src/booking/Schedules"
@@ -294,7 +294,9 @@ describe("the area for bookings", () => {
     await user.type(within(dialog).getByRole("textbox"), "Urlaub")
     await user.click(within(dialog).getByRole("button", { name: w.decline }))
     await waitFor(() => expect(api.setup.bookings[1]).toMatchObject({ status: "declined", reason: "Urlaub" }))
-    expect(within(await screen.findByRole("region", { name: w.past })).getAllByRole("listitem")).toHaveLength(2)
+    const past = await screen.findByRole("region", { name: w.past })
+    await user.click(within(past).getByRole("button", { name: /2$/ }))
+    expect(within(past).getAllByRole("listitem")).toHaveLength(2)
   })
 
   it("asks before unsaved changes are lost", async () => {
@@ -341,21 +343,61 @@ describe("the area for bookings", () => {
     const api = prepared()
     api.setup.bookings = [booking("b1", { status: "pending" })]
     open(api, "/bookings/list")
-    await screen.findByText("gast@example.com")
+    await screen.findByRole("button", { name: /Gast/ })
     api.fail = "unavailable"
     act(() => void dispatchEvent(new Event("focus")))
     await screen.findByText(w.offline)
-    screen.getByText("gast@example.com")
+    screen.getByRole("button", { name: /Gast/ })
     expect(screen.getByRole("button", { name: w.accept }).matches(":disabled")).toBe(true)
   })
   it("shows what came back by mail", async () => {
+    const user = userEvent.setup()
     const api = prepared()
-    api.setup.bookings = [booking("b1", { answer: "accepted", said: "Darf mein Kollege mit?" }), booking("b2", { undelivered: true, place: "Raum 1", answers: [{ question: "Betriebsstätte", answer: "Halle 3" }] })]
+    api.setup.bookings = [booking("b1", { answer: "accepted", said: "Darf mein Kollege mit?" }), booking("b2", { undelivered: true, place: "Raum 1", answers: [{ question: "Betriebsstätte", answer: "Halle 3" }, { question: "Geburtstag", answer: "1985-04-03" }, { question: "Einverstanden", answer: "✓" }] })]
     open(api, "/bookings/list")
+    const [first, second] = await screen.findAllByRole("button", { name: /Gast/ })
+    // Closed they stay short, and only what needs attention shows.
+    expect(screen.queryByText("Darf mein Kollege mit?")).toBeNull()
+    expect([within(first).queryByRole("img", { name: w.undelivered }), within(second).getByRole("img", { name: w.undelivered })]).toHaveLength(2)
+    await user.click(first)
     expect(await screen.findByText(w.answers.accepted)).toBeTruthy()
     expect(screen.getByText("Darf mein Kollege mit?")).toBeTruthy()
-    expect(screen.getByText(w.undelivered)).toBeTruthy()
-    expect([screen.getByText("Raum 1"), screen.getByText("Halle 3")]).toHaveLength(2)
+    await user.click(second)
+    expect(await screen.findByText(w.undelivered)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText("Darf mein Kollege mit?")).toBeNull())
+    for (const text of ["Raum 1", "Halle 3", i18n.format("1985-04-03", { day: "numeric", month: "long", year: "numeric" }), w.yes]) screen.getByText(text)
+  })
+  it("shows who else comes along, and what they answered", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    const companions = [{ name: "Kim", email: "kim@example.com" }, { name: "Bo", email: "bo@example.com" }, { name: "Lu", email: "lu@example.com" }]
+    api.setup.bookings = [booking("b1", { visitor: { ...visitor, companions }, companions: [{ email: "kim@example.com", undelivered: false, answer: "declined" }, { email: "bo@example.com", undelivered: true, answer: null }] })]
+    open(api, "/bookings/list")
+    const row = await screen.findByRole("button", { name: /Gast/ })
+    expect(row.textContent).toContain(w.andMore(3))
+    expect(row.textContent).toContain(shortDay(inTz(inDays(3), "UTC")))
+    await user.click(row)
+    const said = (await screen.findByText(/^Kim/)).closest("ul")!
+    expect(within(said).getAllByRole("listitem").map((one) => one.textContent)).toEqual([`Kim kim@example.com · ${w.reached.declined}`, `Bo bo@example.com · ${w.reached.lost}`, "Lu lu@example.com"])
+  })
+  it("says why nobody can answer here when someone else leads", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    api.setup.bookings = [booking("b1", { status: "pending", leadId: "b0" })]
+    open(api, "/bookings/list")
+    await user.click(await screen.findByRole("button", { name: /Gast/ }))
+    expect(await screen.findByText(w.team.ledByOther)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: w.accept })).toBeNull()
+  })
+  it("keeps what is over out of the way", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    api.setup.bookings = [booking("b1", { start: inDays(-3), end: inDays(-3, 11), visitor: { ...visitor, name: "Früher" } }), booking("b2")]
+    open(api, "/bookings/list")
+    await screen.findByRole("button", { name: /Gast/ })
+    expect(screen.queryByRole("button", { name: /Früher/ })).toBeNull()
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${w.past}`) }))
+    expect(await screen.findByRole("button", { name: /Früher/ })).toBeTruthy()
   })
 
   it("plans the way there only from an address it can read", async () => {
@@ -634,6 +676,41 @@ describe("the page for visitors", () => {
     await submit()
     await waitFor(() => expect(api.booked).toHaveLength(1))
     expect(api.booked[0][4]).toEqual({ minutes: 60, place: "p2", detail: "040 123456", answers: { q1: ["A", "C"], q3: ["✓"] } })
+  })
+
+  it("takes others along, each with an address of their own", async () => {
+    const user = userEvent.setup()
+    const api = new FakePublic()
+    api.shown = { ...api.shown, companions: 2 }
+    api.ticket = { ...api.ticket, visitor: { ...visitor, companions: [{ name: "Kim", email: "kim@example.com" }] } }
+    visit(api, "/b/ada/talk")
+    await pickDay(user, api.slotsLeft[0])
+    await user.click(await screen.findByRole("button", { name: formatTime(inTz(api.slotsLeft[0], visitor.tz)) }))
+    await user.type(screen.getByLabelText(w.yourName), "Gast")
+    await user.type(screen.getByLabelText(w.yourEmail), "gast@example.com")
+    const add = () => user.click(screen.getByRole("button", { name: w.addCompanion }))
+    const submit = () => user.click(screen.getByRole("button", { name: w.book }))
+    const says = () => within(screen.getByRole("main")).getByRole("alert").textContent
+    await add()
+    await add()
+    expect(screen.queryByRole("button", { name: w.addCompanion }), "no more than two").toBeNull()
+    await user.type(screen.getByLabelText(w.emailOf(1)), "Gast@example.com")
+    await submit()
+    expect(says()).toBe(w.companionName)
+    await user.type(screen.getByLabelText(w.nameOf(1)), "Kim")
+    await submit()
+    expect(says(), "the guest is there anyway").toBe(w.companionTwice)
+    await user.clear(screen.getByLabelText(w.emailOf(1)))
+    await user.type(screen.getByLabelText(w.emailOf(1)), "kim@example.com")
+    await user.click(screen.getByRole("button", { name: w.removeCompanion(2) }))
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: w.addCompanion }))
+    // An empty row counts as nobody.
+    await add()
+    await submit()
+    await waitFor(() => expect(api.booked).toHaveLength(1))
+    expect(api.booked[0][4]).toMatchObject({ companions: [{ name: "Kim", email: "kim@example.com" }] })
+    expect((api.booked[0][4] as { companions: unknown[] }).companions).toHaveLength(1)
+    expect(await screen.findByText("Kim")).toBeTruthy()
   })
 
   it("leads on after booking, but only to a safe address and never when the link would be lost", async () => {

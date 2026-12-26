@@ -146,12 +146,18 @@ export function Times({ draft, set, setup, onGo }: SectionProps) {
   )
 }
 
-export function Form({ draft, set }: SectionProps) {
+/** The server takes no more. */
+const COMPANIONS = 10
+
+export function Form({ draft, set, setup }: SectionProps) {
   return (
     <>
       <section aria-label={w.alwaysAsked}>
         {[w.yourName, w.yourEmail].map((name) => <Row key={name} title={name}><span className="text-mute">{w.required}</span></Row>)}
         <Row title={w.messageField}><Narrow><Choice label={w.messageField} value={draft.notes} items={ASKS.map((ask) => ({ value: ask, label: w.asks[ask] }))} onChange={(notes) => set({ notes: notes as Ask })} /></Narrow></Row>
+        <Row title={w.companions} text={setup.mail ? w.companionsText : undefined}>
+          <Narrow><Choice label={w.companions} value={String(draft.companions ?? 0)} items={[{ value: "0", label: w.asks.no }, ...Array.from({ length: COMPANIONS }, (_, i) => ({ value: String(i + 1), label: w.upTo(i + 1) }))]} onChange={(next) => set({ companions: Number(next) || undefined })} /></Narrow>
+        </Row>
       </section>
       <Questions questions={draft.questions} onChange={(questions) => set({ questions })} />
     </>

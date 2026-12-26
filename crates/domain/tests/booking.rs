@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use common::{all_day, timed};
-use domain::{Choices, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Text, Visitor, slots, slots_among, taken};
+use domain::{Choices, Companion, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Text, Visitor, slots, slots_among, taken};
 use uuid::Uuid;
 
 fn utc(text: &str) -> DateTime<Utc> {
@@ -19,7 +19,7 @@ fn schedule() -> Schedule {
 fn offer() -> Offer {
     Offer {
         id: Uuid::from_u128(2), slug: "gespraech".into(), title: "Gespräch".into(), description: "".into(), places: vec![], lengths: vec![], first_day: None, last_day: None, per_week: None, per_guest: None,
-        notes: Default::default(), questions: vec![], event_title: "".into(), thanks: "".into(), redirect: "".into(), reminders: vec![], reminder_text: "".into(),
+        notes: Default::default(), questions: vec![], event_title: "".into(), thanks: "".into(), redirect: "".into(), reminders: vec![], reminder_text: "".into(), companions: 0,
         minutes: 60, step: 60, before: 0, after: 0, travel: None, notice: 0, ahead: 365, per_day: None, confirm: false, active: true,
         schedule_id: Uuid::from_u128(1), calendar_id: Some(Uuid::from_u128(9)),
     }
@@ -114,7 +114,7 @@ fn refuses_what_makes_no_sense() {
     ] {
         assert!(wrong.validate().is_err(), "{wrong:?}");
     }
-    let visitor = |name: &str, email: &str| Visitor { name: name.into(), email: email.into(), notes: "".into(), tz: "Asia/Tokyo".into(), lang: Default::default() }.checked();
+    let visitor = |name: &str, email: &str| Visitor { name: name.into(), email: email.into(), notes: "".into(), tz: "Asia/Tokyo".into(), lang: Default::default(), companions: vec![] }.checked();
     let fine = visitor(" Ada ", " Ada@Example.com ").unwrap();
     assert_eq!((fine.name.expose(), fine.email.expose()), ("Ada", "ada@example.com"));
     for (name, email) in [("", "a@example.com"), ("Ada", "nichts"), ("A\nB", "a@example.com")] {
@@ -153,7 +153,7 @@ fn a_visitor_picks_only_what_is_offered() {
         ..offer()
     };
     offer.validate().unwrap();
-    let pick = |minutes, place: Option<u128>, detail: &str| offer.agree(&Choices { minutes, place: place.map(Uuid::from_u128), detail: detail.into(), answers: BTreeMap::new() });
+    let pick = |minutes, place: Option<u128>, detail: &str| offer.agree(&Choices { minutes, place: place.map(Uuid::from_u128), detail: detail.into(), ..Default::default() });
     let agreed = pick(Some(90), Some(1), "ignored").unwrap();
     assert_eq!((agreed.minutes, agreed.location.expose(), agreed.by_guest), (90, "Praxis", false));
     let agreed = pick(None, Some(2), " Werk 2, Kiel ").unwrap();
@@ -175,6 +175,20 @@ fn answers_have_to_fit_their_questions() {
     for wrong in [&[][..], &[(1, &["G 1"][..])], &[(1, &["G 20", "G 37"])], &[(1, &["G 20"]), (2, &["a", "a"])], &[(1, &["G 20"]), (3, &["viel"])], &[(1, &["G 20"]), (9, &["x"])]] {
         assert!(agree(wrong).is_err());
     }
+}
+
+#[test]
+fn a_visitor_brings_only_as_many_as_agreed() {
+    let one = |name: &str, email: &str| Companion { name: name.into(), email: email.into() };
+    let agree = |most, companions: Vec<Companion>| Offer { companions: most, ..offer() }.agree(&Choices { companions, ..Default::default() }).map(|agreed| agreed.companions);
+    assert_eq!(agree(2, vec![one(" Kim ", "Kim@Example.com"), one("Bo", "bo@example.com")]).unwrap(), [one("Kim", "kim@example.com"), one("Bo", "bo@example.com")]);
+    assert_eq!(agree(0, vec![]).unwrap(), []);
+    for (most, wrong) in [(0, vec![one("Kim", "kim@example.com")]), (2, vec![one("Kim", "kim@example.com"), one("Bo", "KIM@example.com")]), (2, vec![one("", "kim@example.com")]), (2, vec![one("Kim", "kim")]), (2, vec![one("Kim\nBcc", "kim@example.com")])] {
+        assert!(agree(most, wrong).is_err());
+    }
+    assert!(Offer { companions: 10, ..offer() }.validate().is_ok() && Offer { companions: 11, ..offer() }.validate().is_err());
+    // Older versions know neither field.
+    assert!(!serde_json::to_string(&offer()).unwrap().contains("companions"));
 }
 
 #[test]

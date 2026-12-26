@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use domain::{Answer, Invitation, Lang, Text, read_reply};
+use domain::{Answer, Companion, Invitation, Lang, Reply, Text, read_reply};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -58,6 +58,8 @@ pub struct Incoming {
     pub from: String,
     /// The bookings that the mails it answers were about.
     pub about: Vec<Uuid>,
+    /// Which of those the guest brings that mail went to, if any.
+    pub companion: Option<usize>,
     /// Written by a program, such as a note of absence.
     pub automatic: bool,
     /// Says that a mail of ours did not arrive.
@@ -98,6 +100,17 @@ impl Told {
     }
 }
 
+/// What someone the guest brings was last told.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Heard {
+    pub email: Text,
+    pub told: Told,
+    pub sequence: i32,
+    pub undelivered: bool,
+    /// From their calendar.
+    pub answer: Option<Answer>,
+}
+
 #[derive(Clone, Copy)]
 pub struct Job {
     pub visit: Visit,
@@ -120,6 +133,8 @@ pub struct Draft {
     pub sequence: i32,
     /// What they wrote and the user was not mailed yet.
     pub unsaid: Text,
+    /// Of those the guest brings, whoever was told something.
+    pub companions: Vec<Heard>,
     pub by: By,
     /// The user, or the team.
     pub host: Text,
@@ -147,6 +162,10 @@ pub trait PostStore: Send + Sync + 'static {
     fn aligned(&self, job: &Job) -> impl Future<Output = Result<(), Error>> + Send;
     fn draft(&self, visit: Visit, booking: Uuid) -> impl Future<Output = Result<Option<Draft>, Error>> + Send;
     fn told_guest(&self, visit: Visit, booking: Uuid, told: &Told, sequence: i32, arrived: bool) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Replaces what they were told before.
+    fn told_companion(&self, visit: Visit, booking: Uuid, heard: &Heard) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Without an answer our mail did not reach them.
+    fn companion_answered(&self, visit: Visit, booking: Uuid, email: &Text, answer: Option<Answer>) -> impl Future<Output = Result<(), Error>> + Send;
     fn told_host(&self, visit: Visit, booking: Uuid, told: &Told) -> impl Future<Output = Result<(), Error>> + Send;
     /// Counts from now on, whatever happens to the rest of the job.
     fn remind_guest_at(&self, job: &Job, at: Option<DateTime<Utc>>) -> impl Future<Output = Result<(), Error>> + Send;
@@ -177,10 +196,14 @@ pub(crate) struct Limits {
     hosts: Attempts<String>,
     pages: Attempts<Uuid>,
     pub(crate) all: Attempts<()>,
+    /// One booking can name several of them, so they get less and never use up what the guests need.
+    companions: Attempts<String>,
+    crowds: Attempts<Uuid>,
+    crowd: Attempts<()>,
 }
 impl Default for Limits {
     fn default() -> Self {
-        Self { guests: Attempts::within(DAY, 30), hosts: Attempts::within(DAY, 200), pages: Attempts::within(DAY, 300), all: Attempts::within(DAY, 2000) }
+        Self { guests: Attempts::within(DAY, 30), hosts: Attempts::within(DAY, 200), pages: Attempts::within(DAY, 300), all: Attempts::within(DAY, 2000), companions: Attempts::within(DAY, 10), crowds: Attempts::within(DAY, 150), crowd: Attempts::within(DAY, 800) }
     }
 }
 
@@ -287,7 +310,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         draft.beside = beside.values().cloned().collect();
         let booking = &draft.booking;
         let mut heard = draft.told.as_ref().and_then(|told| told.at);
-        let mut later = None;
+        let (mut later, mut unreminded) = (None, false);
         if booking.end >= Utc::now() {
             let location = if booking.status == Status::Accepted { draft.location.clone() } else { Text::default() };
             let now = Told { status: booking.status, start: booking.start, end: booking.end, location, host: booking.team_id.map(|_| job.visit.user_id()), beside, at: Some(Utc::now()) };
@@ -318,14 +341,17 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
                             self.tell(job.visit.workspace_id());
                         }
                         // Given up without a word: they know of the appointment, and their address is fine.
-                        Err(Unsent::Later) if job.failures < MOST_FAILURES => later = Some(Waiting::Host),
+                        Err(Unsent::Later) if job.failures < MOST_FAILURES => (later, unreminded) = (Some(Waiting::Host), true),
                         Err(Unsent::Later) => tracing::warn!("a reminder was given up"),
                     }
                 }
             }
+            if !self.tell_companions(post, job, &draft, &now).await? {
+                later = later.or(Some(Waiting::Host));
+            }
             let next = next_reminder(&draft, job.remind_at, heard, Utc::now());
             // One that did not get out keeps its time and is tried again, without holding up the user's own mail.
-            if later.is_none() && next != job.remind_at {
+            if !unreminded && next != job.remind_at {
                 self.store.remind_guest_at(job, next).await?;
             }
             let same = draft.host_told.as_ref().is_some_and(|told| (told.status, told.start) == (now.status, now.start) && told.beside.keys().eq(now.beside.keys()));
@@ -348,6 +374,43 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             self.store.passed_on(job.visit, booking.id, words).await?;
         }
         Ok(later)
+    }
+
+    /// Whether all of them know. Each is noted alone, so nobody hears anything twice because of someone else.
+    async fn tell_companions(&self, post: &impl Post, job: &Job, draft: &Draft, now: &Told) -> Result<bool, Error> {
+        let (page, mut done) = (job.visit.workspace_id(), true);
+        // Even after the user changed it a little, a place the visitor wrote is theirs.
+        let now = &Told { location: if draft.booking.place_by_guest { Text::default() } else { now.location.clone() }, ..now.clone() };
+        // That it is off comes once per booking and must not get lost, however full the day is.
+        let off = matches!(now.status, Status::Declined | Status::Cancelled);
+        for (seat, companion) in draft.booking.visitor.companions.iter().enumerate() {
+            let before = draft.companions.iter().find(|heard| heard.email == companion.email);
+            if before.is_some_and(|heard| heard.told.holds(now)) {
+                continue;
+            }
+            let sequence = before.map_or(0, |heard| heard.sequence) + 1;
+            let Some(letter) = to_companion(draft, companion, seat, before.map(|heard| &heard.told), now, sequence, post.address()) else { continue };
+            let Limits { companions, crowds, crowd, .. } = &self.letters;
+            let to = letter.to.clone();
+            let room = off || companions.has_room(&to) && crowds.has_room(&page) && crowd.has_room(&());
+            let sent = if room { post.send(letter).await } else { Err(Unsent::Later) };
+            if sent == Err(Unsent::Later) && job.failures < MOST_FAILURES {
+                done = false;
+                continue;
+            }
+            if sent != Err(Unsent::Later) {
+                let _ = (companions.take(to), crowds.take(page), crowd.take(()));
+            }
+            // While a new time is open, the old one is what they know.
+            let told = match before.filter(|_| now.status == Status::Pending) {
+                Some(heard) => Told { start: heard.told.start, end: heard.told.end, ..now.clone() },
+                None => now.clone(),
+            };
+            let heard = Heard { email: companion.email.clone(), told, sequence, undelivered: sent.is_err(), answer: None };
+            self.store.told_companion(job.visit, draft.booking.id, &heard).await?;
+            self.tell(page);
+        }
+        Ok(done)
     }
 
     async fn beside(&self, lead: Uuid) -> Result<BTreeMap<Uuid, Text>, Error> {
@@ -414,13 +477,28 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
             return Ok(false);
         };
         let Some(draft) = self.store.draft(visit, id).await? else { return Ok(false) };
+        let companions = &draft.booking.visitor.companions;
         if mail.bounce {
-            self.store.undelivered(visit, id).await?;
+            match mail.companion {
+                Some(seat) => {
+                    if let Some(companion) = companions.get(seat) {
+                        self.store.companion_answered(visit, id, &companion.email, None).await?;
+                    }
+                }
+                None => self.store.undelivered(visit, id).await?,
+            }
             self.tell(visit.workspace_id());
             return Ok(true);
         }
         // Some answer from another address than the one they are invited with.
         let guest = draft.booking.visitor.email.expose();
+        // Whom the answer is for counts more than whose mailbox it came from.
+        let of = |email: &str| companions.iter().find(|companion| companion.email.expose() == email);
+        // They know which booking it is, but may not answer in the name of the guest.
+        let companion = reply.as_ref().and_then(|reply| of(reply.email.expose())).or_else(|| of(&mail.from));
+        if let Some(companion) = companion {
+            return self.companion_wrote(visit, id, &draft, companion, reply.filter(|reply| named == Some(id) && reply.email == companion.email), &mail).await;
+        }
         if mail.from != guest && reply.as_ref().is_none_or(|reply| reply.email.expose() != guest) {
             return Ok(false);
         }
@@ -454,6 +532,28 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         Ok(true)
     }
 
+    /// A no only counts for themselves.
+    async fn companion_wrote(&self, visit: Visit, id: Uuid, draft: &Draft, companion: &Companion, reply: Option<Reply>, mail: &Incoming) -> Result<bool, Error> {
+        let words = match reply {
+            Some(reply) => {
+                let heard = draft.companions.iter().find(|heard| heard.email == companion.email);
+                if heard.is_none_or(|heard| reply.sequence.is_some_and(|sequence| sequence < heard.sequence)) {
+                    return Ok(true);
+                }
+                self.store.companion_answered(visit, id, &companion.email, Some(reply.answer)).await?;
+                self.tell(visit.workspace_id());
+                own_words(reply.comment.expose())
+            }
+            None if mail.automatic => String::new(),
+            None => own_words(&mail.text),
+        };
+        if !words.is_empty() {
+            let named = format!("{}{words}", signed(companion));
+            self.pass_on(visit, id, mail.id.as_deref(), &named).await?;
+        }
+        Ok(true)
+    }
+
     /// The words go out with the other mail, so nothing is lost or said twice when that fails.
     async fn pass_on(&self, visit: Visit, booking: Uuid, mail: Option<&str>, words: &str) -> Result<(), Error> {
         self.store.said(visit, booking, mail, words).await?;
@@ -461,6 +561,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         self.posting.notify_one();
         Ok(())
     }
+}
+
+/// Before what someone the guest brings wrote.
+fn signed(companion: &Companion) -> String {
+    format!("{} ({}):\n", companion.name.expose(), companion.email.expose())
 }
 
 /// Without what they quote.
@@ -553,6 +658,73 @@ fn to_guest(draft: &Draft, now: &Told, sequence: i32, address: &str, site: &str)
     })
 }
 
+/// To someone the guest brings, once it is settled. Like the others it never holds anything the visitor wrote, and
+/// only the guest can change the appointment.
+fn to_companion(draft: &Draft, companion: &Companion, seat: usize, before: Option<&Told>, now: &Told, sequence: i32, address: &str) -> Option<Letter> {
+    let (booking, lang) = (&draft.booking, &draft.booking.visitor.lang);
+    let (w, title, host) = (words(lang), booking.title.expose(), draft.host.expose());
+    let was = before.map(|told| told.status);
+    let [subject, lead] = match (now.status, before) {
+        (Status::Accepted, Some(told)) if told.status == Status::Accepted => match told {
+            told if (told.start, told.end) != (now.start, now.end) => &w.moved,
+            told if told.is_handed(now) => &w.handed,
+            told if !told.missing_in(now).is_empty() => &w.joined,
+            _ => &w.place,
+        },
+        (Status::Accepted, _) => &w.invited_along,
+        (Status::Pending, Some(told)) if told.status == Status::Accepted => &w.reopened,
+        (Status::Declined | Status::Cancelled, Some(told)) if told.status.counts() => &w.cancelled,
+        _ => return None,
+    };
+    let on = now.status == Status::Accepted;
+    // What is off is the time they know.
+    let shown = before.filter(|_| !on).unwrap_or(now);
+    let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(shown.start, shown.end, &booking.visitor.tz))];
+    if let Some(person) = draft.with.as_ref().filter(|_| on) {
+        facts.push((&w.with, all(Some(person), &draft.beside)));
+    }
+    if !shown.location.expose().is_empty() {
+        facts.push((&w.place_name, shown.location.expose().to_owned()));
+    }
+    if matches!(now.status, Status::Declined | Status::Cancelled) && draft.by != By::Guest && !booking.reason.expose().is_empty() {
+        facts.push((&w.reason, booking.reason.expose().to_owned()));
+    }
+    let invite = (on || was == Some(Status::Accepted)).then(|| {
+        let invitation = Invitation {
+            uid: &uid(booking.id),
+            sequence,
+            cancelled: !on,
+            title: &format!("{title} · {host}"),
+            location: shown.location.expose(),
+            notes: "",
+            host: (host, address),
+            guest: companion.email.expose(),
+            start: shown.start,
+            end: shown.end,
+        };
+        (invitation.method(), invitation.write(Utc::now()))
+    });
+    let (text, html) = write(lang, &fill(lead, &[("host", host)]), &facts, None, None, &w.companion_foot);
+    Some(Letter {
+        to: companion.email.expose().to_owned(),
+        from: fill(&w.via, &[("host", host)]),
+        reply_to: Some(address.to_owned()),
+        id: format!("{}{COMPANION}{seat}.{sequence}", booking.id),
+        subject: format!("{subject}: {title}"),
+        text,
+        html,
+        invite,
+    })
+}
+/// Between the booking and the place in the row of those the guest brings, in the id of a mail.
+const COMPANION: &str = ".with-";
+
+/// The booking a mail of ours was about, and which of those the guest brings it went to.
+pub fn about(mail: &str) -> Option<(Uuid, Option<usize>)> {
+    let booking = mail.get(..36)?.parse().ok()?;
+    Some((booking, mail[36..].strip_prefix(COMPANION).and_then(|rest| rest.split('.').next()?.parse().ok())))
+}
+
 /// When this guest is to be reminded, past or not. Without the offer only what was `planned` is left.
 fn moments(draft: &Draft, planned: Option<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
     let booking = &draft.booking;
@@ -606,6 +778,9 @@ fn host_letter(draft: &Draft, [subject, lead]: &Pair, when: (DateTime<Utc>, Date
     let (booking, visitor, w) = (&draft.booking, &draft.booking.visitor, words(&draft.host_lang));
     let (title, name) = (booking.title.expose(), visitor.name.expose());
     let mut facts = vec![(w.event.as_str(), title.to_owned()), (&w.when, w.time(when.0, when.1, &draft.host_tz)), (&w.guest, format!("{name} ({})", visitor.email.expose()))];
+    if !visitor.companions.is_empty() {
+        facts.push((&w.companions, visitor.companions.iter().map(|one| format!("{} ({})", one.name.expose(), one.email.expose())).collect::<Vec<_>>().join("\n")));
+    }
     if draft.with.is_some() {
         facts.push((&w.team, draft.host.expose().to_owned()));
     }
@@ -683,7 +858,14 @@ fn with_host([subject, lead]: &Pair, host: &str) -> Pair {
 }
 
 fn said_to_host(draft: &Draft, said: &str) -> Option<Letter> {
-    host_letter(draft, &words(&draft.host_lang).guest_wrote, (draft.booking.start, draft.booking.end), "", Some(said), None)
+    let [subject, lead] = &words(&draft.host_lang).guest_wrote;
+    let companion = draft.booking.visitor.companions.iter().find(|one| said.starts_with(&signed(one)));
+    let lead = companion.map_or_else(|| lead.clone(), |one| fill(lead, &[("name", one.name.expose())]));
+    let mut letter = host_letter(draft, &[subject.clone(), lead], (draft.booking.start, draft.booking.end), "", Some(said), None)?;
+    if let Some(one) = companion {
+        letter.reply_to = Some(one.email.expose().to_owned());
+    }
+    Some(letter)
 }
 
 /// The same as text and as a page. Everything that comes in is escaped here.
@@ -756,6 +938,8 @@ mod tests {
         letters: Mutex<Vec<Letter>>,
         /// 1 for later, 2 for refused.
         fault: AtomicU8,
+        /// Mail to them has to wait.
+        deaf: Mutex<Option<&'static str>>,
     }
     impl Post for Outbox {
         fn address(&self) -> &str {
@@ -766,6 +950,9 @@ mod tests {
                 1 => return Err(Unsent::Later),
                 2 => return Err(Unsent::Refused),
                 _ => {}
+            }
+            if self.deaf.lock().unwrap().is_some_and(|deaf| deaf == letter.to) {
+                return Err(Unsent::Later);
             }
             self.letters.lock().unwrap().push(letter);
             Ok(())
@@ -796,7 +983,7 @@ mod tests {
             std::mem::take(&mut *self.out.letters.lock().unwrap()).into_iter().partition(|letter| letter.to == GUEST)
         }
         fn mail(&self) -> Incoming {
-            Incoming { id: None, from: GUEST.into(), about: vec![self.booking], automatic: false, bounce: false, calendar: None, text: String::new() }
+            Incoming { id: None, from: GUEST.into(), about: vec![self.booking], companion: None, automatic: false, bounce: false, calendar: None, text: String::new() }
         }
         fn reply(&self, answer: &str, from: &str, sequence: i32) -> Incoming {
             let calendar = format!(
@@ -987,6 +1174,121 @@ mod tests {
         world.store.0.lock().unwrap().reminders = None;
         assert_eq!(world.later(1390).await.len(), 1);
         assert!(!world.waits());
+    }
+
+    const KIM: &str = "kim@example.com";
+    const BO: &str = "bo@example.com";
+
+    /// The guest brings two others, and everyone was told.
+    async fn crowd(status: Status) -> (World, Vec<Letter>) {
+        let world = World::new();
+        {
+            let mut kept = world.store.0.lock().unwrap();
+            kept.booking.status = status;
+            kept.booking.visitor.companions = [("Kim", KIM), ("Bo", BO)].map(|(name, email)| Companion { name: name.into(), email: email.into() }).to_vec();
+        }
+        let letters = world.to_companions().await;
+        (world, letters)
+    }
+    impl World {
+        async fn to_companions(&self) -> Vec<Letter> {
+            self.hurry();
+            self.sent().await.1.into_iter().filter(|letter| letter.to != HOST).collect()
+        }
+        async fn becomes(&self, status: Status) -> Vec<Letter> {
+            self.store.0.lock().unwrap().booking.status = status;
+            self.to_companions().await
+        }
+    }
+    fn told(letters: &[Letter]) -> Vec<(&str, &str, Option<&str>)> {
+        letters.iter().map(|letter| (letter.to.as_str(), letter.subject.as_str(), letter.invite.as_ref().map(|(method, _)| *method))).collect()
+    }
+
+    #[tokio::test]
+    async fn those_the_guest_brings_hear_only_what_is_settled() {
+        let (world, letters) = crowd(Status::Pending).await;
+        assert!(letters.is_empty(), "nobody agreed yet");
+        let letters = world.becomes(Status::Accepted).await;
+        assert_eq!(told(&letters), [(KIM, "Invitation: Gespräch", Some("REQUEST")), (BO, "Invitation: Gespräch", Some("REQUEST"))]);
+        for letter in &letters {
+            let all = format!("{}{}{}", letter.text, letter.html, letter.invite.as_ref().unwrap().1);
+            assert!(!all.contains("/b#") && !all.contains("Gast") && !all.contains("Kim") && !all.contains(GUEST), "{all}");
+        }
+        assert!(world.to_companions().await.is_empty(), "only once");
+        // Another time that waits for a yes, and then a no.
+        assert_eq!(told(&world.becomes(Status::Pending).await), [(KIM, "Looking for a new time: Gespräch", Some("CANCEL")), (BO, "Looking for a new time: Gespräch", Some("CANCEL"))]);
+        assert_eq!(told(&world.becomes(Status::Declined).await)[0], (KIM, "Cancelled: Gespräch", None));
+        // One that never was settled says nothing.
+        let (world, _) = crowd(Status::Pending).await;
+        assert!(world.becomes(Status::Declined).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn those_the_guest_brings_answer_only_for_themselves() {
+        let (world, letters) = crowd(Status::Accepted).await;
+        assert_eq!(about(&letters[1].id), Some((world.booking, Some(1))));
+        assert_eq!(about(&format!("{}.3@example.org", world.booking)), Some((world.booking, None)));
+        // The mock knows no way to cancel, so calling it off would fail here.
+        assert_eq!(world.service.receive(world.reply("DECLINED", KIM, 1)).await, Ok(true));
+        assert_eq!(world.service.receive(Incoming { from: "mailer-daemon@example.com".into(), bounce: true, companion: Some(1), ..world.mail() }).await, Ok(true));
+        // Also when a program sends it from the mailbox of the guest.
+        assert_eq!(world.service.receive(Incoming { from: GUEST.into(), ..world.reply("DECLINED", KIM, 1) }).await, Ok(true));
+        {
+            let kept = world.store.0.lock().unwrap();
+            let known: Vec<_> = kept.companions.iter().map(|one| (one.email.expose(), one.answer, one.undelivered)).collect();
+            assert_eq!(known, [(KIM, Some(Answer::Declined), false), (BO, None, true)]);
+            assert!(!kept.booking.undelivered && kept.booking.answer.is_none());
+        }
+        assert_eq!(world.service.receive(Incoming { from: KIM.into(), text: "Ich komme später".into(), ..world.mail() }).await, Ok(true));
+        assert_eq!(world.store.0.lock().unwrap().booking.said.expose(), "Kim (kim@example.com):\nIch komme später");
+        let (_, own) = world.sent().await;
+        let letter = own.iter().find(|letter| letter.to == HOST && letter.text.contains("komme später")).unwrap();
+        assert!(letter.text.contains("Kim hat geschrieben") || letter.text.contains("Kim wrote"), "{}", letter.text);
+        assert_eq!(letter.reply_to.as_deref(), Some(KIM));
+        // Nor can they call it off in the name of the guest.
+        assert_eq!(world.service.receive(Incoming { from: KIM.into(), ..world.reply("DECLINED", GUEST, 1) }).await, Ok(true));
+        assert_eq!(world.store.0.lock().unwrap().booking.status, Status::Accepted);
+        // An answer to an older time does not count.
+        world.store.0.lock().unwrap().booking.end += chrono::TimeDelta::hours(1);
+        assert_eq!(told(&world.to_companions().await)[0], (KIM, "Moved: Gespräch", Some("REQUEST")));
+        assert_eq!(world.service.receive(world.reply("ACCEPTED", KIM, 1)).await, Ok(true));
+        assert_eq!(world.store.0.lock().unwrap().companions[0].answer, None);
+    }
+
+    #[tokio::test]
+    async fn those_the_guest_brings_never_get_a_place_the_guest_wrote() {
+        let (world, _) = crowd(Status::Pending).await;
+        {
+            let mut kept = world.store.0.lock().unwrap();
+            (kept.booking.place, kept.booking.place_by_guest) = ("evil.example".into(), true);
+            kept.location = "evil.example, 2. Stock".into();
+        }
+        let letters = world.becomes(Status::Accepted).await;
+        assert_eq!(letters.iter().filter(|letter| letter.to != GUEST).count(), 2);
+        for letter in letters.iter().filter(|letter| letter.to != GUEST) {
+            assert!(!format!("{}{}{}", letter.text, letter.html, letter.invite.as_ref().unwrap().1).contains("evil"));
+        }
+    }
+
+    #[tokio::test]
+    async fn trouble_with_one_repeats_nothing_for_the_others() {
+        let (world, _) = crowd(Status::Pending).await;
+        *world.out.deaf.lock().unwrap() = Some(KIM);
+        assert_eq!(told(&world.becomes(Status::Accepted).await), [(BO, "Invitation: Gespräch", Some("REQUEST"))]);
+        assert!(world.waits());
+        *world.out.deaf.lock().unwrap() = None;
+        assert_eq!(told(&world.to_companions().await), [(KIM, "Invitation: Gespräch", Some("REQUEST"))]);
+        assert!(!world.waits());
+        // Whoever cannot be reached is given up one day, and the guest is fine.
+        *world.out.deaf.lock().unwrap() = Some(KIM);
+        {
+            let mut kept = world.store.0.lock().unwrap();
+            kept.booking.end += chrono::TimeDelta::hours(1);
+            kept.job = Some((Utc::now(), MOST_FAILURES));
+        }
+        world.sent().await;
+        let kept = world.store.0.lock().unwrap();
+        assert!(kept.job.is_none() && !kept.booking.undelivered && kept.companions.iter().any(|one| one.email.expose() == KIM && one.undelivered));
     }
 
     #[test]
