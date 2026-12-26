@@ -476,12 +476,12 @@
     "meetings": "Video calls"
   },
   "isConnected": "Connected",
-  "comingSoon": "Planned",
+  "isReady": "Ready",
   "madeBy": "By {maker}",
   "features": "What it does",
-  "plannedFeatures": "What is planned",
   "accessAndData": "Access and data",
-  "plannedText": "{name} is not available yet. Once it is, you set it up here.",
+  "viaAccount": "{name} comes with your {account} account. Connect it to create the links right in your events.",
+  "connectAccount": "Connect {account}",
   "appleAccount": "Apple Account (email)",
   "appPassword": "App-specific password",
   "server": "Server address",
@@ -1376,34 +1376,36 @@
     },
     "googleMeet": {
       "summary": "A Meet link as you create an event.",
-      "description": "Creates a Meet link together with an event. The app already recognises Meet links and offers to join.",
+      "description": "Choose Google Meet as the location of a new event and it gets a Meet link. Booking types can do the same.",
       "features": [
         "A link with one click in the event",
+        "As a location in booking types",
         "Join from the event and its reminder"
       ]
     },
     "teams": {
       "summary": "A Teams meeting as you create an event.",
-      "description": "Creates a Teams meeting together with an event. The app already recognises Teams links and offers to join.",
+      "description": "Choose Microsoft Teams as the location of a new event and it gets a Teams meeting. Booking types can do the same.",
       "features": [
         "A meeting with one click in the event",
+        "As a location in booking types",
         "Join from the event and its reminder"
       ]
     },
     "zoom": {
-      "summary": "A Zoom meeting as you create an event.",
-      "description": "Creates a Zoom meeting together with an event. The app already recognises Zoom links and offers to join.",
+      "summary": "Join Zoom links with one click.",
+      "description": "Trinday recognises Zoom links in your events and offers to join. You create the meeting in Zoom and add its link as the location.",
       "features": [
-        "A meeting with one click in the event",
-        "Join from the event and its reminder"
+        "Join from the event and its reminder",
+        "Your own link as a location in booking types"
       ]
     },
     "jitsi": {
-      "summary": "Free video calls without an account.",
-      "description": "Creates a Jitsi room together with an event. The app already recognises links to meet.jit.si and offers to join.",
+      "summary": "Join Jitsi links with one click.",
+      "description": "Trinday recognises links to meet.jit.si in your events and offers to join. You create the room at Jitsi and add its link as the location.",
       "features": [
-        "A room with one click in the event",
-        "No account needed"
+        "Join from the event and its reminder",
+        "Your own link as a location in booking types"
       ]
     }
   },

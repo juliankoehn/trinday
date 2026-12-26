@@ -62,7 +62,7 @@ export function Welcome({ step, state, store, grants, from, name, events, onStep
             <>
               <Title text={t.welcome.calendarsText}>{t.welcome.calendars}</Title>
               <ul className="flex flex-col gap-2">
-                {CATALOG.filter(({ category, available }) => category === "calendars" && available).map((one) => {
+                {CATALOG.filter(({ category }) => category === "calendars").map((one) => {
                   const accounts = state.connections.filter((connection) => connection.provider === one.id)
                   return (
                     <li key={one.id}>

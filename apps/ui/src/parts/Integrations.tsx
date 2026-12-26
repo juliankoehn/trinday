@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react"
 import type { Connection } from "../api"
-import { CATALOG, type Integration } from "../catalog"
+import { CATALOG, type Integration, nameOf } from "../catalog"
 import { t } from "../i18n"
 import { APPLE, type Grants, openApple } from "../shell"
 import type { State, Store } from "../store"
@@ -8,13 +8,16 @@ import { Brand } from "./brands"
 import { Connections } from "./Connections"
 import { Icon } from "./icons"
 
+const isIn = (connections: Connection[], provider: string) => connections.some((one) => one.provider === provider)
+
 function Status({ integration, connections }: { integration: Integration; connections: Connection[] }) {
+  const ready = <span className="flex shrink-0 items-center gap-1 font-medium"><Icon name="check" />{integration.category === "meetings" ? t.isReady : t.isConnected}</span>
+  if (integration.category === "meetings") return !integration.via || isIn(connections, integration.via) ? ready : null
   const own = connections.filter((connection) => connection.provider === integration.id)
   if (own.some((connection) => connection.state === "signIn")) return <span className="shrink-0 font-medium text-danger">{t.signInNeeded}</span>
   const refused = own.reduce((sum, connection) => sum + connection.refused.length, 0)
   if (refused > 0) return <span className="shrink-0 font-medium text-danger">{t.issues(refused)}</span>
-  if (own.length > 0) return <span className="flex shrink-0 items-center gap-1 font-medium"><Icon name="check" />{t.isConnected}</span>
-  return integration.available ? null : <span className="shrink-0 text-mute">{t.comingSoon}</span>
+  return own.length > 0 ? ready : null
 }
 
 type OverviewProps = { connections: Connection[]; /** The one the user comes back from. */ last?: string; onOpen: (id: string) => void }
@@ -57,7 +60,7 @@ const Points = ({ title, items }: { title: string; items: string[] }) => items.l
   </section>
 )
 
-function Detail({ integration, connections, onBack, children }: { integration: Integration; connections: Connection[]; onBack: () => void; children?: ReactNode }) {
+function Detail({ integration, connections, onBack, children }: { integration: Integration; connections: Connection[]; onBack: () => void; children: ReactNode }) {
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => title.current?.focus(), [])
   return (
@@ -72,8 +75,8 @@ function Detail({ integration, connections, onBack, children }: { integration: I
         <Status integration={integration} connections={connections} />
       </header>
       <p className="my-5 max-w-130 text-sm leading-relaxed">{integration.description}</p>
-      {children ?? <p className="mb-5 max-w-130 rounded-xl bg-side p-4 leading-relaxed">{t.plannedText(integration.name)}</p>}
-      <Points title={integration.available ? t.features : t.plannedFeatures} items={integration.features} />
+      {children}
+      <Points title={t.features} items={integration.features} />
       <Points title={t.accessAndData} items={integration.access} />
     </>
   )
@@ -111,7 +114,13 @@ export function Integrations({ state, store, grants, open, onOpen, onMessage }: 
   if (!integration) return <Overview connections={state.connections} last={last.current} onOpen={onOpen} />
   return (
     <Detail key={integration.id} integration={integration} connections={state.connections} onBack={() => onOpen(undefined)}>
-      {integration.available ? <Connections provider={integration.id} state={state} store={store} grants={grants} guide={<Steps items={integration.steps} />} onMessage={onMessage} /> : undefined}
+      {integration.category === "calendars" && <Connections provider={integration.id} state={state} store={store} grants={grants} guide={<Steps items={integration.steps} />} onMessage={onMessage} />}
+      {integration.via && !isIn(state.connections, integration.via) && (
+        <div className="mb-5 max-w-130 rounded-xl bg-side p-4 leading-relaxed">
+          <p>{t.viaAccount(integration.name, nameOf(integration.via))}</p>
+          <button type="button" onClick={() => onOpen(integration.via)} className="button primary mt-3">{t.connectAccount(nameOf(integration.via))}</button>
+        </div>
+      )}
     </Detail>
   )
 }

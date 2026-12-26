@@ -27,7 +27,7 @@ export function Card({ brand, wide, children }: { brand?: Brand; wide?: boolean;
   const Part = inside ? "div" : "main"
   return (
     <>
-      <Part {...styleOf(brand?.color)} className={`@container mx-auto rounded-2xl border border-line bg-paper p-6 sm:p-8 ${wide ? "max-w-240" : "max-w-130"}`}>
+      <Part {...styleOf(brand?.color)} className={`@container mx-auto w-full shrink-0 grow rounded-2xl border border-line bg-paper p-6 sm:p-8 ${wide ? "max-w-240" : "max-w-130"}`}>
         {brand?.cover && <img src={brand.cover} alt="" className="-mx-6 -mt-6 mb-6 h-32 w-[calc(100%+3rem)] max-w-none rounded-t-[15px] object-cover sm:-mx-8 sm:-mt-8 sm:h-44 sm:w-[calc(100%+4rem)]" />}
         {brand?.logo && <img src={brand.logo} alt="" className="mb-5 h-auto max-h-14 w-auto max-w-52" />}
         {children}
