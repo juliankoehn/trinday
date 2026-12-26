@@ -13,7 +13,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::booking::{BOOKING, lang, save_schedule, schedules, status_word, to_booking};
-use crate::post::plan;
+use crate::post::{plan, plan_reminders};
 use crate::team::{enter, open_of};
 use crate::vault::{open, seal};
 use crate::{PgStore, Tx, delete_event, hide, sync, text, write_event};
@@ -59,6 +59,14 @@ pub(crate) async fn sender_from(tx: &mut Tx, ws: Uuid, team: Uuid) -> Result<Opt
     let row = sqlx::query("select w.name, p.lang from workspace w left join booking_page p on p.workspace_id = w.id where w.id = $1 and w.kind = 'team'").bind(team).fetch_optional(&mut **tx).await.map_err(hide)?;
     step_into(tx, ws).await?;
     row.map(|row| Ok((text(&row, "name").map_err(hide)?, row.get("lang")))).transpose()
+}
+
+/// The offer of a team, from the workspace of whoever has the booking.
+pub(crate) async fn shared_offer(tx: &mut Tx, ws: Uuid, team: Uuid, id: Uuid) -> Result<Option<Offer>, Error> {
+    step_into(tx, team).await?;
+    let row = sqlx::query("select offer from team_offer where workspace_id = $1 and id = $2").bind(team).bind(id).fetch_optional(&mut **tx).await.map_err(hide)?;
+    step_into(tx, ws).await?;
+    Ok(row.map(|row| row.get::<Json<Offer>, _>(0).0))
 }
 
 struct Chair {
@@ -232,6 +240,9 @@ impl TurnStore for PgStore {
                      on conflict (workspace_id, id) do update set slug = excluded.slug, offer = excluded.offer, who = excluded.who, since = excluded.since",
                 );
                 save.bind(team).bind(next.offer.id).bind(&next.offer.slug).bind(Json(&next.offer)).bind(Json(&next.who)).bind(Json(since)).execute(&mut *tx).await.map_err(hide)?;
+                if stored.is_some_and(|stored| stored.offer.reminders != next.offer.reminders) {
+                    plan_reminders(&mut tx, team, next.offer.id).await?;
+                }
             }
             Command::DeleteOffer { id } => {
                 sqlx::query("delete from team_offer where workspace_id = $1 and id = $2").bind(team).bind(id).execute(&mut *tx).await.map_err(hide)?;
@@ -289,7 +300,8 @@ impl TurnStore for PgStore {
         }
         // The note gets an id and a secret of its own. Nobody has either, so answers and the link lead to the new one.
         let (note, nobodys) = (Uuid::new_v4(), format!("{}{}", Uuid::new_v4(), Uuid::new_v4()));
-        sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2").bind(old).bind(booking.id).execute(&mut *tx).await.map_err(hide)?;
+        let job = sqlx::query("delete from booking_job where workspace_id = $1 and booking_id = $2 returning remind_at").bind(old).bind(booking.id).fetch_optional(&mut *tx).await.map_err(hide)?;
+        let remind_at = job.and_then(|job| job.get::<Option<DateTime<Utc>>, _>(0));
         let leave = sqlx::query(
             "update booking set id = $3, key = sha256(convert_to($4, 'UTF8')), secret = null, status = 'cancelled', reason = '', event_id = null, uid = null, by_guest = $6, by_team = $7, passed_to = $5, note_of = team_id, team_id = null, lead_id = null, unsaid = ''
              where workspace_id = $1 and id = $2",
@@ -323,6 +335,8 @@ impl TurnStore for PgStore {
             sync::touch(&mut tx, new, &[event.id], &[event.calendar_id]).await?;
         }
         plan(&mut tx, to, booking.id).await?;
+        // What was planned for the guest stays, whoever has it.
+        sqlx::query("update booking_job set remind_at = $3 where workspace_id = $1 and booking_id = $2").bind(new).bind(booking.id).bind(remind_at).execute(&mut *tx).await.map_err(hide)?;
         if let Some(lead) = booking.lead_id {
             // The guest hears from whoever leads who else is there now.
             sqlx::query("select set_config('app.answered', $1, true)").bind(lead.to_string()).execute(&mut *tx).await.map_err(hide)?;

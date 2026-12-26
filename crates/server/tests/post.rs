@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex as Shared};
 
 use app::Service;
-use app::post::{Incoming, Letter, Post, Unsent};
+use app::post::{Incoming, Letter, Post, PostStore, Unsent};
 use axum::Router;
 use caldav::CalDav;
 use common::crew::Crew;
@@ -732,6 +732,113 @@ async fn the_mail_waits_for_the_link_of_the_call() {
     host.ask(json!({ "action": "accept", "id": pending["id"] })).await;
     let calls = host.events().await.iter().filter(|event| event["call"] == "meet").count();
     assert_eq!(calls, 2);
+}
+
+async fn planned(world: &World) -> Vec<Option<chrono::DateTime<chrono::Utc>>> {
+    sqlx::query_scalar("select remind_at from booking_job where due_at = remind_at order by 1").fetch_all(world.store.pool()).await.unwrap()
+}
+async fn due(world: &World) -> Vec<Letter> {
+    sqlx::query("update booking_job set due_at = now(), remind_at = now() - interval '1 second'").execute(world.store.pool()).await.unwrap();
+    world.sent().await.0
+}
+
+#[tokio::test]
+async fn a_changed_offer_plans_its_reminders_anew() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.book("10:00").await;
+    world.sent().await;
+    assert_eq!(world.waiting().await, 0);
+    // Those who booked before are reminded too, and hear nothing right now.
+    host.save(json!({ "reminders": [1440, 120], "reminderText": "Bis bald" })).await;
+    assert!(world.sent().await.0.is_empty());
+    let start = wednesday("10:00");
+    assert_eq!(planned(&world).await, [Some(start - chrono::Duration::days(1))]);
+    host.save(json!({ "reminders": [120] })).await;
+    assert!(world.sent().await.0.is_empty());
+    assert_eq!(planned(&world).await, [Some(start - chrono::Duration::hours(2))]);
+    // What is planned stays when the offer goes.
+    host.ask(json!({ "action": "deleteOffer", "id": host.offer["id"] })).await;
+    assert_eq!(subjects(&due(&world).await), ["Reminder: Gespräch"]);
+    assert_eq!(world.waiting().await, 0);
+}
+
+#[tokio::test]
+async fn a_reminder_planned_while_mail_goes_out_is_not_lost() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.book("10:00").await;
+    world.sent().await;
+    let take = async || {
+        world.hurry().await;
+        world.store.letters_due(std::time::Duration::from_secs(300), 1).await.unwrap().remove(0)
+    };
+    host.save(json!({ "reminders": [120] })).await;
+    let job = take().await;
+    host.save(json!({ "reminders": [1440] })).await;
+    world.store.letter_done(&job).await.unwrap();
+    assert!(planned(&world).await.is_empty(), "it is looked at again");
+    world.hurry().await;
+    world.sent().await;
+    assert_eq!(planned(&world).await, [Some(wednesday("10:00") - chrono::Duration::days(1))]);
+
+    // Its time came before the job was done.
+    let job = take().await;
+    world.store.remind_guest_at(&job, Some(chrono::Utc::now())).await.unwrap();
+    world.store.letter_done(&job).await.unwrap();
+    assert_eq!(world.waiting().await, 1);
+    // But one that was looked at is over.
+    world.sent().await;
+    assert!(planned(&world).await.iter().flatten().all(|at| *at > chrono::Utc::now()));
+}
+
+#[tokio::test]
+async fn a_team_reminds_too_whoever_has_the_booking() {
+    let other = Uuid::new_v4().to_string();
+    let world = World::with(std::slice::from_ref(&other)).await;
+    let tokens = [world.token.clone(), other];
+    let mut crew = Crew::open(&world.api, &tokens).await;
+    let (_, booked) = crew.book_as("09:00", &common::host::key(), GUEST).await;
+    world.sent().await;
+    crew.save(json!({ "reminders": [120], "reminderText": "Bis bald" }), json!({ "moving": "anew" })).await;
+    assert!(world.sent().await.0.is_empty());
+    assert_eq!(planned(&world).await, [Some(wednesday("07:00"))]);
+    // Whoever takes over gets what was planned, before anything is worked out anew.
+    let (status, said) = crew.command(0, json!({ "action": "handOver", "id": id(&booked["ticket"]), "to": crew.ids[1] })).await;
+    assert_eq!(status, 200, "{said}");
+    let kept: Vec<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("select remind_at from booking_job where remind_at is not null").fetch_all(world.store.pool()).await.unwrap();
+    assert_eq!(kept, [wednesday("07:00")]);
+    world.sent().await;
+    crew.people[0].busy("14:00", "15:00").await;
+    assert_eq!(crew.to(&booked["key"], "14:00").await.1["with"], "Ben");
+    world.sent().await;
+    assert_eq!(planned(&world).await, [Some(wednesday("12:00"))]);
+    // As if it were two hours ahead by now.
+    let now = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp(), 0).unwrap();
+    let at = |hours| text(now + chrono::Duration::hours(hours));
+    crew.people[1].force(&format!("update booking set starts_at = '{0}', ends_at = '{1}', told = told || '{{\"start\":\"{0}\",\"end\":\"{1}\"}}', host_told = host_told || '{{\"start\":\"{0}\"}}' where status = 'accepted'", at(2), at(3))).await;
+    sqlx::query("update booking_job set due_at = $1, remind_at = $1").bind(now).execute(world.store.pool()).await.unwrap();
+    let mails = world.sent().await.0;
+    assert_eq!(subjects(&mails), ["Reminder: Beratung"]);
+    assert!(mails[0].text.contains("Studio Nord") && mails[0].text.contains("Ben") && mails[0].text.contains("Bis bald"), "{}", mails[0].text);
+}
+
+#[tokio::test]
+async fn nobody_is_reminded_for_an_offer_without_reminders() {
+    let world = World::new().await;
+    let mut host = world.open().await;
+    host.save(json!({ "reminders": [120] })).await;
+    host.book("10:00").await;
+    world.sent().await;
+    assert_eq!(planned(&world).await.len(), 1);
+    host.save(json!({ "reminders": [] })).await;
+    world.sent().await;
+    assert_eq!(world.waiting().await, 0);
+    for wrong in [json!([5]), json!([120, 120]), json!([60 * 24 * 31]), json!([15, 30, 45, 60, 75, 90])] {
+        let mut offer = host.offer.clone();
+        offer["reminders"] = wrong;
+        assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": offer })).await.0, 422);
+    }
 }
 
 #[tokio::test]

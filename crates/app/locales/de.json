@@ -22,6 +22,7 @@
   "requested": ["Angefragt", "Deine Anfrage ist bei {host}. Du bekommst eine Mail, sobald es eine Antwort gibt."],
   "declined": ["Abgelehnt", "{host} kann zu dieser Zeit leider nicht."],
   "cancelled": ["Abgesagt", "Dein Termin mit {host} ist abgesagt."],
+  "reminder": ["Erinnerung", "Bald ist dein Termin mit {host}."],
   "bookings": "Buchungen ansehen",
   "hostFoot": "Antworten auf diese Mail gehen direkt an den Gast. Abschalten kannst du diese Mails bei deiner Buchungsseite.",
   "newRequest": ["Neue Anfrage", "{name} möchte einen Termin und wartet auf deine Antwort."],

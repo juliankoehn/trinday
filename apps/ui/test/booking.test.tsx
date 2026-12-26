@@ -1,3 +1,4 @@
+import { describeMinutes } from "../src/reminders"
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -213,6 +214,34 @@ describe("the area for bookings", () => {
     expect((await screen.findAllByText(`${time(from)}–${time(until)}`)).length).toBeGreaterThan(0)
     await user.click(screen.getByRole("button", { name: w.editSchedule }))
     expect(location.pathname).toBe(`/bookings/hours/${id}`)
+  })
+
+  it("reminds guests when the user wants, in their own words", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    api.setup.mail = true
+    open(api, "/bookings/offers/o1/after")
+    const time = (minutes: number) => screen.getByRole("button", { name: describeMinutes(minutes, false) })
+    await screen.findByRole("region", { name: w.reminders })
+    expect(screen.queryByLabelText(w.reminderText), "there is nothing to say it in").toBeNull()
+    await user.click(time(120))
+    await user.click(time(120))
+    await user.click(screen.getByRole("button", { name: w.back }))
+    expect(location.pathname, "nothing changed").toBe("/bookings/offers")
+    await user.click(await screen.findByRole("button", { name: /^Gespräch/ }))
+    await user.click(await screen.findByRole("button", { name: w.sections.after }))
+    await user.click(time(1440))
+    await user.type(screen.getByLabelText(w.reminderText), " Bring die Karte mit ")
+    await user.click(screen.getByRole("button", { name: w.save }))
+    await waitFor(() => expect(api.setup.offers[0]).toMatchObject({ reminders: [1440], reminderText: "Bring die Karte mit" }))
+  })
+
+  it("does not promise mail that nobody sends", async () => {
+    const api = prepared()
+    api.setup.mail = false
+    open(api, "/bookings/offers/o1/after")
+    await screen.findByLabelText(w.thanks)
+    expect(screen.queryByRole("region", { name: w.reminders })).toBeNull()
   })
 
   it("leads to the page with the problem", async () => {

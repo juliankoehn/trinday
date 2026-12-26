@@ -10,7 +10,7 @@ export const newOffer = (setup: Setup, calendarId: string | null): Offer => {
   const title = setup.offers.length ? "" : w.firstOffer
   return {
     id: crypto.randomUUID(), slug: slugOf(title), title, description: "", places: [], minutes: 30, lengths: [], step: 30, before: 0, after: 0, notice: 240, ahead: 60, firstDay: null, lastDay: null,
-    perDay: null, perWeek: null, perGuest: null, notes: "optional", questions: [], eventTitle: "", thanks: "", redirect: "", confirm: false, active: true,
+    perDay: null, perWeek: null, perGuest: null, notes: "optional", questions: [], eventTitle: "", thanks: "", redirect: "", reminders: [1440], confirm: false, active: true,
     ...(setup.team ? { scheduleId: NOBODYS, calendarId: null, who: newWho(setup.team.people) } : { scheduleId: setup.schedules[0]?.id ?? "", calendarId }),
   }
 }
@@ -28,7 +28,7 @@ const ordered = (value: unknown) => JSON.stringify(value, (_, one) => (one && ty
 /** Without what is left over from writing it. */
 export const cleaned = (offer: Offer): Offer => ({
   ...offer,
-  title: offer.title.trim(), eventTitle: offer.eventTitle.trim(), thanks: offer.thanks.trim(), redirect: offer.redirect.trim(),
+  title: offer.title.trim(), eventTitle: offer.eventTitle.trim(), thanks: offer.thanks.trim(), redirect: offer.redirect.trim(), reminders: offer.reminders?.length ? offer.reminders : undefined, reminderText: offer.reminderText?.trim() || undefined,
   lengths: offer.lengths.length > 1 ? offer.lengths : [],
   places: offer.places.map((place) => ({ ...place, text: hasOwnText(place) ? place.text.trim() : "" })),
   questions: offer.questions.map((question) => ({
@@ -79,5 +79,5 @@ export const timesOf = (offer: Offer): Offer => ({
   ...cleaned(offer), title: "x", slug: "x", description: "", questions: [],
   // With travel times they depend on the places. Unfinished ones would be refused.
   places: offer.travel ? cleaned(offer).places.filter(({ kind, text }) => kind === "address" ? text && !isLink(text) : kind !== "online" || isLink(text)) : [],
-  eventTitle: "", thanks: "", redirect: "", notes: "no", confirm: false, active: true, calendarId: null,
+  eventTitle: "", thanks: "", redirect: "", reminders: undefined, reminderText: undefined, notes: "no", confirm: false, active: true, calendarId: null,
 })

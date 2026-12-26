@@ -22,6 +22,7 @@
   "requested": ["Requested", "Your request is with {host}. You will get a mail as soon as there is an answer."],
   "declined": ["Declined", "Unfortunately {host} cannot make it at this time."],
   "cancelled": ["Cancelled", "Your appointment with {host} is cancelled."],
+  "reminder": ["Reminder", "Your appointment with {host} is coming up."],
   "bookings": "See bookings",
   "hostFoot": "Answers to this mail go straight to the guest. You can turn these mails off at your booking page.",
   "newRequest": ["New request", "{name} would like an appointment and is waiting for your answer."],

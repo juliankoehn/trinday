@@ -19,7 +19,7 @@ fn schedule() -> Schedule {
 fn offer() -> Offer {
     Offer {
         id: Uuid::from_u128(2), slug: "gespraech".into(), title: "Gespräch".into(), description: "".into(), places: vec![], lengths: vec![], first_day: None, last_day: None, per_week: None, per_guest: None,
-        notes: Default::default(), questions: vec![], event_title: "".into(), thanks: "".into(), redirect: "".into(),
+        notes: Default::default(), questions: vec![], event_title: "".into(), thanks: "".into(), redirect: "".into(), reminders: vec![], reminder_text: "".into(),
         minutes: 60, step: 60, before: 0, after: 0, travel: None, notice: 0, ahead: 365, per_day: None, confirm: false, active: true,
         schedule_id: Uuid::from_u128(1), calendar_id: Some(Uuid::from_u128(9)),
     }

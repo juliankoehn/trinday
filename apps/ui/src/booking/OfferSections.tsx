@@ -9,6 +9,7 @@ import { Icon } from "../parts/icons"
 import { PLACE_SIGNS } from "./places"
 import { Row } from "../parts/Preferences"
 import { Toggle } from "../parts/Toggle"
+import { describeMinutes } from "../reminders"
 import type { Ask, Offer, Place, PlaceKind, Schedule } from "./api"
 import { AddressInput, type Part, siteOf } from "./Bookings"
 import { hasOwnText, hasPostcode, scheduleOf } from "./draft"
@@ -23,6 +24,8 @@ export type SectionProps = Part & { draft: Offer; /** It is saved already, so it
 const today = () => now().slice(0, 10)
 const BUFFERS = [0, 5, 10, 15, 30, 45, 60, 90, 120]
 const NOTICES = [0, 60, 120, 240, 720, 1440, 2880, 10080]
+/** Minutes before the start. */
+const REMINDERS = [10080, 2880, 1440, 120, 60]
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120]
 export const MOST = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20]
 const LENGTHS = [15, 30, 45, 60, 90]
@@ -155,7 +158,7 @@ export function Form({ draft, set }: SectionProps) {
   )
 }
 
-export function After({ draft, set }: SectionProps) {
+export function After({ draft, set, setup }: SectionProps) {
   return (
     <>
       <Row title={w.confirm} text={w.confirmText}><Toggle label={w.confirm} checked={draft.confirm} onChange={(confirm) => set({ confirm })} /></Row>
@@ -167,7 +170,29 @@ export function After({ draft, set }: SectionProps) {
         <Field label={w.thanks}><textarea value={draft.thanks} rows={4} maxLength={2000} placeholder={w.thanksHint} onChange={(event) => set({ thanks: event.target.value })} className="field h-auto resize-none py-1.5" /></Field>
         <Field label={w.redirect} text={w.redirectText}><input type="url" value={draft.redirect} maxLength={1000} placeholder="https://" autoCapitalize="none" spellCheck={false} onChange={(event) => set({ redirect: event.target.value })} className="field" /></Field>
       </div>
+      {setup.mail && <Reminders draft={draft} set={set} />}
     </>
+  )
+}
+
+function Reminders({ draft, set }: Pick<SectionProps, "draft" | "set">) {
+  const reminders = [...(draft.reminders ?? [])].sort((a, b) => b - a)
+  const known = [...new Set([...REMINDERS, ...reminders])].sort((a, b) => b - a)
+  const full = reminders.length >= 5
+  /** Nothing instead of an empty list, as the server has it. */
+  const save = (next: number[]) => set({ reminders: next.length ? next : undefined })
+  return (
+    <section aria-label={w.reminders} className="border-t border-line pt-4">
+      <h3 className="font-medium">{w.reminders}</h3>
+      <p className="mt-1 mb-2 text-mute">{w.remindersText}</p>
+      <div className="mb-4 flex flex-wrap gap-1.5">
+        {known.map((minutes) => {
+          const on = reminders.includes(minutes)
+          return <button key={minutes} type="button" aria-pressed={on} disabled={!on && full} onClick={() => save(on ? reminders.filter((other) => other !== minutes) : [...reminders, minutes])} className={chip}>{describeMinutes(minutes, false)}</button>
+        })}
+      </div>
+      {reminders.length > 0 && <Field label={w.reminderText}><textarea value={draft.reminderText ?? ""} rows={3} maxLength={500} placeholder={w.reminderTextHint} onChange={(event) => set({ reminderText: event.target.value || undefined })} className="field h-auto resize-none py-1.5" /></Field>}
+    </section>
   )
 }
 

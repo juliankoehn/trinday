@@ -51,6 +51,9 @@ impl Text {
     pub fn expose(&self) -> &str {
         &self.0
     }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 impl From<&str> for Text {
     fn from(value: &str) -> Self {

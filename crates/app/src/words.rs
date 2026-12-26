@@ -43,6 +43,7 @@ pub(crate) struct Words {
     pub requested: Pair,
     pub declined: Pair,
     pub cancelled: Pair,
+    pub reminder: Pair,
     pub bookings: String,
     pub host_foot: String,
     pub new_request: Pair,
