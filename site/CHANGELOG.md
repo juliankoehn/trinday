@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.12](https://github.com/juliankoehn/trinday/compare/site-v0.1.11...site-v0.1.12) (2026-12-27)
+
+
+### Bug Fixes
+
+* **site:** say that Microsoft has verified the publisher ([#110](https://github.com/juliankoehn/trinday/issues/110)) ([97b9236](https://github.com/juliankoehn/trinday/commit/97b92360c19bd70fba2f2713c39e60ad0fc390ea))
+
 ## [0.1.11](https://github.com/juliankoehn/trinday/compare/site-v0.1.10...site-v0.1.11) (2026-12-27)
 
 
