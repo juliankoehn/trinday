@@ -1325,7 +1325,7 @@
           "§ 2 Leistung",
           "Kopexa stellt dem Kunden für die Laufzeit des Vertrags die Funktionen des gewählten Tarifs über das Internet zur Nutzung bereit. Maßgeblich ist der Funktionsumfang, den die <a href=\"/preise/\">Preisseite</a> bei Vertragsschluss ausweist.",
           "Kopexa entwickelt Trinday fortlaufend weiter. Der vereinbarte Funktionsumfang bleibt während des bezahlten Zeitraums erhalten.",
-          "Die Dienste von Google, Microsoft, Apple und weiteren Kalenderanbietern sind nicht Teil der Leistung. Der Kunde nutzt sie auf Grundlage seiner eigenen Verträge mit diesen Anbietern.",
+          "Die Dienste von Google, Microsoft, Apple und weiteren Kalenderanbietern sind nicht Teil der Leistung. Der Kunde nutzt sie auf Grundlage seiner eigenen Verträge mit diesen Anbietern. Diese Anbieter übernehmen gegenüber dem Kunden keine Gewährleistung und keine Haftung für Trinday.",
           "Der Quelltext von Trinday steht unter der Lizenz AGPL-3.0. Diese Bedingungen schränken die Rechte aus der Lizenz nicht ein."
         ],
         [
@@ -1466,8 +1466,8 @@
             "Ja. In den Eigenschaften der App in Microsoft Entra „Zuweisung erforderlich“ einschalten und die Personen oder Gruppen zuweisen."
           ],
           [
-            "Warum steht bei Microsoft „nicht überprüft“?",
-            "Die Überprüfung des Herausgebers durch Microsoft haben wir noch nicht. Anbieter von Trinday ist die Kopexa GmbH in Kiel, der Code ist offen."
+            "Hat Microsoft den Herausgeber überprüft?",
+            "Ja. Herausgeber von Trinday ist die Kopexa GmbH in Kiel, und Microsoft hat sie überprüft. Der Code ist offen."
           ]
         ]
       }
