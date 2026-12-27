@@ -39,6 +39,14 @@ impl Keys {
         }
     }
 
+    /// Where an administrator lets all of their organisation connect. Companies often ask for that first.
+    /// Nobody else has to when only one directory may connect.
+    pub fn approval(&self, back: &str) -> Option<String> {
+        let site = ["common", "organizations"].iter().find_map(|all| self.auth_url.strip_suffix(&format!("/{all}/oauth2/v2.0/authorize")))?;
+        let asked = [("client_id", self.client_id.as_str()), ("scope", &SCOPES.join(" ")), ("redirect_uri", back)];
+        reqwest::Url::parse_with_params(&format!("{site}/organizations/v2.0/adminconsent"), asked).ok().map(Into::into)
+    }
+
     pub fn config(&self) -> ProviderConfig {
         ProviderConfig {
             auth_url: self.auth_url.clone(),

@@ -64,7 +64,7 @@ impl BookingStore for PgStore {
                 }
                 let makers: Vec<&str> = offer.places.iter().filter_map(|place| place.kind.call()).map(maker_of).collect();
                 if offer.active && !makers.is_empty() {
-                    let provider = sqlx::query("select n.provider from calendar c join connection n on n.workspace_id = c.workspace_id and n.id = c.connection_id where c.workspace_id = $1 and c.id = $2");
+                    let provider = sqlx::query("select n.provider from calendar c join connection n on n.workspace_id = c.workspace_id and n.id = c.connection_id where c.workspace_id = $1 and c.id = $2 and c.calls");
                     let provider = provider.bind(ws).bind(offer.calendar_id).fetch_optional(&mut *tx).await.map_err(hide)?;
                     // Another calendar never gets a link.
                     if !provider.is_some_and(|row| makers.iter().all(|maker| *maker == row.get::<&str, _>(0))) {
@@ -229,11 +229,16 @@ pub(crate) async fn schedules(tx: &mut Tx, ws: Uuid) -> Result<Vec<Schedule>, Er
     rows.iter().map(read).collect::<Result<_, _>>().map_err(hide)
 }
 
-/// With `open` a calendar that takes no changes counts as none.
+/// With `open` a calendar that takes no changes counts as none, and so does one that cannot make the call of the offer.
 pub(crate) async fn offers(tx: &mut Tx, ws: Uuid, open: bool) -> Result<Vec<Offer>, Error> {
-    let rows = sqlx::query("select o.offer, o.calendar_id, coalesce(c.read_only, true) from booking_offer o left join calendar c on c.workspace_id = $1 and c.id = o.calendar_id where o.workspace_id = $1 order by o.created_at, o.id");
+    let rows = sqlx::query("select o.offer, o.calendar_id, coalesce(c.read_only, true), case when c.calls then n.provider end from booking_offer o left join calendar c on c.workspace_id = $1 and c.id = o.calendar_id left join connection n on n.workspace_id = $1 and n.id = c.connection_id where o.workspace_id = $1 order by o.created_at, o.id");
     let rows = rows.bind(ws).fetch_all(&mut **tx).await.map_err(hide)?;
-    let read = |row: &PgRow| Ok((Offer { calendar_id: row.try_get(1)?, ..row.try_get::<Json<Offer>, _>(0)?.0 }, row.try_get(2)?));
+    let read = |row: &PgRow| {
+        let offer = Offer { calendar_id: row.try_get(1)?, ..row.try_get::<Json<Offer>, _>(0)?.0 };
+        let maker: Option<String> = row.try_get(3)?;
+        let able = offer.places.iter().filter_map(|place| place.kind.call()).all(|call| maker.as_deref() == Some(maker_of(call)));
+        Ok((offer, row.try_get::<bool, _>(2)? || !able))
+    };
     let all: Vec<(Offer, bool)> = rows.iter().map(read).collect::<Result<_, _>>().map_err(hide)?;
     Ok(all.into_iter().map(|(offer, fixed)| Offer { calendar_id: offer.calendar_id.filter(|_| !open || !fixed), ..offer }).collect())
 }

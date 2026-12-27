@@ -1,7 +1,7 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog"
 import { useEffect, useState } from "react"
 import type { Calendar } from "../api"
-import { type Call, MAKERS } from "../calls"
+import { type Call, makesCalls } from "../calls"
 import { Icon, type IconName } from "../parts/icons"
 import { Toggle } from "../parts/Toggle"
 import { OFFER_SECTIONS, type OfferSection, pathOf, useGuard } from "../route"
@@ -23,7 +23,7 @@ export function OfferEditor(part: Part & { section: OfferSection; /** Before its
   const { setup, state, home, run, item, section, onItem, onGo, onMessage, confirm, onCreated } = part
   const page = setup.page!
   const calendars = [...state.calendars.values()].filter((one) => !one.readOnly)
-  const makes = (call: Call, calendar?: Calendar) => state.connections.some((one) => one.id === calendar?.connection && one.provider === MAKERS[call])
+  const makes = (call: Call, calendar?: Calendar) => makesCalls(state.connections, call, calendar)
   const [saved, setSaved] = useState<Offer>(() => setup.offers.find((one) => one.id === item) ?? newOffer(setup, home ?? calendars[0]?.id ?? null))
   const [draft, setDraft] = useState(saved)
   const known = setup.offers.find((one) => one.id === saved.id)

@@ -42,7 +42,7 @@ Over SSH the server knows eleven commands (`deploy/image/ops/command`) and nothi
    ```bash
    scripts/deploy secret calendar
    ```
-8. For Microsoft 365, fill in `TRINDAY_MICROSOFT_CLIENT_ID` and `TRINDAY_MICROSOFT_TENANT` before the image is built, and enter the secret that belongs to them. Microsoft lets it end after two years at most.
+8. For Microsoft 365, fill in `TRINDAY_MICROSOFT_CLIENT_ID` and `TRINDAY_MICROSOFT_TENANT` before the image is built, and enter the secret that belongs to them. Microsoft lets it end after two years at most. The tenant is the directory whose accounts may connect. With `common` everyone may; then allow accounts of all organisations and private ones at Microsoft first, and add `https://<app>/auth/calendar/microsoft/approved` as a second redirect address, where administrators come back to after approving. Servers from before 0.1.25 with `common` need that second address too.
    ```bash
    scripts/deploy secret microsoft
    ```

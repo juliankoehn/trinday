@@ -63,6 +63,17 @@ describe("hours", () => {
 })
 
 describe("the area for bookings", () => {
+  it("says when the calendar of an offer cannot make its call", async () => {
+    const user = userEvent.setup()
+    const api = prepared()
+    api.connections = [{ ...api.connections[0], id: CLOUD, provider: "microsoft365" }]
+    api.calendars.set(HOME, { ...api.calendars.get(HOME)!, connection: CLOUD, calls: false })
+    api.setup.offers = [{ ...offer, active: false, places: [{ id: "p1", kind: "teams", text: "" }] }]
+    open(api, "/bookings")
+    await screen.findByText(w.callCalendar("Microsoft Teams"))
+    await user.click(screen.getByRole("switch", { name: w.activeName("Gespräch") }))
+    expect(api.bookingCommands).toEqual([])
+  })
   it("starts with a page and an address", async () => {
     const user = userEvent.setup()
     const api = new FakeApi()

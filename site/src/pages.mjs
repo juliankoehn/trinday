@@ -1,4 +1,4 @@
-import { CODE, mark, parts } from "./parts.mjs"
+import { APPROVE, CODE, mark, parts } from "./parts.mjs"
 
 /** What is on each page. Every text comes from the file of the language. */
 export const pages = (t, lang) => {
@@ -142,6 +142,13 @@ ${questions(p.security.gaps)}
 <div id="report">${split(p.security.found)}</div>
 ${end(p.security.end)}`
 
+  // For administrators who have to approve us at Microsoft.
+  const approval = `${intro(p.approval, `<div class="acts"><a class="btn main" href="${APPROVE}">${p.approval.act}</a>${to("security", t.menuNames.security)}</div>`)}
+${facts(p.approval.rights, p.approval.rights.note)}
+${steps(p.approval.how)}
+${questions(p.approval.questions)}
+<div style="padding-bottom:var(--gap)"></div>`
+
   const processors = `${intro(p.processors, "")}
 ${facts(p.processors.list, p.processors.date)}
 ${split(p.processors.changes)}
@@ -155,6 +162,6 @@ ${parts.map(([name, ...texts]) => `<h2>${name}</h2>${texts.map((text) => `<p>${m
   // An address that does not exist.
   const lost = `<div style="padding-bottom:var(--gap)">${intro(p.lost, `<div class="acts">${to("home", p.lost.back, " main")}${to("sync", t.menuNames.sync)}</div>`)}</div>`
 
-  const bodies = { home, sync, booking: book, teams, open, prices, family: forFamilies, outlook, calendly, freelancer, consultant, security, processors, imprint: legal(p.imprint), privacy: legal(p.privacy), terms: legal(p.terms), lost }
+  const bodies = { home, sync, booking: book, teams, open, prices, family: forFamilies, outlook, calendly, freelancer, consultant, security, approval, processors, imprint: legal(p.imprint), privacy: legal(p.privacy), terms: legal(p.terms), lost }
   return Object.entries(bodies).map(([key, body]) => ({ key, path: p[key].path, title: p[key].meta, text: p[key].description, body, unlisted: ["imprint", "privacy", "terms", "lost"].includes(key) }))
 }

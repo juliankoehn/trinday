@@ -4,6 +4,8 @@ export const APP = "https://app.trinday.com"
 /** Opens on creating an account. Whoever is signed in already sees their calendar. */
 export const NEW = `${APP}/?new`
 export const CODE = "https://github.com/juliankoehn/trinday"
+/** Where administrators approve us at Microsoft. */
+export const APPROVE = "https://app.trinday.com/auth/calendar/microsoft/approve"
 export const LINUX = `${CODE}/releases/latest`
 const INSTALL = "curl -fsSL https://trinday.com/install.sh | sh"
 

@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 use domain::{CALL, COPY, Component, Property, parse, windows_name, zone_named};
 use serde_json::{Map, Value, json};
 
-const TEAMS: &str = "teamsForBusiness";
+pub const TEAMS: &str = "teamsForBusiness";
 const TIME: &str = "%Y%m%dT%H%M%S";
 const DAY: &str = "%Y%m%d";
 const LOCAL: &str = "%Y-%m-%dT%H:%M:%S";

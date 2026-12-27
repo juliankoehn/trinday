@@ -3,7 +3,7 @@ import { TimeInput } from "@ui-sdk/react/time-input"
 import { type FormEvent, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import type { Calendar, Connection } from "../api"
-import { type Call, firstHome, CALLS, MAKERS } from "../calls"
+import { type Call, firstHome, CALLS, MAKERS, makesCalls } from "../calls"
 import { type Edit, meetingOf, viewTz, type When } from "../core"
 import type { Contact } from "../guests"
 import { addDays, dayOf, daysBetween, minutesOf, timeAt } from "../dates"
@@ -120,10 +120,9 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
   const meeting = meetingOf(edit.location, edit.notes)
   const place = placeOf(edit.location)
   const locationId = useId()
-  const makesCalls = (call: Call, calendar: Calendar) => connections.some((one) => one.id === calendar.connection && one.provider === MAKERS[call])
   /** Where the call can be made. An event that exists stays in its calendar. */
   const homeOf = (call: Call) => {
-    const able = calendars.filter((calendar) => makesCalls(call, calendar) && (isNew || calendar.id === edit.calendarId))
+    const able = calendars.filter((calendar) => makesCalls(connections, call, calendar) && (isNew || calendar.id === edit.calendarId))
     return able.find((calendar) => calendar.id === edit.calendarId) ?? firstHome(able)
   }
   /** Microsoft keeps the way into the call in the notes and refuses to change them. */
@@ -217,7 +216,7 @@ export function Editor({ edit, original, isNew, calendars, connections, contacts
           label={t.calendar}
           value={edit.calendarId}
           items={calendars.filter((calendar) => !announced || calendar.id === edit.calendarId).map((calendar) => ({ value: calendar.id, label: nameOf(calendar), mark: <Swatch color={calendar.color} /> }))}
-          onChange={(calendarId) => set({ ...moveTo(calendarId), call: edit.call && makesCalls(edit.call, calendars.find((one) => one.id === calendarId)!) ? edit.call : null })}
+          onChange={(calendarId) => set({ ...moveTo(calendarId), call: edit.call && makesCalls(connections, edit.call, calendars.find((one) => one.id === calendarId)!) ? edit.call : null })}
         />
       </div>
       {!edit.task && (

@@ -130,7 +130,9 @@ test("a new calendar can be added, hidden and deleted with its events", async ()
 })
 
 test("the month shows long events in every week they touch", async () => {
-  api.events.set(A, event(A, { title: "Trip", when: { kind: "allDay", start: today, end: addDays(today, 8) }, version: 1 }))
+  // At the end of a month only the first of the weeks is on the page.
+  const first = `${today.slice(0, 8)}01`
+  api.events.set(A, event(A, { title: "Trip", when: { kind: "allDay", start: first, end: addDays(first, 8) }, version: 1 }))
   localStorage.setItem("view", "month")
   await start()
   expect((await screen.findAllByRole("button", { name: /^Trip/ })).length).toBeGreaterThanOrEqual(2)

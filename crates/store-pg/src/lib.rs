@@ -106,7 +106,7 @@ impl Store for PgStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(hide)?;
-                let first = Calendar { id: Uuid::new_v4(), name: "Persönlich".into(), color: "blue".into(), visible: true, reminders: None, all_day_reminders: None, sets: vec![], connection: None, read_only: false, shared: false, version: 0 };
+                let first = Calendar { id: Uuid::new_v4(), name: "Persönlich".into(), color: "blue".into(), visible: true, reminders: None, all_day_reminders: None, sets: vec![], connection: None, read_only: false, shared: false, calls: true, version: 0 };
                 insert_calendar(&mut tx, workspace_id, &first).await?;
                 tx.commit().await.map_err(hide)?;
                 return Ok(Session { user_id, workspace_id });
@@ -363,8 +363,8 @@ async fn insert_calendar(tx: &mut Tx, ws: Uuid, calendar: &Calendar) -> Result<(
 async fn write_event(tx: &mut Tx, ws: Uuid, event: &Event) -> Result<(), Error> {
     let insert = "insert into event (workspace_id, id, version, calendar_id, title, location, notes, time, rule, exceptions, reminders, color, free, private, task, locked, guests, answer, organizer, call) values ($1, $2, $3 + 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning false";
     let update = "update event set version = version + 1, calendar_id = $4, title = $5, location = $6, notes = $7, time = $8, rule = $9, exceptions = $10, reminders = $11, color = $12, free = $13, private = $14, task = $15, locked = $16, guests = $17, answer = $18, organizer = $19, call = $20 where workspace_id = $1 and id = $2 and version = $3 returning old.call is not null and new.call is null and new.location <> ''";
-    // No other provider could ever make the call.
-    let made = sqlx::query("select 1 from calendar c join connection n on n.workspace_id = c.workspace_id and n.id = c.connection_id where c.workspace_id = $1 and c.id = $2 and n.provider = $3");
+    // No other calendar could ever get the call.
+    let made = sqlx::query("select 1 from calendar c join connection n on n.workspace_id = c.workspace_id and n.id = c.connection_id where c.workspace_id = $1 and c.id = $2 and n.provider = $3 and c.calls");
     let call = match event.call {
         Some(call) => made.bind(ws).bind(event.calendar_id).bind(app::sync::maker_of(call)).fetch_optional(&mut **tx).await.map_err(hide)?.map(|_| call.name()),
         None => None,
@@ -417,7 +417,7 @@ async fn read(tx: &mut Tx, ws: Uuid, ids: Option<Vec<Uuid>>) -> Result<Snapshot,
         .fetch_all(&mut **tx)
         .await
         .map_err(hide)?;
-    let calendars = sqlx::query("select id, name, color, visible, reminders, all_day_reminders, sets, connection_id, read_only, shared, version from calendar where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by created_at, id")
+    let calendars = sqlx::query("select id, name, color, visible, reminders, all_day_reminders, sets, connection_id, read_only, shared, calls, version from calendar where workspace_id = $1 and ($2::uuid[] is null or id = any($2)) order by created_at, id")
         .bind(ws)
         .bind(&ids)
         .fetch_all(&mut **tx)
@@ -448,6 +448,7 @@ fn to_calendar(row: &PgRow) -> Result<Calendar, sqlx::Error> {
         connection: row.try_get("connection_id")?,
         read_only: row.try_get("read_only")?,
         shared: row.try_get("shared")?,
+        calls: row.try_get("calls")?,
         version: row.try_get("version")?,
     })
 }

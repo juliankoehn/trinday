@@ -11,7 +11,7 @@ import { BookingArea, JoinTeam } from "./booking/Area"
 import { dropInvitation, keptInvitation } from "./booking/team"
 import { w } from "./booking/words"
 import type { Disk } from "./disk"
-import { firstHome, CALLS, MAKERS } from "./calls"
+import { firstHome, CALLS, callsWith, makesCalls } from "./calls"
 import { type Answer, type CalendarEvent, changeEvent, createEvent, type Edit, type EventChanges, expand, meetingOf, type Occurrence, remindersOf, removeEvent, respondEvent, type Scope, viewTz, type When } from "./core"
 import { addDays, addMonths, dayOf, minutesOf, now as readNow, rangeOf, timeAt, type View, weekday } from "./dates"
 import { Agenda } from "./grid/Agenda"
@@ -695,7 +695,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
     const { kind, text } = settings.usualPlace
     const usual = when.kind === "timed" ? kind : "none"
     const call = CALLS.find((one) => one === usual)
-    const able = writable.filter((calendar) => call && state.connections.some((one) => one.id === calendar.connection && one.provider === MAKERS[call]))
+    const able = writable.filter((calendar) => call && makesCalls(state.connections, call, calendar))
     const home = able.find(({ id }) => id === homeOf()?.id) ?? firstHome(able)
     const plain = blank(when, home)
     if (!plain) return
@@ -989,7 +989,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   if (direct) return <main className="h-full bg-side" aria-busy />
   if (gate) return <SignIn signIn={signIn} notice={notice} />
 
-  const calls = CALLS.filter((call) => state.connections.some((one) => one.provider === MAKERS[call]))
+  const calls = callsWith(state.connections, writable)
   const toasts = (
     <ToastRegion toaster={toaster} className="fixed bottom-4 left-16 z-50 w-max phone:right-3 phone:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] phone:left-3 phone:w-auto">
       {() => (

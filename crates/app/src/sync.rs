@@ -93,6 +93,8 @@ pub struct Offered {
     pub shared: bool,
     /// Comes along unless the user says otherwise.
     pub wanted: bool,
+    /// Whether the provider makes video calls in it.
+    pub calls: bool,
     pub marker: Option<String>,
 }
 
@@ -1139,7 +1141,7 @@ mod tests {
             None
         }
         async fn find(&self, _: &Credential, _: Option<&str>) -> Result<Found, Fault> {
-            let home = Offered { path: "/home/".into(), name: "Privat".into(), color: None, writable: true, shared: false, wanted: true, marker: None };
+            let home = Offered { path: "/home/".into(), name: "Privat".into(), color: None, writable: true, shared: false, wanted: true, calls: true, marker: None };
             Ok(Found { home: "/".into(), addresses: None, calendars: vec![home], complete: true })
         }
         async fn list(&self, _: &Place, _: &str, _: Option<&str>) -> Result<Listing, Fault> {

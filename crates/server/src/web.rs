@@ -1,5 +1,6 @@
 //! Sign-in with a browser. It gets a cookie that no script can read, and never a token.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use app::sync::Provider;
@@ -38,14 +39,19 @@ impl Web {
 
     /// People can connect their Google calendars.
     pub fn with_google(mut self, keys: &google::Keys) -> Self {
-        self.grantors.push(Grantor { path: "google", provider: google::GOOGLE, config: keys.config(), needed: google::SCOPES.into() });
+        self.grantors.push(Grantor { path: "google", provider: google::GOOGLE, config: keys.config(), needed: google::SCOPES.into(), approval: None });
         self
     }
     /// People can connect their calendars at Microsoft 365.
     pub fn with_microsoft(mut self, keys: &microsoft::Keys) -> Self {
         // Microsoft does not list the one for staying signed in.
-        self.grantors.push(Grantor { path: "microsoft", provider: microsoft::MICROSOFT, config: keys.config(), needed: vec![microsoft::SCOPES[0]] });
+        self.grantors.push(Grantor { path: "microsoft", provider: microsoft::MICROSOFT, config: keys.config(), needed: vec![microsoft::SCOPES[0]], approval: keys.approval(&format!("{}/auth/calendar/microsoft/approved", self.site)) });
         self
+    }
+    /// What people pass on to their administrator, by provider.
+    pub(crate) fn approvals(&self) -> BTreeMap<&'static str, String> {
+        let asked = self.grantors.iter().filter(|grantor| grantor.approval.is_some());
+        asked.map(|grantor| (grantor.provider, format!("{}/auth/calendar/{}/approve", self.site, grantor.path))).collect()
     }
     pub(crate) fn grantor(&self, path: &str) -> Option<&Grantor> {
         self.grantors.iter().find(|grantor| grantor.path == path)

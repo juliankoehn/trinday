@@ -13,11 +13,13 @@ export type Calendar = {
   allDayReminders?: number[] | null
   /** Numbers from 1 to 9 it can be shown with. */
   sets?: number[]
-  /** The account somewhere else it belongs to. Only the server sets this and the next two. */
+  /** The account somewhere else it belongs to. Only the server sets this and the next three. */
   connection?: string | null
   readOnly?: boolean
   /** Other people see it too. */
   shared?: boolean
+  /** `false` where its provider makes no video calls. */
+  calls?: boolean
 }
 /** An account at another provider. */
 export type Connection = {
@@ -63,7 +65,7 @@ export type PlanChoice = { action: "keepOffer"; id: string } | { action: "keepCo
 
 export type Bought = { interval: "month" | "year"; seats: number; until: string; ending: boolean; failed: boolean }
 /** What someone, or a team, pays for. Prices are in cents without VAT, for each person. */
-export type Opened = { workspaceId: string; /** Where the privacy policy is, by language. */ privacy?: Record<string, string> }
+export type Opened = { workspaceId: string; /** Where the privacy policy is, by language. */ privacy?: Record<string, string>; /** Where administrators let their organisation connect, by provider. */ approvals?: Record<string, string> }
 export type Billing = { /** What can be bought here. */ offer: "pro" | "team"; plan: "personal" | "pro" | "team"; /** For free, by the owner of the server. */ given: boolean; trial: string | null; trialOver: boolean; canTry: boolean; sells: boolean; /** Links to what applies to a purchase, by language. */ terms?: Record<string, string>; price: { month: number; year: number }; people: number; bought: Bought | null; /** Also of a plan that has ended. */ invoices: boolean; /** Where to go on. */ url?: string }
 export type BillingCommand =
   | { action: "try" | "manage" | "cancel" | "resume" | "refresh" }

@@ -277,6 +277,7 @@ impl Provider for Google {
                 writable: owner || item["accessRole"] == "writer",
                 shared: !own,
                 wanted: own,
+                calls: true,
                 // Google does not say here whether anything changed, so every sync asks.
                 marker: None,
             }

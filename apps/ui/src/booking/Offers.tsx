@@ -1,10 +1,12 @@
 import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/react/number-input"
+import { makesCalls } from "../calls"
 import { t } from "../i18n"
 import { Icon } from "../parts/icons"
 import { needsOf, PausedBadge } from "../parts/PlanEnd"
 import { Toggle } from "../parts/Toggle"
 import type { Offer } from "./api"
 import { type Part, siteOf } from "./Bookings"
+import { callsOf } from "./draft"
 import { copyLink, w } from "./words"
 
 export function Offers(part: Part) {
@@ -12,7 +14,13 @@ export function Offers(part: Part) {
   const link = (offer: Offer) => `${siteOf(setup)}/b/${setup.page!.handle}/${offer.slug}`
   /** A member only looks at them. */
   const fixed = setup.team?.team.role === "member"
-  const usable = (offer: Offer) => offer.who !== undefined || writable(offer.calendarId)
+  /** What keeps guests from booking it. */
+  const problemOf = (offer: Offer) => {
+    if (offer.who) return undefined
+    if (!writable(offer.calendarId)) return w.needsCalendar
+    const call = callsOf(offer).find((one) => !makesCalls(state.connections, one, state.calendars.get(offer.calendarId!)))
+    return call && w.callCalendar(t.services[call])
+  }
   const writable = (id: string | null) => id !== null && state.calendars.has(id) && !state.calendars.get(id)!.readOnly
   /** What is taken away cannot be brought back, so it is asked for. */
   async function simplify(offer: Offer) {
@@ -32,11 +40,12 @@ export function Offers(part: Part) {
             <button type="button" disabled={fixed} onClick={() => onItem(offer.id)} className="min-w-0 flex-1 self-stretch rounded-xl py-3.5 pl-4 text-left">
               <span className="flex items-center gap-2"><span className="truncate font-medium">{offer.title}</span>{paused?.includes(offer.id) && <PausedBadge />}</span>
               <span className="block truncate text-mute">{(offer.lengths.length ? offer.lengths : [offer.minutes]).map((n) => w.minutes(n)).join(", ")} · /{offer.slug}</span>
-              {!usable(offer) && <span className="block text-danger">{w.needsCalendar}</span>}
+              {problemOf(offer) && <span className="block text-danger">{problemOf(offer)}</span>}
             </button>
             <button type="button" aria-label={`${w.copyLink}: ${offer.title}`} title={w.copyLink} onClick={() => void copyLink(link(offer), onMessage)} className="icon-button"><Icon name="copy" /></button>
             {fixed ? !offer.active && <span className="text-mute">{w.hidden}</span> : <Toggle label={w.activeName(offer.title)} checked={offer.active} onChange={async (active) => {
-              if (active && !usable(offer)) return onMessage(w.needsCalendar)
+              const problem = active && problemOf(offer)
+              if (problem) return onMessage(problem)
               const failure = await run({ action: "saveOffer", offer: { ...offer, active }, was: offer })
               if (failure) onMessage(failure === "plan" ? w.planLimit : w.failed)
             }} />}

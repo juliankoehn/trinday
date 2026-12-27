@@ -244,8 +244,8 @@ async fn google_service(provider: &Provider, asked: &Asked) -> (Arc<Service<impl
                 (StatusCode::OK, Json(json!({ "access_token": "short", "refresh_token": "1//lasting", "expires_in": 3600, "scope": scope })))
             }
             "/v3/users/me/calendarList" => (StatusCode::OK, Json(json!({ "items": [{ "id": "ada@example.com", "summary": "Ada", "primary": true, "accessRole": "owner" }] }))),
-            "/v1.0/me/calendars" => (StatusCode::OK, Json(json!({ "value": [{ "id": "main", "name": "Büro", "isDefaultCalendar": true, "canEdit": true, "owner": { "address": "ada@example.com" } }] }))),
-            "/v1.0/me/calendars/main/events" => (StatusCode::OK, Json(json!({ "value": [] }))),
+            "/v1.0/me/calendars" => (StatusCode::OK, Json(json!({ "value": [{ "id": "main", "name": "Büro", "isDefaultCalendar": true, "canEdit": true, "owner": { "address": "ada@example.com" } }, { "id": "plain", "name": "Ohne Teams", "canEdit": true, "allowedOnlineMeetingProviders": ["skypeForConsumer"], "owner": { "address": "ada@example.com" } }] }))),
+            "/v1.0/me/calendars/main/events" | "/v1.0/me/calendars/plain/events" => (StatusCode::OK, Json(json!({ "value": [] }))),
             _ => (StatusCode::OK, Json(json!({}))),
         }
     };
@@ -351,6 +351,77 @@ async fn microsoft_calendars_are_connected() {
     let snapshot = ask(&api, "GET", &format!("/api/workspaces/{ws}/snapshot"), &session, OWN).await.2;
     assert_eq!(snapshot["connections"][0]["state"], "ready");
     assert_eq!(tell(&api, "/auth/calendar/elsewhere", &session, OWN, json!({ "workspace": ws })).await.0, 404);
+}
+
+#[tokio::test]
+async fn calls_are_only_kept_where_the_calendar_makes_them() {
+    let provider = Provider::start().await;
+    let api = google_site(&provider, &Asked::default()).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let ws = workspace(&api, &session).await;
+    let (_, headers, body) = tell(&api, "/auth/calendar/microsoft", &session, OWN, json!({ "workspace": ws })).await;
+    let url = reqwest::Url::parse(body["url"].as_str().unwrap()).unwrap();
+    let state = url.query_pairs().find(|(name, _)| name == "state").unwrap().1.into_owned();
+    let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/microsoft/callback?code=one&state={state}"), &sent(&headers, "__Host-grant"), Some("cross-site")).await;
+    let both = format!("{session}; {}", sent(&headers, "__Host-grant"));
+    assert_eq!(tell(&api, "/auth/calendar/microsoft/finish", &both, OWN, json!({ "workspace": ws, "tz": "Europe/Berlin" })).await.0, 200);
+    let snapshot = || async { ask(&api, "GET", &format!("/api/workspaces/{ws}/snapshot"), &session, OWN).await.2 };
+    let calendars = snapshot().await["calendars"].as_array().unwrap().clone();
+    for (name, calls, call) in [("Büro", true, json!("teams")), ("Ohne Teams", false, Value::Null)] {
+        let calendar = calendars.iter().find(|one| one["name"] == name).unwrap();
+        assert_eq!(calendar["calls"], calls, "{name}");
+        let when = json!({ "kind": "timed", "start": "2099-01-12T10:00", "end": "2099-01-12T11:00", "tz": "Europe/Berlin" });
+        let event = json!({ "id": Uuid::new_v4(), "calendarId": calendar["id"], "title": name, "location": "", "notes": "", "when": when, "rule": null, "exceptions": [], "reminders": [], "call": "teams", "version": 0 });
+        let (status, _, body) = tell(&api, &format!("/api/workspaces/{ws}/changes"), &session, OWN, json!({ "id": Uuid::new_v4(), "events": { "upsert": [event] } })).await;
+        assert_eq!(status, 200, "{body}");
+        let after = snapshot().await;
+        assert_eq!(after["events"].as_array().unwrap().iter().find(|one| one["title"] == name).unwrap()["call"], call, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn administrators_let_their_organisation_connect() {
+    let provider = Provider::start().await;
+    let api = google_site(&provider, &Asked::default()).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let opened = ask(&api, "GET", "/api/session", &session, OWN).await.2;
+    assert_eq!(opened["approvals"], json!({ "microsoft365": "https://app.example.com/auth/calendar/microsoft/approve" }));
+
+    // They need no account here.
+    let (status, headers, _) = ask(&api, "GET", "/auth/calendar/microsoft/approve", "", None).await;
+    assert_eq!(status, 303);
+    let url = reqwest::Url::parse(to(&headers)).unwrap();
+    assert_eq!((url.host_str(), url.path()), (Some("login.microsoftonline.com"), "/organizations/v2.0/adminconsent"));
+    let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!((query["client_id"].as_str(), query["scope"].as_str()), ("office", "https://graph.microsoft.com/Calendars.ReadWrite offline_access"));
+    assert_eq!(query["redirect_uri"], "https://app.example.com/auth/calendar/microsoft/approved");
+    assert_eq!(ask(&api, "GET", "/auth/calendar/google/approve", "", None).await.0, 404);
+
+    for (query, lang, says) in [
+        ("admin_consent=True&tenant=x", "de-DE,de;q=0.9", "Trinday ist freigegeben"),
+        ("admin_consent=True&tenant=x", "en", "Trinday is approved"),
+        ("admin_consent=True&error=access_denied&error_description=%3Cscript%3E", "en", "Trinday is not approved yet"),
+        ("", "fr", "Trinday is not approved yet"),
+    ] {
+        let request = Request::builder().uri(format!("/auth/calendar/microsoft/approved?{query}")).header("accept-language", lang).body(Body::empty()).unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        assert!(response.headers()["content-security-policy"].to_str().unwrap().starts_with("default-src 'none'"));
+        let page = String::from_utf8(to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+        assert!(page.contains(&format!("<h1>{says}</h1>")) && !page.contains("<script"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_approval_is_told_apart_from_a_failure() {
+    let provider = Provider::start().await;
+    let api = google_site(&provider, &Asked::default()).await;
+    let session = sign_in(&api, &provider, &someone()).await;
+    let ws = workspace(&api, &session).await;
+    for (error, end) in [("access_denied", "denied"), ("consent_required", "denied"), ("server_error", "failed")] {
+        let (begun, state) = to_google(&api, &session, &ws).await;
+        let (_, headers, _) = ask(&api, "GET", &format!("/auth/calendar/google/callback?error={error}&state={state}"), &begun, Some("cross-site")).await;
+        assert_eq!(to(&headers), format!("/settings/integrations/googleCalendar?connect={end}"));
+    }
 }
 
 #[tokio::test]

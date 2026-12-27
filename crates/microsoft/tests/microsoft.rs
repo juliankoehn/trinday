@@ -71,7 +71,7 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
         return fail(StatusCode::UNAUTHORIZED);
     }
     assert!(headers.get_all("prefer").iter().any(|value| value == "IdType=\"ImmutableId\""));
-    let main = json!({ "id": "main", "name": "Kalender", "isDefaultCalendar": true, "canEdit": true, "hexColor": "", "color": "lightGreen", "owner": { "name": "Kim", "address": "Kim@example.com" } });
+    let main = json!({ "id": "main", "name": "Kalender", "isDefaultCalendar": true, "canEdit": true, "allowedOnlineMeetingProviders": ["skypeForBusiness", "teamsForBusiness"], "hexColor": "", "color": "lightGreen", "owner": { "name": "Kim", "address": "Kim@example.com" } });
     let path: Vec<_> = uri.path().strip_prefix("/v1.0/me/calendars").unwrap_or_else(|| panic!("{uri}")).split('/').skip(1).collect();
     let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if method != Method::GET {
@@ -86,7 +86,7 @@ async fn answer(State(fake): State<Fake>, method: Method, uri: Uri, Query(query)
     data.version += 1;
     let version = json!(format!("v{}", data.version));
     match path[..] {
-        [] => Json(json!({ "value": [main, { "id": "team", "name": "Team", "canEdit": false, "hexColor": "#A6D1F5", "owner": { "address": "lee@example.com" } }, { "id": "days", "name": "Birthdays", "canEdit": false, "hexColor": "", "color": "auto", "owner": { "address": "kim@example.com" } }] })).into_response(),
+        [] => Json(json!({ "value": [main, { "id": "team", "name": "Team", "canEdit": false, "allowedOnlineMeetingProviders": ["skypeForConsumer"], "hexColor": "#A6D1F5", "owner": { "address": "lee@example.com" } }, { "id": "days", "name": "Birthdays", "canEdit": false, "hexColor": "", "color": "auto", "owner": { "address": "kim@example.com" } }] })).into_response(),
         [_] => Json(main).into_response(),
         [_, "events"] if method == Method::POST => {
             let mut event = sent;
@@ -178,12 +178,21 @@ fn path(name: &str) -> String {
     format!("{CALENDAR}{name}.ics")
 }
 
+#[test]
+fn only_an_app_for_every_organisation_asks_administrators() {
+    let approval = |tenant| Keys::new("app".into(), "hidden".into(), tenant).approval("https://app.example.com/back");
+    assert!(approval("common").is_some() && approval("organizations").is_some());
+    assert_eq!((approval("4353fe0c-5a27-4df2-85c1-6623efc093cc"), approval("consumers")), (None, None));
+}
+
 #[tokio::test]
 async fn finds_the_calendars_and_whose_they_are() {
     let found = Fake::default().start().await.find(&credential(), None).await.unwrap();
     assert_eq!((found.home.as_str(), found.addresses, found.complete), ("microsoft:kim@example.com", Some(vec!["kim@example.com".into()]), true));
     let all: Vec<_> = found.calendars.iter().map(|one| (one.path.as_str(), one.color.as_deref(), one.writable, one.shared, one.wanted)).collect();
     assert_eq!(all, [("main/", Some("#87d28e"), true, false, true), ("team/", Some("#a6d1f5"), false, true, false), ("days/", None, false, false, false)]);
+    // Only a list without Teams rules it out.
+    assert_eq!(found.calendars.iter().map(|one| one.calls).collect::<Vec<_>>(), [true, false, true]);
 }
 
 #[tokio::test]

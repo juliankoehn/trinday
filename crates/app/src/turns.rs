@@ -49,7 +49,7 @@ pub struct Standing {
     pub schedule_id: Option<Uuid>,
     /// Empty when it takes no changes.
     pub calendar_id: Option<Uuid>,
-    /// Of that calendar. Empty for one of our own.
+    /// Of that calendar, if it makes video calls there. Empty for one of our own.
     pub provider: Option<String>,
     /// We no longer know what is in one of their accounts.
     pub signed_out: bool,

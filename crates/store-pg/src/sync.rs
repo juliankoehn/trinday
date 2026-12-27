@@ -177,12 +177,12 @@ impl SyncStore for PgStore {
         for calendar in found.calendars.iter().filter(|calendar| chosen.contains(&calendar.path)) {
             // Name and colour are the user's from then on.
             let saved = sqlx::query(
-                "insert into calendar (workspace_id, id, name, color, visible, connection_id, path, read_only, shared) values ($1, $2, $3, $4, true, $5, $6, $7, $8)
-                 on conflict (workspace_id, connection_id, path) do update set read_only = excluded.read_only, shared = excluded.shared, missing = 0
-                 where (calendar.read_only, calendar.shared, calendar.missing) is distinct from (excluded.read_only, excluded.shared, 0)",
+                "insert into calendar (workspace_id, id, name, color, visible, connection_id, path, read_only, shared, calls) values ($1, $2, $3, $4, true, $5, $6, $7, $8, $9)
+                 on conflict (workspace_id, connection_id, path) do update set read_only = excluded.read_only, shared = excluded.shared, calls = excluded.calls, missing = 0
+                 where (calendar.read_only, calendar.shared, calendar.calls, calendar.missing) is distinct from (excluded.read_only, excluded.shared, excluded.calls, 0)",
             );
             let saved = saved.bind(ws).bind(Uuid::new_v4()).bind(name_of(calendar)).bind(calendar.color.as_deref().map_or("blue", nearest_color)).bind(connection);
-            let saved = saved.bind(&calendar.path).bind(!calendar.writable).bind(calendar.shared);
+            let saved = saved.bind(&calendar.path).bind(!calendar.writable).bind(calendar.shared).bind(calendar.calls);
             changed |= saved.execute(&mut *tx).await.map_err(hide)?.rows_affected() > 0;
         }
         let rows = sqlx::query("select id, path, marker, read_only from calendar where workspace_id = $1 and connection_id = $2 and missing = 0 order by created_at, id");

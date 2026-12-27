@@ -78,13 +78,14 @@ function SignInForm({ provider, known, disabled, onConnect }: FormProps) {
 /** Providers where the user signs in themselves, so no password comes through here. */
 const GRANTED = ["googleCalendar", "microsoft365"]
 
-type GrantProps = { provider: string; again?: boolean; disabled: boolean; store: Store; grants?: Grants; onConnected: () => void }
+type GrantProps = { provider: string; again?: boolean; disabled: boolean; store: Store; grants?: Grants; onConnected: () => void; onMessage: (text: string) => void }
 
-function GrantButton({ provider, again, disabled, store, grants, onConnected }: GrantProps) {
+function GrantButton({ provider, again, disabled, store, grants, onConnected, onMessage }: GrantProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [outside, setOutside] = useState(false)
   const name = nameOf(provider)
+  const approval = store.get().approvals[provider]
   async function run(step: (workspace: string, tz: string) => Promise<unknown>) {
     setBusy(true)
     setError(undefined)
@@ -103,7 +104,7 @@ function GrantButton({ provider, again, disabled, store, grants, onConnected }: 
     if (disabled || again) return
     const reason = takeGrant()
     if (reason === "finish" && grants?.finish) void run((workspace, tz) => grants.finish!(provider, workspace, tz)).then((done) => done && onConnected())
-    else if (reason) setError(reason === "denied" ? t.grantDenied : t.grantRefused(name))
+    else if (reason) setError(reason === "denied" ? (approval ? t.grantDeniedApproval : t.grantDenied) : t.grantRefused(name))
   }, [disabled])
   return (
     <div className="flex max-w-130 flex-col gap-3">
@@ -112,6 +113,12 @@ function GrantButton({ provider, again, disabled, store, grants, onConnected }: 
       <button type="button" disabled={disabled || busy || !grants} onClick={() => void run((workspace) => grants!.begin(provider, workspace)).then((done) => done && setOutside(Boolean(grants?.outside)))} className="button primary h-8.5 self-start">
         {busy ? t.connecting : again ? t.signIn : t.grantStart(name)}
       </button>
+      {approval && (
+        <div className="mt-2 flex flex-col items-start gap-2">
+          <p className="leading-relaxed text-mute">{t.approvalText(name)}</p>
+          <button type="button" onClick={() => void navigator.clipboard.writeText(t.approvalMessage(name, approval)).then(() => onMessage(t.approvalCopied), () => onMessage(t.approvalNotCopied))} className="button bg-side">{t.approvalCopy}</button>
+        </div>
+      )}
     </div>
   )
 }
@@ -173,7 +180,7 @@ function Card({ connection, state, store, grants, online, onDisconnect, onFailed
         </fieldset>
       )}
       {connection.state === "signIn" && (GRANTED.includes(connection.provider)
-        ? <GrantButton again provider={connection.provider} disabled={!online} store={store} grants={grants} onConnected={() => {}} />
+        ? <GrantButton again provider={connection.provider} disabled={!online} store={store} grants={grants} onConnected={() => {}} onMessage={onMessage} />
         : <SignInForm provider={connection.provider} known={connection} disabled={!online} onConnect={(login) => store.connect(login)} />)}
       {refused.length > 0 && (
         <div className="flex flex-col gap-2 rounded-[10px] bg-side p-3">
@@ -239,7 +246,7 @@ export function Connections({ provider, state, store, grants, guide, onMessage }
             {guide}
             {policy && <p className="mb-5 max-w-130 leading-relaxed text-mute">{t.connectPrivacy} <a href={policy} target="_blank" rel="noopener noreferrer" onClick={(event) => openPolicy(event, policy)} className="underline underline-offset-2 hover:text-ink">{t.privacyPolicy}</a></p>}
             {GRANTED.includes(provider) ? (
-              <GrantButton provider={provider} disabled={!online} store={store} grants={grants} onConnected={() => {
+              <GrantButton provider={provider} disabled={!online} store={store} grants={grants} onMessage={onMessage} onConnected={() => {
                 setAdding(false)
                 onMessage(t.connected(nameOf(provider)))
               }} />

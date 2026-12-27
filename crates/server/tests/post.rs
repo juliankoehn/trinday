@@ -679,16 +679,16 @@ async fn a_request_becomes_an_invitation_with_the_yes() {
 }
 
 /// Says that the calendar of the host is one of this provider.
-async fn belongs_to(world: &World, host: &Host<'_>, provider: &str) {
+async fn belongs_to(world: &World, host: &Host<'_>, provider: &str, calls: bool) {
     let mut tx = world.store.pool().begin().await.unwrap();
     let workspace: Uuid = host.user.workspace.parse().unwrap();
     let user: Uuid = sqlx::query_scalar("select id from app_user where subject = $1").bind(&world.token).fetch_one(&mut *tx).await.unwrap();
     sqlx::query("select set_config('app.user_id', $1, true), set_config('app.workspace_id', $2, true)").bind(user.to_string()).bind(workspace.to_string()).execute(&mut *tx).await.unwrap();
     let connection = Uuid::new_v4();
-    let connect = "insert into connection (workspace_id, id, user_id, provider, account, tz) values ($1, $2, $3, $4, 'ada@example.org', 'UTC')";
+    let connect = "insert into connection (workspace_id, id, user_id, provider, account, tz) values ($1, $2, $3, $4, 'ada@example.org', 'UTC') on conflict do nothing";
     sqlx::query(connect).bind(workspace).bind(connection).bind(user).bind(provider).execute(&mut *tx).await.unwrap();
     let calendar: Uuid = host.user.calendar.parse().unwrap();
-    let joined = sqlx::query("update calendar set connection_id = $3, path = 'main' where workspace_id = $1 and id = $2").bind(workspace).bind(calendar).bind(connection).execute(&mut *tx).await.unwrap();
+    let joined = sqlx::query("update calendar set connection_id = (select id from connection where workspace_id = $1 and provider = $3), path = 'main', calls = $4 where workspace_id = $1 and id = $2").bind(workspace).bind(calendar).bind(provider).bind(calls).execute(&mut *tx).await.unwrap();
     assert_eq!(joined.rows_affected(), 1);
     tx.commit().await.unwrap();
 }
@@ -701,7 +701,9 @@ async fn the_mail_waits_for_the_link_of_the_call() {
     let mut offer = host.offer.clone();
     offer["places"] = meet.clone();
     assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": offer })).await.0, 422, "nobody makes calls for this calendar");
-    belongs_to(&world, &host, "googleCalendar").await;
+    belongs_to(&world, &host, "googleCalendar", false).await;
+    assert_eq!(host.try_ask(json!({ "action": "saveOffer", "offer": offer })).await.0, 422, "not every calendar there makes them");
+    belongs_to(&world, &host, "googleCalendar", true).await;
     host.save(json!({ "places": meet })).await;
 
     let (status, booked) = host.book("10:00").await;
@@ -732,6 +734,12 @@ async fn the_mail_waits_for_the_link_of_the_call() {
     host.ask(json!({ "action": "accept", "id": pending["id"] })).await;
     let calls = host.events().await.iter().filter(|event| event["call"] == "meet").count();
     assert_eq!(calls, 2);
+
+    // Nobody books a call that will never come.
+    belongs_to(&world, &host, "googleCalendar", false).await;
+    let events = host.events().await.len();
+    assert_ne!(host.book("16:00").await.0, 200);
+    assert_eq!(host.events().await.len(), events);
 }
 
 async fn planned(world: &World) -> Vec<Option<chrono::DateTime<chrono::Utc>>> {

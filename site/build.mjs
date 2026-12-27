@@ -96,7 +96,7 @@ ${facts(lang, t, page)}<script type="module" src="${stamp("main.js")}"></script>
 <div><strong>${t.product}</strong>${NAV.filter((page) => page !== "open").map(link).join("")}<a href="${LINUX}">${t.linux}</a></div>
 <div><strong>${t.uses}</strong>${USES.map(link).join("")}</div>
 <div><strong>${t.openly}</strong>${link("open")}<a href="${CODE}">GitHub</a><a href="${CODE}/releases">${t.news}</a><a href="${CODE}/issues">${t.bugs}</a></div>
-<div><strong>${t.legally}</strong>${link("imprint")}${link("terms")}${link("privacy")}${link("security")}${link("processors")}</div>
+<div><strong>${t.legally}</strong>${link("imprint")}${link("terms")}${link("privacy")}${link("security")}${link("approval")}${link("processors")}</div>
 <div class="tongues"><strong>${t.languages}</strong>${others}</div></div></footer>
 </body>
 </html>

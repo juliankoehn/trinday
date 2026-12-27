@@ -151,6 +151,7 @@ pub fn router<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>
 /// With `web` people can also sign in with a browser.
 pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S, P>>, web: Option<Web>) -> Router {
     let site = web.as_ref().map_or(String::new(), |web| web.site.clone());
+    let approvals = Approvals(web.as_ref().map(Web::approvals).unwrap_or_default());
     let sign_in = web.map_or(Router::new(), web::router);
     Endpoint::ALL
         .into_iter()
@@ -160,6 +161,7 @@ pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S
         .merge(brand::router())
         .merge(billing::router())
         .layer(Extension(booking::Site(site)))
+        .layer(Extension(approvals))
         .merge(sign_in)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(log))
@@ -247,15 +249,22 @@ struct Opened<'a> {
     /// Where the privacy policy is, by language.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     privacy: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    approvals: BTreeMap<&'static str, String>,
 }
+
+/// Where administrators let their organisation connect calendars, by provider.
+#[derive(Clone)]
+struct Approvals(BTreeMap<&'static str, String>);
 
 async fn session<I: Identity, S: Store, P: Provider>(
     State(service): State<Arc<Service<I, S, P>>>,
+    Extension(Approvals(approvals)): Extension<Approvals>,
     Query(known): Query<Known>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
     let session = service.session(&token(&headers)?, known.workspace, known.lang.as_ref(), known.chosen).await?;
-    Ok(Json(Opened { session, privacy: service.privacy() }).into_response())
+    Ok(Json(Opened { session, privacy: service.privacy(), approvals }).into_response())
 }
 
 async fn erase<I: Identity, S: Store, P: Provider>(
