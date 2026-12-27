@@ -262,26 +262,29 @@ async fn keys<I: Identity, S: Store, P: Provider>(State(service): State<Arc<Serv
         return Ok(refuse("invalid_target"));
     }
     let Some(client) = wanted.client_id else { return Ok(refuse("invalid_request")) };
-    let keys = Keys { token: random(), refresh: random() };
-    let (token, refresh) = (keys.token.clone(), keys.refresh.clone());
     // Goes on when the program hangs up, or a used key would be lost without a new one.
     let given = match wanted.grant_type.as_str() {
         "authorization_code" => {
             let (Some(code), Some(redirect), Some(verifier)) = (wanted.code, wanted.redirect_uri, wanted.code_verifier) else { return Ok(refuse("invalid_request")) };
-            complete(async move { service.redeem(&Claim { code: &code, client: &client, redirect: &redirect, proof: &oauth::challenge(&verifier) }, &keys).await }).await
+            complete(async move {
+                let keys = Keys { token: random(), refresh: format!("{}.{}", random(), random()) };
+                let rights = service.redeem(&Claim { code: &code, client: &client, redirect: &redirect, proof: &oauth::challenge(&verifier) }, &keys).await?;
+                Ok((keys, rights))
+            })
+            .await
         }
         "refresh_token" => {
             let Some(spent) = wanted.refresh_token else { return Ok(refuse("invalid_request")) };
-            complete(async move { service.turn_keys(&spent, &client, &keys).await }).await
+            complete(async move { service.turn_keys(&spent, &client).await }).await
         }
         _ => return Ok(refuse("unsupported_grant_type")),
     };
-    let rights = match given {
+    let (keys, rights) = match given {
         Err(Error::Unauthenticated) => return Ok(refuse("invalid_grant")),
         given => given?,
     };
     let scope = rights.iter().map(|right| right.name()).collect::<Vec<_>>().join(" ");
-    let answer = json!({ "access_token": token, "token_type": "Bearer", "expires_in": 3600, "refresh_token": refresh, "scope": scope });
+    let answer = json!({ "access_token": keys.token, "token_type": "Bearer", "expires_in": 3600, "refresh_token": keys.refresh, "scope": scope });
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(answer)).into_response())
 }
 

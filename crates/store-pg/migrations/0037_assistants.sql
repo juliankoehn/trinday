@@ -8,7 +8,7 @@ create table assistant (
   client text not null,
   redirect text not null,
   rights text[] not null,
-  -- Only until the program fetched its keys.
+  -- For the one time that the program fetches its keys.
   proof text,
   code bytea unique,
   token bytea unique,
@@ -16,6 +16,9 @@ create table assistant (
   refresh bytea unique,
   -- The refresh key before that one, in case its answer got lost.
   spent bytea unique,
+  -- What all refresh keys start with, so an old one is known as such, and what the next ones are made of.
+  family bytea unique,
+  seed bytea not null default uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()),
   turned_at timestamptz,
   created_at timestamptz not null default now(),
   used_at timestamptz,
@@ -27,5 +30,5 @@ alter table assistant enable row level security;
 alter table assistant force row level security;
 create policy own on assistant using (workspace_id = app_workspace());
 -- For whoever holds one of its secrets, and nobody knows yet whose it is.
-create policy held on assistant for select using (sha256(convert_to(nullif(current_setting('app.assistant', true), ''), 'UTF8')) in (code, token, refresh, spent));
+create policy held on assistant for select using (sha256(convert_to(nullif(current_setting('app.assistant', true), ''), 'UTF8')) in (code, token, family));
 create policy over on assistant using (until < now() and current_setting('app.tidy', true) = 'on');

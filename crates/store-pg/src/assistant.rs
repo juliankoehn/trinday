@@ -28,13 +28,8 @@ async fn enter(tx: &mut Tx, workspace: Uuid) -> Result<(), Error> {
     sqlx::query("select set_config('app.workspace_id', $1, true)").bind(workspace.to_string()).execute(&mut **tx).await.map(drop).map_err(hide)
 }
 
-async fn give(tx: &mut Tx, id: Uuid, keys: &Keys, spent: Option<&str>) -> Result<(), Error> {
-    let give = sqlx::query(
-        "update assistant set code = null, proof = null, token = sha256(convert_to($2, 'UTF8')), token_until = now() + interval '1 hour', refresh = sha256(convert_to($3, 'UTF8')),
-           spent = sha256(convert_to($4, 'UTF8')), turned_at = case when $4 is null then null when spent = sha256(convert_to($4, 'UTF8')) then turned_at else now() end,
-           used_at = now(), until = now() + interval '90 days' where id = $1",
-    );
-    give.bind(id).bind(&keys.token).bind(&keys.refresh).bind(spent).execute(&mut **tx).await.map(drop).map_err(hide)
+fn family(refresh: &str) -> &str {
+    refresh.split('.').next().unwrap_or_default()
 }
 
 async fn end(mut tx: Tx, id: Uuid) -> Result<(), Error> {
@@ -80,47 +75,65 @@ impl AssistantStore for PgStore {
 
     async fn redeem(&self, claim: &Claim<'_>, keys: &Keys) -> Result<Option<Vec<Right>>, Error> {
         let mut tx = self.begin_held(claim.code).await?;
-        let read = sqlx::query("select id, workspace_id, rights, client = $2 and redirect = $3 and proof = $4 as fits from assistant where code = sha256(convert_to($1, 'UTF8')) and until > now()");
+        let read = sqlx::query(
+            "select id, workspace_id, rights, client = $2 and redirect = $3 and proof = $4 and refresh is null as fits from assistant where code = sha256(convert_to($1, 'UTF8')) and until > now()",
+        );
         let Some(row) = read.bind(claim.code).bind(claim.client).bind(claim.redirect).bind(claim.proof).fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(None) };
         let id = row.get("id");
         enter(&mut tx, row.get("workspace_id")).await?;
+        // A code that comes twice was seen by someone else, so what it gave away ends too.
         if row.get::<Option<bool>, _>("fits") != Some(true) {
             end(tx, id).await?;
             return Ok(None);
         }
-        match give(&mut tx, id, keys, None).await {
+        let give = sqlx::query(
+            "update assistant set token = sha256(convert_to($2, 'UTF8')), token_until = now() + interval '1 hour', refresh = sha256(convert_to($3, 'UTF8')), family = sha256(convert_to($4, 'UTF8')),
+               used_at = now(), until = now() + interval '90 days' where id = $1",
+        );
+        match give.bind(id).bind(&keys.token).bind(&keys.refresh).bind(family(&keys.refresh)).execute(&mut *tx).await.map_err(hide) {
             // Someone else used the same code at this moment.
             Err(Error::Stale) => return Ok(None),
             done => done?,
-        }
+        };
         tx.commit().await.map_err(hide)?;
         Ok(Some(rights(&row)))
     }
 
-    async fn turn_keys(&self, refresh: &str, client: &str, keys: &Keys) -> Result<Option<Vec<Right>>, Error> {
+    async fn turn_keys(&self, refresh: &str, client: &str) -> Result<Option<(Keys, Vec<Right>)>, Error> {
+        let family = family(refresh);
         for _ in 0..3 {
-            let mut tx = self.begin_held(refresh).await?;
+            let mut tx = self.begin_held(family).await?;
+            // The next ones follow from the last, so whoever asks twice gets the same.
             let read = sqlx::query(
-                "select id, workspace_id, rights, client = $2 as fits, refresh = sha256(convert_to($1, 'UTF8')) or turned_at > now() - interval '1 minute' as fresh
-                 from assistant where sha256(convert_to($1, 'UTF8')) in (refresh, spent) and until > now()",
+                "select id, workspace_id, rights, client = $3 as fits, refresh = sha256(convert_to($1, 'UTF8')) as current,
+                   coalesce(spent = sha256(convert_to($1, 'UTF8')) and turned_at > now() - interval '1 minute', false) as lost,
+                   encode(sha256(seed || convert_to('token ' || $1, 'UTF8')), 'hex') as token, $2 || '.' || encode(sha256(seed || convert_to('refresh ' || $1, 'UTF8')), 'hex') as next
+                 from assistant where family = sha256(convert_to($2, 'UTF8')) and until > now()",
             );
-            let Some(row) = read.bind(refresh).bind(client).fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(None) };
+            let Some(row) = read.bind(refresh).bind(family).bind(client).fetch_optional(&mut *tx).await.map_err(hide)? else { return Ok(None) };
             if !row.get::<bool, _>("fits") {
                 return Ok(None);
             }
-            let id = row.get("id");
+            let (id, keys) = (row.get("id"), Keys { token: row.get("token"), refresh: row.get("next") });
+            if row.get("lost") {
+                return Ok(Some((keys, rights(&row))));
+            }
             enter(&mut tx, row.get("workspace_id")).await?;
-            if row.get::<Option<bool>, _>("fresh") != Some(true) {
+            if !row.get::<bool, _>("current") {
                 end(tx, id).await?;
                 return Ok(None);
             }
-            match give(&mut tx, id, keys, Some(refresh)).await {
+            let turn = sqlx::query(
+                "update assistant set token = sha256(convert_to($2, 'UTF8')), token_until = now() + interval '1 hour', spent = refresh, refresh = sha256(convert_to($3, 'UTF8')), turned_at = now(),
+                   used_at = now(), until = now() + interval '90 days' where id = $1",
+            );
+            match turn.bind(id).bind(&keys.token).bind(&keys.refresh).execute(&mut *tx).await.map_err(hide) {
                 // The program asked twice at the same moment.
                 Err(Error::Stale) => continue,
                 done => done?,
-            }
+            };
             tx.commit().await.map_err(hide)?;
-            return Ok(Some(rights(&row)));
+            return Ok(Some((keys, rights(&row))));
         }
         Err(Error::Storage("keys kept changing"))
     }
@@ -148,7 +161,13 @@ impl AssistantStore for PgStore {
     async fn booked(&self, access: Access) -> Result<HashSet<Uuid>, Error> {
         let ws = access.workspace_id();
         let mut tx = self.begin(access.user_id(), ws).await?;
-        let read = sqlx::query_scalar("select event_id from booking where workspace_id = $1 and event_id is not null").bind(ws);
+        // The same event can be here once more, or under a new id after the account was connected anew.
+        let read = sqlx::query_scalar(
+            "with known as materialized (select distinct uid from booking where workspace_id = $1 and uid is not null)
+             select event_id from booking where workspace_id = $1 and event_id is not null
+             union select event_id from remote where workspace_id = $1 and raw is not null and exists (select 1 from known) and substring(raw from '\\nUID:([^\\r\\n]+)') in (select uid from known)",
+        );
+        let read = read.bind(ws);
         Ok(read.fetch_all(&mut *tx).await.map_err(hide)?.into_iter().collect())
     }
 

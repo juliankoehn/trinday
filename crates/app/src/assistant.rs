@@ -93,9 +93,9 @@ pub trait AssistantStore: Send + Sync + 'static {
     fn dismiss(&self, access: Access, id: Uuid) -> impl Future<Output = Result<(), Error>> + Send;
     /// Works once per code. A wrong claim ends it too.
     fn redeem(&self, claim: &Claim<'_>, keys: &Keys) -> impl Future<Output = Result<Option<Vec<Right>>, Error>> + Send;
-    /// Works once per key, and shortly after once more. Someone who comes with an older one stole it or was robbed,
+    /// Works once per key, and shortly after it gives the same answer again. Someone who comes with an older one stole it or was robbed,
     /// so nobody gets in with either any more.
-    fn turn_keys(&self, refresh: &str, client: &str, keys: &Keys) -> impl Future<Output = Result<Option<Vec<Right>>, Error>> + Send;
+    fn turn_keys(&self, refresh: &str, client: &str) -> impl Future<Output = Result<Option<(Keys, Vec<Right>)>, Error>> + Send;
     fn holder_of(&self, token: &str) -> impl Future<Output = Result<Option<Holder>, Error>> + Send;
     /// The events that guests booked, whatever became of the booking.
     fn booked(&self, access: Access) -> impl Future<Output = Result<HashSet<Uuid>, Error>> + Send;
@@ -128,8 +128,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         self.store.redeem(claim, keys).await?.ok_or(Error::Unauthenticated)
     }
 
-    pub async fn turn_keys(&self, refresh: &str, client: &str, keys: &Keys) -> Result<Vec<Right>, Error> {
-        self.store.turn_keys(refresh, client, keys).await?.ok_or(Error::Unauthenticated)
+    pub async fn turn_keys(&self, refresh: &str, client: &str) -> Result<(Keys, Vec<Right>), Error> {
+        self.store.turn_keys(refresh, client).await?.ok_or(Error::Unauthenticated)
     }
 
     pub(crate) async fn holder(&self, key: &str) -> Result<Holder, Error> {

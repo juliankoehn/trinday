@@ -441,13 +441,17 @@ fn written(hours: &[Hours]) -> Vec<String> {
 fn is_day(text: &str) -> bool {
     !text.contains('T')
 }
+/// Far away from here, adding a day can end the calendar.
+fn sane(day: NaiveDate) -> bool {
+    (1900..2200).contains(&day.year())
+}
 fn day(text: &str) -> Result<NaiveDate, Trouble> {
-    text.parse().or_else(|_| say("Days look like 2026-12-28."))
+    text.parse().ok().filter(|day| sane(*day)).map_or_else(|| say("Days look like 2026-12-28."), Ok)
 }
 /// Programs like to add seconds. An offset would be one more zone to get wrong, so it is refused.
 fn moment(text: &str) -> Result<NaiveDateTime, Trouble> {
     let read = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"].iter().find_map(|format| NaiveDateTime::parse_from_str(text, format).ok());
-    read.map_or_else(|| say("Times look like 2026-12-28T15:00, without an offset. Name the zone in timeZone."), Ok)
+    read.filter(|time| sane(time.date())).map_or_else(|| say("Times look like 2026-12-28T15:00, without an offset. Name the zone in timeZone."), Ok)
 }
 
 /// `was` is what it moves away from, and its length stays unless there is an `end`.
@@ -597,12 +601,13 @@ impl Seen {
                 return (one.start, shown);
             }
             add("title", json!(one.title));
+            // The place can be the number or address of the guest.
+            if booked {
+                add("booking", json!("A guest booked this. Place and notes are only shown in Trinday, because the guest may have written them."));
+                return (one.start, shown);
+            }
             if !one.location.is_empty() {
                 add("location", json!(one.location));
-            }
-            if booked {
-                add("booking", json!("A guest booked this. What they wrote is only shown in Trinday."));
-                return (one.start, shown);
             }
             if !one.notes.is_empty() {
                 add("notes", json!(one.notes.expose().chars().take(LONGEST_NOTES).collect::<String>()));
@@ -761,7 +766,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     async fn list(&self, token: &str, workspace: Uuid, Listing { from, to, time_zone, query, calendar_ids }: Listing) -> Result<Value, Trouble> {
-        if to < from || (to - from).num_days() > MOST_DAYS {
+        if !sane(from) || !sane(to) || to < from || (to - from).num_days() > MOST_DAYS {
             return say("`to` has to be on or after `from`, and at most a year later.");
         }
         let seen = self.seen(token, workspace).await?;
@@ -783,7 +788,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     async fn gaps(&self, token: &str, workspace: Uuid, Gap { from, to, minutes, time_zone, earliest, latest, weekends }: Gap) -> Result<Value, Trouble> {
-        if to < from || (to - from).num_days() > 62 || !(5..=1440).contains(&minutes) {
+        if !sane(from) || !sane(to) || to < from || (to - from).num_days() > 62 || !(5..=1440).contains(&minutes) {
             return say("`to` has to be on or after `from` and at most 62 days later, and `minutes` from 5 to 1440.");
         }
         let (open, close) = (time_of_day(earliest.as_deref().unwrap_or("09:00"))?, time_of_day(latest.as_deref().unwrap_or("18:00"))?);
@@ -862,6 +867,15 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         // Otherwise it could read next what it must not see.
         if wish.private == Some(false) && details.private {
             return say("Only the user can make a private event visible, in Trinday.");
+        }
+        // The same for what others would get to read, or what becomes an event of its own that nobody knows as booked.
+        let booked = seen.booked.contains(&id);
+        let private = event.details.private || event.exceptions.iter().filter_map(|one| one.details.as_ref()).any(|one| one.private);
+        if (booked || private) && (wish.guests.is_some() || wish.calendar_id.is_some_and(|to| to != event.calendar_id)) {
+            return say("Only the user can invite guests to this event or move it to another calendar, in Trinday, because it holds details you do not see.");
+        }
+        if booked && (wish.repeat.as_deref().and_then(rule).is_some() || event.rule.is_some()) {
+            return say("Only the user can make this event repeat or change its dates, in Trinday, because a guest booked it.");
         }
         if wish.start.is_some() || wish.end.is_some() {
             details.when = when(Some(&details.when), wish.start.as_deref(), wish.end.as_deref(), &tz)?;
@@ -1063,7 +1077,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
     }
 
     async fn open_times(&self, token: &str, workspace: Uuid, Look { id, from, to }: Look) -> Result<Value, Trouble> {
-        if to < from || (to - from).num_days() > 30 {
+        if !sane(from) || !sane(to) || to < from || (to - from).num_days() > 30 {
             return say("`to` has to be on or after `from`, and at most 30 days later.");
         }
         let setup = self.booking_setup(token, workspace).await?;

@@ -345,7 +345,7 @@ impl crate::assistant::AssistantStore for Mock {
         assistants(Access) -> Vec<crate::assistant::Assistant>;
         dismiss(Access, Uuid) -> ();
         redeem(&crate::assistant::Claim<'_>, &crate::assistant::Keys) -> Option<Vec<crate::assistant::Right>>;
-        turn_keys(&str, &str, &crate::assistant::Keys) -> Option<Vec<crate::assistant::Right>>;
+        turn_keys(&str, &str) -> Option<(crate::assistant::Keys, Vec<crate::assistant::Right>)>;
         holder_of(&str) -> Option<crate::assistant::Holder>;
         booked(Access) -> std::collections::HashSet<Uuid>;
         forget_assistants() -> ();

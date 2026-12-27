@@ -28,7 +28,7 @@ test("the user sees who asks and decides what it may do", async () => {
   history.replaceState(null, "", ASKED)
   ask()
   const heading = await screen.findByRole("heading", { name: "Helper wants to work with your Trinday" })
-  expect(document.activeElement).toBe(heading)
+  await waitFor(() => expect(document.activeElement).toBe(heading))
   expect(screen.getByText("ai.example")).toBeTruthy()
   expect(screen.getByText("Signed in as ada@example.com")).toBeTruthy()
   // Without seeing events the rest is of no use.
@@ -66,6 +66,21 @@ test("the request is still there after signing in, and comes before anything els
   render(<App api={api} disk={new FakeDisk()} retryMs={20} />)
   await screen.findByRole("heading", { name: "Helper wants to work with your Trinday" })
   expect(screen.queryByRole("button", { name: "Today" })).toBeNull()
+})
+
+test("a link by mail opens in another tab, which knows the request for a while and once", () => {
+  history.replaceState(null, "", ASKED)
+  void website(() => {}).account!.signIn()
+  sessionStorage.clear()
+  history.replaceState(null, "", "/")
+  returned()
+  expect(location.pathname + location.search).toBe(ASKED)
+  history.replaceState(null, "", "/")
+  returned()
+  expect(location.pathname).toBe("/")
+  localStorage.setItem("connecting", JSON.stringify({ to: ASKED, until: Date.now() - 1 }))
+  returned()
+  expect(location.pathname).toBe("/")
 })
 
 test("the settings show the address and who is in, and end it", async () => {

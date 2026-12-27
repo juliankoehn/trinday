@@ -166,8 +166,10 @@ async fn a_code_works_once_and_only_for_who_asked() {
     assert_eq!(redeem(&api, &client, &first, "someone-else-who-saw-the-code-but-not-the-verifier").await.1, json!({ "error": "invalid_grant" }));
     assert_eq!(redeem(&api, &client, &first, VERIFIER).await.0, 400, "a wrong try ends it");
     let second = code(&user, &client, &["read"]).await;
-    assert_eq!(redeem(&api, &client, &second, VERIFIER).await.0, 200);
+    let (status, keys) = redeem(&api, &client, &second, VERIFIER).await;
+    assert_eq!(status, 200);
     assert_eq!(redeem(&api, &client, &second, VERIFIER).await.0, 400);
+    assert_eq!(renew(&api, &client, keys["refresh_token"].as_str().unwrap()).await.0, 400, "a code that comes twice ends what it gave");
     assert_eq!(redeem(&api, &client, "", VERIFIER).await.0, 400);
 
     for (name, bad) in [("redirect_uri", json!("https://evil.example/")), ("code_challenge_method", json!("plain")), ("code_challenge", json!("short")), ("resource", json!("https://other.example/mcp")), ("response_type", json!("token")), ("client_id", json!("made-up"))] {
@@ -196,7 +198,7 @@ async fn keys_change_and_an_old_one_ends_it() {
     // The answer got lost, so the program asks again.
     let (status, third) = renew(&api, &client, refresh).await;
     assert_eq!(status, 200);
-    assert!(works(&third).await);
+    assert!(works(&third).await && third == second, "both answers have to work, whichever the program keeps");
 
     let mut db = PgConnection::connect(&database()).await.unwrap();
     let mut run = async |sql: &str| {
@@ -214,6 +216,17 @@ async fn keys_change_and_an_old_one_ends_it() {
     assert_eq!(renew(&api, &client, refresh).await.0, 400);
     assert!(!works(&third).await);
     assert_eq!(renew(&api, &client, third["refresh_token"].as_str().unwrap()).await.0, 400);
+
+    // However often the thief went on in the meantime.
+    let code = self::code(&user, &client, &["read"]).await;
+    let stolen = redeem(&api, &client, &code, VERIFIER).await.1;
+    let mut last = stolen.clone();
+    for _ in 0..3 {
+        last = renew(&api, &client, last["refresh_token"].as_str().unwrap()).await.1;
+    }
+    assert!(works(&last).await);
+    assert_eq!(renew(&api, &client, stolen["refresh_token"].as_str().unwrap()).await.0, 400);
+    assert!(!works(&last).await);
 }
 
 #[tokio::test]
@@ -331,6 +344,9 @@ async fn private_events_only_show_that_the_time_is_taken() {
     assert!(try_tool(&api, &key, "update_event", json!({ "id": event["id"], "private": false })).await.is_err());
     let moved = tool(&api, &key, "update_event", json!({ "id": event["id"], "start": "2026-12-23T11:00" })).await;
     assert!(!moved.to_string().contains("Geheim"));
+    // An invitation would tell the guest.
+    assert!(try_tool(&api, &key, "update_event", json!({ "id": event["id"], "guests": ["someone@example.com"] })).await.is_err());
+    assert!(try_tool(&api, &key, "list_events", json!({ "from": "2026-12-23", "to": "+262142-12-31" })).await.is_err());
     assert_eq!(user.snapshot().await["events"][0]["title"], "Geheim");
 }
 
@@ -381,12 +397,12 @@ async fn guests_who_booked_stay_between_them_and_the_user() {
     let key = key(&user, &["read", "events", "setup"]).await;
     let handle = format!("studio-{}", &Uuid::new_v4().simple().to_string()[..12]);
     tool(&api, &key, "save_booking_page", json!({ "handle": handle, "name": "Studio Nord", "timeZone": "Europe/Berlin", "language": "de" })).await;
-    let offer = tool(&api, &key, "save_booking_type", json!({ "title": "Termin", "notice": 0, "confirm": true })).await["bookingType"].clone();
+    let offer = tool(&api, &key, "save_booking_type", json!({ "title": "Termin", "notice": 0, "confirm": true, "places": [{ "kind": "phone" }] })).await["bookingType"].clone();
     let from = chrono::Utc::now().date_naive() + chrono::TimeDelta::days(7);
     let path = format!("/api/pages/{handle}/termin?from={from}T00:00:00Z&to={}T00:00:00Z", from + chrono::TimeDelta::days(7));
     let free = send(&api, None, "GET", &path, None).await.1;
-    let visitor = json!({ "name": "Ada", "email": "geheim@example.com", "notes": "GEHEIM", "tz": "Europe/Berlin" });
-    let body = json!({ "key": oauth::random(), "start": free["slots"][0], "visitor": visitor });
+    let visitor = json!({ "name": "Ada",  "email": "geheim@example.com", "notes": "GEHEIM", "tz": "Europe/Berlin" });
+    let body = json!({ "key": oauth::random(), "start": free["slots"][0], "visitor": visitor, "choices": { "place": offer["places"][0]["id"], "detail": "+49 431 5550123" } });
     let (status, answer) = send(&api, None, "POST", &format!("/api/pages/{handle}/termin"), Some(body)).await;
     assert_eq!(status, 200, "{answer}");
 
@@ -397,9 +413,25 @@ async fn guests_who_booked_stay_between_them_and_the_user() {
     assert_eq!(done["booking"]["status"], "accepted");
     let events = tool(&api, &key, "list_events", json!({ "from": from, "to": from + chrono::TimeDelta::days(7) })).await;
     assert!(events["events"][0]["booking"].is_string(), "{events}");
-    for seen in [waiting, done, events, offer] {
-        assert!(!seen.to_string().to_lowercase().contains("geheim"), "{seen}");
+    for seen in [&waiting, &done, &events, &offer] {
+        assert!(!["geheim", "GEHEIM", "5550123"].iter().any(|secret| seen.to_string().contains(secret)), "{seen}");
     }
+    // Nor by making another event out of it, or when its account was connected anew.
+    let id = &events["events"][0]["id"];
+    for (name, value) in [("repeat", json!("FREQ=DAILY;COUNT=3")), ("guests", json!(["someone@example.com"])), ("calendarId", tool(&api, &key, "save_calendar", json!({ "name": "Verein" })).await["calendar"]["id"].clone())] {
+        assert!(try_tool(&api, &key, "update_event", json!({ "id": id, name: value })).await.is_err(), "{name}");
+    }
+    tool(&api, &key, "update_event", json!({ "id": id, "reminders": [5] })).await;
+    let again = user.change(json!({ "events": { "upsert": [user.event("Neu")] } })).await.1["events"][0].clone();
+    let mut db = PgConnection::connect(&database()).await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query("select set_config('app.workspace_id', $1, true)").bind(&user.workspace).execute(&mut *tx).await.unwrap();
+    sqlx::query("update booking set uid = 'u-1'").execute(&mut *tx).await.unwrap();
+    let place = sqlx::query("insert into remote (workspace_id, calendar_id, path, raw, event_id) values ($1::uuid, $2::uuid, '/x', E'BEGIN:VEVENT\\r\\nUID:u-1\\r\\n', $3::uuid)");
+    place.bind(&user.workspace).bind(&user.calendar).bind(again["id"].as_str().unwrap()).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let near = tool(&api, &key, "list_events", json!({ "from": "2026-12-23", "to": "2026-12-23" })).await;
+    assert!(near["events"][0]["booking"].is_string(), "{near}");
     // The words cannot be found either.
     assert_eq!(tool(&api, &key, "list_events", json!({ "from": from, "to": from + chrono::TimeDelta::days(7), "query": "geheim" })).await["events"], json!([]));
 }

@@ -148,8 +148,9 @@ export function website(leave = (to: string, replace?: boolean) => (replace ? lo
       current: webAccount,
       picture: async () => null,
       signIn: (direct = false) => {
-        // The request of a program with an AI is all in its address.
-        sessionStorage.setItem("back", location.pathname + (location.pathname === "/connect" ? location.search : ""))
+        sessionStorage.setItem("back", location.pathname)
+        // The request of a program with an AI is all in its address, and a link by mail opens in another tab.
+        if (location.pathname === "/connect") localStorage.setItem("connecting", JSON.stringify({ to: location.pathname + location.search, until: Date.now() + 15 * 60_000 }))
         // The buttons of the website for new people lead to /?new.
         leave(new URLSearchParams(location.search).has("new") ? "/auth/sign-in?new" : "/auth/sign-in", direct)
         return new Promise(() => {})
@@ -180,10 +181,19 @@ export function website(leave = (to: string, replace?: boolean) => (replace ? lo
   }
 }
 
+/** Where a program with an AI waits for an answer, once. */
+function connecting(): string | undefined {
+  const kept = localStorage.getItem("connecting")
+  if (!kept || location.pathname !== "/") return
+  localStorage.removeItem("connecting")
+  const { to, until } = JSON.parse(kept) as { to: string; until: number }
+  return Date.now() < until ? to : undefined
+}
+
 /** Why the sign-in did not work, when the browser just came back from it. Also goes back to the page it started from. */
 export function returned(): string | undefined {
   const reason = new URLSearchParams(location.search).get("signIn")
-  const back = sessionStorage.getItem("back")
+  const back = connecting() ?? sessionStorage.getItem("back")
   sessionStorage.removeItem("back")
   if (location.pathname === "/") history.replaceState(null, "", back && /^\/(?!\/)/.test(back) ? back : "/")
   if (reason === null) return

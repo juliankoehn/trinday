@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use domain::{Changes, Edit, Event, Exception, Scope, When, change, expand, remove, validate};
+use domain::{Changes, Edit, Event, Exception, Scope, When, change, date_of, expand, remove, validate};
 use uuid::Uuid;
 
 const NEW: Uuid = Uuid::from_u128(2);
@@ -362,4 +362,31 @@ fn a_new_rule_without_an_interval_is_refused() {
     let event = daily(3);
     let edit = Edit { rule: Some("FREQ=WEEKLY;INTERVAL=0".into()), ..at(&event, "2026-12-22T09:00", "2026-12-22T10:00") };
     assert!(change(&event, Some("2026-12-22T09:00"), Scope::All, edit, NEW).is_err());
+}
+
+#[test]
+fn a_series_is_seen_as_its_first_date() {
+    let mut event = daily(3);
+    event.details.title = "Weekly".into();
+    let changed = |title: &str, start: &str| {
+        let mut details = at(&event, start, &start.replace("T09", "T10")).details;
+        (details.title, details.private) = (title.into(), title == "Retro");
+        Some(details)
+    };
+    event.exceptions = vec![
+        Exception { original: "2026-12-21T09:00".into(), details: changed("Kickoff", "2026-12-21T09:00") },
+        Exception { original: "2026-12-22T09:00".into(), details: changed("Retro", "2026-12-22T09:00") },
+    ];
+    let mut details = date_of(&event, None).unwrap();
+    details.reminders = vec![5];
+    let edit = Edit { details, rule: event.rule.clone(), calendar_id: event.calendar_id, task: None, call: None, own_zone: false };
+    let next = change(&event, None, Scope::All, edit, NEW).unwrap().upsert.remove(0);
+    let seen: Vec<_> = next.exceptions.iter().map(|one| one.details.as_ref().unwrap()).map(|one| (one.title.expose(), one.private, one.reminders.clone())).collect();
+    assert_eq!(seen, [("Kickoff", false, vec![5]), ("Retro", true, vec![5])]);
+    assert_eq!((next.details.title.expose(), next.details.reminders.clone()), ("Weekly", vec![5]));
+    // However the date is written.
+    assert!(date_of(&event, Some("2026-12-22T9:00")).map_or(true, |one| one.private));
+    event.exceptions[0].details = None;
+    assert_eq!(date_of(&event, None).unwrap().title.expose(), "Weekly");
+    assert!(date_of(&event, Some("2026-12-21T09:00")).is_err());
 }

@@ -97,7 +97,7 @@ type ConnectProps = { store: Store; /** Whether the server can be asked. */ read
 export function Connect({ store, ready, offline, email, onHome, leave = (to) => location.assign(to) }: ConnectProps) {
   const [request] = useState(() => Object.fromEntries(new URLSearchParams(location.search)))
   const [asking, setAsking] = useState<Asking>()
-  const [rights, setRights] = useState<Right[]>([])
+  const [rights, setRights] = useState<Right[]>()
   const [problem, setProblem] = useState<"wrong" | "away">()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -109,7 +109,8 @@ export function Connect({ store, ready, offline, email, onHome, leave = (to) => 
       (asking) => {
         if (!current) return
         setAsking(asking)
-        setRights(asking.rights)
+        // Asked again after the connection was gone, what the user chose stays.
+        setRights((chosen) => chosen ?? asking.rights)
         setProblem(undefined)
       },
       (reason) => current && setProblem(reason instanceof ApiError && reason.kind !== "unavailable" ? "wrong" : "away"),
@@ -121,7 +122,7 @@ export function Connect({ store, ready, offline, email, onHome, leave = (to) => 
     setBusy(true)
     setError(undefined)
     try {
-      leave((await store.admitAssistant(request, rights)).url)
+      leave((await store.admitAssistant(request, rights!)).url)
     } catch (reason) {
       setError(reason instanceof ApiError && reason.kind === "tooMany" ? a.tooMany : t.connectFailed)
       setBusy(false)
@@ -149,8 +150,8 @@ export function Connect({ store, ready, offline, email, onHome, leave = (to) => 
               <legend className="mb-1.5 font-semibold">{a.may}</legend>
               {RIGHTS.filter((right) => asking.rights.includes(right)).map((right) => (
                 <Tick
-                  key={right} label={a.rights[right].name} checked={rights.includes(right)} disabled={right === "read"}
-                  onChange={() => setRights((now) => (now.includes(right) ? now.filter((one) => one !== right) : [...now, right]))}
+                  key={right} label={a.rights[right].name} checked={!!rights?.includes(right)} disabled={right === "read"}
+                  onChange={() => setRights((now = []) => (now.includes(right) ? now.filter((one) => one !== right) : [...now, right]))}
                 >
                   <span className="min-w-0 py-1.5 leading-snug"><span className="block font-medium">{a.rights[right].name}</span><span className="block text-mute">{a.rights[right].text}</span></span>
                 </Tick>
