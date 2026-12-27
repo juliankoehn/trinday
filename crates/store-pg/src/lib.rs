@@ -1,3 +1,4 @@
+mod assistant;
 mod billing;
 mod booking;
 mod brand;

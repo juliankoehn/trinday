@@ -1,5 +1,6 @@
 //! Use cases and the one permission check. Identity and storage are traits.
 
+pub mod assistant;
 mod attempts;
 pub mod billing;
 pub mod booking;
@@ -13,6 +14,7 @@ pub mod post;
 pub mod sync;
 pub mod team;
 mod together;
+pub mod tools;
 pub mod turns;
 mod travel;
 mod words;
@@ -204,6 +206,11 @@ pub struct Profile {
 /// Marks a token as the key of a sign-in in a browser. Only the server puts it there, never a client.
 pub const WEB: &str = "web:";
 
+/// Whether a token claims to be one that only the server makes. No client may send such a one.
+pub fn is_reserved(token: &str) -> bool {
+    token.starts_with(WEB) || token.starts_with(assistant::AI)
+}
+
 /// Proof that a user may use a workspace. Only `Service::authorize` makes one for users; for people from outside
 /// there is `booking::Visit`. The store asks for it, so no use case can skip the check.
 #[derive(Debug, Clone, Copy)]
@@ -228,7 +235,7 @@ pub trait Identity: Send + Sync + 'static {
     fn delete(&self, subject: &Subject) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + brand::BrandStore + post::PostStore + billing::BillingStore + team::TeamStore + turns::TurnStore + plan::PlanStore + ending::EndingStore {
+pub trait Store: sync::SyncStore + mirror::MirrorStore + booking::BookingStore + brand::BrandStore + post::PostStore + billing::BillingStore + team::TeamStore + assistant::AssistantStore + turns::TurnStore + plan::PlanStore + ending::EndingStore {
     /// Whether it answers right now.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send;
     /// Creates the user with a personal workspace and a first calendar when the subject is new.
@@ -299,6 +306,8 @@ pub struct Service<I, S, P> {
     /// Who takes the money. Nobody on most servers.
     till: Option<billing::Till>,
     paying: attempts::Attempts<Uuid>,
+    /// What each program with an AI asks for.
+    assisting: attempts::Attempts<Uuid>,
     /// Calls when something may have changed what someone pays for.
     settling: Notify,
     /// Held while the payment service is asked and the answer saved. Enough as long as one server does it.
@@ -315,7 +324,7 @@ pub struct Service<I, S, P> {
 
 impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     pub fn new(identity: I, store: S, provider: P) -> Self {
-        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, privacy: Default::default(), terms: Default::default(), plans: false, teams: false, till: None, paying: attempts::Attempts::new(40), settling: Notify::new(), billing: Mutex::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
+        Self { identity, store, provider, open: sync::Open::default(), attempts: attempts::Attempts::new(10), counter: booking::Counter::default(), letters: post::Limits::default(), inviting: team::Limits::default(), posting: Notify::new(), mails: false, privacy: Default::default(), terms: Default::default(), plans: false, teams: false, till: None, paying: attempts::Attempts::new(40), assisting: attempts::Attempts::new(600), settling: Notify::new(), billing: Mutex::default(), wake: Notify::new(), changes: broadcast::Sender::new(256), finishing: Mutex::default(), copying: Mutex::default() }
     }
 
     /// Says to everyone that mail about bookings is sent.
@@ -360,6 +369,9 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
     }
 
     async fn login(&self, token: &str) -> Result<Login, Error> {
+        if let Some(key) = token.strip_prefix(assistant::AI) {
+            return Ok(self.holder(key).await?.login);
+        }
         match token.strip_prefix(WEB) {
             Some(key) => Ok(self.store.kept_sign_in(key).await?.ok_or(Error::Unauthenticated)?.0),
             None => self.identity.verify(token).await,
@@ -456,6 +468,7 @@ impl<I: Identity, S: Store, P: sync::Provider> Service<I, S, P> {
             left += usize::from(!self.identity.deletes() || self.finish(&subject).await.is_err());
         }
         self.store.forget_erasures().await?;
+        self.store.forget_assistants().await?;
         Ok(left)
     }
 

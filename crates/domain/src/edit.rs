@@ -139,6 +139,24 @@ pub fn change(event: &Event, original: Option<&str>, scope: Scope, mut edit: Edi
     }
 }
 
+/// What the event, or the chosen date of a series, looks like now. Fails when that date was cancelled.
+/// Without a date it is the first one of a series, which `change` compares with.
+pub fn date_of(event: &Event, original: Option<&str>) -> Result<Details, Error> {
+    let Some(rule) = &event.rule else { return Ok(event.details.clone()) };
+    let when = &event.details.when;
+    let date = original.map_or(Ok(when.start()), |key| when.parse_key(key))?;
+    let key = when.key(date);
+    if let Some(known) = event.exceptions.iter().find(|exception| exception.original == key) {
+        return match (&known.details, original) {
+            (Some(details), _) => Ok(details.clone()),
+            (None, None) => Ok(event.details.clone()),
+            (None, Some(_)) => Err(Error::UnknownOccurrence),
+        };
+    }
+    Series::new(when, rule)?.find(date)?;
+    Ok(Details { when: when.starting(date), ..event.details.clone() })
+}
+
 pub fn remove(event: &Event, original: Option<&str>, scope: Scope) -> Result<Changes, Error> {
     let gone = Changes { upsert: vec![], delete: vec![event.id] };
     let (Some(rule), Some(key)) = (&event.rule, original) else { return Ok(gone) };

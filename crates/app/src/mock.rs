@@ -339,6 +339,19 @@ impl booking::BookingStore for Mock {
     }
 }
 
+impl crate::assistant::AssistantStore for Mock {
+    unasked! {
+        admit(Access, &crate::assistant::Entry, &str) -> ();
+        assistants(Access) -> Vec<crate::assistant::Assistant>;
+        dismiss(Access, Uuid) -> ();
+        redeem(&crate::assistant::Claim<'_>, &crate::assistant::Keys) -> Option<Vec<crate::assistant::Right>>;
+        turn_keys(&str, &str) -> Option<(crate::assistant::Keys, Vec<crate::assistant::Right>)>;
+        holder_of(&str) -> Option<crate::assistant::Holder>;
+        booked(Access) -> std::collections::HashSet<Uuid>;
+        forget_assistants() -> ();
+    }
+}
+
 impl crate::brand::BrandStore for Mock {
     unasked! {
         brand(Uuid) -> crate::brand::Brand;

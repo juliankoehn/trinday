@@ -1,4 +1,4 @@
-import { type Api, ApiError, type BillingCommand, type BrandCommand, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login, type PlanChoice } from "./api"
+import { type Api, ApiError, type AssistantRequest, type BillingCommand, type BrandCommand, type Calendar, type ChangeRequest, type Connection, type ConnectionCommand, type Mirror, type SignInLeft, type Snapshot, type Login, type PlanChoice, type Right } from "./api"
 import { type CalendarEvent, mergeEvent, viewTz } from "./core"
 import type { Range, Where } from "./book/api"
 import type { BookingCommand, Offer } from "./booking/api"
@@ -337,6 +337,19 @@ export class Store {
     const setup = await this.#api.booking(this.#workspace!, command)
     if (command) void this.refresh()
     return setup
+  }
+
+  assistants() {
+    return this.#api.assistants(this.#workspace!)
+  }
+  describeAssistant(request: AssistantRequest) {
+    return this.#api.describeAssistant(this.#workspace!, request)
+  }
+  admitAssistant(request: AssistantRequest, rights: Right[]) {
+    return this.#api.admitAssistant(this.#workspace!, request, rights)
+  }
+  dismissAssistant(id: string) {
+    return this.#api.dismissAssistant(this.#workspace!, id)
   }
 
   teams() {

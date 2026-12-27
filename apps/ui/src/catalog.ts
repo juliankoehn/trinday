@@ -6,9 +6,10 @@ export type Integration = {
   /** For calendar accounts the name of the provider at the server. */
   id: BrandName
   name: string
-  maker: string
+  /** Missing for what many make. */
+  maker?: string
   /** Accounts for calendars are connected here. Video calls need nothing of their own. */
-  category: "calendars" | "meetings"
+  category: "calendars" | "meetings" | "assistants"
   /** The account whose calendars bring this. */
   via?: BrandName
   /** One line for the overview. */
@@ -21,7 +22,7 @@ export type Integration = {
   access: string[]
 }
 
-const entry = (id: BrandName & keyof typeof t.catalog, name: string, maker: string, category: Integration["category"], via?: BrandName): Integration =>
+const entry = (id: BrandName & keyof typeof t.catalog, name: string, maker: string | undefined, category: Integration["category"], via?: BrandName): Integration =>
   ({ id, name, maker, category, via, steps: [], access: [], ...t.catalog[id] })
 
 export const CATALOG: Integration[] = [
@@ -34,6 +35,7 @@ export const CATALOG: Integration[] = [
   entry("teams", "Microsoft Teams", "Microsoft", "meetings", "microsoft365"),
   entry("zoom", "Zoom", "Zoom", "meetings"),
   entry("jitsi", "Jitsi Meet", "Jitsi", "meetings"),
+  entry("assistants", t.assistantsName, undefined, "assistants"),
 ]
 
 export const nameOf = (id: string) => CATALOG.find((one) => one.id === id)?.name ?? id

@@ -128,7 +128,7 @@ pub fn address(cfg: &ProviderConfig, redirect: &str, start: &Start) -> Result<St
         .append_pair("redirect_uri", redirect)
         .append_pair("scope", &cfg.scopes.join(" "))
         .append_pair("state", &start.state)
-        .append_pair("code_challenge", &URL_SAFE_NO_PAD.encode(Sha256::digest(&start.verifier)))
+        .append_pair("code_challenge", &challenge(&start.verifier))
         .append_pair("code_challenge_method", "S256")
         .extend_pairs(&cfg.extra);
     Ok(url.into())
@@ -177,6 +177,11 @@ async fn bind(ports: &[u16]) -> Result<TcpListener, SignInError> {
         }
     }
     Err(SignInError::PortsBusy(ports.to_vec()))
+}
+
+/// What shows later that someone knows the verifier (RFC 7636, S256).
+pub fn challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
 
 /// 256 random bits as text.

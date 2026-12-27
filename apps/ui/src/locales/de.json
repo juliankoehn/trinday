@@ -473,7 +473,8 @@
   "integrationsText": "Verbinde den Kalender mit den Diensten, die du schon nutzt.",
   "categories": {
     "calendars": "Kalender",
-    "meetings": "Videokonferenzen"
+    "meetings": "Videokonferenzen",
+    "assistants": "KI"
   },
   "isConnected": "Verbunden",
   "isReady": "Einsatzbereit",
@@ -1442,6 +1443,21 @@
         "Beitreten aus Termin und Erinnerung",
         "Eigener Link als Ort in Buchungsarten"
       ]
+    },
+    "assistants": {
+      "summary": "Claude, ChatGPT und andere arbeiten mit deinem Kalender.",
+      "description": "Deine KI legt Termine an, findet freie Zeiten und richtet deine Buchungsseite ein. Du sagst ihr in eigenen Worten, was du brauchst.",
+      "features": [
+        "„Leg am Dienstag um 15 Uhr einen Termin beim Zahnarzt an“",
+        "„Wann habe ich nächste Woche zwei Stunden am Stück frei?“",
+        "„Richte eine Buchungsseite für Erstgespräche ein, 30 Minuten, nur vormittags“"
+      ],
+      "access": [
+        "Du bestimmst für jede KI, was sie darf, und kannst sie jederzeit trennen.",
+        "Was die KI liest, geht an ihren Anbieter, zum Beispiel Anthropic oder OpenAI. Dort gelten deren Regeln.",
+        "Von privaten Terminen sieht sie nur die Zeit, von Gästen deiner Buchungsseite nur den Namen und die Zeit.",
+        "Passwörter, Bezahlung, Teams und dein Konto bleiben für sie gesperrt."
+      ]
     }
   },
   "welcome": {
@@ -1464,8 +1480,53 @@
     "firstOffer": "Erste Buchungsart anlegen",
     "toCalendar": "Zum Kalender"
   },
+  "assistants": {
+    "setUp": "So verbindest du deine KI",
+    "steps": [
+      "Kopier diese Adresse.",
+      "Füg sie in deiner KI hinzu. In Claude unter „Connectors“ mit „Add custom connector“, in ChatGPT unter „Plugins“ mit „Add custom MCP server“.",
+      "Die KI bringt dich hierher zurück. Dann wählst du, was sie darf."
+    ],
+    "copy": "Kopieren",
+    "copied": "Adresse kopiert.",
+    "notCopied": "Kopieren ging nicht. Markier die Adresse und kopier sie selbst.",
+    "connected": "Verbundene KIs",
+    "used": "Zuletzt benutzt am {day}",
+    "since": "Verbunden seit {day}",
+    "away": "Dafür braucht die App den Server, und der ist gerade nicht erreichbar.",
+    "disconnectNamed": "{name} trennen",
+    "disconnectTitle": "{name} trennen?",
+    "disconnectText": "Sie kommt sofort nicht mehr an deinen Kalender. Was sie angelegt hat, bleibt.",
+    "gone": "{name} ist getrennt.",
+    "ask": "{name} möchte mit deinem Trinday arbeiten",
+    "goesTo": "Der Zugang geht an",
+    "goesToText": "Stimm nur zu, wenn du das gerade selbst dort gestartet hast.",
+    "may": "Das darf die KI",
+    "rights": {
+      "read": {
+        "name": "Termine sehen",
+        "text": "Titel, Zeiten, Orte, Notizen und Gäste. Von privaten Terminen nur die Zeit."
+      },
+      "events": {
+        "name": "Termine ändern",
+        "text": "Anlegen, verschieben, löschen, Gäste einladen und Einladungen beantworten."
+      },
+      "setup": {
+        "name": "Trinday einrichten",
+        "text": "Kalender und Buchungsseite einrichten, Buchungen annehmen und absagen."
+      }
+    },
+    "privacy": "Was die KI liest, verarbeitet ihr Anbieter. Passwörter, Bezahlung und dein Konto bleiben für sie gesperrt.",
+    "allow": "Zulassen",
+    "account": "Angemeldet als {email}",
+    "tooMany": "Es sind schon zu viele KIs verbunden. Trenn zuerst eine unter Einstellungen, Integrationen.",
+    "awayTitle": "Trinday ist gerade nicht erreichbar",
+    "wrongTitle": "Diese Anfrage geht nicht",
+    "wrongText": "Der Link ist unvollständig oder nicht für Trinday. Starte das Verbinden in deiner KI noch einmal."
+  },
   "away": {
     "title": "Trinday ist gleich wieder da",
     "text": "Wir spielen gerade eine neue Version ein, oder deine Verbindung ist unterbrochen. Diese Seite lädt von selbst neu."
-  }
+  },
+  "assistantsName": "KI-Assistenten"
 }

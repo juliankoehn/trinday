@@ -44,7 +44,10 @@ async fn main() -> Result<(), Failure> {
         Err(_) if !cfg!(debug_assertions) => Err("CALENDAR_ISSUER is not set".into()),
         Err(_) => {
             tracing::warn!("no sign-in service is set, only the development token works");
-            run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store, None, None).await
+            // Nobody can sign in with it, but the pages around it work.
+            let site = env::var("CALENDAR_WEB_URL").unwrap_or_default();
+            let web = if site.is_empty() { None } else { Some(Web::new(&site, "http://localhost".into(), "development".into(), "development".into())?) };
+            run(DevIdentity::new([(read("CALENDAR_DEV_TOKEN")?, "developer".to_owned())]), store, web, None).await
         }
     }
 }

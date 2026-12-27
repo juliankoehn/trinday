@@ -8,7 +8,7 @@ This is not a certificate, and nobody outside has audited it. The list holds wha
 
 | Control | What we do | Evidence |
 | --- | --- | --- |
-| 8.3 Access to information | The database itself keeps workspaces apart with row-level security, also for the role of our server. Teams have two roles. | [policies](../crates/store-pg/migrations/0001_init.sql), [roles](../crates/app/src/team.rs), [test: access](../crates/server/tests/api.rs), [test: teams](../crates/server/tests/team.rs) |
+| 8.3 Access to information | The database itself keeps workspaces apart with row-level security, also for the role of our server. Teams have two roles. Programs with an AI get only the rights a person gave them, and lose them at once when disconnected. | [policies](../crates/store-pg/migrations/0001_init.sql), [roles](../crates/app/src/team.rs), [test: access](../crates/server/tests/api.rs), [test: teams](../crates/server/tests/team.rs), [test: assistants](../crates/server/tests/assistant.rs) |
 | 8.4 Access to source code | Everyone may read the code. Changes reach `main` only through a pull request whose tests pass. | [checks](../.github/workflows/check.yml) |
 | 8.5 Secure authentication | There are no passwords. People sign in with Google or with a link that works once, for ten minutes and only in the browser that asked for it. Attempts are limited. | [sign-in](../deploy/README.md#signing-in), [limits](../crates/app/src/attempts.rs), [test: links](../crates/server/tests/link.rs) |
 | 8.8 Vulnerabilities | Trivy looks at the packages and the server image with every change and once a week. Dependabot proposes updates. Reports come in privately and have deadlines. | [policy](../SECURITY.md), [scan](../.github/workflows/scan.yml), [updates](../.github/dependabot.yml) |

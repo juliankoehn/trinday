@@ -22,7 +22,7 @@ export default defineConfig({
   server: {
     port: 4871,
     strictPort: true,
-    proxy: { "/api": { target: `http://127.0.0.1:${process.env.CALENDAR_PORT ?? 4870}`, headers: { authorization: `Bearer ${token}` } } },
+    proxy: { "/api": { target: `http://127.0.0.1:${process.env.CALENDAR_PORT ?? 4870}`, headers: { authorization: `Bearer ${token}` } }, ...Object.fromEntries(["/mcp", "/.well-known/oauth-", "/auth/assistants"].map((path) => [path, `http://127.0.0.1:${process.env.CALENDAR_PORT ?? 4870}`])) },
   },
   test: { environment: "jsdom", setupFiles: ["./test/setup.ts"], css: false, env: { TZ: "Europe/Berlin" } },
 })

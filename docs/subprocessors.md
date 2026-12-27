@@ -24,6 +24,8 @@ Hier verbindet der Nutzer sein eigenes Konto. Der Anbieter hat die Daten bereits
 | Microsoft 365 | Kalender abgleichen | Termine und Liste der verbundenen Kalender | Microsoft Graph, nur `Calendars.ReadWrite` und `offline_access`. Das Zugriffstoken liegt verschlüsselt auf dem Server und wird beim Trennen dort gelöscht. Widerrufen kann es nur der Nutzer bei Microsoft |
 | Nextcloud und andere CalDAV-Server | Kalender abgleichen | Termine der verbundenen Kalender | CalDAV, nur `https` zu der Adresse, die der Nutzer eingibt, nie ins interne Netz |
 
+KI-Assistenten wie Claude oder ChatGPT sind keine Unterauftragsverarbeiter. Trinday ruft sie nie auf. Der Nutzer lässt sie selbst zu, legt ihre Rechte fest (Termine sehen, ändern, Trinday einrichten) und trennt sie wieder. Was sie über `/mcp` abfragen, geht dann an ihren Anbieter. Private Termine zeigen nur die Zeit, Buchungen nur Name, Zeit und Stand. Von ihren Schlüsseln liegen nur Hashes auf dem Server.
+
 Das Profilbild lädt die Desktop-App direkt vom Anbieter der Anmeldung, zum Beispiel von Google.
 
 Der Link „Auf der Karte zeigen“ öffnet erst beim Klick des Nutzers openstreetmap.org im Browser, mit dem Ort des Termins als Suche. Ohne Klick erfährt der Dienst nichts.

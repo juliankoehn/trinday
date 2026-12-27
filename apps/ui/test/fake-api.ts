@@ -1,4 +1,4 @@
-import { type Api, ApiError, type Billing, type BillingCommand, type BrandCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type OwnBrand, type ConnectionCommand, type Failure, type SignInLeft, type Login, type Included, type PlanChoice } from "../src/api"
+import { type Api, ApiError, type Asking, type Assistant, type AssistantRequest, type Billing, type BillingCommand, type BrandCommand, type Calendar, type ChangeRequest, type Connection, type Mirror, type OwnBrand, type ConnectionCommand, type Failure, type Right, type SignInLeft, type Login, type Included, type PlanChoice } from "../src/api"
 import type { BookingCommand, Setup } from "../src/booking/api"
 import { same } from "../src/booking/draft"
 import type { Shared, Takers, TeamBookingCommand, TeamCommand, TeamSetup, TeamView } from "../src/booking/team"
@@ -209,6 +209,25 @@ export class FakeApi implements Api {
       view.members = view.members.map((one) => (one.id === command.id ? { ...one, role: command.role } : one))
     }
     return structuredClone({ ...view, ...(command?.action === "invite" && { key: "geheim" }) })
+  }
+  letIn: Assistant[] = []
+  async assistants() {
+    this.#check()
+    return { url: "https://app.example.com/mcp", assistants: structuredClone(this.letIn) }
+  }
+  async describeAssistant(_: string, request: AssistantRequest): Promise<Asking> {
+    this.#check()
+    if (!request.client_id) throw new ApiError("invalid")
+    return { name: "Helper", host: "ai.example", rights: ["read", "events", "setup"], deny: "https://ai.example/back?error=access_denied" }
+  }
+  async admitAssistant(_: string, request: AssistantRequest, rights: Right[]) {
+    this.#check()
+    this.letIn.push({ id: A, name: "Helper", host: "ai.example", rights, createdAt: "2026-12-27T10:00:00Z", usedAt: null })
+    return { url: `https://ai.example/back?code=1&state=${request.state}` }
+  }
+  async dismissAssistant(_: string, id: string) {
+    this.#check()
+    this.letIn = this.letIn.filter((one) => one.id !== id)
   }
   async invitation(_: string, key: string) {
     this.#check()
