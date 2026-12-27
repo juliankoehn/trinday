@@ -37,6 +37,7 @@ import { PlanSettings, useIncluded } from "./parts/PlanSettings"
 import { ProposeDialog, type Proposed } from "./parts/ProposeDialog"
 import { PlanEnd, PlanNotice } from "./parts/PlanEnd"
 import { Preferences } from "./parts/Preferences"
+import { Connect } from "./parts/Assistants"
 import { type Area, Rail } from "./parts/Rail"
 import { UpdateNotice, useUpdates } from "./parts/Updates"
 import { inSet, Sidebar } from "./parts/Sidebar"
@@ -239,7 +240,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   const [askSignOut, setAskSignOut] = useState(false)
   const signedOut = state.status === "signedOut"
   const user = useUser(shell?.account, signedOut)
-  const gate = leaving ?? (state.status === "erased" ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && !state.calendars.size ? "signIn" : undefined)
+  const gate = leaving ?? (state.status === "erased" ? "leaving" : state.status === "otherAccount" ? "other" : state.status === "signedOut" && (!state.calendars.size || area === "connect") ? "signIn" : undefined)
   const away = state.status === "offline" || state.status === "signedOut"
   const updates = useUpdates(shell?.updates)
   const signIn = useSignIn(shell?.account, (account) => {
@@ -780,7 +781,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
   }
   const showDay = (next: string) => look({ day: next, view: "day" })
 
-  const title = area === "settings" ? t.settings : area === "bookings" ? w.area : format(day, { month: "long", year: "numeric" })
+  const title = area === "settings" ? t.settings : area === "bookings" ? w.area : area === "connect" ? t.assistantsName : format(day, { month: "long", year: "numeric" })
   useEffect(() => {
     document.title = `${title} · ${t.app}`
   }, [title])
@@ -1000,6 +1001,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
       )}
     </ToastRegion>
   )
+  if (area === "connect") return <><Connect store={store} ready={state.status === "ready"} offline={state.status === "offline"} email={user?.email ?? undefined} onHome={() => navigate({ area: "calendar" }, true)} />{toasts}</>
   if (arriving) return (
     <>
       <Welcome

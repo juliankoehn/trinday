@@ -4,6 +4,7 @@ import { CATALOG, type Integration, nameOf } from "../catalog"
 import { t } from "../i18n"
 import { APPLE, type Grants, openApple } from "../shell"
 import type { State, Store } from "../store"
+import { Assistants } from "./Assistants"
 import { Brand } from "./brands"
 import { Connections } from "./Connections"
 import { Icon } from "./icons"
@@ -13,6 +14,8 @@ const isIn = (connections: Connection[], provider: string) => connections.some((
 function Status({ integration, connections }: { integration: Integration; connections: Connection[] }) {
   const ready = <span className="flex shrink-0 items-center gap-1 font-medium"><Icon name="check" />{integration.category === "meetings" ? t.isReady : t.isConnected}</span>
   if (integration.category === "meetings") return !integration.via || isIn(connections, integration.via) ? ready : null
+  // Only the server knows them.
+  if (integration.category === "assistants") return null
   const own = connections.filter((connection) => connection.provider === integration.id)
   if (own.some((connection) => connection.state === "signIn")) return <span className="shrink-0 font-medium text-danger">{t.signInNeeded}</span>
   const refused = own.reduce((sum, connection) => sum + connection.refused.length, 0)
@@ -29,7 +32,7 @@ function Overview({ connections, last, onOpen }: OverviewProps) {
     <>
       <h2 className="text-xl font-semibold tracking-tight">{t.sections.integrations}</h2>
       <p className="mt-1 text-mute">{t.integrationsText}</p>
-      {(["calendars", "meetings"] as const).map((category) => (
+      {(["calendars", "meetings", "assistants"] as const).map((category) => (
         <section key={category} aria-labelledby={`integrations-${category}`} className="mt-6">
           <h3 id={`integrations-${category}`} className="mb-2 font-semibold">{t.categories[category]}</h3>
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
@@ -70,7 +73,7 @@ function Detail({ integration, connections, onBack, children }: { integration: I
         <Brand name={integration.id} large />
         <div className="min-w-0 flex-1">
           <h2 ref={title} tabIndex={-1} className="text-xl font-semibold tracking-tight outline-0">{integration.name}</h2>
-          <p className="text-mute">{t.madeBy(integration.maker)} · {t.categories[integration.category]}</p>
+          <p className="text-mute">{[integration.maker && t.madeBy(integration.maker), t.categories[integration.category]].filter(Boolean).join(" · ")}</p>
         </div>
         <Status integration={integration} connections={connections} />
       </header>
@@ -115,6 +118,7 @@ export function Integrations({ state, store, grants, open, onOpen, onMessage }: 
   return (
     <Detail key={integration.id} integration={integration} connections={state.connections} onBack={() => onOpen(undefined)}>
       {integration.category === "calendars" && <Connections provider={integration.id} state={state} store={store} grants={grants} guide={<Steps items={integration.steps} />} onMessage={onMessage} />}
+      {integration.category === "assistants" && <Assistants store={store} online={state.status === "ready"} onMessage={onMessage} />}
       {integration.via && !isIn(state.connections, integration.via) && (
         <div className="mb-5 max-w-130 rounded-xl bg-side p-4 leading-relaxed">
           <p>{t.viaAccount(integration.name, nameOf(integration.via))}</p>

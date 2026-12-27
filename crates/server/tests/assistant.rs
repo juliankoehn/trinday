@@ -280,7 +280,13 @@ async fn it_keeps_the_calendar() {
     let weekly = tool(&api, &key, "create_event", json!({ "title": "Sport", "start": "2027-01-04T18:00", "repeat": "RRULE:FREQ=WEEKLY;COUNT=4" })).await;
     let id = &weekly["event"]["id"];
     let second = read().await.into_iter().find(|one| one["start"] == "2027-01-11T18:00").unwrap();
-    tool(&api, &key, "update_event", json!({ "id": id, "occurrence": second["occurrence"], "title": "Yoga" })).await;
+    let changed = tool(&api, &key, "update_event", json!({ "id": id, "occurrence": second["occurrence"], "title": "Yoga" })).await;
+    assert_eq!((&changed["event"]["title"], &changed["event"]["start"]), (&json!("Yoga"), &json!("2027-01-11T18:00")));
+    // On a day that has another date of the series already.
+    for (to, start) in [("2027-01-18T19:00", "2027-01-18T19:00"), ("2027-01-11T18:00", "2027-01-11T18:00")] {
+        let moved = tool(&api, &key, "update_event", json!({ "id": id, "occurrence": second["occurrence"], "start": to })).await;
+        assert_eq!((&moved["event"]["title"], &moved["event"]["start"]), (&json!("Yoga"), &json!(start)));
+    }
     let third = read().await.into_iter().find(|one| one["start"] == "2027-01-18T18:00").unwrap();
     assert!(try_tool(&api, &key, "delete_event", json!({ "id": id, "scope": "this" })).await.is_err());
     tool(&api, &key, "delete_event", json!({ "id": id, "occurrence": third["occurrence"] })).await;
@@ -374,7 +380,7 @@ async fn guests_who_booked_stay_between_them_and_the_user() {
     let user = User::open(&api, &a).await;
     let key = key(&user, &["read", "events", "setup"]).await;
     let handle = format!("studio-{}", &Uuid::new_v4().simple().to_string()[..12]);
-    tool(&api, &key, "save_booking_page", json!({ "handle": handle, "name": "Studio Nord", "timeZone": "Europe/Berlin" })).await;
+    tool(&api, &key, "save_booking_page", json!({ "handle": handle, "name": "Studio Nord", "timeZone": "Europe/Berlin", "language": "de" })).await;
     let offer = tool(&api, &key, "save_booking_type", json!({ "title": "Termin", "notice": 0, "confirm": true })).await["bookingType"].clone();
     let from = chrono::Utc::now().date_naive() + chrono::TimeDelta::days(7);
     let path = format!("/api/pages/{handle}/termin?from={from}T00:00:00Z&to={}T00:00:00Z", from + chrono::TimeDelta::days(7));
@@ -404,7 +410,9 @@ async fn a_plan_counts_for_programs_too() {
     let user = User::open(&api, &a).await;
     let key = key(&user, &["read", "setup"]).await;
     let handle = format!("studio-{}", &Uuid::new_v4().simple().to_string()[..12]);
-    tool(&api, &key, "save_booking_page", json!({ "handle": handle, "name": "Studio Nord", "timeZone": "Europe/Berlin" })).await;
+    tool(&api, &key, "save_booking_page", json!({ "handle": handle, "name": "Studio Nord", "timeZone": "Europe/Berlin", "language": "de" })).await;
     tool(&api, &key, "save_booking_type", json!({ "title": "Eins" })).await;
-    assert!(try_tool(&api, &key, "save_booking_type", json!({ "title": "Zwei" })).await.unwrap_err().contains("plan"));
+    assert!(try_tool(&api, &key, "save_booking_type", json!({ "title": "Zwei" })).await.unwrap_err().contains("another active booking type"));
+    let asking = json!({ "title": "Drei", "questions": [{ "label": "Thema?", "kind": "short" }] });
+    assert!(try_tool(&api, &key, "save_booking_type", asking).await.unwrap_err().contains("`questions`"));
 }

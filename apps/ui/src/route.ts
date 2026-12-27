@@ -16,7 +16,7 @@ export type BookingRoute = { area: "bookings"; /** The id of a team, or "new". W
 
 /** What an address shows. Without a `view` it is the last one, and without a `day` it is today. */
 export type CalendarRoute = { area: "calendar"; view?: View; day?: string; /** Only for a number of days. */ count?: number }
-export type Route = CalendarRoute | BookingRoute | { area: "settings"; section: Section; /** The one whose page is open. */ integration?: string }
+export type Route = CalendarRoute | BookingRoute | { area: "settings"; section: Section; /** The one whose page is open. */ integration?: string } | { /** Asks about a program with an AI, which sends people here. */ area: "connect" }
 
 const NAMES: Record<Exclude<View, "days">, string> = { day: "day", week: "week", two: "two-weeks", month: "month", agenda: "agenda" }
 
@@ -31,6 +31,7 @@ export function parse(path: string): Route {
   const [first, ...rest] = path.split("/").filter(Boolean)
   const team = first === "bookings" && rest[0] === "team" ? rest[1] : undefined
   const [second, third, fourth] = team ? rest.slice(2) : rest
+  if (path === "/connect") return { area: "connect" }
   if (first === "settings") {
     const section = SECTIONS.find((name) => name === second) ?? "general"
     const integration = section === "integrations" ? CATALOG.find(({ id }) => id === third)?.id : undefined
@@ -51,6 +52,7 @@ export function parse(path: string): Route {
 export function pathOf(route: Route): string {
   if (route.area === "settings") return ["/settings", route.section, route.integration].filter(Boolean).join("/")
   if (route.area === "bookings") return ["/bookings", route.team && `team/${route.team}`, route.tab, route.item, route.item && route.section !== "setup" && route.section].filter(Boolean).join("/")
+  if (route.area === "connect") return "/connect"
   if (!route.view) return "/"
   const name = route.view === "days" ? `${route.count ?? 3}-days` : NAMES[route.view]
   return `/${[name, route.day].filter(Boolean).join("/")}`

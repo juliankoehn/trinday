@@ -630,7 +630,7 @@
         ],
         [
           "Daten von Google",
-          "Trinday nutzt Daten aus Google Kalender nur, um deine Termine anzuzeigen, zu ändern und auf deinen Wunsch in anderen Kalendern zu blocken. Wir verkaufen sie nicht, nutzen sie nicht für Werbung und trainieren damit keine KI.",
+          "Trinday nutzt Daten aus Google Kalender nur, um deine Termine anzuzeigen, zu ändern und auf deinen Wunsch in anderen Kalendern zu blocken oder an eine KI zu geben, die du selbst verbindest. Wir verkaufen sie nicht, nutzen sie nicht für Werbung und trainieren damit keine KI.",
           "Die Nutzung von Informationen aus Google-Schnittstellen hält sich an die <a href=\"https://developers.google.com/terms/api-services-user-data-policy\">Google API Services User Data Policy</a> einschließlich der Anforderungen zur eingeschränkten Nutzung („Limited Use“). Den Zugriff kannst du in Trinday trennen oder jederzeit in deinem Google-Konto entziehen."
         ],
         [
@@ -650,6 +650,12 @@
           "Verbundene Dienste",
           "Verbindest du einen Kalender oder meldest du dich mit Google an, tauschen wir Daten direkt mit dem Anbieter aus, den du gewählt hast. Diese Anbieter sind für ihre Verarbeitung selbst verantwortlich. Es gelten ihre Datenschutzhinweise, etwa von <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> und <a href=\"https://www.apple.com/legal/privacy/\">Apple</a>.",
           "Die App für Mac und Linux ruft Updates bei GitHub ab und lädt, wenn du dich mit Google anmeldest, dein Profilbild von Google. Öffnest du den Ort eines Termins auf der Karte, führt der Link zu OpenStreetMap. Dabei wird jeweils deine IP-Adresse übertragen. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO)."
+        ],
+        [
+          "KI-Assistenten",
+          "Du kannst eine KI wie Claude oder ChatGPT mit Trinday verbinden. Dabei legst du fest, ob sie Termine nur sieht, auch ändert oder Trinday für dich einrichtet. Ohne diese Verbindung bekommt keine KI Daten von uns.",
+          "Fragt die verbundene KI Daten ab, geben wir sie an ihren Anbieter weiter: Titel, Zeiten, Orte, Notizen und Gäste deiner Termine, deine Kalender und verbundenen Konten sowie deine Buchungsseite. Von privaten Terminen bekommt sie nur die Zeit, von Buchungen nur Name, Zeit und Stand. Das gilt auch für Termine aus Google Kalender.",
+          "Der Anbieter der KI ist für seine Verarbeitung selbst verantwortlich, und es gelten seine Datenschutzhinweise. Du trennst die Verbindung jederzeit in den Einstellungen von Trinday. Grundlage ist der Vertrag mit dir (Art. 6 Abs. 1 lit. b DSGVO). Für Angaben über andere Personen in deinen Terminen ist es unser berechtigtes Interesse, dir diese Verbindung bereitzustellen (Art. 6 Abs. 1 lit. f DSGVO)."
         ],
         [
           "Wer Daten bekommt",

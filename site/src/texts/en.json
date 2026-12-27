@@ -630,7 +630,7 @@
         ],
         [
           "Data from Google",
-          "Trinday uses data from Google Calendar only to show and change your events and, if you want, to block time in other calendars. We do not sell it, do not use it for advertising and do not train AI with it.",
+          "Trinday uses data from Google Calendar only to show and change your events and, if you want, to block time in other calendars, or to give them to an AI you connect yourself. We do not sell it, do not use it for advertising and do not train AI with it.",
           "The use of information received from Google Workspace scopes will adhere to the <a href=\"https://developers.google.com/terms/api-services-user-data-policy\">Google User Data Policy</a>, including the Limited Use requirements. You can disconnect access in Trinday or withdraw it in your Google account at any time."
         ],
         [
@@ -650,6 +650,12 @@
           "Connected services",
           "If you connect a calendar or sign in with Google, we exchange data directly with the provider you chose. These providers are themselves responsible for their processing. Their privacy notices apply, such as those of <a href=\"https://policies.google.com/privacy\">Google</a>, <a href=\"https://privacy.microsoft.com/privacystatement\">Microsoft</a> and <a href=\"https://www.apple.com/legal/privacy/\">Apple</a>.",
           "The app for Mac and Linux gets updates from GitHub and, if you sign in with Google, loads your profile picture from Google. If you open the place of an event on the map, the link leads to OpenStreetMap. Each of these transfers your IP address. The basis is our contract with you (Art. 6(1)(b) GDPR)."
+        ],
+        [
+          "AI assistants",
+          "You can connect an AI such as Claude or ChatGPT to Trinday. You decide whether it only sees events, also changes them, or sets up Trinday for you. Without this connection no AI receives data from us.",
+          "When the connected AI asks for data, we pass it on to its provider: titles, times, places, notes and guests of your events, your calendars and connected accounts, and your booking page. Of private events it only receives the time, of bookings only name, time and status. This also applies to events from Google Calendar.",
+          "The provider of the AI is responsible for its own processing, and its privacy policy applies. You can disconnect it at any time in the settings of Trinday. The basis is the contract with you (Art. 6(1)(b) GDPR). For details about other people in your events it is our legitimate interest in providing this connection to you (Art. 6(1)(f) GDPR)."
         ],
         [
           "Who receives data",

@@ -74,6 +74,15 @@ export type BillingCommand =
 /** What became of the sign-in at the provider when the account was deleted. */
 export type SignInLeft = "deleted" | "pending" | "kept"
 
+export const RIGHTS = ["read", "events", "setup"] as const
+export type Right = (typeof RIGHTS)[number]
+/** A program with an AI that the user let in. */
+export type Assistant = { id: string; name: string; /** Where its answer went. */ host: string; rights: Right[]; createdAt: string; usedAt: string | null }
+export type Assistants = { /** What to point such a program at. Some servers let none in. */ url: string | null; assistants: Assistant[] }
+/** What a program that wants in came with. */
+export type AssistantRequest = Record<string, string>
+export type Asking = { name: string; host: string; rights: Right[]; /** Where to go without letting it in. */ deny: string }
+
 export type Api = {
   /** Who is signed in, known without the server. Nothing where that cannot be told. */
   account?(): Promise<string | null>
@@ -109,6 +118,12 @@ export type Api = {
   join(workspace: string, key: string, name: string): Promise<TeamView>
   teamBooking(workspace: string, team: string, command?: TeamBookingCommand): Promise<TeamSetup>
   teamPreview(workspace: string, team: string, shared: Shared, range: Range & Where & { minutes?: number }): Promise<Free>
+  assistants(workspace: string): Promise<Assistants>
+  /** Who asks for what. Fails with `invalid` when the request makes no sense. */
+  describeAssistant(workspace: string, request: AssistantRequest): Promise<Asking>
+  /** Lets it in. The browser has to go on to the `url`. */
+  admitAssistant(workspace: string, request: AssistantRequest, rights: Right[]): Promise<{ url: string }>
+  dismissAssistant(workspace: string, id: string): Promise<unknown>
   /** Deletes the account with everything in it. Fails with `left` when copies stay at a provider, unless `anyway`. */
   erase(workspace: string, anyway: boolean): Promise<{ signIn: SignInLeft }>
   /** Calls back with the id of each change anyone makes, and without one when changes may have been missed. */
@@ -229,6 +244,10 @@ export const api: Api = {
   takers: (workspace, team, of) => call("POST", `/api/workspaces/${workspace}/teams/${team}/booking/takers`, { of }),
   teamBooking: (workspace, team, command) => call(command ? "POST" : "GET", `/api/workspaces/${workspace}/teams/${team}/booking`, command),
   teamPreview: (workspace, team, shared, range) => call("POST", `/api/workspaces/${workspace}/teams/${team}/booking/preview`, { shared, range }),
+  assistants: (workspace) => call("GET", `/api/workspaces/${workspace}/assistants`),
+  describeAssistant: (workspace, request) => call("POST", `/api/workspaces/${workspace}/assistants`, { action: "describe", request }),
+  admitAssistant: (workspace, request, rights) => call("POST", `/api/workspaces/${workspace}/assistants`, { action: "admit", request, rights }),
+  dismissAssistant: (workspace, id) => call("DELETE", `/api/workspaces/${workspace}/assistants/${id}`),
   erase: (workspace, anyway) => call("DELETE", `/api/workspaces/${workspace}/account${anyway ? "?anyway=true" : ""}`),
   watch,
 }

@@ -473,7 +473,8 @@
   "integrationsText": "Connect the calendar with the services you already use.",
   "categories": {
     "calendars": "Calendars",
-    "meetings": "Video calls"
+    "meetings": "Video calls",
+    "assistants": "AI"
   },
   "isConnected": "Connected",
   "isReady": "Ready",
@@ -1442,6 +1443,21 @@
         "Join from the event and its reminder",
         "Your own link as a location in booking types"
       ]
+    },
+    "assistants": {
+      "summary": "Claude, ChatGPT and others work with your calendar.",
+      "description": "Your AI creates events, finds free times and sets up your booking page. You tell it in your own words what you need.",
+      "features": [
+        "“Add a dentist appointment on Tuesday at 3 pm”",
+        "“When do I have two hours free in a row next week?”",
+        "“Set up a booking page for first calls, 30 minutes, mornings only”"
+      ],
+      "access": [
+        "You decide what each AI may do, and can disconnect it at any time.",
+        "What the AI reads goes to its provider, for example Anthropic or OpenAI. Their rules apply there.",
+        "Of private events it only sees the time, of guests on your booking page only the name and the time.",
+        "Passwords, payment, teams and your account stay closed to it."
+      ]
     }
   },
   "welcome": {
@@ -1464,8 +1480,53 @@
     "firstOffer": "Add the first booking type",
     "toCalendar": "Go to the calendar"
   },
+  "assistants": {
+    "setUp": "How to connect your AI",
+    "steps": [
+      "Copy this address.",
+      "Add it in your AI. In Claude under “Connectors” with “Add custom connector”, in ChatGPT under “Plugins” with “Add custom MCP server”.",
+      "The AI brings you back here. Then you choose what it may do."
+    ],
+    "copy": "Copy",
+    "copied": "Address copied.",
+    "notCopied": "Copying did not work. Select the address and copy it yourself.",
+    "connected": "Connected AIs",
+    "used": "Last used on {day}",
+    "since": "Connected since {day}",
+    "away": "The app needs the server for this, and it cannot be reached right now.",
+    "disconnectNamed": "Disconnect {name}",
+    "disconnectTitle": "Disconnect {name}?",
+    "disconnectText": "It can no longer reach your calendar from this moment. What it created stays.",
+    "gone": "{name} is disconnected.",
+    "ask": "{name} wants to work with your Trinday",
+    "goesTo": "Access goes to",
+    "goesToText": "Only agree if you just started this there yourself.",
+    "may": "What the AI may do",
+    "rights": {
+      "read": {
+        "name": "See events",
+        "text": "Titles, times, places, notes and guests. Of private events only the time."
+      },
+      "events": {
+        "name": "Change events",
+        "text": "Create, move and delete them, invite guests and answer invitations."
+      },
+      "setup": {
+        "name": "Set up Trinday",
+        "text": "Set up calendars and the booking page, accept and cancel bookings."
+      }
+    },
+    "privacy": "What the AI reads is processed by its provider. Passwords, payment and your account stay closed to it.",
+    "allow": "Allow",
+    "account": "Signed in as {email}",
+    "tooMany": "Too many AIs are connected already. Disconnect one first under Settings, Integrations.",
+    "awayTitle": "Trinday cannot be reached right now",
+    "wrongTitle": "This request does not work",
+    "wrongText": "The link is incomplete or not meant for Trinday. Start connecting in your AI once more."
+  },
   "away": {
     "title": "Trinday will be right back",
     "text": "We are installing a new version, or your connection is interrupted. This page reloads by itself."
-  }
+  },
+  "assistantsName": "AI assistants"
 }

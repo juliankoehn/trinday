@@ -170,7 +170,7 @@ impl Tool {
             Self::DeleteEvent => "Deletes an event. For a repeating event pass `occurrence` from list_events and say with `scope` what it applies to. Guests get a cancellation. Ask the user first.",
             Self::AnswerInvitation => "Answers an invitation from someone else. The organizer hears about it.",
             Self::BookingSetup => "Returns the user's public booking page with working hours and booking types (what others can book), their links, and what is paused by the plan. Booking pages of teams can only be set up in Trinday.",
-            Self::SavePage => "Creates the public booking page or changes the given fields. A new page needs `handle` and `name` and gets working hours from Monday to Friday, 9:00 to 17:00. Changing the handle breaks links that were already shared.",
+            Self::SavePage => "Creates the public booking page or changes the given fields. A new page needs `handle`, `name` and `language` and gets working hours from Monday to Friday, 9:00 to 17:00. Changing the handle breaks links that were already shared.",
             Self::SaveHours => "Creates working hours or, with `id`, changes the given fields. Only days that are named change.",
             Self::DeleteHours => "Deletes working hours. Not possible while a booking type uses them.",
             Self::SaveOffer => "Creates a booking type or, with `id`, changes the given fields. A new one needs a `title`; everything else has good defaults: 30 minutes, 4 hours notice, 60 days ahead, a reminder one day before. It is public as soon as `active` is true. Lists such as `questions` and `places` are replaced as a whole, so keep the ids of entries that stay.",
@@ -619,13 +619,13 @@ impl Seen {
         Ok(domain::expand(event, from, to, tz).unwrap_or_default().into_iter().map(show).collect())
     }
 
-    /// What was just saved, on its first date from the chosen one on.
-    fn saved(&self, event: &Event, near: &When, tz: &str) -> Result<Value, Trouble> {
-        let from = match near {
+    /// What was just saved, on its first date or the chosen one.
+    fn saved(&self, event: &Event, date: Option<&(When, String)>, tz: &str) -> Result<Value, Trouble> {
+        let from = match date.map_or(&event.details.when, |(when, _)| when) {
             When::Timed { start, tz: own, .. } => day(&domain::convert(&start.format("%Y-%m-%dT%H:%M").to_string(), own, tz)?[..10])?,
             When::AllDay { start, .. } => *start,
         };
-        let shown = self.dates(event, from, from + TimeDelta::days(1), tz)?.into_iter().next();
+        let shown = self.dates(event, from, from + TimeDelta::days(1), tz)?.into_iter().find(|(_, shown)| date.is_none_or(|(_, key)| shown["occurrence"] == json!(key)));
         Ok(shown.map_or_else(|| json!({ "id": event.id }), |(_, shown)| shown))
     }
 }
@@ -634,6 +634,16 @@ fn shown_schedule(schedule: &Schedule) -> Value {
     let weekly: Map<_, _> = DAYS.iter().zip(&schedule.weekly).map(|(day, hours)| ((*day).to_owned(), json!(written(hours)))).collect();
     let days: Map<_, _> = schedule.days.iter().map(|(day, hours)| (day.to_string(), json!(written(hours)))).collect();
     json!({ "id": schedule.id, "name": schedule.name, "timeZone": schedule.tz, "home": schedule.home, "weekly": weekly, "days": days })
+}
+
+/// What a plan may lack, as the inputs are called.
+fn extra(feature: domain::Feature) -> &'static str {
+    match feature {
+        domain::Feature::Buffers => "free time around bookings (`before`, `after`)",
+        domain::Feature::Travel => "travel times (`travel`)",
+        domain::Feature::Questions => "`questions`",
+        domain::Feature::Teams => "teams",
+    }
 }
 
 /// Entries that are new get an id.
@@ -840,7 +850,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let call = wished_call(wish.video_call, calendar, &seen, &details)?;
         let edit = Edit { details, rule: wish.repeat.as_deref().and_then(rule), calendar_id: calendar.id, task: None, call, own_zone: true };
         let changes = domain::create(edit, Uuid::new_v4())?;
-        self.save(token, workspace, seen, changes, &tz).await
+        self.save(token, workspace, seen, changes, None, &tz).await
     }
 
     async fn update(&self, token: &str, workspace: Uuid, wish: Wish) -> Result<Value, Trouble> {
@@ -873,8 +883,9 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let scope = scope_of(wish.scope, wish.occurrence.as_ref());
         let rule = wish.repeat.as_deref().map_or_else(|| event.rule.clone(), rule);
         let edit = Edit { details, rule, calendar_id: calendar.id, task: event.task.clone(), call, own_zone: false };
+        let date = wish.occurrence.clone().filter(|_| scope == Scope::This).map(|key| (edit.details.when.clone(), key));
         let changes = domain::change(event, wish.occurrence.as_deref(), scope, edit, Uuid::new_v4())?;
-        self.save(token, workspace, seen, changes, &tz).await
+        self.save(token, workspace, seen, changes, date, &tz).await
     }
 
     async fn remove(&self, token: &str, workspace: Uuid, Removal { id, occurrence, scope }: Removal) -> Result<Value, Trouble> {
@@ -901,8 +912,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         Ok(json!({ "answered": answer }))
     }
 
-    /// Returns what became of it. The last one is the part that was meant.
-    async fn save(&self, token: &str, workspace: Uuid, seen: Seen, changes: domain::Changes, tz: &str) -> Result<Value, Trouble> {
+    /// Returns what became of it. The last one is the part that was meant, and `date` the only one that changed, with its key.
+    async fn save(&self, token: &str, workspace: Uuid, seen: Seen, changes: domain::Changes, date: Option<(When, String)>, tz: &str) -> Result<Value, Trouble> {
         let meant = changes.upsert.last().map(|event| event.id);
         for event in &changes.upsert {
             let calendar = seen.calendar(event.calendar_id)?;
@@ -915,7 +926,7 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
         let saved = self.apply(token, workspace, ChangeSet { id: Uuid::new_v4(), calendars: Batch::default(), events: Batch { upsert: changes.upsert, delete: vec![] } }).await?;
         let Some(event) = saved.events.iter().find(|event| Some(event.id) == meant) else { return Ok(json!({ "saved": true })) };
-        Ok(json!({ "saved": true, "timeZone": tz, "event": seen.saved(event, &event.details.when, tz)? }))
+        Ok(json!({ "saved": true, "timeZone": tz, "event": seen.saved(event, date.as_ref(), tz)? }))
     }
 
     async fn show_setup(&self, token: &str, workspace: Uuid, site: &str, setup: Option<Setup>) -> Result<Value, Trouble> {
@@ -943,8 +954,8 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         let seen = self.seen(token, workspace).await?;
         let page = match (&seen.setup.page, wish.handle, wish.name) {
             (Some(page), handle, name) => Page { handle: handle.unwrap_or(page.handle.clone()), name: name.unwrap_or(page.name.clone()), ..page.clone() },
-            (None, Some(handle), Some(name)) => Page { handle, name, ignored: vec![], notify: true, lang: Lang::default() },
-            _ => return say("There is no booking page yet. A new one needs `handle` and `name`."),
+            (None, Some(handle), Some(name)) if wish.language.is_some() => Page { handle, name, ignored: vec![], notify: true, lang: Lang::default() },
+            _ => return say("There is no booking page yet. A new one needs `handle`, `name` and `language`."),
         };
         let page = Page { notify: wish.notify.unwrap_or(page.notify), lang: wish.language.unwrap_or(page.lang), ignored: wish.ignored_calendar_ids.unwrap_or(page.ignored), ..page };
         if !(3..=40).contains(&page.handle.len()) || !domain::valid_slug(&page.handle) {
@@ -1037,7 +1048,11 @@ impl<I: Identity, S: Store, P: Provider> Service<I, S, P> {
         }
         let id = offer.id;
         let travels = offer.travel.is_some();
+        let set = self.included(token, workspace).await?.set;
+        let missing: Vec<_> = set.missing(&offer).into_iter().map(extra).collect();
         match self.manage_booking(token, workspace, Command::SaveOffer { offer, was: was.map(Box::new) }).await {
+            Err(Error::Plan) if !missing.is_empty() => say(format!("The user's plan does not include: {}. Leave it out, or the user changes the plan in Trinday under Settings, Plan.", missing.join(", "))),
+            Err(Error::Plan) => say("The user's plan does not include another active booking type. Save it with `active` false, or the user changes the plan in Trinday under Settings, Plan."),
             Err(Error::Invalid) if travels => say("Travel times need a home address in the working hours and addresses that name a known postcode or town."),
             done => {
                 let all = self.show_setup(token, workspace, site, Some(done?)).await?;

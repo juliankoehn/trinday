@@ -148,7 +148,8 @@ export function website(leave = (to: string, replace?: boolean) => (replace ? lo
       current: webAccount,
       picture: async () => null,
       signIn: (direct = false) => {
-        sessionStorage.setItem("back", location.pathname)
+        // The request of a program with an AI is all in its address.
+        sessionStorage.setItem("back", location.pathname + (location.pathname === "/connect" ? location.search : ""))
         // The buttons of the website for new people lead to /?new.
         leave(new URLSearchParams(location.search).has("new") ? "/auth/sign-in?new" : "/auth/sign-in", direct)
         return new Promise(() => {})
