@@ -446,7 +446,7 @@ fn sane(day: NaiveDate) -> bool {
     (1900..2200).contains(&day.year())
 }
 fn day(text: &str) -> Result<NaiveDate, Trouble> {
-    text.parse().ok().filter(|day| sane(*day)).map_or_else(|| say("Days look like 2026-12-28."), Ok)
+    text.parse().ok().filter(|day| sane(*day)).map_or_else(|| say("Times look like 2026-12-28T15:00, and whole days like 2026-12-28."), Ok)
 }
 /// Programs like to add seconds. An offset would be one more zone to get wrong, so it is refused.
 fn moment(text: &str) -> Result<NaiveDateTime, Trouble> {
@@ -1197,6 +1197,8 @@ mod tests {
         assert_eq!(when(Some(&was), Some("2026-12-29T11:00"), None, "Europe/Berlin").unwrap(), timed("2026-12-29T11:00", "2026-12-29T12:30", "Europe/Berlin"));
         // Only the end moves: the start is the same moment in the zone of the new end.
         assert_eq!(when(Some(&was), None, Some("2026-12-28T09:00"), "Europe/London").unwrap(), timed("2026-12-28T08:00", "2026-12-28T09:00", "Europe/London"));
+        // Whoever wrote no date at all may have meant a time.
+        assert!(matches!(when(None, Some("tomorrow at three"), None, "Europe/Berlin"), Err(Trouble::Said(text)) if text.contains("T15:00")));
         assert_eq!(when(None, Some("2026-12-28T09:00:00"), None, "Europe/Berlin").unwrap(), timed("2026-12-28T09:00", "2026-12-28T10:00", "Europe/Berlin"));
         let days = |start: &str, end: &str| When::AllDay { start: start.parse().unwrap(), end: end.parse().unwrap() };
         assert_eq!(when(None, Some("2026-12-28"), Some("2026-12-30"), "Europe/Berlin").unwrap(), days("2026-12-28", "2026-12-31"));

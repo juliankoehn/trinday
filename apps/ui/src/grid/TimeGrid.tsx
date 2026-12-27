@@ -12,7 +12,7 @@ import { isCopy, isPlainClick } from "./press"
 import { Marks } from "./Marks"
 import { type Range, timeGrid } from "./time-grid"
 
-const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div", bar: "div", card: "div" })
+const Parts = createParts(timeGrid, { root: "div", surface: "div", event: "button", tail: "div", range: "div", bar: "div", card: "div", days: "div", span: "div" })
 const ROW = 26
 const pct = (part: number, of: number) => `${(part / of) * 100}%`
 
@@ -65,7 +65,7 @@ type Props = {
   onZoom: (steps: number) => void
   onMove: (item: Item, copy: boolean) => void
   onOpen: (id: string) => void
-  onCreate: (range: Range & { days?: number }) => void
+  onCreate: (range: Range) => void
   onDay: (day: string) => void
 }
 
@@ -155,13 +155,13 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
             </button>
           ))}
         </div>
-        <div
+        <Parts.Days
           role="group"
           aria-label={t.allDay}
           data-cells={columns}
           className="relative"
           style={{ height: Math.max(1, barRows) * ROW + 6 }}
-          onClick={(event) => {
+          onClick={(event: MouseEvent<HTMLElement>) => {
             const at = place(event)
             if (at) onCreate({ day: at.day, days: 1, startMin: 0, endMin: 0 })
           }}
@@ -169,13 +169,14 @@ export function TimeGrid({ from, columns, items, now, open, hour, zones, onZoom,
           {lines}
           {shown.map((bar) => <BarCard key={bar.item.id} {...bar} {...shared} />)}
           <Parts.Bar className="pointer-events-none absolute top-px z-10 hidden h-6 rounded-[7px] bg-(--tint) shadow-xl outline-2 -outline-offset-2 outline-(--tone)" />
+          <Parts.Span className="pointer-events-none absolute top-px z-10 hidden h-6 rounded-[7px] border-2 border-ink/50 bg-ink/6" />
           {hidden.map((count, day) => count > 0 && (
             <button key={day} type="button" onClick={() => setExpanded(true)} className="absolute h-6 truncate rounded-[7px] px-2 text-left text-xs font-medium text-mute hover:bg-hover" style={{ left: pct(day, columns), width: pct(1, columns), top: 2 * ROW }}>
               {t.more(count)}
             </button>
           ))}
           {rows > 3 && expanded && <button type="button" onClick={() => setExpanded(false)} className={`absolute right-full mr-1.5 rounded px-1 ${zones.length ? "top-1" : "bottom-1"} text-[11.5px] text-mute hover:bg-hover`}>{t.less}</button>}
-        </div>
+        </Parts.Days>
       </div>
       <div ref={scroller} data-scroll="" className="min-h-0 flex-1 overflow-y-scroll" tabIndex={0} role="region" aria-label={t.grid}>
         <div className="flex" style={{ height: hour * 24, "--hour": `${hour}px` } as CSSProperties}>

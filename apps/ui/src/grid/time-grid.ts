@@ -1,10 +1,11 @@
 import { announce, bindDrag, type ChangeDetails, createChange, css, definePrimitive, dragThreshold, live, selects } from "@ui-sdk/core"
 import { isTouch } from "./press"
-import { convert, DAY, isBar, type Item, type Items, snapMove, snapRange, snapResize, STEP } from "./item"
+import { convert, DAY, isBar, type Item, type Items, snapDays, snapMove, snapRange, snapResize, STEP } from "./item"
 
 type Draft = { start: Item; next: Item; dayPx: number; minPx: number }
 type Mode = "move" | "resize"
-export type Range = { day: number; startMin: number; endMin: number }
+/** With `days` it covers whole days, and the minutes are 0. */
+export type Range = { day: number; days?: number; startMin: number; endMin: number }
 
 export type TimeGridOptions = {
   events?: Items
@@ -119,7 +120,8 @@ export const timeGrid = definePrimitive({
           },
         })
       },
-      select(event: PointerEvent, el: HTMLElement) {
+      /** Within one day it selects a time, across several whole days. Above the hours it is always whole days. */
+      select(event: PointerEvent, el: HTMLElement, bars = false) {
         if (event.button !== 0 || isTouch(event) || event.target !== el) return
         stop?.()
         const { columns } = context.store.get()
@@ -128,12 +130,15 @@ export const timeGrid = definePrimitive({
           return ((y - box.top) / box.height) * DAY
         }
         const box = el.getBoundingClientRect()
-        const day = Math.min(columns - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * columns)))
+        const columnAt = (x: number) => ((x - box.left) / box.width) * columns
         const from = minuteAt(event.clientY)
         stop = bindDrag(el, event, {
           threshold: dragThreshold,
           cancelOnEscape: true,
-          onMove: ({ y }) => context.store.set({ range: { day, ...snapRange(from, minuteAt(y)) } }),
+          onMove: ({ x, y }) => {
+            const { day, days } = snapDays(columnAt(event.clientX), columnAt(x), columns)
+            context.store.set({ range: bars || days > 1 ? { day, days, startMin: 0, endMin: 0 } : { day, ...snapRange(from, minuteAt(y)) } })
+          },
           onEnd: (_, canceled) => {
             const { range } = context.store.get()
             context.store.set({ range: undefined })
@@ -157,6 +162,8 @@ export const timeGrid = definePrimitive({
       bind: (el, { api }) => api.attach(el),
       on: { pointerdown: (event, { el, api }) => api.select(event, el!) },
     }),
+    /** The row of whole days above the hours. */
+    days: slot({ on: { pointerdown: (event, { el, api }) => api.select(event, el!, true) } }),
     /** The rest of a dragged event on the next day. */
     tail: slot({
       attrs: () => ({ "aria-hidden": "true" }),
@@ -185,10 +192,17 @@ export const timeGrid = definePrimitive({
         style: range && css({
           display: "block",
           left: `${(range.day / columns) * 100}%`,
-          width: `${100 / columns}%`,
+          width: `${((range.days ?? 1) / columns) * 100}%`,
           top: `${(range.startMin / DAY) * 100}%`,
-          height: `${((range.endMin - range.startMin) / DAY) * 100}%`,
+          height: range.days ? "100%" : `${((range.endMin - range.startMin) / DAY) * 100}%`,
         }),
+      })),
+    }),
+    /** Where the selected whole days will lie. */
+    span: slot({
+      attrs: () => ({ "aria-hidden": "true" }),
+      live: live(({ range, columns }) => ({
+        style: range?.days ? css({ display: "block", left: `${(range.day / columns) * 100}%`, width: `${(range.days / columns) * 100}%` }) : undefined,
       })),
     }),
     event: slot<{ value: string }>({
