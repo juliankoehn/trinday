@@ -17,7 +17,7 @@ mod wasm;
 
 pub use booking::{Agreed, Answered, Ask, Choices, Companion, Hours, Lang, Offer, Place, PlaceKind, Question, QuestionKind, Schedule, Travel, Visitor, is_link, moments, slots, slots_among, taken, taken_at, valid_slug, wall_clock};
 pub use invite::{Invitation, Reply, read_reply};
-pub use edit::{Changes, Edit, Scope, change, create, remove};
+pub use edit::{Changes, Edit, Scope, change, create, date_of, remove};
 pub use event::{Details, Error, Event, Exception, Lock, Task, Text, When, valid_color, valid_reminders, valid_zone, validate};
 pub use guests::{Answer, Guest, Owner, Person, has_guests, only_answers, respond, settle, valid_email, without_answers};
 pub use ical::{CALL, COPY, Ical, ical};

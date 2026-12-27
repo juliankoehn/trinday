@@ -33,7 +33,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
     let before = owner.snapshot().await;
 
     for endpoint in Endpoint::ALL {
-        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar).replace("{calendar}", &owner.calendar).replace("{team}", &owner.calendar);
+        let path = endpoint.path().replace("{workspace}", &owner.workspace).replace("{connection}", &owner.calendar).replace("{calendar}", &owner.calendar).replace("{team}", &owner.calendar).replace("{assistant}", &owner.calendar);
         let attempts = match endpoint {
             Endpoint::Session => {
                 let (_, own) = send(&api, Some(&b), "GET", &path, None).await;
@@ -58,6 +58,11 @@ async fn nobody_reaches_the_workspace_of_another_user() {
             Endpoint::TeamTakers => vec![("POST", Some(json!({ "of": [] })))],
             Endpoint::Team => vec![("GET", None), ("POST", Some(json!({ "action": "leave" })))],
             Endpoint::Invitation => vec![("POST", Some(json!({ "key": "a" })))],
+            Endpoint::Assistants => {
+                let request = json!({ "response_type": "code", "client_id": "a", "redirect_uri": "https://a.example/", "code_challenge": "a", "code_challenge_method": "S256" });
+                vec![("GET", None), ("POST", Some(json!({ "action": "admit", "request": request, "rights": ["read"] })))]
+            }
+            Endpoint::Assistant => vec![("DELETE", None)],
             Endpoint::Mirror => vec![("POST", Some(json!({ "sources": [] })))],
             Endpoint::Billing | Endpoint::TeamBilling => vec![("GET", None), ("POST", Some(json!({ "action": "try" })))],
             Endpoint::Snapshot | Endpoint::Live | Endpoint::Plan => vec![("GET", None)],
@@ -73,7 +78,7 @@ async fn nobody_reaches_the_workspace_of_another_user() {
         }
         let method = match endpoint {
             Endpoint::Changes | Endpoint::Connections | Endpoint::Connection | Endpoint::Mirror | Endpoint::Preview | Endpoint::TeamPreview | Endpoint::TeamTakers | Endpoint::Invitation => "POST",
-            Endpoint::Account => "DELETE",
+            Endpoint::Account | Endpoint::Assistant => "DELETE",
             _ => "GET",
         };
         assert_eq!(send(&api, None, method, &path, None).await.0, 401);
@@ -95,7 +100,7 @@ async fn row_level_security_hides_rows_without_a_workspace() {
     let user = User::open(&api, &a).await;
     user.change(json!({ "events": { "upsert": [user.event("Arzt")] } })).await;
     let store = PgStore::connect(&database(), master()).await.unwrap();
-    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation", "select count(*) from connection", "select count(*) from credential", "select count(*) from credential_access", "select count(*) from user_key", "select count(*) from remote", "select count(*) from booking_brand"] {
+    for table in ["select count(*) from workspace", "select count(*) from membership", "select count(*) from calendar", "select count(*) from event", "select count(*) from operation", "select count(*) from connection", "select count(*) from credential", "select count(*) from credential_access", "select count(*) from user_key", "select count(*) from remote", "select count(*) from booking_brand", "select count(*) from assistant"] {
         let count: i64 = sqlx::query_scalar(table).fetch_one(store.pool()).await.unwrap();
         assert_eq!(count, 0, "{table}");
     }

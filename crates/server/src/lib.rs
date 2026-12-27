@@ -1,11 +1,13 @@
 //! HTTP API. Handlers translate between HTTP and `app::Service`, nothing else.
 
+mod assistant;
 mod billing;
 mod booking;
 mod brand;
 mod ferriskey;
 mod grant;
 pub mod link;
+mod mcp;
 mod oidc;
 pub mod post;
 mod providers;
@@ -86,10 +88,12 @@ pub enum Endpoint {
     Invitation,
     Brand,
     TeamBrand,
+    Assistants,
+    Assistant,
 }
 
 impl Endpoint {
-    pub const ALL: [Self; 21] = [Self::Brand, Self::TeamBrand, Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Billing, Self::TeamBilling, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::TeamTakers, Self::Invitation];
+    pub const ALL: [Self; 23] = [Self::Assistants, Self::Assistant, Self::Brand, Self::TeamBrand, Self::Session, Self::Snapshot, Self::Changes, Self::Live, Self::Account, Self::Connections, Self::Connection, Self::Mirror, Self::Booking, Self::Preview, Self::Plan, Self::Billing, Self::TeamBilling, Self::Teams, Self::Team, Self::TeamBooking, Self::TeamPreview, Self::TeamTakers, Self::Invitation];
 
     pub fn path(self) -> &'static str {
         match self {
@@ -114,6 +118,8 @@ impl Endpoint {
             Self::TeamPreview => "/api/workspaces/{workspace}/teams/{team}/booking/preview",
             Self::TeamTakers => "/api/workspaces/{workspace}/teams/{team}/booking/takers",
             Self::Invitation => "/api/workspaces/{workspace}/invitation",
+            Self::Assistants => "/api/workspaces/{workspace}/assistants",
+            Self::Assistant => "/api/workspaces/{workspace}/assistants/{assistant}",
         }
     }
 
@@ -140,6 +146,8 @@ impl Endpoint {
             Self::TeamPreview => post(team::preview::<I, S, P>),
             Self::TeamTakers => post(team::takers::<I, S, P>),
             Self::Invitation => post(team::invitation::<I, S, P>),
+            Self::Assistants => get(assistant::list::<I, S, P>).post(assistant::manage::<I, S, P>),
+            Self::Assistant => delete(assistant::dismiss::<I, S, P>),
         }
     }
 }
@@ -160,6 +168,8 @@ pub fn router_with<I: Identity, S: Store, P: Provider>(service: Arc<Service<I, S
         .merge(booking::router())
         .merge(brand::router())
         .merge(billing::router())
+        .merge(assistant::router())
+        .merge(mcp::router())
         .layer(Extension(booking::Site(site)))
         .layer(Extension(approvals))
         .merge(sign_in)
@@ -213,7 +223,7 @@ type Reply<T> = Result<Json<T>, Failure>;
 fn token(headers: &HeaderMap) -> Result<String, Error> {
     if let Some(value) = headers.get(header::AUTHORIZATION) {
         let bearer = value.to_str().ok().and_then(|value| value.strip_prefix("Bearer "));
-        return bearer.filter(|token| !token.starts_with(app::WEB)).map(Into::into).ok_or(Error::Unauthenticated);
+        return bearer.filter(|token| !app::is_reserved(token)).map(Into::into).ok_or(Error::Unauthenticated);
     }
     Ok(format!("{}{}", app::WEB, web::key(headers).ok_or(Error::Unauthenticated)?))
 }

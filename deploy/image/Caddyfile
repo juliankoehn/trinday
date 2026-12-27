@@ -28,7 +28,7 @@
 # The app in a browser. The API is on the same address, so its cookie never leaves this site.
 {$APP} {
 	import every
-	@server path /api/* /auth/*
+	@server path /api/* /auth/* /mcp /.well-known/oauth-*
 	handle @server {
 		import server
 	}
