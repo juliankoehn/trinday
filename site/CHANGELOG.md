@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.10](https://github.com/juliankoehn/trinday/compare/site-v0.1.9...site-v0.1.10) (2026-12-27)
+
+
+### Features
+
+* let every organisation connect its Microsoft 365 calendars ([#102](https://github.com/juliankoehn/trinday/issues/102)) ([ab7a2c2](https://github.com/juliankoehn/trinday/commit/ab7a2c2caaf0fab25e77ece134459efe8b2973b0))
+
 ## [0.1.9](https://github.com/juliankoehn/trinday/compare/site-v0.1.8...site-v0.1.9) (2026-12-26)
 
 
