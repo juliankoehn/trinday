@@ -286,6 +286,7 @@ impl Provider for Microsoft {
                 shared: !extra.main,
                 // Birthdays and holidays are the own ones of everyone too, but nobody can change them.
                 wanted: extra.main && item["canEdit"] == true,
+                calls: item["allowedOnlineMeetingProviders"].as_array().is_none_or(|all| all.iter().any(|one| one == translate::TEAMS)),
                 // Microsoft does not say here whether anything changed, so every sync asks.
                 marker: None,
             }

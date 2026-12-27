@@ -16,6 +16,7 @@
     "freelancer": "For freelancers",
     "consultant": "For consultants",
     "security": "Security",
+    "approval": "Microsoft approval",
     "processors": "Subprocessors",
     "terms": "Terms"
   },
@@ -864,7 +865,7 @@
           ],
           [
             "Will my company allow it?",
-            "That’s up to your company. With Microsoft 365, IT often has to approve new apps first. Ask before you connect a work calendar."
+            "That’s up to your company. With Microsoft 365, IT often has to approve new apps first. <a href=\"/en/approve-microsoft-365/\">Here’s how.</a> Ask before you connect a work calendar."
           ]
         ]
       },
@@ -1394,6 +1395,76 @@
           "December 2026"
         ]
       ]
+    },
+    "approval": {
+      "path": "/en/approve-microsoft-365/",
+      "meta": "Approve Trinday for Microsoft 365 | Trinday",
+      "description": "For administrators: which rights Trinday asks for at Microsoft 365, what for, where the data is, and how to give or withdraw the approval.",
+      "title": "Approve Trinday for Microsoft 365.",
+      "lead": "This page is for IT. In many organisations, people may not let an app access their calendar themselves. An administrator then approves Trinday once for everyone.",
+      "act": "Approve at Microsoft",
+      "rights": {
+        "title": "What Trinday asks for",
+        "head": [
+          "Allows",
+          "What for"
+        ],
+        "rows": [
+          [
+            "Calendars.ReadWrite",
+            "Reading and changing the calendars of the person who signed in",
+            "Showing events, syncing changes, adding blocks and bookings"
+          ],
+          [
+            "offline_access",
+            "Keeping access while the person is not signed in",
+            "Syncing in the background"
+          ]
+        ],
+        "note": "Both are delegated permissions. No access to mail, contacts or files. <a href=\"https://github.com/juliankoehn/trinday/blob/main/crates/microsoft/src/access.rs\">See the code</a>"
+      },
+      "how": {
+        "title": "How to approve",
+        "steps": [
+          [
+            "Open the link",
+            "Click “Approve at Microsoft” above and sign in with an administrator account, for example as a Cloud Application Administrator."
+          ],
+          [
+            "Check the rights",
+            "Microsoft shows you the rights from the table. With your consent they apply to the whole organisation."
+          ],
+          [
+            "Done",
+            "From then on, everyone connects their own calendar in Trinday. Trinday only sees calendars that these people can see themselves."
+          ]
+        ]
+      },
+      "questions": {
+        "title": "Common questions",
+        "list": [
+          [
+            "Can Trinday see every calendar after the approval?",
+            "No. The approval only allows Trinday to ask individual people. Access exists once someone connects their own account, and reaches only as far as that person’s rights."
+          ],
+          [
+            "Where is the data?",
+            "On our server at Hetzner in Germany. Credentials are encrypted with a separate key for each person. If someone disconnects their account, we delete its credentials and events there."
+          ],
+          [
+            "How do I withdraw the approval?",
+            "In the Microsoft Entra admin center, open Trinday under “Enterprise applications” and delete it or block sign-in. Trinday then gets no new access."
+          ],
+          [
+            "Can I limit the approval to certain people?",
+            "Yes. In the properties of the app in Microsoft Entra, switch on “Assignment required” and assign the people or groups."
+          ],
+          [
+            "Why does Microsoft say “unverified”?",
+            "We don’t have Microsoft’s publisher verification yet. Trinday is provided by Kopexa GmbH in Kiel, Germany, and the code is open."
+          ]
+        ]
+      }
     }
   },
   "uses": "Use cases",

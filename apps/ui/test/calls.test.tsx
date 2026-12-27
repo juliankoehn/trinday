@@ -40,6 +40,14 @@ test("a new event gets a call, and the calendar that can make it", async () => {
   await waitFor(() => expect([...api.events.values()][0]).toMatchObject({ title: "Abstimmung", calendarId: OUTLOOK, call: "teams", location: "" }))
 })
 
+test("a calendar without calls gets none, whoever it belongs to", async () => {
+  api.calendars.set(OUTLOOK, { ...api.calendars.get(OUTLOOK)!, calls: false })
+  await open()
+  await user.keyboard("n")
+  await button("Google Meet as the location")
+  expect(screen.queryByRole("button", { name: "Microsoft Teams as the location" })).toBeNull()
+})
+
 test("an event that exists stays in its calendar", async () => {
   put({})
   await open("Runde")

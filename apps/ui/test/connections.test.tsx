@@ -393,7 +393,7 @@ test("coming back from Google finishes once and forgets the address", async () =
 })
 
 test.each([
-  ["denied", /^You did not allow access/],
+  ["denied", /^Access was not allowed/],
   ["anything", /leave both boxes for the calendar ticked at Google Calendar/],
 ])("coming back with %s says why nothing is connected", async (reason, text) => {
   comeBack(reason)
@@ -401,6 +401,25 @@ test.each([
   show({ begin: async () => {}, finish })
   await screen.findByText(text)
   expect(finish).not.toHaveBeenCalled()
+})
+
+test("a message for the IT is there where an administrator may have to approve", async () => {
+  api.approvals = { microsoft365: "https://app.example.com/auth/calendar/microsoft/approve" }
+  history.replaceState(null, "", "/settings/integrations/microsoft365?connect=denied")
+  returnedGrant()
+  show({ begin: async () => {} })
+  await screen.findByText(/send the message below to your IT/)
+  await user.click(await button("Copy message for IT"))
+  await screen.findByText("Message copied")
+  expect(await navigator.clipboard.readText()).toContain("https://app.example.com/auth/calendar/microsoft/approve")
+})
+
+test("without one nobody is sent to their IT", async () => {
+  show({ begin: async () => {} })
+  await accounts()
+  await user.click(await button(/^Microsoft 365/))
+  await button("Connect with Microsoft 365")
+  expect(screen.queryByRole("button", { name: "Copy message for IT" })).toBeNull()
 })
 
 test("a server without access to Google says so, and ended access is renewed there", async () => {
