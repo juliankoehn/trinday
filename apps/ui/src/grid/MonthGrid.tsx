@@ -9,7 +9,7 @@ import { isPlainClick } from "./press"
 import { layoutMonth, limitRows } from "./layout"
 import { monthGrid } from "./month-grid"
 
-const Parts = createParts(monthGrid, { root: "div", event: "button" })
+const Parts = createParts(monthGrid, { root: "div", cell: "div", span: "div", event: "button" })
 const ROW = 22
 const HEAD = 30
 
@@ -24,7 +24,7 @@ type Props = {
   open?: string
   onMove: (id: string, days: number, copy: boolean) => void
   onOpen: (id: string) => void
-  onCreate: (day: number) => void
+  onCreate: (day: number, days: number) => void
   onDay: (day: string) => void
 }
 
@@ -55,7 +55,7 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
         ))}
       </div>
       <div ref={frame} className="min-h-0 flex-1">
-        <Parts.Root weeks={weeks} columns={columns} onMove={onMove} onClick={click} data-cells={columns} data-weeks={weeks} className="flex h-full flex-col" role="region" aria-label={t.grid}>
+        <Parts.Root weeks={weeks} columns={columns} onMove={onMove} onRangeSelect={onCreate} onClick={click} data-cells={columns} data-weeks={weeks} className="flex h-full flex-col" role="region" aria-label={t.grid}>
           {layout.map((bars, week) => {
             const { shown, hidden } = limitRows(bars, rows, columns)
             return (
@@ -64,7 +64,7 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
                   const day = addDays(from, week * 7 + column)
                   const name = format(day, { day: "numeric", month: "long" })
                   return (
-                    <div key={day} onClick={(event) => event.target === event.currentTarget && isPlainClick(event) && onCreate(week * 7 + column)} className="border-b border-l border-line first:border-l-0">
+                    <Parts.Cell key={day} value={day} onClick={(event: MouseEvent) => event.target === event.currentTarget && isPlainClick(event) && onCreate(week * 7 + column, 1)} className="border-b border-l border-line first:border-l-0">
                       <button type="button" onClick={() => onDay(day)} aria-label={t.showDay(name)} aria-current={day === today ? "date" : undefined} className={`m-1 grid h-5.5 min-w-5.5 place-items-center rounded-full px-1 text-xs font-semibold ${day === today ? "bg-accent text-paper" : day.startsWith(month) ? "hover:bg-hover" : "font-normal text-mute hover:bg-hover"}`}>
                         {Number(day.slice(8))}
                       </button>
@@ -73,9 +73,10 @@ export function MonthGrid({ from, weeks, columns, month, items, now, open, onMov
                           {t.more(count)}
                         </button>
                       )}
-                    </div>
+                    </Parts.Cell>
                   )
                 })}
+                <Parts.Span value={String(week)} className="pointer-events-none absolute inset-y-0.5 z-10 hidden rounded-[7px] border-2 border-ink/50 bg-ink/6" />
                 {shown.map(({ item, first, last, before, after, row }) => {
                   const filled = isBar(item)
                   return (

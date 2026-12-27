@@ -1162,7 +1162,7 @@ function Calendars({ store, state, shell, notice, fresh, onSignedOut }: { store:
                 if (item && Math.abs(by) === 1 && isHidden(addDays(from, item.day + by)) && !isHidden(addDays(from, item.day))) by *= 3
                 if (item) void move(key, toWhen({ ...item, day: item.day + by }, from, viewTz()), copying)
               }}
-              onCreate={(column) => create({ kind: "allDay", start: addDays(from, column), end: addDays(from, column + 1) })}
+              onCreate={(first, count) => create({ kind: "allDay", start: addDays(from, first), end: addDays(from, first + count) })}
             />
           ) : (
             <TimeGrid

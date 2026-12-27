@@ -1,6 +1,6 @@
 import { mount } from "@ui-sdk/core/testing"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { type Item, convert, snapMove, snapRange, snapResize, toItem, toWhen } from "../src/grid/item"
+import { type Item, convert, snapDays, snapMove, snapRange, snapResize, toItem, toWhen } from "../src/grid/item"
 import { layoutDays, layoutMonth, limitRows } from "../src/grid/layout"
 import { monthGrid } from "../src/grid/month-grid"
 import { timeGrid } from "../src/grid/time-grid"
@@ -44,9 +44,10 @@ const key = (name: string, on: EventTarget, init = {}) => on.dispatchEvent(new K
 const onRangeSelect = vi.fn()
 function setup() {
   const defaultEvents = { a: item({}), t: item({ id: "t", day: 1, days: 3, startMin: 0, endMin: 0 }) }
-  const mounted = mount(timeGrid, { defaultEvents, onRangeSelect }, `<root><event value="t">T</event><surface><event value="a">A</event><range></range><tail></tail></surface></root>`)
+  const mounted = mount(timeGrid, { defaultEvents, onRangeSelect }, `<root><days><event value="t">T</event><span></span></days><surface><event value="a">A</event><range></range><tail></tail></surface></root>`)
   // 100 px per day, 1 px per minute
   mounted.part("surface")!.getBoundingClientRect = () => new DOMRect(0, 0, 700, 1440)
+  mounted.part("days")!.getBoundingClientRect = () => new DOMRect(0, -30, 700, 30)
   return mounted
 }
 let view: ReturnType<typeof setup>
@@ -89,6 +90,43 @@ test("dragging on empty space selects a range, on an event it does not", async (
   await drag(view.part("event", "a")!, [250, 610], [350, 670])
   point("pointerup", 350, 670)
   expect(onRangeSelect).toHaveBeenCalledTimes(1)
+})
+test("dragging across days selects them whole, in either direction, until the pointer comes back", async () => {
+  const surface = view.part("surface")!
+  await drag(surface, [150, 602], [360, 700])
+  expect(parseFloat(view.part("span")!.style.width)).toBeCloseTo(300 / 7, 3)
+  point("pointerup", 360, 700)
+  await view.settle()
+  expect(onRangeSelect).toHaveBeenLastCalledWith({ day: 1, days: 3, startMin: 0, endMin: 0 })
+  expect(view.part("span")!.style.width).toBe("")
+  await drag(surface, [350, 602], [-40, 602])
+  point("pointerup", -40, 602)
+  expect(onRangeSelect).toHaveBeenLastCalledWith({ day: 0, days: 4, startMin: 0, endMin: 0 })
+  await drag(surface, [150, 602], [360, 700])
+  point("pointermove", 170, 655)
+  point("pointerup", 170, 655)
+  expect(onRangeSelect).toHaveBeenLastCalledWith({ day: 1, startMin: 600, endMin: 660 })
+  await drag(surface, [150, 602], [360, 700])
+  key("Escape", document)
+  expect(onRangeSelect).toHaveBeenCalledTimes(3)
+  // Drawing a time down along the edge of a day does not slip into the next.
+  expect([snapDays(1.9, 2.1, 7).days, snapDays(1.1, 0.9, 7).days, snapDays(1.9, 2.3, 7).days]).toEqual([1, 1, 2])
+})
+test("above the hours a drag selects whole days", async () => {
+  await drag(view.part("days")!, [250, -10], [460, -10])
+  point("pointerup", 460, -10)
+  expect(onRangeSelect).toHaveBeenCalledExactlyOnceWith({ day: 2, days: 3, startMin: 0, endMin: 0 })
+})
+test("a month selects days across weeks", async () => {
+  const onRangeSelect = vi.fn()
+  const month = mount(monthGrid, { weeks: 5, columns: 5, onRangeSelect }, `<root><cell value="3"></cell><cell value="4"></cell><span value="0"></span><span value="1"></span><span value="2"></span></root>`)
+  month.part("root")!.getBoundingClientRect = () => new DOMRect(0, 0, 500, 500)
+  await drag(month.part("cell", "3")!, [350, 50], [150, 150])
+  await month.settle()
+  expect(["0", "1", "2"].map((week) => [month.part("span", week)!.style.left, month.part("span", week)!.style.width])).toEqual([["60%", "40%"], ["0%", "40%"], ["", ""]])
+  point("pointerup", 150, 150)
+  expect(onRangeSelect).toHaveBeenCalledExactlyOnceWith(3, 6)
+  month.unmount()
 })
 test("the keyboard moves and resizes", async () => {
   key("ArrowDown", view.part("event", "a")!, { altKey: true })

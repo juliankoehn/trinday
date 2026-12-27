@@ -73,6 +73,13 @@ export function snapRange(from: number, to: number) {
   return { startMin: first, endMin: clamp(Math.ceil(Math.max(from, to) / STEP) * STEP, first + STEP, DAY) }
 }
 
+/** The days between two places across, counted in columns. The next day only counts once the pointer is clearly in it. */
+export function snapDays(from: number, to: number, columns: number) {
+  const day = clamp(Math.floor(from), 0, columns - 1)
+  const other = clamp(Math.floor(to > from ? to - 0.2 : to + 0.2), 0, columns - 1)
+  return { day: Math.min(day, other), days: Math.abs(other - day) + 1 }
+}
+
 /** Turns an event into the kind of the area it is dragged over: all-day above the grid, timed inside. */
 export function convert(item: Item, columns: number, dDays: number, over: "bars" | "grid", at: { day: number; minute: number }): Item | undefined {
   if (item.days && over === "grid") {
