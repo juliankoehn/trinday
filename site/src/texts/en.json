@@ -1325,7 +1325,7 @@
           "§ 2 Service",
           "For the term of the contract, Kopexa provides the customer with the features of the selected plan for use over the internet. The features shown on the <a href=\"/en/pricing/\">pricing page</a> at the time the contract is concluded are decisive.",
           "Kopexa continuously develops Trinday. The agreed features remain available throughout the paid period.",
-          "The services of Google, Microsoft, Apple and other calendar providers are not part of the service. The customer uses them under its own contracts with these providers.",
+          "The services of Google, Microsoft, Apple and other calendar providers are not part of the service. The customer uses them under its own contracts with these providers. These providers give the customer no warranty and accept no liability for Trinday.",
           "The source code of Trinday is licensed under AGPL-3.0. These terms do not restrict the rights granted by that licence."
         ],
         [
@@ -1466,8 +1466,8 @@
             "Yes. In the properties of the app in Microsoft Entra, switch on “Assignment required” and assign the people or groups."
           ],
           [
-            "Why does Microsoft say “unverified”?",
-            "We don’t have Microsoft’s publisher verification yet. Trinday is provided by Kopexa GmbH in Kiel, Germany, and the code is open."
+            "Has Microsoft verified the publisher?",
+            "Yes. Trinday is published by Kopexa GmbH in Kiel, Germany, and Microsoft has verified it. The code is open."
           ]
         ]
       }
