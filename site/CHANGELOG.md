@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.11](https://github.com/juliankoehn/trinday/compare/site-v0.1.10...site-v0.1.11) (2026-12-27)
+
+
+### Features
+
+* let assistants with AI manage events and set up Trinday ([#105](https://github.com/juliankoehn/trinday/issues/105)) ([001f510](https://github.com/juliankoehn/trinday/commit/001f510bac99678c649691f2ac738c45e988b6e8))
+
 ## [0.1.10](https://github.com/juliankoehn/trinday/compare/site-v0.1.9...site-v0.1.10) (2026-12-27)
 
 
