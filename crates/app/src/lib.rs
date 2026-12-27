@@ -129,8 +129,15 @@ pub struct Calendar {
     pub read_only: bool,
     #[serde(default)]
     pub shared: bool,
+    /// Whether its provider makes video calls in it. Set by the server only, too.
+    #[serde(default = "yes")]
+    pub calls: bool,
     #[serde(default)]
     pub version: i64,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

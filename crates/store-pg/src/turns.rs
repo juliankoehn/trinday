@@ -73,6 +73,7 @@ struct Chair {
     team: Uuid,
     schedule: Option<Uuid>,
     calendar: Option<Uuid>,
+    /// Empty where the provider makes no video calls.
     provider: Option<String>,
     signed_out: bool,
 }
@@ -80,7 +81,7 @@ struct Chair {
 /// What someone lets their teams use. Call it in their own workspace.
 async fn chairs(tx: &mut Tx, ws: Uuid) -> Result<Vec<Chair>, Error> {
     let rows = sqlx::query(
-        "select s.team_id, s.schedule_id, case when c.read_only then null else c.id end, n.provider,
+        "select s.team_id, s.schedule_id, case when c.read_only then null else c.id end, case when c.calls then n.provider end,
            exists (select 1 from connection o join calendar b on b.workspace_id = o.workspace_id and b.connection_id = o.id
              where o.workspace_id = $1 and o.state = 'signIn' and (b.id = s.calendar_id or not b.id = any(coalesce(p.ignored, '{}'))))
          from team_seat s left join booking_page p on p.workspace_id = s.workspace_id

@@ -247,10 +247,11 @@ export class FakeApi implements Api {
 
   /** What the device said it knows. */
   known?: string
+  approvals: Record<string, string> = {}
   async session(known?: string) {
     this.known = known
     this.#check()
-    return { workspaceId: this.workspace, privacy: { de: "https://example.com/datenschutz/", en: "https://example.com/privacy/" } }
+    return { workspaceId: this.workspace, privacy: { de: "https://example.com/datenschutz/", en: "https://example.com/privacy/" }, approvals: this.approvals }
   }
   async snapshot(workspace: string) {
     this.#check()

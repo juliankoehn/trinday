@@ -16,6 +16,7 @@
     "freelancer": "Für Freelancer",
     "consultant": "Für Berater",
     "security": "Sicherheit",
+    "approval": "Microsoft-Freigabe",
     "processors": "Subprozessoren",
     "terms": "AGB"
   },
@@ -864,7 +865,7 @@
           ],
           [
             "Erlaubt meine Firma das?",
-            "Das entscheidet deine Firma. Bei Microsoft 365 muss die IT neue Apps oft erst freigeben. Frag nach, bevor du einen Firmenkalender verbindest."
+            "Das entscheidet deine Firma. Bei Microsoft 365 muss die IT neue Apps oft erst freigeben, <a href=\"/microsoft-365-freigeben/\">hier steht, wie</a>. Frag nach, bevor du einen Firmenkalender verbindest."
           ]
         ]
       },
@@ -1394,6 +1395,76 @@
           "Dezember 2026"
         ]
       ]
+    },
+    "approval": {
+      "path": "/microsoft-365-freigeben/",
+      "meta": "Trinday für Microsoft 365 freigeben | Trinday",
+      "description": "Für Administratoren: welche Rechte Trinday bei Microsoft 365 anfragt, wofür, wo die Daten liegen und wie du die Freigabe erteilst oder zurücknimmst.",
+      "title": "Trinday für Microsoft 365 freigeben.",
+      "lead": "Diese Seite ist für die IT. In vielen Organisationen dürfen Mitarbeitende einer App den Zugriff auf Kalender nicht selbst erlauben. Dann gibt ein Administrator Trinday einmal für alle frei.",
+      "act": "Bei Microsoft freigeben",
+      "rights": {
+        "title": "Was Trinday anfragt",
+        "head": [
+          "Erlaubt",
+          "Wofür"
+        ],
+        "rows": [
+          [
+            "Calendars.ReadWrite",
+            "Kalender der angemeldeten Person lesen und ändern",
+            "Termine anzeigen, Änderungen abgleichen, Blocker und Buchungen eintragen"
+          ],
+          [
+            "offline_access",
+            "Zugriff behalten, wenn die Person nicht angemeldet ist",
+            "Abgleich im Hintergrund"
+          ]
+        ],
+        "note": "Beides sind delegierte Berechtigungen. Kein Zugriff auf Mails, Kontakte oder Dateien. <a href=\"https://github.com/juliankoehn/trinday/blob/main/crates/microsoft/src/access.rs\">Code ansehen</a>"
+      },
+      "how": {
+        "title": "So geht die Freigabe",
+        "steps": [
+          [
+            "Link öffnen",
+            "Oben auf „Bei Microsoft freigeben“ klicken und mit einem Administratorkonto anmelden, zum Beispiel als Cloudanwendungsadministrator."
+          ],
+          [
+            "Rechte prüfen",
+            "Microsoft zeigt dir die Rechte aus der Tabelle. Mit deiner Zustimmung gelten sie für die ganze Organisation."
+          ],
+          [
+            "Fertig",
+            "Danach verbindet jeder seinen Kalender selbst in Trinday. Trinday sieht nur Kalender, die diese Personen selbst sehen."
+          ]
+        ]
+      },
+      "questions": {
+        "title": "Häufige Fragen",
+        "list": [
+          [
+            "Sieht Trinday nach der Freigabe alle Kalender?",
+            "Nein. Die Freigabe erlaubt Trinday nur, einzelne Personen zu fragen. Zugriff entsteht erst, wenn jemand sein eigenes Konto verbindet, und reicht nur so weit wie die Rechte dieser Person."
+          ],
+          [
+            "Wo liegen die Daten?",
+            "Auf unserem Server bei Hetzner in Deutschland. Zugangsdaten sind mit einem eigenen Schlüssel für jede Person verschlüsselt. Trennt jemand sein Konto, löschen wir dort Zugangsdaten und Termine."
+          ],
+          [
+            "Wie nehme ich die Freigabe zurück?",
+            "Im Microsoft Entra Admin Center unter „Unternehmensanwendungen“ Trinday öffnen und löschen oder die Anmeldung sperren. Trinday bekommt dann keinen neuen Zugriff mehr."
+          ],
+          [
+            "Kann ich die Freigabe auf einzelne Personen begrenzen?",
+            "Ja. In den Eigenschaften der App in Microsoft Entra „Zuweisung erforderlich“ einschalten und die Personen oder Gruppen zuweisen."
+          ],
+          [
+            "Warum steht bei Microsoft „nicht überprüft“?",
+            "Die Überprüfung des Herausgebers durch Microsoft haben wir noch nicht. Anbieter von Trinday ist die Kopexa GmbH in Kiel, der Code ist offen."
+          ]
+        ]
+      }
     }
   },
   "uses": "Anwendungen",
