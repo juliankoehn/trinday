@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.27](https://github.com/juliankoehn/trinday/compare/v0.1.26...v0.1.27) (2026-12-27)
+
+
+### Features
+
+* draw events across several days ([#108](https://github.com/juliankoehn/trinday/issues/108)) ([e9174cf](https://github.com/juliankoehn/trinday/commit/e9174cff5b808e9d22af78bd7595973d63ee0885))
+
 ## [0.1.26](https://github.com/juliankoehn/trinday/compare/v0.1.25...v0.1.26) (2026-12-27)
 
 
