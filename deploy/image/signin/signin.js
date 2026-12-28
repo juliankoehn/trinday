@@ -21,6 +21,9 @@ const english = {
   invalid: "Please check the email address.",
   tooMany: "That was too often. Please try again in ten minutes.",
   unavailable: "That did not work. Please try again.",
+  agree: "By signing in you agree to the Trinday terms.",
+  newAgree: "By signing up you agree to the Trinday terms.",
+  terms: "Read the terms",
   privacy: "Privacy",
   imprint: "Imprint",
   noAccount: "No account yet?",
@@ -50,6 +53,8 @@ const german = {
   google: "Mit Google anmelden",
   send: "Link zum Anmelden schicken",
   note: "Wir erfahren von Google nur deinen Namen und deine E-⁠Mail-Adresse, nichts aus deinen Kalendern.",
+  agree: "Mit der Anmeldung stimmst du den AGB von Trinday zu.",
+  newAgree: "Mit der Registrierung stimmst du den AGB von Trinday zu.",
   noAccount: "Noch kein Konto?",
   register: "Registrieren",
   newTitle: "Konto anlegen",
@@ -72,10 +77,15 @@ if (!isGerman) {
 }
 const find = (id) => document.getElementById(id);
 const words = isGerman ? german : english;
-// Other servers have an imprint of their own.
+// Other servers have terms and an imprint of their own.
 if (location.hostname === "auth.trinday.com") {
   find("legal").hidden = false;
   if (!isGerman) find("legal").querySelector("a").href = "https://trinday.com/en/privacy/";
+  const terms = find("terms");
+  if (terms) {
+    terms.hidden = false;
+    if (!isGerman) terms.querySelector("a").href = "https://trinday.com/en/terms/";
+  }
 }
 
 /** An element with a class and either a text or children. */
@@ -114,8 +124,8 @@ if (google) {
   const describe = () => {
     const fresh = isNew();
     document.documentElement.classList.toggle("new", fresh);
-    const texts = fresh ? ["newTitle", "newGoogle", "newSend", "newNote", "hasAccount", "signIn"] : ["title", "google", "send", "note", "noAccount", "register"];
-    ["title", "with", "send", "note", "ask", "turn"].forEach((id, i) => { find(id).textContent = words[texts[i]]; });
+    const texts = fresh ? ["newTitle", "newGoogle", "newSend", "newNote", "newAgree", "hasAccount", "signIn"] : ["title", "google", "send", "note", "agree", "noAccount", "register"];
+    ["title", "with", "send", "note", "agree", "ask", "turn"].forEach((id, i) => { find(id).textContent = words[texts[i]]; });
     find("turn").href = fresh ? "#" : "#new";
     // Without open registration a new address would wait for its link in vain.
     find("mail").hidden = !links || (fresh && !open);

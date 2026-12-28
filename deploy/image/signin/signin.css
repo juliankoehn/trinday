@@ -33,6 +33,7 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid 
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 strong { font-weight: 600; overflow-wrap: anywhere; }
 .note { color: var(--mute); font-size: 14px; }
+.note a { color: inherit; text-underline-offset: 0.2em; }
 .turn { margin-top: 8px; color: var(--mute); }
 .turn a { color: var(--ink); font-weight: 600; text-underline-offset: 0.2em; }
 #problem { color: var(--danger); }

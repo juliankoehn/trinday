@@ -1311,14 +1311,14 @@
     "terms": {
       "path": "/agb/",
       "meta": "Allgemeine Geschäftsbedingungen | Trinday",
-      "description": "Die Bedingungen für die bezahlten Tarife von Trinday.",
+      "description": "Die Bedingungen für alle Tarife von Trinday.",
       "title": "Allgemeine Geschäftsbedingungen",
       "parts": [
         [
           "§ 1 Geltung",
-          "Diese Allgemeinen Geschäftsbedingungen gelten für alle Verträge über die bezahlten Tarife Pro und Team von Trinday und für deren Testphase.",
+          "Diese Allgemeinen Geschäftsbedingungen gelten für die Nutzung des von Kopexa betriebenen Dienstes Trinday im kostenlosen Tarif, in den bezahlten Tarifen Pro und Team und in deren Testphase. Kunde ist, wer ein Konto anlegt.",
           "Vertragspartnerin des Kunden ist die Kopexa GmbH, Schauenburgerstraße 116, 24118 Kiel, eingetragen beim Amtsgericht Kiel unter HRB 28912, vertreten durch die Geschäftsführer Benjamin Schatter und Julian Köhn (im Folgenden „Kopexa“).",
-          "Das Angebot richtet sich ausschließlich an Unternehmer im Sinne von § 14 BGB mit Rechnungsanschrift in Deutschland. Verträge mit Verbrauchern schließt Kopexa nicht.",
+          "Der kostenlose Tarif steht Unternehmern und Verbrauchern offen. Die Tarife Pro und Team und deren Testphase richten sich ausschließlich an Unternehmer im Sinne von § 14 BGB mit Rechnungsanschrift in Deutschland. Verträge über bezahlte Tarife schließt Kopexa mit Verbrauchern nicht.",
           "Abweichende Bedingungen des Kunden gelten nur, wenn Kopexa ihnen in Textform zustimmt."
         ],
         [
@@ -1329,70 +1329,82 @@
           "Der Quelltext von Trinday steht unter der Lizenz AGPL-3.0. Diese Bedingungen schränken die Rechte aus der Lizenz nicht ein."
         ],
         [
-          "§ 3 Testphase",
-          "Der Kunde testet den Tarif 14 Tage lang kostenlos und ohne Angabe von Zahlungsdaten. Die Testphase endet ohne Kündigung. Ein kostenpflichtiger Vertrag entsteht nur durch eine Bestellung."
+          "§ 3 Kostenloser Tarif",
+          "Kopexa stellt den kostenlosen Tarif unentgeltlich und freiwillig bereit. Ein Anspruch auf einen bestimmten Funktionsumfang, auf Verfügbarkeit oder auf Support besteht nicht. Dieser Paragraf geht § 2 vor.",
+          "Kopexa ändert, beschränkt und beendet Funktionen des kostenlosen Tarifs jederzeit. Kopexa berücksichtigt dabei die berechtigten Interessen des Kunden.",
+          "Der Vertrag über den kostenlosen Tarif läuft auf unbestimmte Zeit. Der Kunde beendet ihn jederzeit, indem er sein Konto löscht. Kopexa kündigt ihn mit einer Frist von zwei Wochen in Textform. Mit dem Ende dieses Vertrags löscht Kopexa das Konto und dessen Daten. Der Kunde exportiert seine Daten vorher selbst in der App."
         ],
         [
-          "§ 4 Vertragsschluss",
-          "Die Darstellung der Tarife ist kein bindendes Angebot. Mit dem Abschluss der Bestellung auf der Zahlungsseite gibt der Kunde ein bindendes Angebot ab. Der Vertrag kommt zustande, sobald Kopexa den Tarif freischaltet.",
-          "Der Kunde macht bei der Bestellung vollständige und richtige Angaben und hält sie aktuell.",
+          "§ 4 Testphase",
+          "Der Kunde testet den Tarif 14 Tage lang kostenlos und ohne Angabe von Zahlungsdaten. Die Testphase endet ohne Kündigung. Ein kostenpflichtiger Vertrag entsteht nur durch eine Bestellung. Während der Testphase gelten für Mängel und Haftung die Regelungen zum kostenlosen Tarif."
+        ],
+        [
+          "§ 5 Vertragsschluss",
+          "Der Vertrag über den kostenlosen Tarif kommt zustande, sobald Kopexa das Konto des Kunden anlegt.",
+          "Die Darstellung der Tarife ist kein bindendes Angebot. Mit dem Abschluss der Bestellung eines bezahlten Tarifs auf der Zahlungsseite gibt der Kunde ein bindendes Angebot ab. Der Vertrag kommt zustande, sobald Kopexa den Tarif freischaltet.",
+          "Der Kunde macht bei der Registrierung und bei der Bestellung vollständige und richtige Angaben und hält sie aktuell.",
           "Vertragssprache ist Deutsch. Kopexa speichert die Bestelldaten. Diese Bedingungen sind auf dieser Seite dauerhaft abrufbar."
         ],
         [
-          "§ 5 Preise und Zahlung",
+          "§ 6 Preise und Zahlung",
           "Es gelten die Preise, die der Bestellvorgang ausweist. Alle Preise sind Nettopreise zuzüglich der gesetzlichen Umsatzsteuer.",
           "Der Preis für Pro gilt pro Konto, der Preis für Team pro Mitglied des Teams. Offene Einladungen sind kostenlos.",
           "Der Betrag ist für den jeweiligen Abrechnungszeitraum im Voraus fällig. Ändert sich die Zahl der Mitglieder, gilt die neue Zahl ab der nächsten Abrechnung. Eine anteilige Nachberechnung oder Erstattung für den laufenden Zeitraum findet nicht statt.",
           "Die Zahlung erfolgt über den Zahlungsdienstleister Stripe Payments Europe, Limited. Kopexa stellt Rechnungen ausschließlich elektronisch aus.",
-          "Schlägt eine Zahlung fehl, zieht der Zahlungsdienstleister den Betrag erneut ein. Bleiben alle Versuche erfolglos, endet der Vertrag. Die Forderung für bereits bereitgestellte Leistungen bleibt bestehen.",
+          "Schlägt eine Zahlung fehl, zieht der Zahlungsdienstleister den Betrag erneut ein. Bleiben alle Versuche erfolglos, endet der Vertrag über den bezahlten Tarif. Die Forderung für bereits bereitgestellte Leistungen bleibt bestehen.",
           "Der Kunde rechnet nur mit unbestrittenen oder rechtskräftig festgestellten Forderungen auf."
         ],
         [
-          "§ 6 Laufzeit und Kündigung",
-          "Der Vertrag läuft je nach Bestellung einen Monat oder ein Jahr. Er verlängert sich jeweils um denselben Zeitraum, bis eine Partei ihn kündigt.",
-          "Der Kunde kündigt jederzeit zum Ende des bezahlten Zeitraums, direkt in der App unter „Tarif“ oder in Textform an <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>. Kopexa kündigt mit einer Frist von sechs Wochen zum Ende des bezahlten Zeitraums in Textform.",
+          "§ 7 Laufzeit und Kündigung",
+          "Der Vertrag über einen bezahlten Tarif läuft je nach Bestellung einen Monat oder ein Jahr. Er verlängert sich jeweils um denselben Zeitraum, bis eine Partei ihn kündigt.",
+          "Der Kunde kündigt den bezahlten Tarif jederzeit zum Ende des bezahlten Zeitraums, direkt in der App unter „Tarif“ oder in Textform an <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>. Kopexa kündigt mit einer Frist von sechs Wochen zum Ende des bezahlten Zeitraums in Textform.",
           "Löscht der Kunde sein Konto oder sein Team, endet der Vertrag sofort. Bereits gezahlte Beträge erstattet Kopexa in diesem Fall nicht.",
           "Das Recht beider Parteien zur Kündigung aus wichtigem Grund bleibt unberührt. Kündigt der Kunde aus einem wichtigen Grund, den Kopexa zu vertreten hat, erstattet Kopexa die Vergütung für den nicht genutzten Zeitraum."
         ],
         [
-          "§ 7 Folgen des Vertragsendes",
-          "Mit dem Vertragsende pausieren alle Funktionen, die über den kostenlosen Tarif hinausgehen. Daten und Einstellungen des Kunden bleiben gespeichert, bis der Kunde sie oder sein Konto löscht. Bereits vereinbarte Termine bleiben bestehen.",
+          "§ 8 Folgen des Tarifendes",
+          "Endet der bezahlte Tarif, führt der Kunde Trinday im kostenlosen Tarif fort. Es pausieren alle Funktionen, die über den kostenlosen Tarif hinausgehen. Daten und Einstellungen des Kunden bleiben gespeichert, bis der Kunde sie oder sein Konto löscht. Bereits vereinbarte Termine bleiben bestehen.",
           "Kopien von Terminen, die der Kalendersync in weitere Kalender eingetragen hat, entfernt Trinday, soweit sie in der Zukunft liegen und über den kostenlosen Tarif hinausgehen.",
           "Der Kunde exportiert seine Daten jederzeit selbst in der App."
         ],
         [
-          "§ 8 Pflichten des Kunden",
+          "§ 9 Pflichten des Kunden",
           "Der Kunde hält seine Zugangsdaten geheim und meldet Kopexa jeden Verdacht auf Missbrauch unverzüglich.",
           "Der Kunde nutzt Trinday nur im Rahmen der Gesetze. Er verletzt keine Rechte Dritter, versendet keine unerwünschte Werbung, umgeht keine Sicherheitsvorkehrungen und beeinträchtigt nicht den Betrieb.",
           "Der Kunde ist für die Inhalte seiner Kalender und Buchungsseiten verantwortlich. Er informiert seine Gäste und Teammitglieder über die Verarbeitung ihrer Daten.",
-          "Bei einem schwerwiegenden Verstoß sperrt Kopexa den Zugang, bis der Verstoß beendet ist. Kopexa informiert den Kunden vorher in Textform, sofern keine Gefahr im Verzug besteht."
+          "Bei einem schwerwiegenden Verstoß sperrt Kopexa den Zugang, bis der Verstoß beendet ist. Kopexa informiert den Kunden vorher in Textform, sofern keine Gefahr im Verzug besteht. Im kostenlosen Tarif sperrt Kopexa den Zugang ohne vorherige Mitteilung."
         ],
         [
-          "§ 9 Datenschutz und Vertraulichkeit",
+          "§ 10 Datenschutz und Vertraulichkeit",
           "Verarbeitet Kopexa personenbezogene Daten im Auftrag des Kunden, schließen die Parteien einen Vertrag zur Auftragsverarbeitung nach Art. 28 DSGVO. Dieser geht den vorliegenden Bedingungen in Fragen des Datenschutzes vor.",
           "Beide Parteien behandeln vertrauliche Informationen der anderen Partei vertraulich. Diese Pflicht gilt nach dem Ende des Vertrags fort.",
           "Die Verarbeitung der Daten beschreibt die <a href=\"/datenschutz/\">Datenschutzerklärung</a>."
         ],
         [
-          "§ 10 Mängel",
-          "Der Kunde meldet Mängel unverzüglich in Textform und beschreibt sie nachvollziehbar. Kopexa beseitigt Mängel in angemessener Zeit.",
-          "Es gelten die gesetzlichen Vorschriften des Mietrechts. Die verschuldensunabhängige Haftung für Mängel, die bei Vertragsschluss vorhanden sind (§ 536a Abs. 1 Alt. 1 BGB), ist ausgeschlossen."
+          "§ 11 Mängel",
+          "Der Kunde meldet Mängel unverzüglich in Textform und beschreibt sie nachvollziehbar. Kopexa beseitigt Mängel der bezahlten Tarife in angemessener Zeit.",
+          "Für die bezahlten Tarife gelten die gesetzlichen Vorschriften des Mietrechts. Die verschuldensunabhängige Haftung für Mängel, die bei Vertragsschluss vorhanden sind (§ 536a Abs. 1 Alt. 1 BGB), ist ausgeschlossen.",
+          "Im kostenlosen Tarif haftet Kopexa für Mängel nur, wenn Kopexa sie arglistig verschwiegen hat. Ein Anspruch auf Beseitigung von Mängeln besteht nicht."
         ],
         [
-          "§ 11 Haftung",
+          "§ 12 Haftung",
           "Kopexa haftet unbeschränkt bei Vorsatz und grober Fahrlässigkeit, bei der Verletzung von Leben, Körper oder Gesundheit, nach dem Produkthaftungsgesetz und im Umfang einer übernommenen Garantie.",
-          "Bei einfacher Fahrlässigkeit haftet Kopexa nur für die Verletzung wesentlicher Vertragspflichten. Wesentlich sind Pflichten, deren Erfüllung die ordnungsgemäße Durchführung des Vertrags erst ermöglicht und auf deren Einhaltung der Kunde regelmäßig vertraut. Die Haftung ist in diesem Fall auf den vertragstypischen, vorhersehbaren Schaden begrenzt.",
+          "Bei einfacher Fahrlässigkeit haftet Kopexa in den bezahlten Tarifen nur für die Verletzung wesentlicher Vertragspflichten. Wesentlich sind Pflichten, deren Erfüllung die ordnungsgemäße Durchführung des Vertrags erst ermöglicht und auf deren Einhaltung der Kunde regelmäßig vertraut. Die Haftung ist in diesem Fall auf den vertragstypischen, vorhersehbaren Schaden begrenzt.",
+          "Im kostenlosen Tarif ist die Haftung für einfache Fahrlässigkeit ausgeschlossen. Die unbeschränkte Haftung nach Absatz 1 bleibt unberührt.",
           "Im Übrigen ist die Haftung ausgeschlossen. Diese Regelungen gelten auch zugunsten der gesetzlichen Vertreter, Mitarbeiter und Erfüllungsgehilfen von Kopexa."
         ],
         [
-          "§ 12 Änderungen",
-          "Kopexa teilt Änderungen der Preise und dieser Bedingungen mindestens sechs Wochen vor ihrem Inkrafttreten in Textform mit. Änderungen gelten frühestens ab dem nächsten Abrechnungszeitraum.",
-          "Der Kunde kündigt den Vertrag bis zum Inkrafttreten, wenn er mit der Änderung nicht einverstanden ist. Setzt er den Vertrag fort, gilt die neue Fassung. Auf diese Folge weist Kopexa in der Mitteilung hin."
+          "§ 13 Änderungen",
+          "Kopexa teilt Änderungen der Preise und dieser Bedingungen mindestens sechs Wochen vor ihrem Inkrafttreten in Textform mit. In den bezahlten Tarifen gelten Änderungen frühestens ab dem nächsten Abrechnungszeitraum.",
+          "Der Kunde kündigt den Vertrag bis zum Inkrafttreten, wenn er mit der Änderung nicht einverstanden ist. Setzt er den Vertrag fort, gilt die neue Fassung. Auf diese Folge weist Kopexa in der Mitteilung hin.",
+          "Abweichend davon gilt gegenüber Verbrauchern eine neue Fassung dieser Bedingungen erst, sobald sie ihr zustimmen. Stimmt ein Verbraucher nicht zu, ist Kopexa zur Kündigung nach § 3 berechtigt."
         ],
         [
-          "§ 13 Schlussbestimmungen",
+          "§ 14 Schlussbestimmungen",
           "Es gilt das Recht der Bundesrepublik Deutschland unter Ausschluss des UN-Kaufrechts.",
+          "Ist der Kunde Verbraucher, bleiben die zwingenden Verbraucherschutzvorschriften des Staates anwendbar, in dem er seinen gewöhnlichen Aufenthalt hat.",
           "Ist der Kunde Kaufmann, juristische Person des öffentlichen Rechts oder öffentlich-rechtliches Sondervermögen, ist Kiel ausschließlicher Gerichtsstand.",
+          "Kopexa ist nicht bereit und nicht verpflichtet, an Streitbeilegungsverfahren vor einer Verbraucherschlichtungsstelle teilzunehmen.",
           "Ist eine Bestimmung unwirksam, bleiben die übrigen Bestimmungen wirksam. An die Stelle der unwirksamen Bestimmung tritt die gesetzliche Regelung.",
           "Die deutsche Fassung ist verbindlich. Die englische Fassung dient dem Verständnis."
         ],
