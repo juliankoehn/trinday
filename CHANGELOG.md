@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.28](https://github.com/juliankoehn/trinday/compare/v0.1.27...v0.1.28) (2026-12-28)
+
+
+### Features
+
+* extend the terms to the free plan and link them when signing in ([#112](https://github.com/juliankoehn/trinday/issues/112)) ([2bf4705](https://github.com/juliankoehn/trinday/commit/2bf4705f8774bdc73afe1e68599418f5aad50176))
+
 ## [0.1.27](https://github.com/juliankoehn/trinday/compare/v0.1.26...v0.1.27) (2026-12-27)
 
 
