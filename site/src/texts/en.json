@@ -1311,14 +1311,14 @@
     "terms": {
       "path": "/en/terms/",
       "meta": "Terms and conditions | Trinday",
-      "description": "The terms for the paid plans of Trinday.",
+      "description": "The terms for all Trinday plans.",
       "title": "Terms and conditions",
       "parts": [
         [
           "§ 1 Scope",
-          "These terms and conditions apply to all contracts for the paid Trinday plans Pro and Team and to their trial period.",
+          "These terms and conditions apply to the use of the Trinday service operated by Kopexa on the free plan, on the paid plans Pro and Team and during their trial period. The customer is whoever creates an account.",
           "The customer’s contractual partner is Kopexa GmbH, Schauenburgerstraße 116, 24118 Kiel, Germany, registered with the Local Court of Kiel under HRB 28912, represented by its managing directors Benjamin Schatter and Julian Köhn (“Kopexa”).",
-          "The offer is directed exclusively at businesses within the meaning of § 14 of the German Civil Code (BGB) with a billing address in Germany. Kopexa does not enter into contracts with consumers.",
+          "The free plan is open to businesses and consumers. The Pro and Team plans and their trial period are directed exclusively at businesses within the meaning of § 14 of the German Civil Code (BGB) with a billing address in Germany. Kopexa does not enter into contracts for paid plans with consumers.",
           "Deviating terms of the customer apply only if Kopexa agrees to them in text form."
         ],
         [
@@ -1329,70 +1329,82 @@
           "The source code of Trinday is licensed under AGPL-3.0. These terms do not restrict the rights granted by that licence."
         ],
         [
-          "§ 3 Trial period",
-          "The customer tries the plan free of charge for 14 days without providing payment details. The trial period ends without notice of termination. A paid contract arises only from an order."
+          "§ 3 Free plan",
+          "Kopexa provides the free plan voluntarily and free of charge. There is no entitlement to particular features, to availability or to support. This section takes precedence over § 2.",
+          "Kopexa changes, restricts and discontinues features of the free plan at any time. In doing so, Kopexa takes the legitimate interests of the customer into account.",
+          "The contract for the free plan runs for an indefinite period. The customer ends it at any time by deleting its account. Kopexa terminates it in text form with two weeks’ notice. When this contract ends, Kopexa deletes the account and its data. The customer exports its data itself in the app beforehand."
         ],
         [
-          "§ 4 Conclusion of contract",
-          "The presentation of the plans is not a binding offer. By completing the order on the payment page, the customer makes a binding offer. The contract is concluded as soon as Kopexa activates the plan.",
-          "The customer provides complete and correct information when ordering and keeps it up to date.",
+          "§ 4 Trial period",
+          "The customer tries the plan free of charge for 14 days without providing payment details. The trial period ends without notice of termination. A paid contract arises only from an order. During the trial period, the provisions for the free plan apply to defects and liability."
+        ],
+        [
+          "§ 5 Conclusion of contract",
+          "The contract for the free plan is concluded as soon as Kopexa creates the customer’s account.",
+          "The presentation of the plans is not a binding offer. By completing the order for a paid plan on the payment page, the customer makes a binding offer. The contract is concluded as soon as Kopexa activates the plan.",
+          "The customer provides complete and correct information when signing up and when ordering and keeps it up to date.",
           "The contract language is German. Kopexa stores the order data. These terms are permanently available on this page."
         ],
         [
-          "§ 5 Prices and payment",
+          "§ 6 Prices and payment",
           "The prices shown during the order process apply. All prices are net prices plus statutory VAT.",
           "The price of Pro applies per account, the price of Team per member of the team. Open invitations are free of charge.",
           "The amount is due in advance for each billing period. If the number of members changes, the new number applies from the next billing. There is no pro rata charge or refund for the current period.",
           "Payment is made through the payment provider Stripe Payments Europe, Limited. Kopexa issues invoices exclusively in electronic form.",
-          "If a payment fails, the payment provider attempts to collect the amount again. If all attempts fail, the contract ends. The claim for services already provided remains in force.",
+          "If a payment fails, the payment provider attempts to collect the amount again. If all attempts fail, the contract for the paid plan ends. The claim for services already provided remains in force.",
           "The customer sets off only claims that are undisputed or have been finally determined by a court."
         ],
         [
-          "§ 6 Term and termination",
-          "The contract runs for one month or one year, depending on the order. It renews for the same period each time until one party terminates it.",
-          "The customer terminates the contract at any time with effect from the end of the paid period, directly in the app under “Plan” or in text form to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>. Kopexa terminates the contract in text form with six weeks’ notice to the end of the paid period.",
+          "§ 7 Term and termination",
+          "The contract for a paid plan runs for one month or one year, depending on the order. It renews for the same period each time until one party terminates it.",
+          "The customer terminates the paid plan at any time with effect from the end of the paid period, directly in the app under “Plan” or in text form to <a href=\"mailto:hallo@trinday.com\">hallo@trinday.com</a>. Kopexa terminates the contract in text form with six weeks’ notice to the end of the paid period.",
           "If the customer deletes its account or its team, the contract ends immediately. In this case, Kopexa does not refund amounts already paid.",
           "The right of both parties to terminate for good cause remains unaffected. If the customer terminates for good cause for which Kopexa is responsible, Kopexa refunds the fee for the unused period."
         ],
         [
-          "§ 7 Consequences of the end of the contract",
-          "When the contract ends, all features that go beyond the free plan are paused. The customer’s data and settings remain stored until the customer deletes them or its account. Appointments already made remain in place.",
+          "§ 8 Consequences of the end of a plan",
+          "When the paid plan ends, the customer continues to use Trinday on the free plan. All features that go beyond the free plan are paused. The customer’s data and settings remain stored until the customer deletes them or its account. Appointments already made remain in place.",
           "Trinday removes copies of events that calendar sync has added to other calendars, insofar as they lie in the future and go beyond the free plan.",
           "The customer exports its data itself in the app at any time."
         ],
         [
-          "§ 8 Obligations of the customer",
+          "§ 9 Obligations of the customer",
           "The customer keeps its credentials secret and reports any suspicion of misuse to Kopexa without undue delay.",
           "The customer uses Trinday only within the law. It does not infringe the rights of third parties, send unsolicited advertising, circumvent security measures or impair operation.",
           "The customer is responsible for the content of its calendars and booking pages. It informs its guests and team members about the processing of their data.",
-          "In the event of a serious breach, Kopexa blocks access until the breach has ended. Kopexa informs the customer beforehand in text form, provided there is no imminent danger."
+          "In the event of a serious breach, Kopexa blocks access until the breach has ended. Kopexa informs the customer beforehand in text form, provided there is no imminent danger. On the free plan, Kopexa blocks access without prior notice."
         ],
         [
-          "§ 9 Data protection and confidentiality",
+          "§ 10 Data protection and confidentiality",
           "Where Kopexa processes personal data on behalf of the customer, the parties conclude a data processing agreement under Art. 28 GDPR. It takes precedence over these terms in matters of data protection.",
           "Both parties treat confidential information of the other party as confidential. This obligation continues after the end of the contract.",
           "The <a href=\"/en/privacy/\">privacy policy</a> describes how data is processed."
         ],
         [
-          "§ 10 Defects",
-          "The customer reports defects without undue delay in text form and describes them comprehensibly. Kopexa remedies defects within a reasonable time.",
-          "The statutory provisions of German tenancy law apply. Strict liability for defects that exist when the contract is concluded (§ 536a(1) alt. 1 BGB) is excluded."
+          "§ 11 Defects",
+          "The customer reports defects without undue delay in text form and describes them comprehensibly. Kopexa remedies defects of the paid plans within a reasonable time.",
+          "The statutory provisions of German tenancy law apply to the paid plans. Strict liability for defects that exist when the contract is concluded (§ 536a(1) alt. 1 BGB) is excluded.",
+          "On the free plan, Kopexa is liable for defects only if Kopexa has fraudulently concealed them. There is no entitlement to have defects remedied."
         ],
         [
-          "§ 11 Liability",
+          "§ 12 Liability",
           "Kopexa has unlimited liability for intent and gross negligence, for injury to life, body or health, under the German Product Liability Act and to the extent of any guarantee given.",
-          "In cases of simple negligence, Kopexa is liable only for the breach of material contractual obligations. Material obligations are those whose fulfilment makes the proper performance of the contract possible in the first place and on whose observance the customer regularly relies. In this case, liability is limited to the foreseeable damage typical for this type of contract.",
+          "In cases of simple negligence, Kopexa is liable on the paid plans only for the breach of material contractual obligations. Material obligations are those whose fulfilment makes the proper performance of the contract possible in the first place and on whose observance the customer regularly relies. In this case, liability is limited to the foreseeable damage typical for this type of contract.",
+          "On the free plan, liability for simple negligence is excluded. Unlimited liability under paragraph 1 remains unaffected.",
           "Any further liability is excluded. These provisions also apply for the benefit of Kopexa’s legal representatives, employees and vicarious agents."
         ],
         [
-          "§ 12 Changes",
-          "Kopexa announces changes to the prices and to these terms in text form at least six weeks before they take effect. Changes apply from the next billing period at the earliest.",
-          "If the customer does not agree to the change, it terminates the contract before the change takes effect. If it continues the contract, the new version applies. Kopexa points out this consequence in the announcement."
+          "§ 13 Changes",
+          "Kopexa announces changes to the prices and to these terms in text form at least six weeks before they take effect. On the paid plans, changes apply from the next billing period at the earliest.",
+          "If the customer does not agree to the change, it terminates the contract before the change takes effect. If it continues the contract, the new version applies. Kopexa points out this consequence in the announcement.",
+          "By way of derogation, a new version of these terms applies to consumers only once they agree to it. If a consumer does not agree, Kopexa is entitled to terminate under § 3."
         ],
         [
-          "§ 13 Final provisions",
+          "§ 14 Final provisions",
           "The law of the Federal Republic of Germany applies, excluding the UN Convention on Contracts for the International Sale of Goods.",
+          "If the customer is a consumer, the mandatory consumer protection provisions of the country in which it has its habitual residence remain applicable.",
           "If the customer is a merchant, a legal entity under public law or a special fund under public law, Kiel is the exclusive place of jurisdiction.",
+          "Kopexa is neither willing nor obliged to take part in dispute resolution proceedings before a consumer arbitration board.",
           "If a provision is invalid, the remaining provisions remain valid. The statutory provision takes the place of the invalid provision.",
           "The German version is binding. The English version is provided for convenience."
         ],
