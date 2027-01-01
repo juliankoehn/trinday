@@ -17,7 +17,7 @@ COPY supervise /bin/supervise
 ENTRYPOINT ["/bin/busybox", "sh", "/bin/supervise", "/server"]
 
 # The sign-in service. After raising the version run scripts/test-signin.
-FROM ghcr.io/ferriskey/ferriskey-api:0.12.1@sha256:33b59287faaabf30f33eede4766e403bed507f3960b5744bbf3adc82ee282ae6 AS signin
+FROM ghcr.io/ferriskey/ferriskey-api:0.13.0@sha256:1a55dbca7e0241641d56eee181b43b8f7d397f9e3966b727fc5a08479a01939a AS signin
 COPY --from=libs /out/bin /bin
 COPY --from=libs /out/secrets /secrets
 COPY --from=libs /out/run /run
