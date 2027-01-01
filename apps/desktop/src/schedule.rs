@@ -41,6 +41,16 @@ pub struct Schedule {
     file: PathBuf,
 }
 
+/// A missed reminder stays useful for a moment, above all for events without a length.
+const LINGER: i64 = 15 * 60_000;
+
+impl Reminder {
+    /// When its notification has no use anymore.
+    pub fn until(&self) -> i64 {
+        self.ends_at.max(self.at) + LINGER
+    }
+}
+
 /// What became due after `done`, without events that are over.
 fn due(reminders: &[Reminder], done: i64, now: i64) -> Vec<Reminder> {
     let over = |r: &Reminder| r.ends_at.max(r.at + 60_000) <= now;
@@ -49,7 +59,7 @@ fn due(reminders: &[Reminder], done: i64, now: i64) -> Vec<Reminder> {
     due
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64)
 }
 
@@ -82,8 +92,8 @@ impl Schedule {
         let _ = std::fs::write(&self.file, done.to_string());
     }
 
-    /// Calls `show` for each reminder when it is due. Never returns.
-    pub fn run(&self, show: impl Fn(Reminder)) -> ! {
+    /// Calls `show` for each reminder when it is due, and `tidy` with the time at least every ten seconds. Never returns.
+    pub fn run(&self, show: impl Fn(Reminder), tidy: impl Fn(i64)) -> ! {
         let mut state = self.state.lock().unwrap();
         loop {
             let mut wait = CHECK;
@@ -100,6 +110,9 @@ impl Schedule {
                 found.into_iter().for_each(&show);
             }
             state = self.changed.wait_timeout(state, wait).unwrap().0;
+            drop(state);
+            tidy(now());
+            state = self.state.lock().unwrap();
         }
     }
 }
@@ -130,6 +143,11 @@ mod tests {
     #[test]
     fn an_event_without_length_still_reminds_at_its_start() {
         assert_eq!(keys(due(&[reminder("now", MINUTE, MINUTE)], 0, MINUTE + 50)), ["now"]);
+    }
+    #[test]
+    fn a_notification_outlives_its_event_by_a_moment() {
+        assert_eq!(reminder("meeting", 0, 30 * MINUTE).until(), 45 * MINUTE);
+        assert_eq!(reminder("without length", MINUTE, MINUTE).until(), 16 * MINUTE);
     }
     #[test]
     fn a_moment_that_passed_before_the_event_was_created_is_skipped() {

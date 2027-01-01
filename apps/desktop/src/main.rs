@@ -2,9 +2,10 @@ mod account;
 mod export;
 mod schedule;
 mod settings;
+mod shown;
 mod update;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use account::Auth;
 use oauth::{Secret, TokenError};
 use schedule::{Reminder, Schedule};
+use shown::Shown;
 
 /// Forwards requests to the server and adds the token, so the web view never sees it.
 struct Server {
@@ -242,6 +244,49 @@ fn plain(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+type Notices = Mutex<Shown<Arc<notify_rust::NotificationHandle>>>;
+
+/// Shows it and waits until someone acts on it or it is gone.
+#[cfg(target_os = "linux")]
+fn show(app: &AppHandle, notification: &notify_rust::Notification, until: i64, act: impl FnOnce(&str)) {
+    use notify_rust::NotificationResponse::{Action, Default};
+    let notices = app.state::<Notices>();
+    let (id, handle) = {
+        // Held while sending, so the connection of an earlier one cannot close in between.
+        let mut shown = notices.lock().unwrap();
+        let Ok(handle) = notification.show().map(Arc::new) else { return eprintln!("notification could not be shown") };
+        (shown.add(until, handle.clone()), handle)
+    };
+    tauri::async_runtime::block_on(handle.wait_for_action_async(|response| match response {
+        Default => act("default"),
+        Action(action) => act(action),
+        _ => {}
+    }));
+    notices.lock().unwrap().gone(id);
+}
+
+/// macOS does not count notifications on the icon, and its interface here cannot take them back.
+#[cfg(not(target_os = "linux"))]
+fn show(_: &AppHandle, notification: &notify_rust::Notification, _: i64, act: impl FnOnce(&str)) {
+    let Ok(handle) = notification.show() else { return eprintln!("notification could not be shown") };
+    handle.wait_for_action(act);
+}
+
+/// Takes back what is past, or everything without a time. Ubuntu shows the number of those left on the icon.
+#[cfg(target_os = "linux")]
+fn tidy(app: &AppHandle, now: Option<i64>) {
+    let notices = app.state::<Notices>();
+    let mut shown = notices.lock().unwrap();
+    let close = |handle: &Arc<notify_rust::NotificationHandle>| tauri::async_runtime::block_on(handle.close_async());
+    match now {
+        Some(now) => shown.close_past(now, close),
+        None => shown.close_all(close),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tidy(_: &AppHandle, _: Option<i64>) {}
+
 fn notify(app: &AppHandle, reminder: Reminder) {
     let app = app.clone();
     // Waiting for a click blocks until the notification is gone.
@@ -255,8 +300,7 @@ fn notify(app: &AppHandle, reminder: Reminder) {
         if let Some(call) = &reminder.join {
             notification.action("join", &call.label);
         }
-        let Ok(handle) = notification.show() else { return eprintln!("notification could not be shown") };
-        handle.wait_for_action(|action| match action {
+        show(&app, &notification, reminder.until(), |action| match action {
             "join" => drop(reminder.join.map(|call| join(call.url))),
             "default" => {
                 reveal(&app);
@@ -291,6 +335,7 @@ fn main() {
         // Two instances would overwrite each other's waiting changes.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
         .manage(server)
+        .manage(Notices::default())
         .manage(auth)
         .manage(export::Latest::default())
         .manage(update::Ready::default())
@@ -307,10 +352,15 @@ fn main() {
             let schedule = Arc::new(Schedule::new(app.path().app_data_dir()?.join("reminded")));
             app.manage(schedule.clone());
             let app = app.handle().clone();
-            std::thread::spawn(move || schedule.run(|reminder| notify(&app, reminder)));
+            std::thread::spawn(move || schedule.run(|reminder| notify(&app, reminder), |now| tidy(&app, Some(now))));
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Whoever looks at the calendar has seen what comes next.
+            if let WindowEvent::Focused(true) = event {
+                let app = window.app_handle().clone();
+                std::thread::spawn(move || tidy(&app, None));
+            }
             let WindowEvent::CloseRequested { api, .. } = event else { return };
             let state = window.state::<Background>();
             // Without a tray there would be no way back.
@@ -318,7 +368,13 @@ fn main() {
             api.prevent_close();
             let _ = window.hide();
             if !state.explained.swap(true, Ordering::Relaxed) {
-                let _ = notify_rust::Notification::new().appname("Trinday").icon(settings::ICON).summary(&words.title).body(&words.still_running).show();
+                let mut notification = notify_rust::Notification::new();
+                notification.appname("Trinday").icon(settings::ICON).summary(&words.title).body(&words.still_running);
+                // It explains a moment, so it does not stay in the list.
+                #[cfg(target_os = "linux")]
+                notification.hint(notify_rust::Hint::Transient(true));
+                let app = window.app_handle().clone();
+                std::thread::spawn(move || show(&app, &notification, schedule::now() + 60_000, |_| {}));
             }
         })
         .build(tauri::generate_context!())
