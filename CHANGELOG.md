@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.29](https://github.com/juliankoehn/trinday/compare/v0.1.28...v0.1.29) (2027-01-01)
+
+
+### Bug Fixes
+
+* take reminders back once they are seen or over ([#116](https://github.com/juliankoehn/trinday/issues/116)) ([5139154](https://github.com/juliankoehn/trinday/commit/51391546a32b14e354fc9c78b11e3db43f37ad3f))
+
 ## [0.1.28](https://github.com/juliankoehn/trinday/compare/v0.1.27...v0.1.28) (2026-12-28)
 
 
