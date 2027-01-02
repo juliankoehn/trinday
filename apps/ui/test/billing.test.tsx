@@ -40,6 +40,7 @@ test("buying asks for the invoice address and goes on to the payment page", asyn
   open()
   await user.click(await screen.findByRole("radio", { name: b.intervals.year }))
   expect(screen.getByText(/€60 a year/)).toBeTruthy()
+  expect(screen.queryByText(new RegExp(b.oneTeam))).toBeNull()
   await press(b.buy("Pro"))
   expect(screen.getByRole("link", { name: b.terms }).getAttribute("href")).toMatch(/^https:\/\/example\.com\/(agb|terms)\/$/)
   const dialog = within(await screen.findByRole("dialog"))
@@ -86,9 +87,12 @@ test("whoever is in a paid team is not asked to buy", async () => {
 test("a team pays for each member, and only administrators see it", async () => {
   api.setup.teams = true
   await api.foundTeam("ws", "Studio Nord", "Ada")
-  Object.assign(api.bill, { offer: "team", price: { month: 1200, year: 12000 }, people: 3 })
+  Object.assign(api.bill, { offer: "team", price: { month: 1200, year: 12000 }, people: 3, trialOver: true })
   open("/bookings/team/t1/plan")
   expect(await screen.findByText(/3 members at €12 each: €36 a month/)).toBeTruthy()
+  expect(screen.getByText(`${b.net} ${b.oneTeam}`)).toBeTruthy()
+  await press(b.buy("Team"))
+  expect((await screen.findByRole("dialog")).textContent).toContain(b.oneTeam)
   expect(api.billings[0][0]).toBe("t1")
   cleanup()
   api.view!.role = api.shared!.team.role = "member"

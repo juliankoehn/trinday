@@ -97,6 +97,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
   if (view.given && !bought) return <>{team && <p className="mt-4 text-mute">{b.given}</p>}{past}</>
   if (covered && !bought) return past || null
   const name = t.planNames[offer]
+  const net = offer === "team" ? `${b.net} ${b.oneTeam}` : b.net
   const total = (every: "month" | "year", seats: number) => (offer === "team" ? b.sums[every](seats, euros(price[every]), euros(price[every] * seats)) : b.prices[every](euros(price[every])))
 
   return (
@@ -117,7 +118,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
         <Panel title={name} text={view.trial ? b.tryingUntil(endDay(view.trial)) : view.trialOver ? b.tryingOver : offer === "team" ? b.teamText : b.proText}>
           <div className="px-5 py-1 phone:px-4">
             {view.sells && (
-              <Row title={total(interval, people)} text={b.net}>
+              <Row title={total(interval, people)} text={net}>
                 <SegmentedControl aria-label={b.interval} value={interval} onValueChange={(next) => next && setInterval(next as "month" | "year")} className="flex gap-0.5 rounded-[9px] bg-hover p-0.5">
                   {(["month", "year"] as const).map((every) => (
                     <SegmentedControlItem key={every} value={every} className="h-6.5 cursor-pointer rounded-[7px] px-3 font-medium text-mute data-checked:bg-raised data-checked:text-ink data-checked:shadow-sm phone:h-9">{b.intervals[every]}</SegmentedControlItem>
@@ -134,7 +135,7 @@ export function Billing({ store, team, covered, email, onChange, onMessage }: Pr
         </Panel>
       )}
       {past}
-      <Ask open={asking === "buy"} title={b.buy(name)} text={`${total(interval, people)}. ${b.net}`} onClose={() => setAsking(undefined)}>
+      <Ask open={asking === "buy"} title={b.buy(name)} text={`${total(interval, people)}. ${net}`} onClose={() => setAsking(undefined)}>
         <BuyForm email={email} busy={busy} terms={terms[lang] ?? terms.en ?? Object.values(terms)[0]} onBuy={(address) => run({ action: "buy", interval, address, business: true })} />
       </Ask>
       <Ask open={asking === "cancel"} title={b.cancelTitle(name)} text={bought ? b.cancelText(endDay(bought.until)) : ""} onClose={() => setAsking(undefined)}>
