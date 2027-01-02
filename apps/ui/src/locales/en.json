@@ -579,6 +579,7 @@
       "year": "{n, plural, one {1 member} other {# members}} at {price} each: {sum} a year"
     },
     "net": "Plus 19% VAT.",
+    "oneTeam": "The subscription covers this team only.",
     "buy": "Buy {plan}",
     "try": "Try for 14 days",
     "tryText": "No payment details, ends by itself.",
